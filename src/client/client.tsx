@@ -1960,7 +1960,7 @@ window.__ModuleLoader__.load({
       id: string
       name: string
       baseUrl: string
-      variables: Array<{ key: string; value: string; secret: boolean }>
+      variables: Array<{ key: string; value: string; secret: boolean; masked?: string | null }>
       updatedAt: string
     }
 
@@ -1983,8 +1983,10 @@ window.__ModuleLoader__.load({
             .map((line) => line.trim())
             .filter(Boolean)
             .map((line) => {
-              const index = line.indexOf('=')
-              return index > 0 ? { key: line.slice(0, index).trim(), value: line.slice(index + 1).trim(), secret: false } : null
+              const secret = line.startsWith('@')
+              const body = secret ? line.slice(1) : line
+              const index = body.indexOf('=')
+              return index > 0 ? { key: body.slice(0, index).trim(), value: body.slice(index + 1).trim(), secret } : null
             })
             .filter((item): item is { key: string; value: string; secret: boolean } => item !== null)
           await call('/qa/api/environments', { method: 'POST', body: JSON.stringify({ name, baseUrl, variables }) })
@@ -2024,7 +2026,15 @@ window.__ModuleLoader__.load({
                       h('td', { className: 'qa-mono' }, item.id),
                       h('td', null, item.name),
                       h('td', { className: 'qa-mono' }, item.baseUrl),
-                      h('td', { className: 'qa-hint' }, item.variables.length > 0 ? item.variables.map((v) => v.key).join(', ') : '—'),
+                      h(
+                        'td',
+                        { className: 'qa-hint' },
+                        item.variables.length > 0
+                          ? item.variables
+                              .map((v) => (v.secret ? `${v.key}（密钥${v.masked ? '已配置' : '未配置'}）` : v.key))
+                              .join('、')
+                          : '—',
+                      ),
                       h('td', { className: 'qa-hint' }, nowText(item.updatedAt)),
                     ),
                   ),
@@ -2037,7 +2047,15 @@ window.__ModuleLoader__.load({
                 { className: 'qa-form', onSubmit: submit },
                 h(Field, { label: '名称' }, h('input', { value: name, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value), placeholder: '例如：本地靶场', required: true })),
                 h(Field, { label: 'Base URL' }, h('input', { value: baseUrl, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setBaseUrl(e.target.value), placeholder: 'http://127.0.0.1:4173', required: true })),
-                h(Field, { label: '变量（每行 KEY=VALUE）' }, h('textarea', { value: varsText, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setVarsText(e.target.value), placeholder: 'username=demo\npassword=demo123' })),
+                h(
+                  Field,
+                  { label: '变量（每行 KEY=VALUE；@ 开头表示密钥，仅存 DSH 凭据）' },
+                  h('textarea', {
+                    value: varsText,
+                    onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setVarsText(e.target.value),
+                    placeholder: 'username=demo\n@token=abc123\n// @token 的明文不会写入存储域，也不会出现在运行记录里',
+                  }),
+                ),
                 h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setOpenForm(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
               )
             : null,

@@ -21,7 +21,7 @@ function tableOf(name) {
     get size() {
       return map.size
     },
-    async get(key) {
+    get(key) {
       return map.get(key)
     },
     entries() {
@@ -50,7 +50,29 @@ const PNG_BYTES = Buffer.from(
 )
 const presets = []
 const llmCalls = []
+const credentials = new Map()
 const ctx = {
+  credentials: {
+    async resolve(ref) {
+      const value = credentials.get(ref)
+      return value === undefined ? undefined : { value, source: 'stored' }
+    },
+    async describe(ref) {
+      const configured = credentials.has(ref)
+      return {
+        configured,
+        source: 'stored',
+        writable: true,
+        masked: configured ? `••••${String(credentials.get(ref)).slice(-2)}` : null,
+      }
+    },
+    async set(ref, value) {
+      credentials.set(ref, value)
+    },
+    async unset(ref) {
+      credentials.delete(ref)
+    },
+  },
   storageDomain: { async open() { return domain } },
   webServer: {
     register(value) {
@@ -579,16 +601,94 @@ expect(
   `异步 Web 执行未通过：${JSON.stringify(webAsyncDone)}`,
 )
 
+/* ---------- F10：环境密钥、运行记录脱敏、并发上限 ---------- */
+const secretEnv = await api('/qa/api/environments', {
+  method: 'POST',
+  body: JSON.stringify({
+    name: '密钥环境',
+    baseUrl: 'http://127.0.0.1:4173',
+    variables: [
+      { key: 'username', value: 'demo', secret: false },
+      { key: 'secretToken', value: 'sekret-123', secret: true },
+    ],
+  }),
+})
+expect(secretEnv.status === 201 && secretEnv.body.item.id === 'ENV-002', `带密钥环境创建失败：${JSON.stringify(secretEnv.body)}`)
+const secretVar = secretEnv.body.item.variables.find((item) => item.key === 'secretToken')
+expect(
+  secretVar && secretVar.value === '' && JSON.stringify(secretEnv.body.item).includes('sekret-123') === false,
+  `密钥明文不应返回：${JSON.stringify(secretEnv.body.item)}`,
+)
+const maskedList = await api('/qa/api/environments')
+const maskedVar = maskedList.body.items
+  .find((item) => item.id === 'ENV-002')
+  .variables.find((item) => item.key === 'secretToken')
+expect(maskedVar.value === '' && maskedVar.masked && maskedVar.masked.includes('••'), `密钥变量应掩码：${JSON.stringify(maskedVar)}`)
+expect(credentials.get('QA_SUITE_ENV_002_SECRETTOKEN') === 'sekret-123', '密钥未写入 DSH 凭证')
+
+const secretRun = await api('/qa/api/execute', {
+  method: 'POST',
+  body: JSON.stringify({
+    environmentId: 'ENV-002',
+    url: 'http://127.0.0.1:4173/health',
+    headers: { token: '{{secretToken}}' },
+    assertions: [{ type: 'status', expected: 200 }],
+  }),
+})
+expect(
+  secretRun.status === 200 &&
+    secretRun.body.run.status === 'passed' &&
+    secretRun.body.run.request.headers.token === '***' &&
+    JSON.stringify(secretRun.body.run).includes('sekret-123') === false,
+  `密钥执行/脱敏错误：${JSON.stringify(secretRun.body.run)}`,
+)
+credentials.delete('QA_SUITE_ENV_002_SECRETTOKEN')
+const missingSecret = await api('/qa/api/execute', {
+  method: 'POST',
+  body: JSON.stringify({ environmentId: 'ENV-002', url: 'http://127.0.0.1:4173/health' }),
+})
+expect(
+  missingSecret.status === 422 && String(missingSecret.body.error).includes('密钥未配置'),
+  `缺密钥应 422：${JSON.stringify(missingSecret.body)}`,
+)
+credentials.set('QA_SUITE_ENV_002_SECRETTOKEN', 'sekret-123')
+
+const congestionScenario = await api('/qa/api/scenarios', {
+  method: 'POST',
+  body: JSON.stringify({ name: '并发占位', steps: [{ nodeId: 'N1', name: '等待', waitMs: 1500, kind: 'wait' }] }),
+})
+expect(congestionScenario.status === 200, `并发场景创建失败：${JSON.stringify(congestionScenario.body)}`)
+const congestionRuns = []
+for (let index = 0; index < 4; index += 1) {
+  congestionRuns.push(
+    await api(`/qa/api/scenarios/${congestionScenario.body.item.id}/execute?async=1`, {
+      method: 'POST',
+      body: JSON.stringify({ environmentId: 'ENV-001' }),
+    }),
+  )
+}
+expect(
+  congestionRuns.filter((item) => item.status === 202).length === 3 &&
+    congestionRuns[3].status === 429 &&
+    String(congestionRuns[3].body.error).includes('并发执行已达上限'),
+  `并发上限错误：${JSON.stringify(congestionRuns.map((item) => item.status))}`,
+)
+for (const item of congestionRuns.slice(0, 3)) {
+  await api(`/qa/api/runs/${item.body.run.id}/cancel`, { method: 'POST' })
+}
+for (const item of congestionRuns.slice(0, 3)) await pollRun(item.body.run.id)
+
 const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '0.7.1-m3' &&
+  health2.body.version === '0.7.2-m3' &&
     health2.body.tools.count === 17 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
     health2.body.storage.tables.runs >= 2 &&
-    health2.body.storage.tables.scenarios === 2 &&
+    health2.body.storage.tables.scenarios === 3 &&
+    health2.body.storage.tables.environments === 2 &&
     health2.body.storage.tables.functionModules === 1 &&
     health2.body.storage.tables.businessRules === 1 &&
     health2.body.storage.tables.defects === 2,
@@ -611,4 +711,5 @@ console.log(`- m3: scenario=${scenario.body.item.id} steps=${scenarioRun.body.ru
 console.log(`- m4b: 归因=${analysis.body.analysis.rootCause.slice(0, 12)}… 缺陷=${defect.body.item.id}→${defectClosed.body.item.status} 工具建缺陷=${toolDefect.item.id}`)
 console.log(`- m3b: webscript=${ws.body.item.id} run=${webRunId} status=${webRun.body.run.status} artifacts=${webRun.body.run.artifacts.join(',')}`)
 console.log(`- m3c: 异步节点流=${asyncScenarioDone.id} 取消=${canceled.body.item.id} 异步Web=${webAsyncDone.id}`)
+console.log(`- f10: 密钥环境=${secretEnv.body.item.id} 掩码=${maskedVar.masked} 并发上限=${congestionRuns[3].body.error?.slice(0, 8)}… 脱敏=${secretRun.body.run.request.headers.token}`)
 console.log(`- m2: import=${imported.body.imported} 环境=${env.body.item.id} runs=${runsList.body.items.length} 非回环被拒=${blocked.body.result.error ? 'yes' : 'no'} 5断言=${jp.body.result.assertions.length}/提取=${Object.keys(jp.body.run.extracted).join(',')}`)

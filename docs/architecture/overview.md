@@ -169,9 +169,11 @@ examples/target/         # 演示靶场（零依赖 Node http）
 
 - 实体：Project、RequirementDoc、TestPoint、TestCase、FunctionModule、BusinessRule、Interface、
   Environment、Scenario、Run、Defect、Setting；编号 TP-/CASE-/MOD-/BR-/API-/ENV-/SCN-/RUN-/BUG-；
-  域版本 v7（ADR-0019 增 defects 表与 Run.analysis/Run.defectId）
+  域版本 v8（ADR-0019 增 defects 表与 Run.analysis/Run.defectId；ADR-0020 增 webscripts 表与 Run.artifacts）
   （细则见数据契约文档）。
-- 密钥：只存 credentials 引用（DSH credentials 服务），渲染时掩码；日志与报告中不出现明文。
+- 密钥：环境 `secret` 变量明文只存 DSH credentials（引用 `QA_SUITE_<ENV>_<KEY>`），API 返回掩码；
+  执行时 resolve，缺失 422；运行记录的敏感头与已展开密钥值统一脱敏为 `***`（ADR-0022）。
+- 执行上限：后台执行同时最多 3 个（超出 429），接口 15s（1–60s）、Web 60s（5–300s），仅回环地址。
 - 路由：仅 127.0.0.1；client 启动时从 host 获取短期令牌，所有非 GET 请求校验令牌。
 - 被测地址：默认 localhost/白名单；执行前做 URL 校验，禁止内网扫描行为。
 
@@ -182,9 +184,9 @@ examples/target/         # 演示靶场（零依赖 Node http）
 > host 新增 `/qa/api/settings`、`/qa/api/function-modules`、`/qa/api/business-rules`；
 > qa.* 工具增至 17 个；`health` 版本 `0.6.0-m4`；域 v7 增 `defects` 表与 `Run.analysis/Run.defectId`。
 >
-> 2026-12-03 增补（ADR-0020）：Web 执行与证据完成——域升 v8 增 `webscripts` 表与 `Run.artifacts`；
-> host 新增 Web 脚本 CRUD/执行与 `/qa/api/artifacts`；client web 模块「自动化用例」「测试报告」页落地；
-> `health` 版本 `0.7.0-m3`。
+> 2026-12-03 增补（ADR-0020/0021/0022）：Web 执行与证据（域 v8 增 `webscripts`/`Run.artifacts`；
+> `health` 0.7.0-m3）→ 运行中心后台执行/取消/筛选（ADR-0021，`health` 0.7.1-m3）→ 安全收尾 F10
+> （环境密钥入 DSH credentials、运行记录脱敏、并发上限 3，`health` 0.7.2-m3，ADR-0022）。
 
 
 - 数据契约：实体/字段/状态机/存储映射见 [data-model.md](data-model.md) 草案，评审后定稿。

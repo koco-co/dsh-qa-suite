@@ -139,11 +139,24 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
+| `id` | string | `ENV-001` |
 | `projectId` | string | 所属项目 |
 | `name` | string | 环境名（dev/test/staging） |
-| `baseUrl` | string | 被测系统基地址（必须通过 URL 白名单校验） |
-| `variables` | Record<string, string> | 普通变量 |
-| `secretRefs` | Record<string, string> | **DSH credentials 引用**，不存明文 |
+| `baseUrl` | string | 被测系统基地址（执行前只允许回环地址） |
+| `variables` | `{ key, value, secret }[]` | 变量列表；`secret=true` 的 `value` 恒为空字符串 |
+
+#### 3.6.1 密钥管理（F10，ADR-0022）
+
+- 密钥不落存储域：`secret=true` 的变量只在 DSH credentials 中存放明文，引用名规则
+  `QA_SUITE_<ENV-ID>_<KEY>`（大写、非字母数字转 `_`，如 `QA_SUITE_ENV-002_SECRETTOKEN`）。
+- `GET /qa/api/environments` 返回掩码 DTO：secret 变量 `value:''` + `masked`（已配置为 `••••xx`，
+  未配置为空）；明文永不通过 API 返回。
+- 执行时由 host 调用 `ctx.credentials.resolve` 展开变量；未配置返回 422
+  「环境变量 X 的密钥未配置（环境 ENV-XXX）」；PATCH 时 secret 变量给新值才覆盖，空值保留原值，
+  被移除的 secret 变量会从 credentials 中删除。
+- 运行记录脱敏：敏感请求头（authorization/cookie/token/x-api-key/x-qa-token 等）统一写 `***`，
+  所有已展开的密钥值在 `request.url/headers/body`、`response.bodyPreview`、`error`、`extracted`、
+  `steps[].assertions/extracted/error` 中出现时替换为 `***`。
 
 ### 3.7 Scenario（接口节点流，编号 `SCN-`）
 
@@ -172,7 +185,7 @@ assertions[], extracts[] }`。`request` 必须给 `interfaceId`，断言/提取�
 | `projectId` | string | 所属项目 |
 | `kind` | `'debug' \| 'scenario' \| 'web'` | 接口调试 / 节点流 / Web 脚本 |
 | `interfaceId` / `environmentId` | string \| null | 关联接口与执行环境（环境变量运行期展开） |
-| `request` | object | `{ method, url, headers, body }`（scenario 为 `scenario://SCN-###`，web 为 `web://WEB-###`） |
+| `request` | object | `{ method, url, headers, body }`（scenario 为 `scenario://SCN-###`，web 为 `web://WEB-###`）；敏感头与密钥值落库前脱敏为 `***`（ADR-0022） |
 | `response` | object \| null | `{ status, ms, bodyPreview }`（节点流/Web 为 null，细节在 steps） |
 | `assertions` / `extracted` | array / object | 断言结果明细与提取变量 |
 | `steps` | array | 节点流/Web 逐节点结果（`index/nodeId/name/kind/status/statusCode/ms/assertions/extracted/error`） |
@@ -185,7 +198,9 @@ assertions[], extracts[] }`。`request` 必须给 `interfaceId`，断言/提取�
 
 ### 3.8.1 运行中心：后台执行、取消与进度
 
-v1.0 提供单次后台执行，不做并发队列（并发队列与 SSE 实时进度推迟 v1.1，见 roadmap）：
+v1.0 提供单次后台执行，不做并发队列（并发队列与 SSE 实时进度推迟 v1.1，见 roadmap）；后台执行并发上限
+`MAX_ACTIVE_RUNS=3`，超出返回 429「当前并发执行已达上限（3），请稍后重试」，健康检查暴露
+`limits.maxActiveRuns` 与实时 `activeRuns`：
 
 - `POST /qa/api/scenarios/:id/execute?async=1`、`POST /qa/api/webscripts/:id/execute?async=1`
   立即返回 `202 { run }`，`run.status='queued'`；host 在后台把状态推进为 `running`，结束后写终态。
@@ -384,3 +399,13 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
   （图片给 `<img>`、zip 供下载，路径越界 404）。
 - 状态：脚本 `lastRunId` 回填；Run `status` 由 runner 结果决定（passed/failed/error）；
   非回环 baseUrl 422；runner 缺失结果时返回 error 并带 stderr 摘要。
+
+## 13. 增补（2026-12-03，ADR-0022 / 安全收尾 F10）
+
+- 环境密钥：`Environment.variables[].secret` 为 true 时明文只存 DSH credentials（引用名
+  `QA_SUITE_<ENVID>_<KEY>`），API 返回掩码，执行时 resolve，缺失 422；PATCH 支持覆盖/保留/删除。
+- 运行记录脱敏：敏感头与所有已展开密钥值在 url/请求头/请求体/响应预览/error/extracted/steps 中
+  一律 `***`，密钥明文不落存储域、不进日志与报告。
+- 并发与超时上限：后台执行同时最多 3 个（超出 429）；接口 15s（1–60s）、Web runner 60s（5–300s）、
+  节点流按步骤累计；被测地址仅回环（域名白名单 v1.1）。
+- 工具共 17 个；health 返回 `limits`、`activeRuns`、`storage`、`tools`、`preset` 供排查。

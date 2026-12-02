@@ -53,6 +53,7 @@ import {
   type Project,
   type Run,
   type RunAnalysis,
+  type RunStep,
   type Scenario,
   type ScenarioStep,
   type ScenarioStepInput,
@@ -73,7 +74,16 @@ import { QA_TOOL_NAMES, registerQaTools } from './tools.js'
 import { resolveArtifact, runWebScript, type WebOutcome, type WebSpawnFn } from './web.js'
 
 export const name = 'qa-suite'
-export const inject = ['webServer', 'storageDomain', 'tools', 'agentPresets', 'llm', 'agentDefaultModel', 'subprocess']
+export const inject = [
+  'webServer',
+  'storageDomain',
+  'tools',
+  'agentPresets',
+  'llm',
+  'agentDefaultModel',
+  'subprocess',
+  'credentials',
+]
 
 interface KvTable<T> {
   get(key: string): Promise<T | undefined>
@@ -388,6 +398,12 @@ export function apply(ctx: {
     resolveExecutable(command: string): Promise<string>
     spawn(spec: unknown): unknown
   }
+  credentials?: {
+    resolve(ref: string): Promise<{ value: string; source?: string } | undefined>
+    describe(ref: string): Promise<{ configured: boolean; masked?: string | null }>
+    set(ref: string, value: string): Promise<void>
+    unset(ref: string): Promise<void>
+  }
   effect(fn: () => void | (() => void)): void
 }): void {
   const token = randomBytes(24).toString('hex')
@@ -404,6 +420,82 @@ export function apply(ctx: {
       return null
     }
   }
+
+  /** 环境密钥：明文不进存储域，只存 DSH credentials 引用（F10）。 */
+  const MAX_ACTIVE_RUNS = 3
+  const credentialName = (environmentId: string, key: string): string =>
+    `QA_SUITE_${environmentId}_${key}`.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase()
+
+  const describeEnvironment = async (env: Environment): Promise<Environment> => {
+    if (!env.variables.some((item) => item.secret)) return env
+    const variables: Environment['variables'] = []
+    for (const item of env.variables) {
+      if (!item.secret) {
+        variables.push(item)
+        continue
+      }
+      let masked = ''
+      try {
+        const info = await ctx.credentials?.describe(credentialName(env.id, item.key))
+        masked = info?.configured ? (info.masked ?? '已配置') : ''
+      } catch {
+        masked = ''
+      }
+      variables.push({ ...item, value: '', ...(masked ? { masked } : {}) } as Environment['variables'][number])
+    }
+    return { ...env, variables }
+  }
+
+  const resolveEnvironment = async (env: Environment): Promise<Environment> => {
+    if (!env.variables.some((item) => item.secret)) return env
+    if (!ctx.credentials) throw new HttpError(503, '当前宿主未提供 credentials 服务，无法解析环境密钥')
+    const variables: Environment['variables'] = []
+    for (const item of env.variables) {
+      if (!item.secret) {
+        variables.push(item)
+        continue
+      }
+      const resolved = await ctx.credentials.resolve(credentialName(env.id, item.key))
+      if (!resolved || !resolved.value) {
+        throw new HttpError(422, `环境变量 ${item.key} 的密钥未配置（环境 ${env.id}）`)
+      }
+      variables.push({ ...item, value: resolved.value })
+    }
+    return { ...env, variables }
+  }
+
+  const SENSITIVE_HEADERS = new Set(['authorization', 'cookie', 'set-cookie', 'token', 'x-api-key', 'x-qa-token'])
+  const redactText = (value: string | null | undefined, secrets: string[]): string | null => {
+    if (value === null || value === undefined) return null
+    let text = value
+    for (const secret of secrets) if (secret) text = text.split(secret).join('***')
+    return text
+  }
+  const redactHeaders = (headers: Record<string, string>, secrets: string[]): Record<string, string> => {
+    const out: Record<string, string> = {}
+    for (const [key, value] of Object.entries(headers)) {
+      out[key] = SENSITIVE_HEADERS.has(key.toLowerCase()) ? '***' : (redactText(value, secrets) ?? value)
+    }
+    return out
+  }
+
+  const redactUnknown = (value: unknown, secrets: string[]): unknown =>
+    typeof value === 'string' ? (redactText(value, secrets) ?? value) : value
+
+  const redactRunSteps = (steps: RunStep[], secrets: string[]): RunStep[] =>
+    steps.map((step) => ({
+      ...step,
+      error: redactText(step.error, secrets),
+      assertions: step.assertions.map((assertion) => ({
+        ...assertion,
+        expected: redactUnknown(assertion.expected, secrets),
+        actual: redactUnknown(assertion.actual, secrets),
+        message: redactText(assertion.message, secrets) ?? assertion.message,
+      })),
+      extracted: Object.fromEntries(
+        Object.entries(step.extracted).map(([key, value]) => [key, redactText(value, secrets) ?? value]),
+      ),
+    }))
 
   const presetState: { state: 'pending' | 'ok' | 'error' | 'skipped'; error: string | null } = {
     state: 'pending',
@@ -568,12 +660,13 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '0.7.1-m3',
+        version: '0.7.2-m3',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
         preset: presetState,
         activeRuns: activeRuns.size,
+        limits: { maxActiveRuns: MAX_ACTIVE_RUNS },
       })
       return
     }
@@ -1111,7 +1204,8 @@ export function apply(ctx: {
     /* ---------- M2：环境 ---------- */
 
     if (method === 'GET' && path === '/qa/api/environments') {
-      send(res, 200, { ok: true, items: (await collect(environments)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) })
+      const items = (await collect(environments)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      send(res, 200, { ok: true, items: await Promise.all(items.map((item) => describeEnvironment(item))) })
       return
     }
 
@@ -1120,12 +1214,23 @@ export function apply(ctx: {
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       const at = nowIso()
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'env')
+      const variables: Environment['variables'] = []
+      for (const variable of input.data.variables ?? []) {
+        if (!variable.secret) {
+          variables.push(variable)
+          continue
+        }
+        if (!ctx.credentials) throw new HttpError(503, '当前宿主未提供 credentials 服务，无法保存环境密钥')
+        if (!variable.value) throw new HttpError(422, `密钥变量 ${variable.key} 需要提供值`)
+        await ctx.credentials.set(credentialName(id, variable.key), variable.value)
+        variables.push({ ...variable, value: '' })
+      }
       const item: Environment = {
         id,
         projectId: DEFAULT_PROJECT_ID,
         name: input.data.name,
         baseUrl: input.data.baseUrl,
-        variables: input.data.variables ?? [],
+        variables,
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
@@ -1142,8 +1247,33 @@ export function apply(ctx: {
       const input = environmentPatch.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       const item: Environment = { ...existing, ...input.data, updatedAt: nowIso() }
+      if (input.data.variables) {
+        if (input.data.variables.some((variable) => variable.secret) && !ctx.credentials) {
+          throw new HttpError(503, '当前宿主未提供 credentials 服务，无法保存环境密钥')
+        }
+        const keptSecretKeys = new Set(input.data.variables.filter((variable) => variable.secret).map((variable) => variable.key))
+        for (const oldVariable of existing.variables) {
+          if (oldVariable.secret && !keptSecretKeys.has(oldVariable.key)) {
+            await ctx.credentials?.unset(credentialName(id, oldVariable.key))
+          }
+        }
+        const variables: Environment['variables'] = []
+        for (const variable of input.data.variables) {
+          if (!variable.secret) {
+            variables.push(variable)
+            continue
+          }
+          if (variable.value) {
+            await ctx.credentials!.set(credentialName(id, variable.key), variable.value)
+          } else if (!existing.variables.some((oldVariable) => oldVariable.secret && oldVariable.key === variable.key)) {
+            throw new HttpError(422, `密钥变量 ${variable.key} 需要提供值`)
+          }
+          variables.push({ ...variable, value: '' })
+        }
+        item.variables = variables
+      }
       await environments.put(id, item)
-      send(res, 200, { ok: true, item })
+      send(res, 200, { ok: true, item: await describeEnvironment(item) })
       return
     }
 
@@ -1161,7 +1291,7 @@ export function apply(ctx: {
     if (method === 'POST' && path === '/qa/api/scenarios') {
       const input = scenarioCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
-      const steps = await normalizeScenarioSteps(input.data.steps ?? [], (id) => interfaces.get(id).then((v) => v ?? null))
+      const steps = await normalizeScenarioSteps(input.data.steps ?? [], (id) => Promise.resolve(interfaces.get(id)).then((v) => v ?? null))
       const at = nowIso()
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'scenario')
       const item: Scenario = {
@@ -1198,7 +1328,7 @@ export function apply(ctx: {
       const steps =
         input.data.steps === undefined
           ? existing.steps
-          : await normalizeScenarioSteps(input.data.steps, (key) => interfaces.get(key).then((v) => v ?? null))
+          : await normalizeScenarioSteps(input.data.steps, (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null))
       const item: Scenario = {
         ...existing,
         ...input.data,
@@ -1216,10 +1346,15 @@ export function apply(ctx: {
       if (!scenario) throw new HttpError(404, `节点流不存在：${id}`)
       const input = scenarioExecuteRequest.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
-      const env = await environments.get(input.data.environmentId)
-      if (!env) throw new HttpError(404, `环境不存在：${input.data.environmentId}`)
+      const rawEnv = await environments.get(input.data.environmentId)
+      if (!rawEnv) throw new HttpError(404, `环境不存在：${input.data.environmentId}`)
+      const env = await resolveEnvironment(rawEnv)
+      const envSecrets = env.variables.filter((item) => item.secret).map((item) => item.value)
 
       if (url.searchParams.get('async') === '1') {
+        if (activeRuns.size >= MAX_ACTIVE_RUNS) {
+          throw new HttpError(429, `当前并发执行已达上限（${MAX_ACTIVE_RUNS}），请稍后重试`)
+        }
         const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
         const createdAt = nowIso()
         const controller = new AbortController()
@@ -1256,7 +1391,7 @@ export function apply(ctx: {
               {
                 scenario,
                 environment: env,
-                lookupInterface: (key) => interfaces.get(key).then((v) => v ?? null),
+                lookupInterface: (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null),
                 variables: input.data.variables,
                 timeoutMs: input.data.timeoutMs,
               },
@@ -1266,9 +1401,11 @@ export function apply(ctx: {
             await runs.put(runId, {
               ...stub,
               status: outcome.status,
-              error: outcome.error,
-              extracted: outcome.extracted,
-              steps: outcome.steps,
+              error: redactText(outcome.error, envSecrets),
+              extracted: Object.fromEntries(
+                Object.entries(outcome.extracted).map(([key, value]) => [key, redactText(value, envSecrets) ?? value]),
+              ),
+              steps: redactRunSteps(outcome.steps, envSecrets),
               startedAt,
               finishedAt,
               updatedAt: finishedAt,
@@ -1294,7 +1431,7 @@ export function apply(ctx: {
       const outcome = await executeScenario({
         scenario,
         environment: env,
-        lookupInterface: (key) => interfaces.get(key).then((v) => v ?? null),
+        lookupInterface: (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null),
         variables: input.data.variables,
         timeoutMs: input.data.timeoutMs,
       })
@@ -1309,13 +1446,15 @@ export function apply(ctx: {
         request: { method: 'GET', url: `scenario://${scenario.id}`, headers: {}, body: null },
         response: null,
         assertions: [],
-        extracted: outcome.extracted,
-        steps: outcome.steps,
+        extracted: Object.fromEntries(
+          Object.entries(outcome.extracted).map(([key, value]) => [key, redactText(value, envSecrets) ?? value]),
+        ),
+        steps: redactRunSteps(outcome.steps, envSecrets),
         artifacts: [],
         defectId: null,
         analysis: null,
         status: outcome.status,
-        error: outcome.error,
+        error: redactText(outcome.error, envSecrets),
         startedAt,
         finishedAt,
         createdAt: startedAt,
@@ -1336,8 +1475,9 @@ export function apply(ctx: {
 
       const iface = data.interfaceId ? await interfaces.get(data.interfaceId) : null
       if (data.interfaceId && !iface) throw new HttpError(404, `接口不存在：${data.interfaceId}`)
-      const env = data.environmentId ? await environments.get(data.environmentId) : null
-      if (data.environmentId && !env) throw new HttpError(404, `环境不存在：${data.environmentId}`)
+      const rawEnv = data.environmentId ? await environments.get(data.environmentId) : null
+      if (data.environmentId && !rawEnv) throw new HttpError(404, `环境不存在：${data.environmentId}`)
+      const env = rawEnv ? await resolveEnvironment(rawEnv) : null
 
       let urlText = data.url
       if (!urlText) {
@@ -1370,22 +1510,33 @@ export function apply(ctx: {
       const finishedAt = nowIso()
       const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
       const runStatus: Run['status'] = outcome.ok ? 'passed' : outcome.error && outcome.status === null ? 'error' : 'failed'
+      const secrets = (env?.variables ?? []).filter((item) => item.secret).map((item) => item.value)
       const run: Run = {
         id: runId,
         projectId: DEFAULT_PROJECT_ID,
         kind: 'debug',
         interfaceId: data.interfaceId ?? null,
         environmentId: data.environmentId ?? null,
-        request: { method: method as Run['request']['method'], url: urlText, headers, body },
-        response: outcome.status === null ? null : { status: outcome.status, ms: outcome.ms, bodyPreview: outcome.bodyPreview },
+        request: {
+          method: method as Run['request']['method'],
+          url: redactText(urlText, secrets) ?? urlText,
+          headers: redactHeaders(headers, secrets),
+          body: redactText(body, secrets),
+        },
+        response:
+          outcome.status === null
+            ? null
+            : { status: outcome.status, ms: outcome.ms, bodyPreview: redactText(outcome.bodyPreview, secrets) ?? '' },
         assertions: outcome.assertions,
-        extracted: outcome.extracted,
+        extracted: Object.fromEntries(
+          Object.entries(outcome.extracted).map(([key, value]) => [key, redactText(value, secrets) ?? value]),
+        ),
         steps: [],
         artifacts: [],
         defectId: null,
         analysis: null,
         status: runStatus,
-        error: outcome.error,
+        error: redactText(outcome.error, secrets),
         startedAt,
         finishedAt,
         createdAt: startedAt,
@@ -1588,12 +1739,15 @@ export function apply(ctx: {
       let baseUrl = typeof body.baseUrl === 'string' && body.baseUrl.trim() ? body.baseUrl.trim() : ''
       let environmentId: string | null = null
       let envVariables: Environment['variables'] = []
+      let webSecrets: string[] = []
       if (typeof body.environmentId === 'string' && body.environmentId) {
-        const env = await environments.get(body.environmentId)
-        if (!env) throw new HttpError(404, `环境不存在：${body.environmentId}`)
-        environmentId = env.id
+        const rawEnv = await environments.get(body.environmentId)
+        if (!rawEnv) throw new HttpError(404, `环境不存在：${body.environmentId}`)
+        environmentId = rawEnv.id
+        if (!baseUrl) baseUrl = rawEnv.baseUrl
+        const env = await resolveEnvironment(rawEnv)
         envVariables = env.variables
-        if (!baseUrl) baseUrl = env.baseUrl
+        webSecrets = env.variables.filter((item) => item.secret).map((item) => item.value)
       }
       if (!baseUrl) throw new HttpError(422, '请选择测试环境或提供 baseUrl')
       let targetHost: string
@@ -1616,6 +1770,9 @@ export function apply(ctx: {
       }
 
       if (url.searchParams.get('async') === '1') {
+        if (activeRuns.size >= MAX_ACTIVE_RUNS) {
+          throw new HttpError(429, `当前并发执行已达上限（${MAX_ACTIVE_RUNS}），请稍后重试`)
+        }
         const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
         const createdAt = nowIso()
         const controller = new AbortController()
@@ -1677,7 +1834,7 @@ export function apply(ctx: {
               })),
               artifacts: outcome.artifacts,
               status,
-              error: controller.signal.aborted ? '执行已取消' : outcome.error,
+              error: controller.signal.aborted ? '执行已取消' : redactText(outcome.error, webSecrets),
               startedAt,
               finishedAt,
               updatedAt: finishedAt,
@@ -1739,7 +1896,7 @@ export function apply(ctx: {
         defectId: null,
         analysis: null,
         status: outcome.status,
-        error: outcome.error,
+        error: redactText(outcome.error, webSecrets),
         startedAt,
         finishedAt,
         createdAt: startedAt,

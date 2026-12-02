@@ -26,9 +26,9 @@
 | ADR-0017 | 工作台信息架构：左侧栏只保留一个入口「测试工作台」，模块全部收进页面顶部菜单（测试管理 / 接口自动化 / web自动化测试 / App自动化 / 性能测试 / 数据库测试 / 缺陷管理 / 设置），左侧子菜单随模块动态变化；「设置」页集中配置顶部菜单与左侧子菜单显隐（测试管理、接口自动化默认开启且不可关闭，其余默认关闭），设置存 host settings | 用户新指令（m01164）：单入口更贴近 DSH 低噪音侧栏，模块可扩展、显隐可配置；多入口会让 DSH 侧栏被测试插件占满，且无法按需隐藏 | Accepted（用户指令 m01164，取代 ADR-0015） | 2026-12-02 |
 | ADR-0018 | 接口依赖图谱 v1：由 OpenAPI 导入的请求参数/响应字段做字段名推断，只读展示「参数流向/全局拓扑/映射清单」，映射不落库、状态一律「待验证」；执行证据自动验证与人工编辑推迟 v1.1 | 用户要求复刻视频页面（m01164）；无执行证据时不能声称已验证，只读推断成本最低，先闭合可视化闭环 | Accepted（M4 实现） | 2026-12-02 |
 | ADR-0019 | 失败归因与缺陷闭环：归因用宿主默认模型（`agentDefaultModel` + `ctx.llm.stream`，temperature 0）在 host 内完成，只输出 JSON 且根因必须引用执行证据、不得建议删/降断言；结果存 `Run.analysis`，不新增表/密钥。缺陷由失败运行派生（同运行仅一个，重复 409），存 `defects` 表（域 v7）并回填 `Run.defectId`；状态机 open→in_progress/resolved、in_progress→resolved、resolved→closed/open，closed 终态。 | 复用用户 DSH 已配置模型可零配置演示；归因必须可追溯才有价值；缺陷与运行强关联才能支撑 F7 闭环；独立 AI key 与独立归因表在 v1 属过度设计 | Accepted（M4 实现） | 2026-12-03 |
-
 | ADR-0020 | Web 执行与证据：host 通过 `ctx.subprocess.spawn` 拉起独立 runner 子进程（`dist/runner/web.cjs`），runner 内用 esbuild 转译 TS 脚本、playwright-core `channel:'chrome'` 无头执行系统 Chrome，开启 tracing、成功/失败截图，结果写 `result.json`；host 复制证据到 `~/.cache/dsh-qa-suite/artifacts/runs/<RUN>/` 并以 `GET /qa/api/artifacts/:runId/<path>?token=` 只读暴露；v1 仅回环地址。 | 隔离浏览器进程避免拖垮 host；证据必须可回看才支撑 F8；复用系统 Chrome 无需下载浏览器；独立 runner 也为后续批量/并行执行留位 | Accepted（M3 实现） | 2026-12-03 |
 | ADR-0021 | 运行中心：节点流/Web 支持 `?async=1` 后台执行，运行先落 `queued` 再由 host 后台推进 `running`→终态；`GET /runs/:id` 轮询进度、`GET /runs?status=&kind=` 筛选历史、`POST /runs/:id/cancel` 用 AbortController（接口/节点流）与 runner 子进程 signal（Web）取消并写 `canceled`；接口调试保持同步执行。并发队列与 SSE 实时进度推迟 v1.1 | F6 要求后台执行/进度刷新/取消且重启后可见；单次后台+轮询是满足验收的最小实现，避免在 v1 引入 jobs 队列的调度/持久化复杂度；接口调试需要即时结果，保持同步 | Accepted（M3 实现） | 2026-12-03 |
+| ADR-0022 | 安全收尾 F10：环境 `secret` 变量明文只存 DSH credentials（引用 `QA_SUITE_<ENV>_<KEY>`），API 返回掩码、执行时 resolve、缺失 422；运行记录对敏感头与已展开密钥值统一脱敏为 `***`；后台执行并发上限 3（超出 429）；被测地址仅回环。 | F10 要求密钥不明文显示/不入日志；凭据是 DSH 唯一安全存储；脱敏放在 Run 落库前保证回看/报告/日志一致；并发上限防止宿主被本地脚本拖垮，队列/SSE 推迟 v1.1 | Accepted（M4 实现） | 2026-12-03 |
 ## 模板（新增大决策时复制）
 
 ```markdown
