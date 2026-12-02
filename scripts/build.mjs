@@ -28,16 +28,18 @@ await build({
   logLevel: 'warning',
 })
 
-await build({
-  entryPoints: [abs('src/host/index.ts')],
-  outfile: abs('dist/host/index.js'),
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  target: 'node22',
-  external: ['node:*'],
-  legalComments: 'none',
-  logLevel: 'warning',
-})
+for (const entry of ['index', 'preset-agent']) {
+  await build({
+    entryPoints: [abs(`src/host/${entry}.ts`)],
+    outfile: abs(`dist/host/${entry}.js`),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    external: ['node:*'],
+    legalComments: 'none',
+    logLevel: 'warning',
+  })
+}
 
-console.log('build ok: dist/host/index.js, dist/client/client.js')
+console.log('build ok: dist/host/{index,preset-agent}.js, dist/client/client.js')

@@ -21,7 +21,10 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - 本地 API：`/qa/api/health`、`/qa/api/bootstrap`、`/qa/api/overview` 以及
   `projects/docs/testpoints/cases` 的 CRUD（loopback + `X-QA-Token`）。
 - 面板四个页签：概览、知识库、测试点、用例；新建内容先落 draft，人工「确认」后生效。
-- 待做（M1 剩余）：独立 QA 测试模式 preset 与 AI 生成工具（需求→测试点→用例）。
+- QA 测试模式 preset（`ctx.agentPresets.register`，id `qa-test-mode`）与 7 个 `qa.*` 工具：
+  `qa_list_documents` / `qa_read_document` / `qa_list_test_points` / `qa_create_test_points` /
+  `qa_list_test_cases` / `qa_create_test_cases` / `qa_set_status`。工具经本机 API 读写资产，
+  编号、校验与草稿态只有宿主一套逻辑；preset 子插件（`dsh-qa-suite/preset-agent`）注入 QA 铁律提示词。
 
 ## 使用
 

@@ -59,10 +59,12 @@ package.json         # name, exports {".": dist/host, "./client": dist/client, "
                      # dsh.bundle.patch, dsh.client{platform:web, immediately:true}
 cordis.patch.yml     # 向 DSH 组合树插入 qa-suite 插件
 src/shared/entities.ts   # 实体 + zod 输入契约 + 编号规则（host/client 单一来源）
-src/host/index.ts        # host 入口：name / inject / apply(ctx)、存储域、/qa/api 路由
+src/host/index.ts        # host 入口：name / inject / apply(ctx)、存储域、/qa/api 路由、preset 注册
+src/host/tools.ts        # qa.* 工具注册（薄 HTTP 客户端，复用 /qa/api 校验与编号）
+src/host/preset-agent.ts # 「QA 测试模式」preset 子插件：systemPrompt 区段（QA 铁律）
 src/host/domain.ts       # qa_suite 存储域定义（表 ↔ 实体，版本 2）
 src/client/client.tsx    # client 页面：ModuleLoader.load({id, factory})
-scripts/build.mjs        # src → dist（esbuild）
+scripts/build.mjs        # src → dist（esbuild，host 入口 index + preset-agent）
 scripts/smoke-host.mjs   # host API 集成冒烟（假 ctx + 真实 HTTP）
 scripts/smoke-client.mjs # client 渲染冒烟（React server render）
 locale/{en,zh}.json      # meta.title/description/detail（注册表显示元数据）
@@ -86,7 +88,13 @@ examples/target/         # 演示靶场（零依赖 Node http）
 5. **执行层**：`ctx.subprocess.spawn(node lib/runner/main.js)`，runner 读取任务 JSON、
    逐步执行并写事件文件/stdout 行（NDJSON），host 汇总为 SSE 与结果存储。
 6. **AI 层**：`ctx.llm.stream()` 做测试点/用例生成、失败归因；界面按钮调用 host 端点；
-   另为「QA 测试模式」会话注册 `qa.*` 工具（带 output schema）、QA Skill 与系统提示词区段。
+   另为「QA 测试模式」会话提供 7 个 `qa.*` 工具（`qa_list_documents`、`qa_read_document`、
+   `qa_list_test_points`、`qa_create_test_points`、`qa_list_test_cases`、`qa_create_test_cases`、
+   `qa_set_status`，均带 output schema）。工具注册在宿主全局作用域（v1 所有会话可见；
+   scope 化留待 preset 隔离修订）；工具内部调 `/qa/api/*`（loopback + 令牌），不二次打开
+   storageDomain。`qa-test-mode` preset 由 host 通过 `ctx.agentPresets.register` 注册，
+   子插件入口 `dsh-qa-suite/preset-agent` 仅 inject `systemPrompt` 并注册 QA 铁律区段；
+   preset 注册失败只影响该入口，不阻断工作台（health 暴露 `preset.state`）。
 
 ## 5. client 结构
 

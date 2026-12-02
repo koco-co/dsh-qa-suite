@@ -1,0 +1,356 @@
+/**
+ * qa.* 工具（M1 生成能力）。
+ *
+ * AI 会话通过本机 API（/qa/api/*，loopback + 令牌）读写测试资产：工具本身只做
+ * 参数整形与调用，编号、草稿态、校验都由宿主路由统一负责，避免两套逻辑漂移。
+ * 工具注册在宿主全局作用域（v1 所有会话可见；scope 化留待 preset 隔离修订）。
+ */
+
+export interface QaToolDeps {
+  token: string
+  getOrigin: () => string | null
+}
+
+export interface QaToolDefinition {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+  output: {
+    schema: Record<string, unknown>
+    render: (args: unknown, value: unknown) => { type: 'text'; text: string }[]
+  }
+  execute: (args: unknown, exec: unknown) => Promise<unknown>
+}
+
+export interface QaToolHost {
+  register(definition: QaToolDefinition, options?: { when?: (context: unknown) => boolean | Promise<boolean> }): () => void
+}
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+
+const readString = (value: unknown, field: string): string => {
+  if (typeof value === 'string' && value.trim().length > 0) return value.trim()
+  throw new Error(`参数 ${field} 必须是非空字符串`)
+}
+
+const readOptionalString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
+
+const readArray = (value: unknown, field: string): unknown[] => {
+  if (Array.isArray(value) && value.length > 0) return value
+  throw new Error(`参数 ${field} 必须是非空数组`)
+}
+
+const readLimit = (value: unknown, fallback = 20): number => {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(Math.max(Math.trunc(n), 1), 100)
+}
+
+const textView = (value: unknown): { type: 'text'; text: string }[] => [
+  { type: 'text', text: JSON.stringify(value, null, 2) },
+]
+
+const okSchema = {
+  type: 'object',
+  properties: { ok: { type: 'boolean' } },
+  required: ['ok'],
+  additionalProperties: true,
+} as const
+
+const listSchema = (itemName: string) =>
+  ({
+    type: 'object',
+    properties: {
+      ok: { type: 'boolean' },
+      [itemName]: { type: 'array', items: { type: 'object', additionalProperties: true } },
+    },
+    required: ['ok', itemName],
+    additionalProperties: true,
+  }) as Record<string, unknown>
+
+/** 生成一组 qa.* 工具定义；纯函数，便于冒烟直接断言。 */
+export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: () => string | null }): QaToolDefinition[] {
+  const request = async (path: string, init: RequestInit = {}): Promise<Record<string, unknown>> => {
+    const origin = deps.getOrigin()
+    if (!origin) throw new Error('QA API 尚未就绪（无法解析宿主 address）')
+    const res = await fetch(`${origin}${path}`, {
+      ...init,
+      headers: {
+        'content-type': 'application/json',
+        'x-qa-token': deps.token,
+        ...((init.headers as Record<string, string> | undefined) ?? {}),
+      },
+    })
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>
+    if (!res.ok) throw new Error(`QA API ${res.status}：${String(body.error ?? res.statusText)}`)
+    return body
+  }
+
+  const listQuery = (filters: Record<string, string | undefined>): string => {
+    const query = Object.entries(filters)
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value as string)}`)
+      .join('&')
+    return query ? `?${query}` : ''
+  }
+
+  return [
+    {
+      name: 'qa_list_documents',
+      description: '列出知识库需求文档（id/标题/状态/更新时间），生成测试点前先调用它确认文档。',
+      parameters: {
+        type: 'object',
+        properties: { limit: { type: 'number', description: '返回条数，1–100，默认 20' } },
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const body = (await request('/qa/api/docs')) as { items?: unknown[] }
+        const items = Array.isArray(body.items) ? body.items.slice(0, readLimit(args.limit)) : []
+        return { ok: true, items }
+      },
+    },
+    {
+      name: 'qa_read_document',
+      description: '读取一篇需求文档的正文与元数据，用于归纳业务规则与测试点。',
+      parameters: {
+        type: 'object',
+        properties: { docId: { type: 'string', description: '文档编号，例如 DOC-001' } },
+        required: ['docId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: { ok: { type: 'boolean' }, item: { type: 'object', additionalProperties: true } },
+          required: ['ok', 'item'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const docId = readString(args.docId, 'docId')
+        const body = await request(`/qa/api/docs/${encodeURIComponent(docId)}`)
+        return { ok: true, item: body.item }
+      },
+    },
+    {
+      name: 'qa_list_test_points',
+      description: '列出测试点，可按文档过滤；用于去重和查看已有覆盖。',
+      parameters: {
+        type: 'object',
+        properties: {
+          docId: { type: 'string', description: '只返回某文档关联的测试点' },
+          limit: { type: 'number', description: '返回条数，1–100，默认 50' },
+        },
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const docId = readOptionalString(args.docId)
+        const body = (await request('/qa/api/testpoints')) as { items?: Array<Record<string, unknown>> }
+        const items = (body.items ?? [])
+          .filter((item) => !docId || item.docId === docId)
+          .slice(0, readLimit(args.limit, 50))
+        return { ok: true, items }
+      },
+    },
+    {
+      name: 'qa_create_test_points',
+      description:
+        '批量创建测试点（草稿态，等待人工确认）。每个测试点包含标题与可选分类/优先级/说明；编号由系统分配。',
+      parameters: {
+        type: 'object',
+        properties: {
+          docId: { type: 'string', description: '关联的需求文档编号' },
+          points: {
+            type: 'array',
+            description: '1–20 个测试点',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: '一句话测试点' },
+                category: { type: 'string', enum: ['functional', 'api', 'web', 'perf', 'security', 'compat'] },
+                priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
+                description: { type: 'string', description: '补充说明/前置条件' },
+              },
+              required: ['title'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['points'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const points = readArray(args.points, 'points').slice(0, 20)
+        const docId = readOptionalString(args.docId)
+        const created: unknown[] = []
+        for (const raw of points) {
+          const point = asRecord(raw)
+          const body = await request('/qa/api/testpoints', {
+            method: 'POST',
+            body: JSON.stringify({
+              docId: docId ?? null,
+              title: readString(point.title, 'title'),
+              category: readOptionalString(point.category),
+              priority: readOptionalString(point.priority),
+              description: readOptionalString(point.description) ?? '',
+            }),
+          })
+          created.push(body.item)
+        }
+        return { ok: true, count: created.length, items: created }
+      },
+    },
+    {
+      name: 'qa_list_test_cases',
+      description: '列出测试用例，可按测试点过滤；用于查看已有用例与步骤。',
+      parameters: {
+        type: 'object',
+        properties: {
+          testPointId: { type: 'string', description: '只返回某测试点下的用例' },
+          limit: { type: 'number', description: '返回条数，1–100，默认 50' },
+        },
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const testPointId = readOptionalString(args.testPointId)
+        const body = (await request('/qa/api/cases')) as { items?: Array<Record<string, unknown>> }
+        const items = (body.items ?? [])
+          .filter((item) => !testPointId || item.testPointId === testPointId)
+          .slice(0, readLimit(args.limit, 50))
+        return { ok: true, items }
+      },
+    },
+    {
+      name: 'qa_create_test_cases',
+      description:
+        '批量创建测试用例（草稿态，等待人工确认）。用例含标题、手工/接口/Web 类型、优先级与步骤列表；编号由系统分配。',
+      parameters: {
+        type: 'object',
+        properties: {
+          testPointId: { type: 'string', description: '关联测试点编号，例如 TP-001' },
+          cases: {
+            type: 'array',
+            description: '1–20 个用例',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: '用例标题' },
+                kind: { type: 'string', enum: ['manual', 'api', 'web'] },
+                priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
+                steps: { type: 'array', items: { type: 'string' }, description: '操作与断言步骤' },
+              },
+              required: ['title'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['cases'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const cases = readArray(args.cases, 'cases').slice(0, 20)
+        const testPointId = readOptionalString(args.testPointId)
+        const created: unknown[] = []
+        for (const raw of cases) {
+          const item = asRecord(raw)
+          const steps = Array.isArray(item.steps)
+            ? item.steps.filter((step): step is string => typeof step === 'string').slice(0, 30)
+            : []
+          const body = await request('/qa/api/cases', {
+            method: 'POST',
+            body: JSON.stringify({
+              testPointId: testPointId ?? null,
+              title: readString(item.title, 'title'),
+              kind: readOptionalString(item.kind),
+              priority: readOptionalString(item.priority),
+              steps,
+            }),
+          })
+          created.push(body.item)
+        }
+        return { ok: true, count: created.length, items: created }
+      },
+    },
+    {
+      name: 'qa_set_status',
+      description: '把文档/测试点/用例从草稿改为已确认或废弃；AI 只能提交草稿，确认动作应留给人工复核后执行。',
+      parameters: {
+        type: 'object',
+        properties: {
+          entity: { type: 'string', enum: ['doc', 'testpoint', 'case'] },
+          id: { type: 'string', description: '实体编号，例如 DOC-001 / TP-001 / CASE-001' },
+          status: { type: 'string', enum: ['draft', 'confirmed', 'deprecated'] },
+        },
+        required: ['entity', 'id', 'status'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: { ok: { type: 'boolean' }, item: { type: 'object', additionalProperties: true } },
+          required: ['ok', 'item'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const entity = readString(args.entity, 'entity')
+        const base = entity === 'doc' ? 'docs' : entity === 'testpoint' ? 'testpoints' : 'cases'
+        const body = await request(`/qa/api/${base}/${encodeURIComponent(readString(args.id, 'id'))}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: readString(args.status, 'status') }),
+        })
+        return { ok: true, item: body.item }
+      },
+    },
+  ]
+}
+
+/** 工具名清单（顺序与 buildQaTools 一致），供 health 与文档使用。 */
+export const QA_TOOL_NAMES = [
+  'qa_list_documents',
+  'qa_read_document',
+  'qa_list_test_points',
+  'qa_create_test_points',
+  'qa_list_test_cases',
+  'qa_create_test_cases',
+  'qa_set_status',
+] as const
+
+/** 在宿主 ctx 上注册全部 qa.* 工具；返回集合销毁函数。 */
+export function registerQaTools(ctx: QaToolHost, deps: QaToolDeps): () => void {
+  const disposers = buildQaTools(deps).map((definition) => ctx.register(definition))
+  return () => {
+    for (const dispose of disposers) dispose()
+  }
+}

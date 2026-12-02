@@ -29,9 +29,10 @@ import {
   type TestPoint,
 } from '../shared/entities.js'
 import { domainSpec } from './domain.js'
+import { QA_TOOL_NAMES, registerQaTools } from './tools.js'
 
 export const name = 'qa-suite'
-export const inject = ['webServer', 'storageDomain']
+export const inject = ['webServer', 'storageDomain', 'tools', 'agentPresets']
 
 interface KvTable<T> {
   get(key: string): Promise<T | undefined>
@@ -132,14 +133,59 @@ const isLoopback = (req: IncomingMessage): boolean => {
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
 }
 
+interface PresetDefinition {
+  id: string
+  name?: string
+  description?: string
+  order?: number
+  plugins: Array<{ id?: string; name: string; config?: Record<string, unknown> }>
+}
+
+interface PresetFacility {
+  register(definition: PresetDefinition): Promise<() => Promise<void>>
+}
+
+interface ToolFacility {
+  register(definition: unknown, options?: unknown): () => void
+}
+
 export function apply(ctx: {
-  webServer: { register(route: unknown): () => void }
+  webServer: { register(route: unknown): () => void; getOrigin?(): string }
   storageDomain: DomainFacility
+  tools?: ToolFacility
+  agentPresets?: PresetFacility
   effect(fn: () => void | (() => void)): void
 }): void {
   const token = randomBytes(24).toString('hex')
   let domain: Domain | null = null
   let openError: Error | null = null
+  let presetDispose: (() => Promise<void>) | null = null
+  let disposeTools: (() => void) | null = null
+
+  const origin = (): string | null => {
+    try {
+      const value = ctx.webServer.getOrigin?.()
+      return typeof value === 'string' && value.length > 0 ? value.replace(/\/+$/, '') : null
+    } catch {
+      return null
+    }
+  }
+
+  const presetState: { state: 'pending' | 'ok' | 'error' | 'skipped'; error: string | null } = {
+    state: 'pending',
+    error: null,
+  }
+  const toolNames: string[] = []
+  let toolError: string | null = null
+
+  if (ctx.tools) {
+    try {
+      disposeTools = registerQaTools(ctx.tools, { token, getOrigin: origin })
+      toolNames.push(...QA_TOOL_NAMES)
+    } catch (error) {
+      toolError = error instanceof Error ? error.message : String(error)
+    }
+  }
 
   const ready = (async () => {
     try {
@@ -148,9 +194,29 @@ export function apply(ctx: {
     } catch (error) {
       openError = error instanceof Error ? error : new Error(String(error))
     }
+
+    if (!ctx.agentPresets) {
+      presetState.state = 'skipped'
+      return
+    }
+    try {
+      presetDispose = await ctx.agentPresets.register({
+        id: 'qa-test-mode',
+        name: 'QA 测试模式',
+        description: '面向 QA 的测试模式：读取需求文档，用 qa.* 工具生成测试点与用例草稿，确认动作留给人工。',
+        order: 40,
+        plugins: [{ id: 'qa-preset-agent', name: 'dsh-qa-suite/preset-agent' }],
+      })
+      presetState.state = 'ok'
+    } catch (error) {
+      presetState.state = 'error'
+      presetState.error = error instanceof Error ? error.message : String(error)
+    }
   })()
 
   ctx.effect(() => () => {
+    disposeTools?.()
+    void presetDispose?.()
     void domain?.close?.()
   })
 
@@ -175,7 +241,15 @@ export function apply(ctx: {
               smoke: domain.table<unknown>('smoke').size,
             },
           }
-      send(res, 200, { ok: true, name, version: '0.1.0-m1', auth: 'loopback', storage })
+      send(res, 200, {
+        ok: true,
+        name,
+        version: '0.1.0-m1',
+        auth: 'loopback',
+        storage,
+        tools: { count: toolNames.length, names: toolNames, error: toolError },
+        preset: presetState,
+      })
       return
     }
 

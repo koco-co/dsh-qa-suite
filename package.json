@@ -21,6 +21,7 @@
   "exports": {
     ".": "./dist/host/index.js",
     "./client": "./dist/client/client.js",
+    "./preset-agent": "./dist/host/preset-agent.js",
     "./icon": "./icon.svg",
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"

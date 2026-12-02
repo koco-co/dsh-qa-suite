@@ -215,7 +215,7 @@ window.__ModuleLoader__.load({
               )
             : h(Empty, { text: '还没有文档。切到「知识库」粘贴一份 PRD 试试。' }),
         ),
-        h('div', { className: 'qa-hint' }, 'M1 已接入：项目概览、知识库、测试点、用例的本地 CRUD 与 draft→确认门控。AI 生成、执行引擎在 M2/M3 接入。'),
+        h('div', { className: 'qa-hint' }, 'M1 已接入：项目概览、知识库、测试点、用例的本地 CRUD 与 draft→确认门控；AI 生成走「QA 测试模式」预设的 qa.* 工具（只写草稿）。执行引擎在 M2/M3 接入。'),
       )
     }
 
