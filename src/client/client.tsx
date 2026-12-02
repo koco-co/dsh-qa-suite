@@ -1706,6 +1706,7 @@ window.__ModuleLoader__.load({
       const [detailId, setDetailId] = useState<string | null>(null)
       const [debugId, setDebugId] = useState<string | null>(null)
       const [generateId, setGenerateId] = useState<string | null>(null)
+      const runs = useLoad<{ items: RunItem[] }>(() => call('/qa/api/runs?limit=100'), [])
 
       const doImport = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault()
@@ -1738,6 +1739,12 @@ window.__ModuleLoader__.load({
         return true
       })
       const hasFilter = Boolean(keyword || methodFilter || moduleFilter || sourceFilter)
+      // 每个接口最近一次运行（/runs 已按开始时间倒序），用于卡片展示「最近执行」。
+      const lastRunByInterface = new Map<string, RunItem>()
+      for (const run of runs.data?.items ?? []) {
+        if (!run.interfaceId || lastRunByInterface.has(run.interfaceId)) continue
+        lastRunByInterface.set(run.interfaceId, run)
+      }
       const resetFilters = (): void => {
         setQuery('')
         setMethodFilter('')
@@ -1830,6 +1837,18 @@ window.__ModuleLoader__.load({
                             { className: 'qa-api-meta' },
                             h('span', { className: 'qa-api-source' }, `文档来源：${item.source === 'openapi' ? 'OpenAPI 导入' : item.module || '手工登记'}`),
                             h('span', { className: 'qa-api-source' }, `更新时间 ${nowText(item.updatedAt)}`),
+                            lastRunByInterface.has(item.id)
+                              ? (() => {
+                                  const lastRun = lastRunByInterface.get(item.id) as RunItem
+                                  return h(
+                                    'span',
+                                    { className: 'qa-api-source' },
+                                    h('span', null, '最近执行 '),
+                                    h(Badge, { status: lastRun.status }),
+                                    h('span', { style: { marginLeft: 4 } }, nowText(lastRun.startedAt)),
+                                  )
+                                })()
+                              : h('span', { className: 'qa-api-source' }, '最近执行 —'),
                           ),
                         ),
                         h(
@@ -2773,6 +2792,38 @@ window.__ModuleLoader__.load({
           h(StatCard, { label: '待处理', value: byStatus('open'), hint: '等待分派或开始处理' }),
           h(StatCard, { label: '处理中', value: byStatus('in_progress'), hint: '正在排查或修复' }),
           h(StatCard, { label: '已关闭', value: byStatus('closed'), hint: '验证通过后关闭' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '严重级分布'), h('span', { className: 'qa-hint' }, '按当前列表（最多 100 条）统计')),
+          (() => {
+            const order: Array<{ value: string; label: string }> = [
+              { value: 'blocker', label: '阻断' },
+              { value: 'critical', label: '严重' },
+              { value: 'normal', label: '一般' },
+              { value: 'minor', label: '轻微' },
+            ]
+            const rows = order.map((entry) => ({
+              ...entry,
+              count: items.filter((item) => item.severity === entry.value).length,
+            }))
+            const total = rows.reduce((sum, row) => sum + row.count, 0)
+            if (total === 0) return h(Empty, { text: '暂无缺陷，严重级分布会在创建缺陷后显示。' })
+            return h(
+              'div',
+              { className: 'qa-progress-body' },
+              rows.map((row) =>
+                h(
+                  'div',
+                  { key: row.value, className: 'qa-progress-row' },
+                  h('span', { className: 'qa-progress-label' }, `${row.label}（${row.count}）`),
+                  h('div', { className: 'qa-progress' }, h('div', { className: 'qa-progress-fill', style: { width: `${Math.round((row.count / total) * 100)}%` } })),
+                  h('span', { className: 'qa-hint' }, `${Math.round((row.count / total) * 100)}%`),
+                ),
+              ),
+            )
+          })(),
         ),
         h(
           'div',

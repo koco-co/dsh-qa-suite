@@ -511,6 +511,7 @@ for (const expected of [
   '全部严重级',
   '新建缺陷',
   '暂无缺陷',
+  '严重级分布',
 ]) {
   assert(defectHtml.includes(expected), `defect:defects render is missing ${JSON.stringify(expected)}`)
 }
@@ -534,6 +535,8 @@ for (const expected of [
   '覆盖分布',
   '模块覆盖',
   '待补接口',
+  '最近执行 —',
+  '严重级分布',
   '导出汇总报告',
   '汇总报告格式',
   '导出报告',
