@@ -409,3 +409,14 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - 并发与超时上限：后台执行同时最多 3 个（超出 429）；接口 15s（1–60s）、Web runner 60s（5–300s）、
   节点流按步骤累计；被测地址仅回环（域名白名单 v1.1）。
 - 工具共 17 个；health 返回 `limits`、`activeRuns`、`storage`、`tools`、`preset` 供排查。
+
+## 14. 增补（2026-12-03，M4 项目概览打磨）
+
+- `GET /qa/api/overview` 在 counts 之外新增：
+  - `progress: { rules|testpoints|cases: { total, confirmed } }`（确认率，按当前状态即时计算）；
+  - `modules: { id,name,status,ruleCount,caseCount,updatedAt }[]`（按更新时间取前 5，规则/用例按
+    `BusinessRule.moduleId` / `TestCase.moduleId` 计数）；
+  - `recentRuns: Run[]`（最近 3 条，用于「需要跟进」的失败运行）。
+- client「项目概览」按视频结构重写：4 KPI（来源文档/功能模块/业务规则/测试点）、测试设计进度
+  （三条确认率进度条）、需要跟进（草稿资产 + 最近失败运行）、功能需求进度表（功能模块/编号/
+  业务规则数/测试用例数/状态/更新时间）；空态引导「从第一份需求文档开始」。

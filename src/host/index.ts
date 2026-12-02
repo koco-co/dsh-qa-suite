@@ -660,7 +660,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '0.7.2-m3',
+        version: '0.8.0-m4',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -771,6 +771,10 @@ export function apply(ctx: {
     if (method === 'GET' && path === '/qa/api/overview') {
       const allDocs = (await collect(docs)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       const allProjects = await collect(projects)
+      const allTestpoints = await collect(testpoints)
+      const allCases = await collect(cases)
+      const allModules = await collect(functionModules)
+      const allRules = await collect(businessRules)
       const project = allProjects.find((p) => p.id === DEFAULT_PROJECT_ID) ?? null
       const allRuns = (await collect(runs)).sort((a, b) => b.startedAt.localeCompare(a.startedAt))
       const allDefects = await collect(domain.table<Defect>('defects'))
@@ -779,21 +783,47 @@ export function apply(ctx: {
         counts: {
           projects: allProjects.length,
           docs: allDocs.length,
-          testpoints: (await collect(testpoints)).length,
-          cases: (await collect(cases)).length,
-          functionModules: (await collect(functionModules)).length,
-          businessRules: (await collect(businessRules)).length,
+          testpoints: allTestpoints.length,
+          cases: allCases.length,
+          functionModules: allModules.length,
+          businessRules: allRules.length,
           interfaces: (await collect(interfaces)).length,
           environments: (await collect(environments)).length,
           scenarios: (await collect(scenarios)).length,
           runs: allRuns.length,
-          defects: (await collect(domain.table<Defect>('defects'))).length,
+          defects: allDefects.length,
           openDefects: allDefects.filter((item) => item.status !== 'closed').length,
           webScripts: (await collect(webscripts)).length,
         },
+        progress: {
+          rules: {
+            total: allRules.length,
+            confirmed: allRules.filter((item) => item.status === 'confirmed').length,
+          },
+          testpoints: {
+            total: allTestpoints.length,
+            confirmed: allTestpoints.filter((item) => item.status === 'confirmed').length,
+          },
+          cases: {
+            total: allCases.length,
+            confirmed: allCases.filter((item) => item.status === 'confirmed').length,
+          },
+        },
+        modules: allModules
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .slice(0, 5)
+          .map((module) => ({
+            id: module.id,
+            name: module.name,
+            status: module.status,
+            ruleCount: allRules.filter((rule) => rule.moduleId === module.id).length,
+            caseCount: allCases.filter((item) => item.moduleId === module.id).length,
+            updatedAt: module.updatedAt,
+          })),
         recentDocs: allDocs.slice(0, 3),
+        recentRuns: allRuns.slice(0, 3),
       }
-      send(res, 200, { ok: true, ...overview, recentRuns: allRuns.slice(0, 3) })
+      send(res, 200, { ok: true, ...overview })
       return
     }
 

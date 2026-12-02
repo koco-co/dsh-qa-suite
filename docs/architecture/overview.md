@@ -187,6 +187,10 @@ examples/target/         # 演示靶场（零依赖 Node http）
 > 2026-12-03 增补（ADR-0020/0021/0022）：Web 执行与证据（域 v8 增 `webscripts`/`Run.artifacts`；
 > `health` 0.7.0-m3）→ 运行中心后台执行/取消/筛选（ADR-0021，`health` 0.7.1-m3）→ 安全收尾 F10
 > （环境密钥入 DSH credentials、运行记录脱敏、并发上限 3，`health` 0.7.2-m3，ADR-0022）。
+>
+> 2026-12-03 增补（M4 概览打磨）：项目概览对齐视频——4 KPI（来源文档/功能模块/业务规则/测试点）、
+> 测试设计进度（规则/测试点/用例确认率）、需要跟进（草稿与最近失败运行）、功能需求进度表；
+> `/qa/api/overview` 增 `progress`、`modules`、`recentRuns`，`health` 0.8.0-m4。
 
 
 - 数据契约：实体/字段/状态机/存储映射见 [data-model.md](data-model.md) 草案，评审后定稿。

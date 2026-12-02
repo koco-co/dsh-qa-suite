@@ -585,6 +585,22 @@ export type Overview = {
     webScripts: number
   }
   recentDocs: Doc[]
+  /** 测试设计进度（确认数 / 总数），依据当前资产状态即时计算。 */
+  progress: {
+    rules: { total: number; confirmed: number }
+    testpoints: { total: number; confirmed: number }
+    cases: { total: number; confirmed: number }
+  }
+  /** 功能模块进度（规则/用例计数），供项目概览表格展示。 */
+  modules: Array<{
+    id: string
+    name: string
+    status: string
+    ruleCount: number
+    caseCount: number
+    updatedAt: string
+  }>
+  recentRuns: Run[]
 }
 
 export const ID_WIDTH = 3

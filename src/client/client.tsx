@@ -33,6 +33,12 @@ const CSS_TEXT = `
 .qa-card { border:1px solid #e5e7eb; border-radius:10px; padding:14px 16px; background:#fff; }
 .qa-card h3 { margin:0 0 6px; font-size:12px; font-weight:500; color:#6b7280; }
 .qa-num { font-size:26px; font-weight:600; line-height:1.1; }
+.qa-dash-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.qa-progress-body { padding:14px 16px; display:flex; flex-direction:column; gap:10px; }
+.qa-progress-row { display:flex; flex-direction:column; gap:6px; }
+.qa-progress-label { display:flex; justify-content:space-between; gap:12px; font-size:12px; color:#4b5563; }
+.qa-progress { height:8px; background:#eef2f7; border-radius:999px; overflow:hidden; }
+.qa-progress-fill { height:100%; background:#247bbf; border-radius:999px; }
 .qa-panel { border:1px solid #e5e7eb; border-radius:10px; background:#fff; overflow:hidden; }
 .qa-panel-head { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid #eef0f3; gap:12px; }
 .qa-panel-head h3 { margin:0; font-size:13px; font-weight:600; }
@@ -732,47 +738,137 @@ window.__ModuleLoader__.load({
 
     interface OverviewData {
       project: { id: string; key: string; name: string } | null
-      counts: { docs: number; testpoints: number; cases: number; projects: number; interfaces: number; environments: number; runs: number }
+      counts: {
+        docs: number
+        testpoints: number
+        cases: number
+        projects: number
+        interfaces: number
+        environments: number
+        runs: number
+        functionModules: number
+        businessRules: number
+        defects: number
+        openDefects: number
+      }
+      progress: {
+        rules: { total: number; confirmed: number }
+        testpoints: { total: number; confirmed: number }
+        cases: { total: number; confirmed: number }
+      }
+      modules: Array<{ id: string; name: string; status: string; ruleCount: number; caseCount: number; updatedAt: string }>
       recentDocs: Array<{ id: string; title: string; status: string; updatedAt: string }>
+      recentRuns: Array<{ id: string; kind: string; status: string; startedAt: string }>
+    }
+
+    function ProgressRow(props: { label: string; current: number; total: number }): JSX.Element {
+      const percent = props.total > 0 ? Math.round((props.current / props.total) * 100) : 0
+      return h(
+        'div',
+        { className: 'qa-progress-row' },
+        h(
+          'div',
+          { className: 'qa-progress-label' },
+          h('span', null, props.label),
+          h('span', { className: 'qa-mono' }, `${props.current} / ${props.total}`),
+        ),
+        h('div', { className: 'qa-progress' }, h('div', { className: 'qa-progress-fill', style: { width: `${percent}%` } })),
+      )
     }
 
     function OverviewTab(): JSX.Element {
       const overview = useLoad<OverviewData>(() => call('/qa/api/overview'), [])
-      const health = useLoad<any>(() => call('/qa/api/health'), [])
-      const storage = health.data?.storage
       const counts = overview.data?.counts
+      const progress = overview.data?.progress
+      const modules = overview.data?.modules ?? []
+      const recentRuns = overview.data?.recentRuns ?? []
+      const draftRules = progress ? progress.rules.total - progress.rules.confirmed : 0
+      const draftTps = progress ? progress.testpoints.total - progress.testpoints.confirmed : 0
+      const draftCases = progress ? progress.cases.total - progress.cases.confirmed : 0
+      const failedRuns = recentRuns.filter((item) => item.status === 'failed' || item.status === 'error')
+      const card = (label: string, value: number | undefined, hint: string): JSX.Element =>
+        h('div', { className: 'qa-card' }, h('h3', null, label), h('div', { className: 'qa-num' }, value === undefined ? '—' : value), h('div', { className: 'qa-hint' }, hint))
       return h(
         'div',
         { className: 'qa-grid', style: { gridTemplateColumns: '1fr' } },
-        h(ErrorBanner, { error: overview.error ?? health.error }),
+        h(ErrorBanner, { error: overview.error }),
         h(
           'div',
           { className: 'qa-grid' },
-          h('div', { className: 'qa-card' }, h('h3', null, '需求文档'), h('div', { className: 'qa-num' }, counts ? counts.docs : '—'), h('div', { className: 'qa-hint' }, '项目文档中的 PRD / OpenAPI / 截图说明')),
-          h('div', { className: 'qa-card' }, h('h3', null, '测试点'), h('div', { className: 'qa-num' }, counts ? counts.testpoints : '—'), h('div', { className: 'qa-hint' }, '从需求拆出、可追溯的业务规则点')),
-          h('div', { className: 'qa-card' }, h('h3', null, '用例'), h('div', { className: 'qa-num' }, counts ? counts.cases : '—'), h('div', { className: 'qa-hint' }, '手工 / 接口 / Web 用例')),
-          h('div', { className: 'qa-card' }, h('h3', null, '存储与鉴权'), h('div', { className: 'qa-num' }, storage?.state === 'open' ? '正常' : '异常'), h('div', { className: 'qa-hint' }, storage ? `域 ${storage.domain} v${storage.version}；仅 127.0.0.1 + 本机令牌` : '加载中…')),
+          card('来源文档', counts?.docs, '项目文档中的 PRD / OpenAPI / 截图说明'),
+          card('功能模块', counts?.functionModules, '需求拆出的功能模块（MOD-）'),
+          card('业务规则', counts?.businessRules, '按模块维护的业务规则（BR-）'),
+          card('测试点', counts?.testpoints, '从需求拆出的验证点（TP-）'),
+        ),
+        h(
+          'div',
+          { className: 'qa-dash-grid' },
+          h(
+            'div',
+            { className: 'qa-panel' },
+            h('div', { className: 'qa-panel-head' }, h('h3', null, '测试设计进度')),
+            h(
+              'div',
+              { className: 'qa-progress-body' },
+              progress
+                ? [
+                    h(ProgressRow, { key: 'rules', label: '已确认业务规则', current: progress.rules.confirmed, total: progress.rules.total }),
+                    h(ProgressRow, { key: 'tps', label: '已确认测试点', current: progress.testpoints.confirmed, total: progress.testpoints.total }),
+                    h(ProgressRow, { key: 'cases', label: '已确认测试用例', current: progress.cases.confirmed, total: progress.cases.total }),
+                  ]
+                : h(Empty, { text: '加载中…' }),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'qa-panel' },
+            h('div', { className: 'qa-panel-head' }, h('h3', null, '需要跟进')),
+            h(
+              'div',
+              { className: 'qa-progress-body' },
+              h('div', { className: 'qa-hint' }, `草稿业务规则 ${draftRules} 条 · 待确认测试点 ${draftTps} 条 · 待确认用例 ${draftCases} 条`),
+              failedRuns.length > 0
+                ? h(
+                    'div',
+                    { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+                    h('div', { className: 'qa-hint' }, `最近失败运行 ${failedRuns.length} 条：`),
+                    failedRuns.slice(0, 3).map((run) =>
+                      h('div', { key: run.id, className: 'qa-hint' }, h('span', { className: 'qa-mono' }, run.id), ` · ${run.kind} · `, h(Badge, { status: run.status }), ` · ${nowText(run.startedAt)}`),
+                    ),
+                  )
+                : h('div', { className: 'qa-hint' }, `没有失败运行；缺陷 ${counts?.openDefects ?? 0} 个未关闭。`),
+            ),
+          ),
         ),
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, '最近更新文档'), h('span', { className: 'qa-mono' }, overview.data?.project ? `${overview.data.project.id} · ${overview.data.project.name}` : '')),
-          overview.data && overview.data.recentDocs.length > 0
+          h('div', { className: 'qa-panel-head' }, h('h3', null, `功能需求进度（${modules.length}）`), h('span', { className: 'qa-hint' }, '规则 / 用例按功能模块统计')),
+          modules.length > 0
             ? h(
                 'table',
                 { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '标题'), h('th', null, '状态'), h('th', null, '更新时间'))),
+                h('thead', null, h('tr', null, h('th', null, '功能模块'), h('th', null, '编号'), h('th', null, '业务规则'), h('th', null, '测试用例'), h('th', null, '状态'), h('th', null, '更新时间'))),
                 h(
                   'tbody',
                   null,
-                  overview.data.recentDocs.map((doc) =>
-                    h('tr', { key: doc.id }, h('td', { className: 'qa-mono' }, doc.id), h('td', null, doc.title), h('td', null, h(Badge, { status: doc.status })), h('td', { className: 'qa-hint' }, nowText(doc.updatedAt))),
+                  modules.map((module) =>
+                    h(
+                      'tr',
+                      { key: module.id },
+                      h('td', null, module.name),
+                      h('td', { className: 'qa-mono' }, module.id),
+                      h('td', null, String(module.ruleCount)),
+                      h('td', null, String(module.caseCount)),
+                      h('td', null, h(Badge, { status: module.status })),
+                      h('td', { className: 'qa-hint' }, nowText(module.updatedAt)),
+                    ),
                   ),
                 ),
               )
-            : h(Empty, { text: '还没有文档。切到「项目文档」粘贴一份 PRD 试试。' }),
+            : h(Empty, { text: '从第一份需求文档开始：在「项目文档」粘贴 PRD，再用「测试模式」会话生成功能模块、业务规则与测试点草稿。' }),
         ),
-        h('div', { className: 'qa-hint' }, 'M2 已接入：接口 OpenAPI 导入、环境变量、接口调试执行与运行记录（仅回环地址）。AI 生成走「测试模式」预设的 qa.* 工具（只写草稿）。Web 自动化与节点流在 M3。'),
+        h('div', { className: 'qa-hint' }, 'AI 生成走「测试模式」预设的 qa.* 工具（只写草稿）；环境密钥只存 DSH 凭据，运行记录自动脱敏。'),
       )
     }
 
