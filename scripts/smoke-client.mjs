@@ -402,11 +402,17 @@ const webCoverageHtml = renderView('coverage')
 for (const expected of ['覆盖率分析', '脚本覆盖率', '未覆盖用例']) {
   assert(webCoverageHtml.includes(expected), `web:coverage render is missing ${JSON.stringify(expected)}`)
 }
-for (const [pageId, expected] of [['explore', '探索测试'], ['suite', '测试套件'], ['flow', '公共流程与状态']]) {
+for (const [pageId, expected] of [['explore', '探索测试'], ['flow', '公共流程与状态']]) {
   const html = renderView(pageId)
   assert(html.includes(expected), `web:${pageId} deferred page is missing ${JSON.stringify(expected)}`)
   assert(html.includes('当前版本可直接使用'), `web:${pageId} should explain capability boundaries`)
 }
+
+const webSuiteHtml = renderView('suite')
+for (const expected of ['测试套件', '新建套件', '把多个 Web 自动化用例组合起来按顺序批量执行']) {
+  assert(webSuiteHtml.includes(expected), `web:suite render is missing ${JSON.stringify(expected)}`)
+}
+assert(!webSuiteHtml.includes('当前版本可直接使用'), 'web:suite must render a real page')
 
 // 交互部分（新建/编辑抽屉、执行结果、证据图片）SSR 到不了，用构建产物断言关键文案与端点。
 for (const expected of [

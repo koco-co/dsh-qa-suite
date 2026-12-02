@@ -1300,7 +1300,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.2.2-dev.0',
+        version: '1.2.3-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -2437,7 +2437,10 @@ export function apply(ctx: {
     /* ---------------- 测试套件（v1.2）：组合节点流并执行 ---------------- */
 
     if (method === 'GET' && path === '/qa/api/suites') {
-      const items = (await collect(suites)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      const kindFilter = url.searchParams.get('kind')
+      const items = (await collect(suites))
+        .filter((suite) => !kindFilter || suite.kind === kindFilter)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       send(res, 200, { ok: true, items, total: items.length })
       return
     }
@@ -2452,7 +2455,9 @@ export function apply(ctx: {
         projectId: DEFAULT_PROJECT_ID,
         name: input.data.name,
         description: input.data.description ?? '',
+        kind: input.data.kind ?? 'scenario',
         scenarioIds: input.data.scenarioIds ?? [],
+        webScriptIds: input.data.webScriptIds ?? [],
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
@@ -2486,12 +2491,36 @@ export function apply(ctx: {
       if (typeof body.environmentId !== 'string' || body.environmentId.length === 0) {
         throw new HttpError(400, '执行套件需要提供环境 environmentId')
       }
-      if (suite.scenarioIds.length === 0) throw new HttpError(422, '该测试套件还没有节点流')
       const variables =
         body.variables && typeof body.variables === 'object' && !Array.isArray(body.variables)
           ? (body.variables as Record<string, string>)
           : undefined
       const timeoutMs = typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined
+      if (suite.kind === 'web') {
+        if (suite.webScriptIds.length === 0) throw new HttpError(422, '该测试套件还没有 Web 用例')
+        const base = origin()
+        if (!base) throw new HttpError(503, '宿主服务地址尚未就绪，稍后重试')
+        const results: Array<{ scriptId: string; runId: string; status: string }> = []
+        for (const scriptId of suite.webScriptIds) {
+          const response = await fetch(`${base}/qa/api/webscripts/${encodeURIComponent(scriptId)}/execute`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-qa-token': token },
+            body: JSON.stringify({
+              environmentId: body.environmentId,
+              variables,
+              timeoutMs,
+            }),
+          })
+          const data = (await response.json().catch(() => ({}))) as { error?: string; run?: Run }
+          if (!response.ok || !data.run) {
+            throw new HttpError(response.status >= 400 ? response.status : 502, data.error ?? 'Web 用例执行失败')
+          }
+          results.push({ scriptId, runId: data.run.id, status: data.run.status })
+        }
+        send(res, 200, { ok: true, suite, results })
+        return
+      }
+      if (suite.scenarioIds.length === 0) throw new HttpError(422, '该测试套件还没有节点流')
       const results = await runSuiteScenarios(suite.scenarioIds, body.environmentId, variables, timeoutMs)
       send(res, 200, { ok: true, suite, results })
       return

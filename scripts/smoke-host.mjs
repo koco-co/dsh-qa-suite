@@ -985,11 +985,41 @@ expect(
   `overview 资源计数错误：${JSON.stringify(overviewV12.body.counts)}`,
 )
 
+// v1.2.3：Web 测试套件（脚本批量执行）
+const webSuite = await api('/qa/api/suites', {
+  method: 'POST',
+  body: JSON.stringify({ name: 'Web 冒烟套件', kind: 'web', webScriptIds: ['WEB-001'] }),
+})
+expect(webSuite.status === 201 && webSuite.body.item.kind === 'web', `创建 Web 套件失败：${JSON.stringify(webSuite.body)}`)
+const webSuiteList = await api('/qa/api/suites?kind=web')
+expect(webSuiteList.body.total === 1, '按 kind=web 过滤套件失败')
+const webSuiteNoEnv = await api(`/qa/api/suites/${webSuite.body.item.id}/run`, { method: 'POST', body: JSON.stringify({}) })
+expect(webSuiteNoEnv.status === 400, 'Web 套件缺环境应 400')
+const webSuiteRun = await api(`/qa/api/suites/${webSuite.body.item.id}/run`, {
+  method: 'POST',
+  body: JSON.stringify({ environmentId: 'ENV-001' }),
+})
+expect(
+  webSuiteRun.body.results.length === 1 &&
+    webSuiteRun.body.results[0].scriptId === 'WEB-001' &&
+    webSuiteRun.body.results[0].status === 'passed',
+  `Web 套件执行失败：${JSON.stringify(webSuiteRun.body)}`,
+)
+const webSuiteEmpty = await api('/qa/api/suites', {
+  method: 'POST',
+  body: JSON.stringify({ name: '空 Web 套件', kind: 'web' }),
+})
+const webSuiteEmptyRun = await api(`/qa/api/suites/${webSuiteEmpty.body.item.id}/run`, {
+  method: 'POST',
+  body: JSON.stringify({ environmentId: 'ENV-001' }),
+})
+expect(webSuiteEmptyRun.status === 422, `空 Web 套件应 422：${JSON.stringify(webSuiteEmptyRun.body)}`)
+
 const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.2.2-dev.0' &&
+  health2.body.version === '1.2.3-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
@@ -1000,7 +1030,7 @@ expect(
     health2.body.storage.tables.businessRules === 1 &&
     health2.body.storage.tables.defects === 2 &&
     health2.body.storage.tables.fixtures === 1 &&
-    health2.body.storage.tables.suites === 1 &&
+    health2.body.storage.tables.suites === 3 &&
     health2.body.storage.tables.plans === 1 &&
     health2.body.storage.tables.clarifications === 1,
   `health 工具/preset 状态错误：${JSON.stringify({ tools: health2.body.tools, preset: health2.body.preset, tables: health2.body.storage.tables })}`,

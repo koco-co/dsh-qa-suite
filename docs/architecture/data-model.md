@@ -498,3 +498,12 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - 调度语义：宿主插件进程内 `setTimeout` 调度，5 段 cron（分 时 日 月 周，支持 `*`、`n`、`a-b`、`*/n`、`a,b`）；插件卸载/DSH 退出即停止；启用计划在插件 ready 后自动恢复。触发时顺序执行套件内节点流（每个节点流落一条 RUN），结果写入 `lastRunId/lastRunAt/lastError`。
 - 安全：调度执行复用节点流执行链（环境密钥解析、脱敏、并发上限）；`cron` 在创建/更新时校验，启用必须绑定 `suiteId` 与 `environmentId`。
 - 已知限制：调度仅在 QA 插件存活期间生效；复杂 cron（L/W/#）与跨重启补偿未实现（见 roadmap）。
+
+## 20. 增补（2026-12-03，v1.2.3 Web 测试套件）
+
+- `Suite` 扩展：`kind: 'scenario' | 'web'`（默认 scenario）、`webScriptIds: WEB-###[]`（≤20）；域升 **v12**（compatible 1–11）。
+- `GET /qa/api/suites?kind=web` 可按类型过滤；`POST /qa/api/suites/:id/run` 对 `kind='web'` 的套件按顺序执行其 Web 脚本：
+  内部以本机令牌调用 `/qa/api/webscripts/:id/execute`（复用环境解析、密钥脱敏、证据归档与运行记录），每个脚本落一条 `kind='web'` 的 RUN。
+- 空套件执行返回 422（「该测试套件还没有 Web 用例」/「该测试套件还没有节点流」）；缺环境 400。
+- 页面：Web 自动化 → 测试套件（新建/用例多选/批量执行）；接口自动化的测试套件仍为节点流套件（默认 scenario）。
+- 安全：批量执行沿用宿主并发上限与 loopback 限制。

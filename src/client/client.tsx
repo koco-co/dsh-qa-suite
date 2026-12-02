@@ -6658,7 +6658,9 @@ window.__ModuleLoader__.load({
       id: string
       name: string
       description: string
+      kind: 'scenario' | 'web'
       scenarioIds: string[]
+      webScriptIds: string[]
       updatedAt: string
     }
 
@@ -7526,6 +7528,130 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /* ---------- Web 自动化（v1.2.3）：测试套件（脚本批量执行） ---------- */
+
+    function WebSuitesPage(): JSX.Element {
+      const list = useLoad<{ items: SuiteItem[] }>(() => call('/qa/api/suites?kind=web'), [])
+      const scripts = useLoad<{ items: WebScript[] }>(() => call('/qa/api/webscripts'), [])
+      const environments = useLoad<{ items: Array<{ id: string; name: string }> }>(() => call('/qa/api/environments'), [])
+      const [open, setOpen] = useState(false)
+      const [name, setName] = useState('')
+      const [description, setDescription] = useState('')
+      const [selected, setSelected] = useState<string[]>([])
+      const [runEnv, setRunEnv] = useState('')
+      const [message, setMessage] = useState<string | null>(null)
+      const [error, setError] = useState<string | null>(null)
+      const [busy, setBusy] = useState(false)
+      const items = list.data?.items ?? []
+      const scriptItems = scripts.data?.items ?? []
+      const envItems = environments.data?.items ?? []
+      const toggleScript = (id: string): void => {
+        setSelected((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
+      }
+      const submit = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          await call('/qa/api/suites', {
+            method: 'POST',
+            body: JSON.stringify({ name: name.trim(), description: description.trim(), kind: 'web', webScriptIds: selected }),
+          })
+          setOpen(false)
+          setName('')
+          setDescription('')
+          setSelected([])
+          await list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const runSuite = async (item: SuiteItem): Promise<void> => {
+        const environmentId = runEnv || envItems[0]?.id || ''
+        if (!environmentId) {
+          setError('先在「环境配置」创建一个环境再执行套件')
+          return
+        }
+        setBusy(true)
+        setError(null)
+        setMessage(null)
+        try {
+          const res: { results: Array<{ scriptId: string; runId: string; status: string }> } = await call(`/qa/api/suites/${item.id}/run`, {
+            method: 'POST',
+            body: JSON.stringify({ environmentId }),
+          })
+          setMessage(`已执行 ${res.results.length} 个 Web 用例：${res.results.map((entry) => `${entry.runId}(${entry.status})`).join('、')}`)
+          await list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: list.error ?? scripts.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-toolbar' },
+          h('div', { className: 'qa-toolbar-info' }, h('strong', null, `测试套件（${items.length}）`), h('span', { className: 'qa-hint' }, '把多个 Web 自动化用例组合起来按顺序批量执行；每个用例落一条运行记录')),
+          h(
+            'div',
+            { className: 'qa-toolbar-actions' },
+            h('select', { className: 'qa-select', value: runEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setRunEnv(e.target.value), 'aria-label': '批量执行环境' },
+              h('option', { value: '' }, envItems.length > 0 ? '选择执行环境' : '无可用环境'),
+              ...envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} · ${env.name}`)),
+            ),
+            h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpen(true) }, '新建套件'),
+          ),
+        ),
+        message ? h('div', { className: 'qa-success' }, message) : null,
+        items.length === 0
+          ? h(Empty, { text: '还没有 Web 测试套件。新建套件并选择要批量执行的用例。' })
+          : h(
+              'table',
+              { className: 'qa-table' },
+              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '用例数'), h('th', null, '用例'), h('th', null, '更新时间'), h('th', null, '操作'))),
+              h('tbody', null,
+                items.map((item) => h('tr', { key: item.id },
+                  h('td', { className: 'qa-mono' }, item.id),
+                  h('td', null, item.name),
+                  h('td', { className: 'qa-mono' }, item.webScriptIds.length),
+                  h('td', { className: 'qa-mono' }, item.webScriptIds.join('、') || '—'),
+                  h('td', { className: 'qa-mono' }, nowText(item.updatedAt)),
+                  h('td', null, h('button', { className: 'qa-btn qa-btn-sm', onClick: () => runSuite(item), disabled: busy }, '批量执行')),
+                )),
+              ),
+            ),
+        open
+          ? h(
+              Drawer,
+              { title: '新建 Web 测试套件', onClose: () => setOpen(false) },
+              h(
+                'form',
+                { onSubmit: submit },
+                h(Field, { label: '名称' }, h('input', { value: name, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value), required: true, className: 'qa-input' })),
+                h(Field, { label: '说明' }, h('textarea', { value: description, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value), className: 'qa-textarea', rows: 3 })),
+                h(Field, { label: '选择用例（按顺序执行）' },
+                  scriptItems.length === 0
+                    ? h('p', { className: 'qa-hint' }, '还没有 Web 自动化用例，请先到「自动化用例」新建。')
+                    : h('div', { className: 'qa-check-list' },
+                        scriptItems.map((script) => h('label', { key: script.id, className: 'qa-check-item' },
+                          h('input', { type: 'checkbox', checked: selected.includes(script.id), onChange: () => toggleScript(script.id) }),
+                          h('span', null, `${script.id} · ${script.name}`),
+                        )),
+                      ),
+                ),
+                h('div', { className: 'qa-form-actions' }, h('button', { className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
+              ),
+            )
+          : null,
+      )
+    }
+
     const PAGE_RENDERERS: Record<string, () => JSX.Element> = {
       'testsuite:overview': OverviewTab,
       'testsuite:docs': DocsTab,
@@ -7555,7 +7681,7 @@ window.__ModuleLoader__.load({
       'web:env': EnvironmentsTab,
       'web:coverage': WebCoveragePage,
       'web:explore': () => h(WebDeferredPage, { title: '探索测试', hint: 'AI 探索测试需要浏览器视觉理解与自主操作，规划在 v1.1 之后评估；当前可先用脚本用例覆盖主流程。' }),
-      'web:suite': () => h(WebDeferredPage, { title: '测试套件', hint: 'Web 用例套件（按顺序批量执行脚本）规划在后续版本；当前可在测试报告页查看单次执行记录。' }),
+      'web:suite': WebSuitesPage,
       'web:flow': () => h(WebDeferredPage, { title: '公共流程与状态', hint: '公共流程（登录/准备数据等可复用片段）规划在后续版本；当前请在脚本内直接封装。' }),
       'web:report': WebReportPage,
       'defect:defects': DefectPage,

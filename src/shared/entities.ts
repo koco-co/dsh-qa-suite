@@ -629,26 +629,36 @@ export const fixturePatch = z.object({
   after: z.string().max(20_000).optional(),
 })
 
+export const SUITE_KIND = z.enum(['scenario', 'web'])
+
 export const suiteSchema = z.object({
   id: z.string().regex(/^SUITE-\d{3,}$/),
   projectId: z.string(),
   name: z.string().min(1).max(120),
   description: z.string().max(2_000).default(''),
-  /** 组合的节点流（按顺序执行）。 */
+  /** 套件类型：节点流套件 / Web 脚本套件（v1.2.3）。 */
+  kind: SUITE_KIND.default('scenario'),
+  /** 组合的节点流（按顺序执行，kind=scenario 使用）。 */
   scenarioIds: z.array(z.string().regex(/^SCN-\d{3,}$/)).max(20).default([]),
+  /** 组合的 Web 自动化用例（按顺序执行，kind=web 使用）。 */
+  webScriptIds: z.array(z.string().regex(/^WEB-\d{3,}$/)).max(20).default([]),
   ...meta,
 })
 
 export const suiteCreate = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(2_000).optional(),
+  kind: SUITE_KIND.optional(),
   scenarioIds: z.array(z.string().regex(/^SCN-\d{3,}$/)).max(20).optional(),
+  webScriptIds: z.array(z.string().regex(/^WEB-\d{3,}$/)).max(20).optional(),
 })
 
 export const suitePatch = z.object({
   name: z.string().min(1).max(120).optional(),
   description: z.string().max(2_000).optional(),
+  kind: SUITE_KIND.optional(),
   scenarioIds: z.array(z.string().regex(/^SCN-\d{3,}$/)).max(20).optional(),
+  webScriptIds: z.array(z.string().regex(/^WEB-\d{3,}$/)).max(20).optional(),
 })
 
 export const planSchema = z.object({
