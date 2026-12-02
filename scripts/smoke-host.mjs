@@ -2,7 +2,8 @@
  * Host 集成冒烟：用假 ctx + 真实 HTTP 跑通 /qa/api 全链路（不依赖 DSH 宿主）。
  *
  * 覆盖：bootstrap 令牌、health、文档/测试点/用例创建→确认、overview 计数、
- * 鉴权失败、参数校验失败。运行：node scripts/smoke-host.mjs
+ * 鉴权失败、参数校验失败；M2：OpenAPI 导入去重、环境、接口执行（通过/断言失败/
+ * 非回环拒绝）、运行记录、qa.* 接口工具。运行：node scripts/smoke-host.mjs
  */
 
 import { createServer } from 'node:http'
@@ -132,7 +133,7 @@ const notFound = await api('/qa/api/docs/NOPE')
 expect(notFound.status === 404, '未知文档应 404')
 
 // qa.* tools：工具注册 + 经 HTTP 调回 /qa/api 的闭环
-expect(registeredTools.size === 7, `应有 7 个 qa.* 工具，实际 ${registeredTools.size}`)
+expect(registeredTools.size === 10, `应有 10 个 qa.* 工具，实际 ${registeredTools.size}`)
 const listed = await registeredTools.get('qa_list_documents').execute({ limit: 10 }, undefined)
 expect(Array.isArray(listed.items) && listed.items.length === 1, 'qa_list_documents 应返回 1 篇文档')
 const read = await registeredTools.get('qa_read_document').execute({ docId: doc.body.item.id }, undefined)
@@ -144,11 +145,80 @@ const points = await registeredTools.get('qa_create_test_points').execute(
 expect(points.items.length === 1 && points.items[0].status === 'draft' && points.items[0].id === 'TP-002', 'qa_create_test_points 应创建草稿 TP-002')
 const moved = await registeredTools.get('qa_set_status').execute({ entity: 'testpoint', id: 'TP-002', status: 'confirmed' }, undefined)
 expect(moved.item.status === 'confirmed', 'qa_set_status 未生效')
+// ---------- M2：OpenAPI 导入 / 环境 / 执行 / 运行记录 ----------
+
+const openapiYaml = `openapi: 3.0.0
+info: { title: smoke api, version: '1.0' }
+paths:
+  /qa/api/health:
+    get: { summary: 健康检查 }
+  /qa/api/overview:
+    get: { summary: 概览 }
+`
+
+const imported = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: openapiYaml }) })
+expect(imported.status === 200 && imported.body.imported === 2, `导入应新增 2 个接口：${JSON.stringify(imported.body)}`)
+expect(imported.body.items[0].id === 'API-001' && imported.body.items[0].source === 'openapi', '导入接口编号/来源错误')
+
+const again = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: openapiYaml }) })
+expect(again.body.imported === 0 && again.body.skippedExisting === 2, '重复导入应全部跳过')
+
+const env = await api('/qa/api/environments', { method: 'POST', body: JSON.stringify({ name: '本地冒烟', baseUrl: base }) })
+expect(env.status === 201 && env.body.item.id === 'ENV-001', '环境创建失败')
+
+const passed = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: 'API-001', environmentId: 'ENV-001' }) })
+expect(passed.status === 200 && passed.body.run.status === 'passed' && passed.body.run.response.status === 200, `执行应通过：${JSON.stringify(passed.body)}`)
+expect(passed.body.run.id === 'RUN-001', '运行编号应为 RUN-001')
+
+const withAssert = await api('/qa/api/interfaces', { method: 'POST', body: JSON.stringify({ name: '错误断言', method: 'GET', path: '/qa/api/health', assertions: [{ type: 'status', expected: 201 }] }) })
+expect(withAssert.status === 201 && withAssert.body.item.id === 'API-003', '手建接口失败')
+
+const failed = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: 'API-003', environmentId: 'ENV-001' }) })
+expect(failed.body.run.status === 'failed', `断言失败应 failed：${JSON.stringify(failed.body)}`)
+expect(failed.body.result.assertions[0].ok === false, '断言结果应为不通过')
+
+const blocked = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ method: 'GET', url: 'http://example.com/' }) })
+expect(blocked.body.result.ok === false && blocked.body.result.error.includes('回环'), `非回环地址应被拒绝：${JSON.stringify(blocked.body)}`)
+
+const runsList = await api('/qa/api/runs')
+expect(runsList.status === 200 && runsList.body.items.length >= 3, `运行记录应 >=3：${runsList.status}`)
+
+const toolInterfaces = await registeredTools.get('qa_list_interfaces').execute({ limit: 50 }, undefined)
+expect(toolInterfaces.items.length === 3, `qa_list_interfaces 应返回 3 个：${toolInterfaces.items.length}`)
+const createdApis = await registeredTools.get('qa_create_interfaces').execute(
+  { interfaces: [{ name: 'AI 登记接口', method: 'GET', path: '/qa/api/runs' }] },
+  undefined,
+)
+expect(createdApis.items.length === 1 && createdApis.items[0].id === 'API-004', 'qa_create_interfaces 应创建 API-004')
+const runTool = await registeredTools.get('qa_run_interface').execute({ interfaceId: 'API-001', environmentId: 'ENV-001' }, undefined)
+expect(runTool.ok === true && runTool.result.ok === true, 'qa_run_interface 应执行成功')
+
+const jsonpathApi = await api('/qa/api/interfaces', {
+  method: 'POST',
+  body: JSON.stringify({
+    name: '五种断言 + 提取',
+    method: 'GET',
+    path: '/qa/api/health',
+    assertions: [
+      { type: 'status', expected: 200 },
+      { type: 'jsonpath', path: '$.storage.state', expected: 'open' },
+      { type: 'contains', expected: 'qa_suite' },
+      { type: 'max_ms', expected: 5000 },
+      { type: 'schema', expected: { type: 'object', required: ['ok', 'storage'] } },
+    ],
+    extracts: [{ name: 'domain', from: 'jsonpath', expr: '$.storage.domain' }, { name: 'name', from: 'regex', expr: '"name":"([a-z-]+)"' }],
+  }),
+})
+expect(jsonpathApi.status === 201 && jsonpathApi.body.item.id === 'API-005', '五种断言接口创建失败')
+const jp = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: 'API-005', environmentId: 'ENV-001' }) })
+expect(jp.body.run.status === 'passed' && jp.body.result.assertions.every((item) => item.ok), `5 种断言应全部通过：${JSON.stringify(jp.body.result)}`)
+expect(jp.body.run.extracted.domain === 'qa_suite' && jp.body.run.extracted.name === 'qa-suite', `变量提取错误：${JSON.stringify(jp.body.run.extracted)}`)
+
 const preset = presets.find((item) => item.id === 'qa-test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', 'QA 测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.tools.count === 7 && health2.body.preset.state === 'ok',
+  health2.body.tools.count === 10 && health2.body.preset.state === 'ok',
   `health 工具/preset 状态错误：${JSON.stringify({ tools: health2.body.tools, preset: health2.body.preset })}`,
 )
 
@@ -160,3 +230,4 @@ console.log(`- routes: ${['bootstrap', 'health', 'overview', 'docs', 'testpoints
 console.log(`- ids: ${doc.body.item.id}, ${tp.body.item.id}, ${cs.body.item.id}`)
 console.log(`- overview: docs=${overview.body.counts.docs} tp=${overview.body.counts.testpoints} cases=${overview.body.counts.cases}`)
 console.log(`- tools: ${registeredTools.size} 个 qa.* 工具；preset qa-test-mode ${preset ? 'ok' : 'missing'}`)
+console.log(`- m2: import=${imported.body.imported} 环境=${env.body.item.id} runs=${runsList.body.items.length} 非回环被拒=${blocked.body.result.error ? 'yes' : 'no'} 5断言=${jp.body.result.assertions.length}/提取=${Object.keys(jp.body.run.extracted).join(',')}`)

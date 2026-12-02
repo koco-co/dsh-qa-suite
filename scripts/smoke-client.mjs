@@ -93,7 +93,7 @@ if (!page) throw new Error('main panel component was not registered')
 
 const html = renderToStaticMarkup(React.createElement(page, { t: ctx.locale.bind() }))
 
-for (const expected of ['AI 测试平台', '概览', '知识库', '测试点', '用例', 'v0.1.0-dev · M1']) {
+for (const expected of ['AI 测试平台', '概览', '知识库', '测试点', '用例', '接口', '环境', '运行', 'v0.2.0-dev · M2']) {
   if (!html.includes(expected)) throw new Error(`rendered HTML is missing ${JSON.stringify(expected)}`)
 }
 

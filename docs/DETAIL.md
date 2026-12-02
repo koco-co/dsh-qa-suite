@@ -14,16 +14,19 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（M1 进行中）
+## 当前状态（M2 进行中）
 
-- 宿主侧打开 `qa_suite` 存储域（`storageDomain`，JSON per-record），已建
-  `projects/docs/testpoints/cases/settings/smoke` 表。
-- 本地 API：`/qa/api/health`、`/qa/api/bootstrap`、`/qa/api/overview` 以及
-  `projects/docs/testpoints/cases` 的 CRUD（loopback + `X-QA-Token`）。
-- 面板四个页签：概览、知识库、测试点、用例；新建内容先落 draft，人工「确认」后生效。
-- QA 测试模式 preset（`ctx.agentPresets.register`，id `qa-test-mode`）与 7 个 `qa.*` 工具：
-  `qa_list_documents` / `qa_read_document` / `qa_list_test_points` / `qa_create_test_points` /
-  `qa_list_test_cases` / `qa_create_test_cases` / `qa_set_status`。工具经本机 API 读写资产，
+- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v3，JSON per-record），已建
+  `projects/docs/testpoints/cases/interfaces/environments/runs/settings/smoke` 表。
+- 本地 API：`/qa/api/health`、`/qa/api/bootstrap`、`/qa/api/overview`，M1 资产 CRUD，
+  M2 的 `interfaces`（含 `/import` OpenAPI 3 导入去重）、`environments`、
+  `/execute`（5 种断言 + JSONPath/Regex 变量提取，仅回环地址）、`runs` 运行记录
+  （全部 loopback + `X-QA-Token`）。
+- 面板七个页签：概览、知识库、测试点、用例、接口、环境、运行（调试执行 + 运行记录）；
+  新建内容先落 draft，人工「确认」后生效。
+- QA 测试模式 preset（`ctx.agentPresets.register`，id `qa-test-mode`）与 10 个 `qa.*` 工具：
+  文档/测试点/用例的查询与草稿创建、`qa_set_status`，以及 M2 的 `qa_list_interfaces` /
+  `qa_create_interfaces` / `qa_run_interface`。工具经本机 API 读写资产，
   编号、校验与草稿态只有宿主一套逻辑；preset 子插件（`dsh-qa-suite/preset-agent`）注入 QA 铁律提示词。
 
 ## 使用

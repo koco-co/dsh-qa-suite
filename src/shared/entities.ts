@@ -19,6 +19,11 @@ export const TP_STATUS = z.enum(['draft', 'confirmed', 'deprecated'])
 export const CASE_KIND = z.enum(['manual', 'api', 'web'])
 export const CASE_PRIORITY = z.enum(['P0', 'P1', 'P2', 'P3'])
 export const CASE_STATUS = z.enum(['draft', 'confirmed', 'deprecated'])
+export const HTTP_METHOD = z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
+export const INTERFACE_SOURCE = z.enum(['openapi', 'manual'])
+export const RUN_STATUS = z.enum(['passed', 'failed', 'error'])
+export const ASSERTION_TYPE = z.enum(['status', 'jsonpath', 'contains', 'max_ms', 'schema'])
+export const EXTRACT_FROM = z.enum(['jsonpath', 'regex'])
 
 const meta = {
   createdAt: z.string().min(1),
@@ -34,6 +39,9 @@ export const projectSchema = z.object({
     doc: z.number().int().nonnegative(),
     tp: z.number().int().nonnegative(),
     case: z.number().int().nonnegative(),
+    api: z.number().int().nonnegative().default(0),
+    env: z.number().int().nonnegative().default(0),
+    run: z.number().int().nonnegative().default(0),
   }),
   ...meta,
 })
@@ -70,6 +78,92 @@ export const testCaseSchema = z.object({
   priority: CASE_PRIORITY,
   steps: z.array(z.string().max(500)).max(100),
   status: CASE_STATUS,
+  ...meta,
+})
+
+export const assertionSchema = z.object({
+  type: ASSERTION_TYPE,
+  /** jsonpath 断言的路径（$.data.items[0].id 子集语法） */
+  path: z.string().max(300).optional(),
+  expected: z.unknown(),
+  message: z.string().max(200).optional(),
+})
+
+export const extractRuleSchema = z.object({
+  name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,40}$/),
+  from: EXTRACT_FROM,
+  expr: z.string().min(1).max(300),
+})
+
+export const interfaceSchema = z.object({
+  id: z.string().regex(/^API-\d{3,}$/),
+  projectId: z.string(),
+  name: z.string().min(1).max(200),
+  method: HTTP_METHOD,
+  path: z.string().min(1).max(500),
+  module: z.string().max(80),
+  summary: z.string().max(2000),
+  headers: z.record(z.string(), z.string()).default({}),
+  assertions: z.array(assertionSchema).max(20).default([]),
+  extracts: z.array(extractRuleSchema).max(20).default([]),
+  source: INTERFACE_SOURCE,
+  status: z.enum(['draft', 'confirmed']),
+  ...meta,
+})
+
+export const environmentSchema = z.object({
+  id: z.string().regex(/^ENV-\d{3,}$/),
+  projectId: z.string(),
+  name: z.string().min(1).max(80),
+  baseUrl: z.string().url().max(500),
+  variables: z
+    .array(
+      z.object({
+        key: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,40}$/),
+        value: z.string().max(2000),
+        secret: z.boolean().default(false),
+      }),
+    )
+    .max(50)
+    .default([]),
+  ...meta,
+})
+
+export const runSchema = z.object({
+  id: z.string().regex(/^RUN-\d{3,}$/),
+  projectId: z.string(),
+  kind: z.enum(['debug', 'interface']),
+  interfaceId: z.string().nullable(),
+  environmentId: z.string().nullable(),
+  request: z.object({
+    method: HTTP_METHOD,
+    url: z.string().max(2000),
+    headers: z.record(z.string(), z.string()).default({}),
+    body: z.string().max(200_000).nullable().default(null),
+  }),
+  response: z
+    .object({
+      status: z.number().int().nullable(),
+      ms: z.number(),
+      bodyPreview: z.string().max(20_000),
+    })
+    .nullable(),
+  assertions: z
+    .array(
+      z.object({
+        type: ASSERTION_TYPE,
+        ok: z.boolean(),
+        expected: z.unknown(),
+        actual: z.unknown(),
+        message: z.string(),
+      }),
+    )
+    .max(30),
+  extracted: z.record(z.string(), z.string()),
+  status: RUN_STATUS,
+  error: z.string().nullable(),
+  startedAt: z.string(),
+  finishedAt: z.string(),
   ...meta,
 })
 
@@ -118,6 +212,76 @@ export const testCaseCreate = z.object({
   testPointId: z.string().nullable().optional(),
 })
 
+export const interfaceCreate = z.object({
+  name: z.string().trim().min(1).max(200),
+  method: HTTP_METHOD,
+  path: z.string().trim().min(1).max(500),
+  module: z.string().trim().max(80).optional(),
+  summary: z.string().max(2000).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  assertions: z.array(assertionSchema).max(20).optional(),
+  extracts: z.array(extractRuleSchema).max(20).optional(),
+})
+
+export const interfacePatch = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+  method: HTTP_METHOD.optional(),
+  path: z.string().trim().min(1).max(500).optional(),
+  module: z.string().trim().max(80).optional(),
+  summary: z.string().max(2000).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  assertions: z.array(assertionSchema).max(20).optional(),
+  extracts: z.array(extractRuleSchema).max(20).optional(),
+  status: z.enum(['draft', 'confirmed']).optional(),
+})
+
+export const environmentCreate = z.object({
+  name: z.string().trim().min(1).max(80),
+  baseUrl: z.string().url().max(500),
+  variables: environmentSchema.shape.variables.optional(),
+})
+
+export const environmentPatch = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  baseUrl: z.string().url().max(500).optional(),
+  variables: environmentSchema.shape.variables.optional(),
+})
+
+export const executeInput = z.object({
+  method: HTTP_METHOD,
+  url: z.string().url().max(2000),
+  headers: z.record(z.string(), z.string()).optional(),
+  body: z.string().max(200_000).nullable().optional(),
+  assertions: z.array(assertionSchema).max(20).optional(),
+  extracts: z.array(extractRuleSchema).max(20).optional(),
+})
+
+/** 调试执行请求（M2）：可直接给 url，也可由 interfaceId + environmentId 推导。 */
+export const executeRequest = z.object({
+  interfaceId: z.string().regex(/^API-\d{3,}$/).nullable().optional(),
+  environmentId: z.string().regex(/^ENV-\d{3,}$/).nullable().optional(),
+  variables: z.record(z.string(), z.string()).optional(),
+  method: HTTP_METHOD.optional(),
+  url: z.string().url().max(2000).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  body: z.string().max(200_000).nullable().optional(),
+  assertions: z.array(assertionSchema).max(20).optional(),
+  extracts: z.array(extractRuleSchema).max(20).optional(),
+  timeoutMs: z.number().int().min(1000).max(60_000).optional(),
+})
+
+/** OpenAPI 导入请求（M2）：JSON/YAML 原文。 */
+export const interfaceImport = z.object({
+  content: z.string().min(2).max(1_500_000),
+  fileName: z.string().max(200).optional(),
+})
+
+export const runCreate = z.object({
+  interfaceId: z.string().regex(/^API-\d{3,}$/),
+  environmentId: z.string().regex(/^ENV-\d{3,}$/).nullable().optional(),
+  variables: z.record(z.string(), z.string()).optional(),
+})
+
 export const testCasePatch = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   kind: CASE_KIND.optional(),
@@ -130,15 +294,22 @@ export type Project = z.infer<typeof projectSchema>
 export type Doc = z.infer<typeof docSchema>
 export type TestPoint = z.infer<typeof testPointSchema>
 export type TestCase = z.infer<typeof testCaseSchema>
+export type Assertion = z.infer<typeof assertionSchema>
+export type ExtractRule = z.infer<typeof extractRuleSchema>
+export type Interface = z.infer<typeof interfaceSchema>
+export type Environment = z.infer<typeof environmentSchema>
+export type Run = z.infer<typeof runSchema>
+export type ExecuteRequest = z.infer<typeof executeRequest>
+
 export type Overview = {
   project: Project | null
-  counts: { docs: number; testpoints: number; cases: number; projects: number }
+  counts: { docs: number; testpoints: number; cases: number; projects: number; interfaces: number; environments: number; runs: number }
   recentDocs: Doc[]
 }
 
 export const ID_WIDTH = 3
 
-export function formatId(prefix: 'PROJ' | 'DOC' | 'TP' | 'CASE', n: number): string {
+export function formatId(prefix: 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'API' | 'ENV' | 'RUN' | 'BUG', n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }
 

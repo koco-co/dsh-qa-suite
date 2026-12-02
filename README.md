@@ -6,9 +6,10 @@
 收进 DSH 的一个整页插件里。AI 只做**生成与归因**，执行与断言始终可复现、可追溯。
 
 - **定位**：个人自用（单机、localhost）；架构与文档按「后续可开源」的标准建设。
-- **当前阶段**：Phase 1 — M1 已完成：本地工作台已接入「知识库 / 测试点 / 用例」CRUD（draft→确认门控），
-  AI 生成通过「QA 测试模式」preset 的 7 个 `qa.*` 工具（只能创建草稿）；执行引擎在 M2/M3
-  （v1 范围见 [docs/product/scope-v1.md](docs/product/scope-v1.md)）。
+- **当前阶段**：Phase 2 — M2 进行中：M1 工作台（知识库 / 测试点 / 用例）已验收；M2 已接入接口
+  OpenAPI 导入、测试环境、调试执行器（5 种断言 + 变量提取，仅回环地址）与运行记录；
+  AI 通过「QA 测试模式」preset 的 10 个 `qa.*` 工具读写资产（只能建草稿）。
+  Web 自动化与节点流在 M3（v1 范围见 [docs/product/scope-v1.md](docs/product/scope-v1.md)）。
 - **形态**：DSH bundle 插件（host + web client 单包双面），不引入独立服务端，
   v1 不依赖 MySQL / Redis / Docker 等外部服务。
 

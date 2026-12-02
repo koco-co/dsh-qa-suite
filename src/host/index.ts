@@ -1,13 +1,12 @@
 /**
- * qa-suite host 入口（M1）。
+ * qa-suite host 入口（M2）。
  *
  * 职责：
  * - 打开 qa_suite 存储域（storageDomain，JSON per-record）；
  * - 向 Web GUI 暴露本机 API（/qa/api/*，仅 loopback + 本机令牌）；
- * - 提供项目/知识库/测试点/用例的最小 CRUD 与统计。
+ * - M1：项目/知识库/测试点/用例 CRUD；M2：接口、环境、调试执行与运行记录。
  *
- * 约束：不引入原生模块；不依赖 DSH 内部包（linked 安装无法解析）；
- * AI 生成能力（qa.* 工具）在 M1 后续步骤接入。
+ * 约束：不引入原生模块；不依赖 DSH 内部包；执行器只在 host 内跑 fetch。
  */
 
 import { randomBytes } from 'node:crypto'
@@ -15,7 +14,13 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   docCreate,
   docPatch,
+  environmentCreate,
+  environmentPatch,
+  executeRequest,
   formatId,
+  interfaceCreate,
+  interfaceImport,
+  interfacePatch,
   nextCounter,
   projectCreate,
   testCaseCreate,
@@ -23,12 +28,17 @@ import {
   testPointCreate,
   testPointPatch,
   type Doc,
+  type Environment,
+  type Interface,
   type Overview,
   type Project,
+  type Run,
   type TestCase,
   type TestPoint,
 } from '../shared/entities.js'
 import { domainSpec } from './domain.js'
+import { executeApi } from './executor.js'
+import { parseOpenApi } from './openapi.js'
 import { QA_TOOL_NAMES, registerQaTools } from './tools.js'
 
 export const name = 'qa-suite'
@@ -50,6 +60,17 @@ type DomainFacility = {
   open(spec: unknown): Promise<Domain>
 }
 
+type CounterKind = 'doc' | 'tp' | 'case' | 'api' | 'env' | 'run'
+
+const PREFIX: Record<CounterKind, 'DOC' | 'TP' | 'CASE' | 'API' | 'ENV' | 'RUN'> = {
+  doc: 'DOC',
+  tp: 'TP',
+  case: 'CASE',
+  api: 'API',
+  env: 'ENV',
+  run: 'RUN',
+}
+
 const nowIso = () => new Date().toISOString()
 
 const DEFAULT_PROJECT_ID = 'PROJ-001'
@@ -69,30 +90,25 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     id: DEFAULT_PROJECT_ID,
     key: 'DEMO',
     name: '演示项目',
-    counters: { doc: 0, tp: 0, case: 0 },
+    counters: { doc: 0, tp: 0, case: 0, api: 0, env: 0, run: 0 },
     createdAt: at,
     updatedAt: at,
     createdBy: 'human',
   })
 }
 
-async function nextEntityId(
-  domain: Domain,
-  projectId: string,
-  kind: 'doc' | 'tp' | 'case',
-): Promise<string> {
+async function nextEntityId(domain: Domain, projectId: string, kind: CounterKind): Promise<string> {
   const projects = domain.table<Project>('projects')
   const project = await projects.get(projectId)
   if (!project) throw new HttpError(404, `项目不存在：${projectId}`)
-  const value = nextCounter(project.counters[kind])
+  const value = nextCounter(project.counters[kind] ?? 0)
   const updated: Project = {
     ...project,
     counters: { ...project.counters, [kind]: value },
     updatedAt: nowIso(),
   }
   await projects.put(project.id, updated)
-  const prefix = kind === 'doc' ? 'DOC' : kind === 'tp' ? 'TP' : 'CASE'
-  return formatId(prefix, value)
+  return formatId(PREFIX[kind], value)
 }
 
 class HttpError extends Error {
@@ -112,12 +128,12 @@ const send = (res: ServerResponse, status: number, payload: unknown): void => {
   res.end(JSON.stringify(payload))
 }
 
-const readJson = async (req: IncomingMessage): Promise<unknown> => {
+const readJson = async (req: IncomingMessage, limit = 1_000_000): Promise<unknown> => {
   const chunks: Buffer[] = []
   let total = 0
   for await (const chunk of req) {
     total += (chunk as Buffer).length
-    if (total > 1_000_000) throw new HttpError(413, '请求体超过 1MB 上限')
+    if (total > limit) throw new HttpError(413, `请求体超过 ${Math.round(limit / 1000)}KB 上限`)
     chunks.push(chunk as Buffer)
   }
   if (chunks.length === 0) return {}
@@ -131,6 +147,25 @@ const readJson = async (req: IncomingMessage): Promise<unknown> => {
 const isLoopback = (req: IncomingMessage): boolean => {
   const address = req.socket.remoteAddress ?? ''
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
+}
+
+const joinUrl = (baseUrl: string, path: string): string => {
+  if (/^https?:\/\//i.test(path)) return path
+  return `${baseUrl.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`
+}
+
+/** 用变量表替换 {{name}}；有未定义变量时报 422。 */
+const substitute = (template: string, variables: Record<string, string>): string => {
+  const missing = new Set<string>()
+  const out = template.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]{0,40})\s*\}\}/g, (_, name: string) => {
+    if (variables[name] === undefined) {
+      missing.add(name)
+      return ''
+    }
+    return variables[name]
+  })
+  if (missing.size > 0) throw new HttpError(422, `缺少变量：${[...missing].join(', ')}`)
+  return out
 }
 
 interface PresetDefinition {
@@ -203,7 +238,7 @@ export function apply(ctx: {
       presetDispose = await ctx.agentPresets.register({
         id: 'qa-test-mode',
         name: 'QA 测试模式',
-        description: '面向 QA 的测试模式：读取需求文档，用 qa.* 工具生成测试点与用例草稿，确认动作留给人工。',
+        description: '面向 QA 的测试模式：读取需求文档，用 qa.* 工具生成测试点与用例草稿、登记与调试接口，确认动作留给人工。',
         order: 40,
         plugins: [{ id: 'qa-preset-agent', name: 'dsh-qa-suite/preset-agent' }],
       })
@@ -238,13 +273,16 @@ export function apply(ctx: {
               docs: domain.table<Doc>('docs').size,
               testpoints: domain.table<TestPoint>('testpoints').size,
               cases: domain.table<TestCase>('cases').size,
+              interfaces: domain.table<Interface>('interfaces').size,
+              environments: domain.table<Environment>('environments').size,
+              runs: domain.table<Run>('runs').size,
               smoke: domain.table<unknown>('smoke').size,
             },
           }
       send(res, 200, {
         ok: true,
         name,
-        version: '0.1.0-m1',
+        version: '0.2.0-m2',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -268,6 +306,9 @@ export function apply(ctx: {
     const docs = domain.table<Doc>('docs')
     const testpoints = domain.table<TestPoint>('testpoints')
     const cases = domain.table<TestCase>('cases')
+    const interfaces = domain.table<Interface>('interfaces')
+    const environments = domain.table<Environment>('environments')
+    const runs = domain.table<Run>('runs')
     const smoke = domain.table<{ id: string; at: string; note: string }>('smoke')
 
     const idMatch = (base: string): string | null => {
@@ -290,6 +331,14 @@ export function apply(ctx: {
           'PATCH /qa/api/testpoints/:id',
           'GET|POST /qa/api/cases',
           'PATCH /qa/api/cases/:id',
+          'GET|POST /qa/api/interfaces',
+          'POST /qa/api/interfaces/import',
+          'GET|PATCH /qa/api/interfaces/:id',
+          'GET|POST /qa/api/environments',
+          'PATCH /qa/api/environments/:id',
+          'POST /qa/api/execute',
+          'GET /qa/api/runs',
+          'GET /qa/api/runs/:id',
           'POST /qa/api/smoke',
         ],
       })
@@ -300,6 +349,7 @@ export function apply(ctx: {
       const allDocs = (await collect(docs)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       const allProjects = await collect(projects)
       const project = allProjects.find((p) => p.id === DEFAULT_PROJECT_ID) ?? null
+      const allRuns = (await collect(runs)).sort((a, b) => b.startedAt.localeCompare(a.startedAt))
       const overview: Overview = {
         project,
         counts: {
@@ -307,10 +357,13 @@ export function apply(ctx: {
           docs: allDocs.length,
           testpoints: (await collect(testpoints)).length,
           cases: (await collect(cases)).length,
+          interfaces: (await collect(interfaces)).length,
+          environments: (await collect(environments)).length,
+          runs: allRuns.length,
         },
         recentDocs: allDocs.slice(0, 3),
       }
-      send(res, 200, { ok: true, ...overview })
+      send(res, 200, { ok: true, ...overview, recentRuns: allRuns.slice(0, 3) })
       return
     }
 
@@ -329,7 +382,7 @@ export function apply(ctx: {
         id,
         key: input.data.key,
         name: input.data.name,
-        counters: { doc: 0, tp: 0, case: 0 },
+        counters: { doc: 0, tp: 0, case: 0, api: 0, env: 0, run: 0 },
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
@@ -466,13 +519,246 @@ export function apply(ctx: {
       return
     }
 
+    /* ---------- M2：接口 ---------- */
+
+    if (method === 'GET' && path === '/qa/api/interfaces') {
+      const moduleFilter = url.searchParams.get('module')
+      const statusFilter = url.searchParams.get('status')
+      const items = (await collect(interfaces))
+        .filter((item) => (!moduleFilter || item.module === moduleFilter) && (!statusFilter || item.status === statusFilter))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      send(res, 200, { ok: true, items })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/interfaces/import') {
+      const input = interfaceImport.safeParse(await readJson(req, 2_000_000))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      let parsed: ReturnType<typeof parseOpenApi>
+      try {
+        parsed = parseOpenApi(input.data.content)
+      } catch (error) {
+        throw new HttpError(422, error instanceof Error ? error.message : String(error))
+      }
+      const existing = await collect(interfaces)
+      const seen = new Set(existing.map((item) => `${item.method} ${item.path}`))
+      const created: Interface[] = []
+      for (const item of parsed.interfaces) {
+        const key = `${item.method} ${item.path}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        const at = nowIso()
+        const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'api')
+        const api: Interface = {
+          id,
+          projectId: DEFAULT_PROJECT_ID,
+          name: item.name,
+          method: item.method,
+          path: item.path,
+          module: item.module,
+          summary: item.summary,
+          headers: {},
+          assertions: [],
+          extracts: [],
+          source: 'openapi',
+          status: 'draft',
+          createdAt: at,
+          updatedAt: at,
+          createdBy: 'human',
+        }
+        await interfaces.put(id, api)
+        created.push(api)
+      }
+      send(res, 200, {
+        ok: true,
+        title: parsed.title,
+        version: parsed.version,
+        imported: created.length,
+        skippedExisting: parsed.interfaces.length - created.length,
+        skipped: parsed.skipped,
+        items: created,
+      })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/interfaces') {
+      const input = interfaceCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const at = nowIso()
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'api')
+      const item: Interface = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        name: input.data.name,
+        method: input.data.method,
+        path: input.data.path,
+        module: input.data.module ?? '默认',
+        summary: input.data.summary ?? '',
+        headers: input.data.headers ?? {},
+        assertions: input.data.assertions ?? [],
+        extracts: input.data.extracts ?? [],
+        source: 'manual',
+        status: 'draft',
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await interfaces.put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    if (method === 'GET' && idMatch('/qa/api/interfaces')) {
+      const id = idMatch('/qa/api/interfaces') as string
+      const item = await interfaces.get(id)
+      if (!item) throw new HttpError(404, `接口不存在：${id}`)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'PATCH' && idMatch('/qa/api/interfaces')) {
+      const id = idMatch('/qa/api/interfaces') as string
+      const existing = await interfaces.get(id)
+      if (!existing) throw new HttpError(404, `接口不存在：${id}`)
+      const input = interfacePatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const item: Interface = { ...existing, ...input.data, updatedAt: nowIso() }
+      await interfaces.put(id, item)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    /* ---------- M2：环境 ---------- */
+
+    if (method === 'GET' && path === '/qa/api/environments') {
+      send(res, 200, { ok: true, items: (await collect(environments)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/environments') {
+      const input = environmentCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const at = nowIso()
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'env')
+      const item: Environment = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        name: input.data.name,
+        baseUrl: input.data.baseUrl,
+        variables: input.data.variables ?? [],
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await environments.put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    if (method === 'PATCH' && idMatch('/qa/api/environments')) {
+      const id = idMatch('/qa/api/environments') as string
+      const existing = await environments.get(id)
+      if (!existing) throw new HttpError(404, `环境不存在：${id}`)
+      const input = environmentPatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const item: Environment = { ...existing, ...input.data, updatedAt: nowIso() }
+      await environments.put(id, item)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    /* ---------- M2：调试执行与运行记录 ---------- */
+
+    if (method === 'POST' && path === '/qa/api/execute') {
+      const input = executeRequest.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const data = input.data
+
+      const iface = data.interfaceId ? await interfaces.get(data.interfaceId) : null
+      if (data.interfaceId && !iface) throw new HttpError(404, `接口不存在：${data.interfaceId}`)
+      const env = data.environmentId ? await environments.get(data.environmentId) : null
+      if (data.environmentId && !env) throw new HttpError(404, `环境不存在：${data.environmentId}`)
+
+      let urlText = data.url
+      if (!urlText) {
+        if (!iface) throw new HttpError(422, '缺少 url：未选择接口时必须给完整 URL')
+        if (!env) throw new HttpError(422, '缺少 url：未选择环境时无法拼接接口路径，请直接给完整 URL')
+        urlText = joinUrl(env.baseUrl, iface.path)
+      }
+
+      const variables: Record<string, string> = {}
+      for (const item of env?.variables ?? []) variables[item.key] = item.value
+      Object.assign(variables, data.variables ?? {})
+      urlText = substitute(urlText, variables)
+      const headers: Record<string, string> = { ...(iface?.headers ?? {}), ...(data.headers ?? {}) }
+      for (const key of Object.keys(headers)) headers[key] = substitute(headers[key], variables)
+      const body = data.body === undefined ? null : data.body === null ? null : substitute(data.body, variables)
+      const method = (data.method ?? iface?.method ?? 'GET').toUpperCase()
+      const assertions = data.assertions ?? iface?.assertions ?? []
+      const extracts = data.extracts ?? iface?.extracts ?? []
+
+      const startedAt = nowIso()
+      const outcome = await executeApi({
+        method,
+        url: urlText,
+        headers,
+        body,
+        assertions,
+        extracts,
+        timeoutMs: data.timeoutMs,
+      })
+      const finishedAt = nowIso()
+      const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+      const runStatus: Run['status'] = outcome.ok ? 'passed' : outcome.error && outcome.status === null ? 'error' : 'failed'
+      const run: Run = {
+        id: runId,
+        projectId: DEFAULT_PROJECT_ID,
+        kind: 'debug',
+        interfaceId: data.interfaceId ?? null,
+        environmentId: data.environmentId ?? null,
+        request: { method: method as Run['request']['method'], url: urlText, headers, body },
+        response: outcome.status === null ? null : { status: outcome.status, ms: outcome.ms, bodyPreview: outcome.bodyPreview },
+        assertions: outcome.assertions,
+        extracted: outcome.extracted,
+        status: runStatus,
+        error: outcome.error,
+        startedAt,
+        finishedAt,
+        createdAt: startedAt,
+        updatedAt: finishedAt,
+        createdBy: 'human',
+      }
+      await runs.put(runId, run)
+      send(res, 200, { ok: true, run, result: outcome })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/runs') {
+      const kind = url.searchParams.get('kind')
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 20) || 20, 1), 100)
+      const items = (await collect(runs))
+        .filter((item) => !kind || item.kind === kind)
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+        .slice(0, limit)
+      send(res, 200, { ok: true, items })
+      return
+    }
+
+    if (method === 'GET' && idMatch('/qa/api/runs')) {
+      const id = idMatch('/qa/api/runs') as string
+      const item = await runs.get(id)
+      if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
     if (method === 'POST' && path === '/qa/api/smoke') {
       const body = (await readJson(req)) as { note?: unknown }
       const id = `SMOKE-${Date.now()}`
       await smoke.put(id, {
         id,
         at: nowIso(),
-        note: typeof body.note === 'string' ? body.note.slice(0, 200) : 'm1 smoke',
+        note: typeof body.note === 'string' ? body.note.slice(0, 200) : 'm2 smoke',
       })
       send(res, 200, { ok: true, total: smoke.size })
       return

@@ -2,11 +2,19 @@
  * qa_suite 存储域定义（host 侧唯一真相，M1）。
  *
  * 表与 docs/architecture/data-model.md §5 一一对应；M0 的 smoke 表保留用于
- * 安装/存储自检。域版本 2：新增 M1 资产表，兼容读取 v1 数据。
+ * 安装/存储自检。域版本 3：新增 M2 接口/环境/运行表，兼容读取 v1/v2 数据。
  */
 
 import { z } from 'zod'
-import { docSchema, projectSchema, testCaseSchema, testPointSchema } from '../shared/entities.js'
+import {
+  docSchema,
+  environmentSchema,
+  interfaceSchema,
+  projectSchema,
+  runSchema,
+  testCaseSchema,
+  testPointSchema,
+} from '../shared/entities.js'
 
 export const smokeSchema = z.object({
   id: z.string(),
@@ -21,14 +29,17 @@ export const settingSchema = z.object({
 
 export const domainSpec = {
   name: 'qa_suite',
-  version: 2,
-  compatibleVersions: [1],
+  version: 3,
+  compatibleVersions: [1, 2],
   layout: 'per-record' as const,
   tables: {
     projects: { valueSchema: projectSchema },
     docs: { valueSchema: docSchema },
     testpoints: { valueSchema: testPointSchema },
     cases: { valueSchema: testCaseSchema },
+    interfaces: { valueSchema: interfaceSchema },
+    environments: { valueSchema: environmentSchema },
+    runs: { valueSchema: runSchema },
     settings: { valueSchema: settingSchema },
     smoke: { valueSchema: smokeSchema },
   },

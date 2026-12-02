@@ -193,7 +193,7 @@ window.__ModuleLoader__.load({
           { className: 'qa-grid' },
           h('div', { className: 'qa-card' }, h('h3', null, '需求文档'), h('div', { className: 'qa-num' }, counts ? counts.docs : '—'), h('div', { className: 'qa-hint' }, '知识库中的 PRD / OpenAPI / 截图说明')),
           h('div', { className: 'qa-card' }, h('h3', null, '测试点'), h('div', { className: 'qa-num' }, counts ? counts.testpoints : '—'), h('div', { className: 'qa-hint' }, '从需求拆出、可追溯的业务规则点')),
-          h('div', { className: 'qa-card' }, h('h3', null, '用例'), h('div', { className: 'qa-num' }, counts ? counts.cases : '—'), h('div', { className: 'qa-hint' }, '手工 / 接口 / Web 用例（M1 手工与接口骨架）')),
+          h('div', { className: 'qa-card' }, h('h3', null, '用例'), h('div', { className: 'qa-num' }, counts ? counts.cases : '—'), h('div', { className: 'qa-hint' }, '手工 / 接口 / Web 用例')),
           h('div', { className: 'qa-card' }, h('h3', null, '存储与鉴权'), h('div', { className: 'qa-num' }, storage?.state === 'open' ? '正常' : '异常'), h('div', { className: 'qa-hint' }, storage ? `域 ${storage.domain} v${storage.version}；仅 127.0.0.1 + 本机令牌` : '加载中…')),
         ),
         h(
@@ -215,7 +215,7 @@ window.__ModuleLoader__.load({
               )
             : h(Empty, { text: '还没有文档。切到「知识库」粘贴一份 PRD 试试。' }),
         ),
-        h('div', { className: 'qa-hint' }, 'M1 已接入：项目概览、知识库、测试点、用例的本地 CRUD 与 draft→确认门控；AI 生成走「QA 测试模式」预设的 qa.* 工具（只写草稿）。执行引擎在 M2/M3 接入。'),
+        h('div', { className: 'qa-hint' }, 'M2 已接入：接口 OpenAPI 导入、环境变量、接口调试执行与运行记录（仅回环地址）。AI 生成走「QA 测试模式」预设的 qa.* 工具（只写草稿）。Web 自动化与节点流在 M3。'),
       )
     }
 
@@ -504,6 +504,319 @@ window.__ModuleLoader__.load({
       )
     }
 
+    interface ApiItem {
+      id: string
+      name: string
+      method: string
+      path: string
+      module: string
+      summary: string
+      status: string
+      updatedAt: string
+    }
+
+    function InterfacesTab(): JSX.Element {
+      const list = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
+      const [showImport, setShowImport] = useState(false)
+      const [content, setContent] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [message, setMessage] = useState<string | null>(null)
+      const [error, setError] = useState<string | null>(null)
+
+      const doImport = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        setMessage(null)
+        try {
+          const data = await call('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content }) })
+          setMessage(`导入完成：新增 ${data.imported} 个，已存在跳过 ${data.skippedExisting} 个（${data.title}${data.version ? ' ' + data.version : ''}）`)
+          setContent('')
+          setShowImport(false)
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const confirm = async (id: string): Promise<void> => {
+        try {
+          await call(`/qa/api/interfaces/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'confirmed' }) })
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      }
+
+      const items = list.data?.items ?? []
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+        h(ErrorBanner, { error: list.error ?? error }),
+        message ? h('div', { className: 'qa-hint' }, message) : null,
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, `接口（${items.length}）`), h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setShowImport((v) => !v) }, showImport ? '收起' : '导入 OpenAPI')),
+          items.length > 0
+            ? h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '方法 / 路径'), h('th', null, '名称'), h('th', null, '模块'), h('th', null, '状态'), h('th', null, '操作'))),
+                h(
+                  'tbody',
+                  null,
+                  items.map((item) =>
+                    h(
+                      'tr',
+                      { key: item.id },
+                      h('td', { className: 'qa-mono' }, item.id),
+                      h('td', null, h('span', { className: 'qa-mono' }, item.method), ' ', h('span', { className: 'qa-mono' }, item.path)),
+                      h('td', null, item.name, item.summary ? h('div', { className: 'qa-hint' }, item.summary.slice(0, 60)) : null),
+                      h('td', { className: 'qa-hint' }, item.module),
+                      h('td', null, h(Badge, { status: item.status })),
+                      h('td', null, item.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => confirm(item.id) }, '确认') : h('span', { className: 'qa-hint' }, '已生效')),
+                    ),
+                  ),
+                ),
+              )
+            : h(Empty, { text: '暂无接口：粘贴 OpenAPI 3 JSON/YAML 导入，或在「运行」页直接调试完整 URL。' }),
+          showImport
+            ? h(
+                'form',
+                { className: 'qa-form', onSubmit: doImport },
+                h(Field, { label: 'OpenAPI 3 文档（JSON 或 YAML，粘贴原文）' }, h('textarea', { style: { minHeight: 160 }, value: content, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setContent(e.target.value), placeholder: '{"openapi":"3.0.0","paths":{…}}', required: true })),
+                h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setShowImport(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '解析中…' : '解析并导入草稿')),
+              )
+            : null,
+        ),
+      )
+    }
+
+    interface EnvItem {
+      id: string
+      name: string
+      baseUrl: string
+      variables: Array<{ key: string; value: string; secret: boolean }>
+      updatedAt: string
+    }
+
+    function EnvironmentsTab(): JSX.Element {
+      const list = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
+      const [openForm, setOpenForm] = useState(false)
+      const [name, setName] = useState('')
+      const [baseUrl, setBaseUrl] = useState('')
+      const [varsText, setVarsText] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+
+      const submit = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          const variables = varsText
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((line) => {
+              const index = line.indexOf('=')
+              return index > 0 ? { key: line.slice(0, index).trim(), value: line.slice(index + 1).trim(), secret: false } : null
+            })
+            .filter((item): item is { key: string; value: string; secret: boolean } => item !== null)
+          await call('/qa/api/environments', { method: 'POST', body: JSON.stringify({ name, baseUrl, variables }) })
+          setName('')
+          setBaseUrl('')
+          setVarsText('')
+          setOpenForm(false)
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const items = list.data?.items ?? []
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+        h(ErrorBanner, { error: list.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, `测试环境（${items.length}）`), h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建环境')),
+          items.length > 0
+            ? h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, 'Base URL'), h('th', null, '变量'), h('th', null, '更新时间'))),
+                h(
+                  'tbody',
+                  null,
+                  items.map((item) =>
+                    h(
+                      'tr',
+                      { key: item.id },
+                      h('td', { className: 'qa-mono' }, item.id),
+                      h('td', null, item.name),
+                      h('td', { className: 'qa-mono' }, item.baseUrl),
+                      h('td', { className: 'qa-hint' }, item.variables.length > 0 ? item.variables.map((v) => v.key).join(', ') : '—'),
+                      h('td', { className: 'qa-hint' }, nowText(item.updatedAt)),
+                    ),
+                  ),
+                ),
+              )
+            : h(Empty, { text: '暂无环境：执行接口前需要 baseUrl（例如 http://127.0.0.1:4173）与变量。' }),
+          openForm
+            ? h(
+                'form',
+                { className: 'qa-form', onSubmit: submit },
+                h(Field, { label: '名称' }, h('input', { value: name, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value), placeholder: '例如：本地靶场', required: true })),
+                h(Field, { label: 'Base URL' }, h('input', { value: baseUrl, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setBaseUrl(e.target.value), placeholder: 'http://127.0.0.1:4173', required: true })),
+                h(Field, { label: '变量（每行 KEY=VALUE）' }, h('textarea', { value: varsText, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setVarsText(e.target.value), placeholder: 'username=demo\npassword=demo123' })),
+                h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setOpenForm(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
+              )
+            : null,
+        ),
+      )
+    }
+
+    interface RunItem {
+      id: string
+      kind: string
+      status: string
+      startedAt: string
+      interfaceId: string | null
+      request: { method: string; url: string }
+      response: { status: number | null; ms: number; bodyPreview: string } | null
+      assertions: Array<{ type: string; ok: boolean; message: string }>
+      error: string | null
+    }
+
+    function RunsTab(): JSX.Element {
+      const list = useLoad<{ items: RunItem[] }>(() => call('/qa/api/runs?limit=30'), [])
+      const apis = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
+      const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
+      const [interfaceId, setInterfaceId] = useState('')
+      const [environmentId, setEnvironmentId] = useState('')
+      const [assertText, setAssertText] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [result, setResult] = useState<{ run: RunItem; result: any } | null>(null)
+      const [error, setError] = useState<string | null>(null)
+
+      const execute = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        let assertions: unknown
+        if (assertText.trim()) {
+          try {
+            assertions = JSON.parse(assertText)
+          } catch {
+            setError('断言覆盖不是合法 JSON')
+            setBusy(false)
+            return
+          }
+          if (!Array.isArray(assertions)) {
+            setError('断言覆盖必须是 JSON 数组')
+            setBusy(false)
+            return
+          }
+        }
+        try {
+          const data = await call('/qa/api/execute', {
+            method: 'POST',
+            body: JSON.stringify({ interfaceId, environmentId: environmentId || null, assertions }),
+          })
+          setResult(data)
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const items = list.data?.items ?? []
+      const runStatusLabel: Record<string, string> = { passed: '通过', failed: '失败', error: '错误' }
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+        h(ErrorBanner, { error: list.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '接口调试'), h('span', { className: 'qa-hint' }, '仅允许回环地址；断言与变量提取取自接口定义')),
+          h(
+            'form',
+            { className: 'qa-form', onSubmit: execute },
+            h(
+              'div',
+              { className: 'qa-row' },
+              h(Field, { label: '接口' }, h('select', { value: interfaceId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setInterfaceId(e.target.value), required: true }, h('option', { value: '' }, '选择接口…'), (apis.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} ${item.method} ${item.path}`)))),
+              h(Field, { label: '环境（可选）' }, h('select', { value: environmentId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(e.target.value) }, h('option', { value: '' }, '不使用环境'), (envs.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} ${item.name}`)))),
+              h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy || !interfaceId }, busy ? '执行中…' : '执行'),
+            ),
+            h(Field, { label: '断言覆盖（JSON 数组，可选）' }, h('textarea', { value: assertText, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setAssertText(e.target.value), placeholder: '[{"type":"status","expected":200},{"type":"max_ms","expected":800}]' })),
+            h('div', { className: 'qa-hint' }, '接口的 path 会拼到环境 baseUrl 后；变量以 {{name}} 形式替换。断言类型：status / jsonpath / contains / max_ms / schema。执行结果写入运行记录。'),
+          ),
+        ),
+        result
+          ? h(
+              'div',
+              { className: 'qa-panel' },
+              h(
+                'div',
+                { className: 'qa-panel-head' },
+                h('h3', null, `执行结果 ${result.run.id}`),
+                h('span', { className: 'qa-badge ' + (result.run.status === 'passed' ? 'qa-badge-confirmed' : 'qa-badge-draft') }, runStatusLabel[result.run.status] ?? result.run.status),
+              ),
+              h(
+                'div',
+                { style: { padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 } },
+                h('div', { className: 'qa-hint' }, `${result.run.request.method} ${result.run.request.url} → ${result.run.response?.status ?? '—'}，${result.run.response?.ms ?? 0}ms`),
+                result.run.error ? h('div', { className: 'qa-error' }, result.run.error) : null,
+                result.run.assertions.length > 0
+                  ? h('ul', { style: { margin: 0, paddingLeft: 18 } }, result.run.assertions.map((item, index) => h('li', { key: index, className: item.ok ? 'qa-hint' : 'qa-error' }, `${item.type}: ${item.message}`)))
+                  : h('div', { className: 'qa-hint' }, '该接口暂无断言（接口编辑后补）。'),
+                result.run.response ? h('pre', { className: 'qa-mono', style: { maxHeight: 220, overflow: 'auto', background: '#fafbfc', padding: 10, borderRadius: 8 } }, result.run.response.bodyPreview.slice(0, 4000)) : null,
+              ),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, `运行记录（${items.length}）`), h('button', { className: 'qa-btn', onClick: () => list.reload() }, '刷新')),
+          items.length > 0
+            ? h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '接口'), h('th', null, '结果'), h('th', null, '状态码'), h('th', null, '耗时'), h('th', null, '开始时间'))),
+                h(
+                  'tbody',
+                  null,
+                  items.map((item) =>
+                    h(
+                      'tr',
+                      { key: item.id },
+                      h('td', { className: 'qa-mono' }, item.id),
+                      h('td', { className: 'qa-hint' }, item.interfaceId ?? item.request.url),
+                      h('td', null, h('span', { className: 'qa-badge ' + (item.status === 'passed' ? 'qa-badge-confirmed' : 'qa-badge-draft') }, runStatusLabel[item.status] ?? item.status)),
+                      h('td', { className: 'qa-mono' }, item.response?.status ?? '—'),
+                      h('td', { className: 'qa-mono' }, item.response ? `${item.response.ms}ms` : '—'),
+                      h('td', { className: 'qa-hint' }, nowText(item.startedAt)),
+                    ),
+                  ),
+                ),
+              )
+            : h(Empty, { text: '暂无运行记录：选择接口与环境执行一次。' }),
+        ),
+      )
+    }
+
     interface TabDef {
       id: string
       label: string
@@ -514,6 +827,9 @@ window.__ModuleLoader__.load({
       { id: 'docs', label: '知识库' },
       { id: 'testpoints', label: '测试点' },
       { id: 'cases', label: '用例' },
+      { id: 'interfaces', label: '接口' },
+      { id: 'environments', label: '环境' },
+      { id: 'runs', label: '运行' },
     ]
 
     function App(props: { t: (key: string) => string }): JSX.Element {
@@ -525,7 +841,13 @@ window.__ModuleLoader__.load({
             ? h(TestPointsTab)
             : tab === 'cases'
               ? h(CasesTab)
-              : h(OverviewTab)
+              : tab === 'interfaces'
+                ? h(InterfacesTab)
+                : tab === 'environments'
+                  ? h(EnvironmentsTab)
+                  : tab === 'runs'
+                    ? h(RunsTab)
+                    : h(OverviewTab)
       return h(
         'div',
         { className: 'qa-page' },
@@ -536,9 +858,9 @@ window.__ModuleLoader__.load({
             'div',
             null,
             h('h1', { className: 'qa-title' }, props.t('title')),
-            h('p', { className: 'qa-sub' }, '项目测试管理 / 知识库 / 测试点 / 用例 —— M1 本地工作台'),
+            h('p', { className: 'qa-sub' }, '项目测试管理 / 知识库 / 测试点 / 用例 / 接口 / 执行 —— 本地工作台'),
           ),
-          h('span', { className: 'qa-badge-version' }, 'v0.1.0-dev · M1'),
+          h('span', { className: 'qa-badge-version' }, 'v0.2.0-dev · M2'),
         ),
         h(
           'div',

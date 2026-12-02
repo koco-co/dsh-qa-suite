@@ -60,9 +60,11 @@ package.json         # name, exports {".": dist/host, "./client": dist/client, "
 cordis.patch.yml     # 向 DSH 组合树插入 qa-suite 插件
 src/shared/entities.ts   # 实体 + zod 输入契约 + 编号规则（host/client 单一来源）
 src/host/index.ts        # host 入口：name / inject / apply(ctx)、存储域、/qa/api 路由、preset 注册
-src/host/tools.ts        # qa.* 工具注册（薄 HTTP 客户端，复用 /qa/api 校验与编号）
+src/host/tools.ts        # qa.* 工具注册（10 个；薄 HTTP 客户端，复用 /qa/api 校验与编号）
 src/host/preset-agent.ts # 「QA 测试模式」preset 子插件：systemPrompt 区段（QA 铁律）
-src/host/domain.ts       # qa_suite 存储域定义（表 ↔ 实体，版本 2）
+src/host/domain.ts       # qa_suite 存储域定义（表 ↔ 实体，版本 3 → 兼容 v1/v2）
+src/host/openapi.ts      # OpenAPI 3 JSON/YAML 解析（导入为接口草稿）
+src/host/executor.ts     # 接口执行器：fetch + 超时 + 5 种断言 + JSONPath/Regex 提取（仅回环）
 src/client/client.tsx    # client 页面：ModuleLoader.load({id, factory})
 scripts/build.mjs        # src → dist（esbuild，host 入口 index + preset-agent）
 scripts/smoke-host.mjs   # host API 集成冒烟（假 ctx + 真实 HTTP）
@@ -82,15 +84,17 @@ examples/target/         # 演示靶场（零依赖 Node http）
    interfaces / environments / scenarios / runs / results / defects / settings），运行记录用 per-record。
 2. **契约层**：`src/shared/` 定义实体类型、状态机、API DTO、断言 DSL；host/client/runner 共用。
 3. **API 层**：`ctx.webServer.register({ kind: 'prefix', path: '/qa/api' })` 提供 REST；
-   运行事件走 `/qa/api/runs/:id/events` SSE；`settings` 等请求带本机令牌头校验。
-4. **编排层**：运行中心把「用例/场景 → 执行任务」写入队列，经 `ctx.jobs` 后台执行；
-   取消/超时由 jobs + subprocess 句柄管理；定时回归留 v1.1（`ctx.schedule`）。
-5. **执行层**：`ctx.subprocess.spawn(node lib/runner/main.js)`，runner 读取任务 JSON、
-   逐步执行并写事件文件/stdout 行（NDJSON），host 汇总为 SSE 与结果存储。
+   所有非 health/bootstrap 请求带 `X-QA-Token`；`/execute` 同步执行并写 RUN 记录。
+   事件的实时推送（SSE）随 M3 运行中心引入。
+4. **编排层**：M2 的接口调试同步执行（ADR-0014）；M3 起节点流/批量运行写入队列，
+   经 `ctx.jobs` 后台执行，取消/超时由 jobs 管理；定时回归留 v1.1（`ctx.schedule`）。
+5. **执行层**：接口请求在 host 内 `fetch`（ADR-0014，仅回环地址）；M3 的 Web 执行
+   用 `ctx.subprocess.spawn(node dist/runner/main.js)`，runner 读取任务 JSON、逐行 NDJSON
+   事件，host 汇总为 SSE 与结果存储。
 6. **AI 层**：`ctx.llm.stream()` 做测试点/用例生成、失败归因；界面按钮调用 host 端点；
-   另为「QA 测试模式」会话提供 7 个 `qa.*` 工具（`qa_list_documents`、`qa_read_document`、
-   `qa_list_test_points`、`qa_create_test_points`、`qa_list_test_cases`、`qa_create_test_cases`、
-   `qa_set_status`，均带 output schema）。工具注册在宿主全局作用域（v1 所有会话可见；
+   另为「QA 测试模式」会话提供 10 个 `qa.*` 工具（文档/测试点/用例的查询与草稿创建、
+   `qa_set_status`；M2 增加 `qa_list_interfaces`、`qa_create_interfaces`、`qa_run_interface`，
+   均带 output schema）。工具注册在宿主全局作用域（v1 所有会话可见；
    scope 化留待 preset 隔离修订）；工具内部调 `/qa/api/*`（loopback + 令牌），不二次打开
    storageDomain。`qa-test-mode` preset 由 host 通过 `ctx.agentPresets.register` 注册，
    子插件入口 `dsh-qa-suite/preset-agent` 仅 inject `systemPrompt` 并注册 QA 铁律区段；
@@ -100,16 +104,20 @@ examples/target/         # 演示靶场（零依赖 Node http）
 
 - 注册 1 个 `sidebar.panellist` 入口（id `qa-suite`，标题「AI 测试平台」）+
   1 个 keyed `main` 面板；先注册 main 再注册 panellist，id 必须一致。
-- 面板内部用「顶部模块导航 + hash 二级路由」切换 16 个页面；只渲染 active 页面（面板常驻）。
+- 面板内部用「顶部页签 + hash 二级路由」切换 16 个页面；只渲染 active 页面（面板常驻）。
+  M2 已实现 7 个页签：概览 / 知识库 / 测试点 / 用例 / 接口 / 环境 / 运行。
 - 组件：React + `@deepseek-ai/dsh-client-ui-primitives`（Button/Modal/Toast 等）+ DSH 主题 token；
   图表用 echarts（打包进 client.js）；表格/表单自研轻组件。
 - 数据访问：`fetch(new URL('qa/api/…', document.baseURI))`，统一封装错误与 loading；
   运行进度用 EventSource 订阅 SSE，页面失焦时降频/断开。
 - 所有 AI 写操作走「草稿态」：AI 产出先落 draft，人工确认后生效（ADR-0011 已接受）。
 
-## 6. 执行引擎（runner）
+## 6. 执行引擎（M2 在 host 内，M3 起 runner 子进程）
 
-- 入口 `lib/runner/main.js`，每种类型一个 worker：
+- 接口执行（M2）：`src/host/executor.ts` 在 host 内 fetch，`AbortSignal` 超时（默认 15s，
+  上限 60s），响应体上限 2MB；5 种断言（status / jsonpath / contains / max_ms / schema），
+  变量提取（jsonpath / regex）；仅允许回环地址，域名白名单随 M3 接入（ADR-0014）。
+- M3 runner 入口 `lib/runner/main.js`，每种类型一个 worker：
   - `api`：fetch/undici 发请求，执行 5 种断言与变量提取，记录请求/响应/耗时/断言 diff。
   - `web`：Playwright（`channel:'chrome'`，系统 Chrome）执行 TS 脚本，开启 trace/截图。
 - 任务协议：stdin/文件读 `JobSpec`，stdout 逐行 NDJSON 事件（started/step/finished/metrics），

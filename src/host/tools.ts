@@ -333,6 +333,127 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         return { ok: true, item: body.item }
       },
     },
+    {
+      name: 'qa_list_interfaces',
+      description: '列出已导入或手建的接口（编号/方法/路径/模块/状态），可按模块与状态过滤；用于确认接口是否已存在。',
+      parameters: {
+        type: 'object',
+        properties: {
+          module: { type: 'string', description: '只返回某模块的接口' },
+          status: { type: 'string', enum: ['draft', 'confirmed'] },
+          limit: { type: 'number', description: '返回条数，1–100，默认 50' },
+        },
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const module = readOptionalString(args.module)
+        const status = readOptionalString(args.status)
+        const body = (await request('/qa/api/interfaces')) as { items?: Array<Record<string, unknown>> }
+        const items = (body.items ?? [])
+          .filter((item) => (!module || item.module === module) && (!status || item.status === status))
+          .slice(0, readLimit(args.limit, 50))
+        return { ok: true, items }
+      },
+    },
+    {
+      name: 'qa_create_interfaces',
+      description:
+        '批量登记接口（草稿态，等待人工确认）。字段：名称/方法/路径/模块/说明，可选请求头；断言与变量提取可在接口调试页补。编号由系统分配。',
+      parameters: {
+        type: 'object',
+        properties: {
+          interfaces: {
+            type: 'array',
+            description: '1–20 个接口',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] },
+                path: { type: 'string', description: '路径，例如 /api/auth/login' },
+                module: { type: 'string' },
+                summary: { type: 'string' },
+                headers: { type: 'object', additionalProperties: { type: 'string' } },
+              },
+              required: ['name', 'method', 'path'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['interfaces'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const items = readArray(args.interfaces, 'interfaces').slice(0, 20)
+        const created: unknown[] = []
+        for (const raw of items) {
+          const item = asRecord(raw)
+          const body = await request('/qa/api/interfaces', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: readString(item.name, 'name'),
+              method: readString(item.method, 'method'),
+              path: readString(item.path, 'path'),
+              module: readOptionalString(item.module),
+              summary: readOptionalString(item.summary),
+              headers: asRecord(item.headers),
+            }),
+          })
+          created.push(body.item)
+        }
+        return { ok: true, count: created.length, items: created }
+      },
+    },
+    {
+      name: 'qa_run_interface',
+      description:
+        '按接口编号执行一次调试请求（仅回环地址），返回状态码、断言结果、耗时与提取变量；可选环境与变量覆盖。执行会生成 RUN 记录。',
+      parameters: {
+        type: 'object',
+        properties: {
+          interfaceId: { type: 'string', description: '接口编号，例如 API-001' },
+          environmentId: { type: 'string', description: '环境编号，用于拼接 baseUrl 与变量' },
+          variables: { type: 'object', additionalProperties: { type: 'string' }, description: '覆盖环境变量' },
+        },
+        required: ['interfaceId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            ok: { type: 'boolean' },
+            run: { type: 'object', additionalProperties: true },
+            result: { type: 'object', additionalProperties: true },
+          },
+          required: ['ok', 'run'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const body = await request('/qa/api/execute', {
+          method: 'POST',
+          body: JSON.stringify({
+            interfaceId: readString(args.interfaceId, 'interfaceId'),
+            environmentId: readOptionalString(args.environmentId) ?? null,
+            variables: asRecord(args.variables),
+          }),
+        })
+        return { ok: true, run: body.run, result: body.result }
+      },
+    },
   ]
 }
 
@@ -345,6 +466,9 @@ export const QA_TOOL_NAMES = [
   'qa_list_test_cases',
   'qa_create_test_cases',
   'qa_set_status',
+  'qa_list_interfaces',
+  'qa_create_interfaces',
+  'qa_run_interface',
 ] as const
 
 /** 在宿主 ctx 上注册全部 qa.* 工具；返回集合销毁函数。 */
