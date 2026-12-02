@@ -573,3 +573,15 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 ## 30. 增补（2026-12-03，v1.6.0 缺陷台账导出）
 
 - `GET /qa/api/defects/export`：导出全部缺陷为 Markdown 台账（摘要表 + 明细：严重级/状态/关联运行/描述/预期/实际/复现步骤），返回 `{ ok, filename, contentType, count, content }`；缺陷页「导出台账（Markdown）」按钮直接下载。只读、无新实体。
+
+## 31. 增补（2026-12-03，v1.7 APP 自动化骨架）
+
+- 新增实体 `Device`（编号 `DEV-###`，域表 `devices`）：`{ id, name, platform: android|ios, serial, status: online|offline|busy|unauthorized, source: manual|adb, note, meta }`；v1.7 仅登记与 adb 探测，不做真机执行。
+- 新增实体 `AppScript`（编号 `APP-###`，域表 `appscripts`）：`{ id, name, platform, description, source（Appium/WebdriverIO 脚本文本）, lastRunId, meta }`；v1.7 只做资产登记/编辑，执行推迟 v2。
+- 路由：`GET|POST /qa/api/devices`、`GET /qa/api/devices/detect`（`ctx.subprocess.resolveExecutable('adb')` + `adb devices -l`，不可用时返回 hint「未找到 adb…」）、`GET|PATCH|DELETE /qa/api/devices/:id`、`GET|POST /qa/api/appscripts`、`GET|PATCH|DELETE /qa/api/appscripts/:id`；counter 新增 `device`、`app`；域 v17。
+- 推迟：设备投屏工作台、环境与模拟、Appium/uiautomator2 执行、视觉模型操作、录制回放、批量回归（roadmap v2）。
+
+## 32. 增补（2026-12-03，v1.7.0 YAML 资产导出）
+
+- `GET /qa/api/assets/export?format=yaml|json`：导出项目、文档、功能模块、业务规则、测试点、用例、接口、环境、节点流、夹具、套件、执行计划、Web 脚本、压测场景、设备、APP 脚本共 16 张资产表；返回 `{ ok, filename, contentType, content }`（JSON 信封，便于客户端 Blob 下载）。
+- 不含运行记录、缺陷、设置与密钥（环境变量中的 secret 本就不落域表，值为空）；YAML 由 `yaml` 包 stringify。项目设置与数据页「导出资产 YAML」使用。

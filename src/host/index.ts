@@ -11,6 +11,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { readFile, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
@@ -36,6 +37,10 @@ import {
   webFlowPatch,
   perfScenarioCreate,
   perfScenarioPatch,
+  deviceCreate,
+  devicePatch,
+  appScriptCreate,
+  appScriptPatch,
   type Assertion,
   type ExtractRule,
   formatId,
@@ -69,6 +74,8 @@ import {
   type DbConnection,
   type WebFlow,
   type PerfScenario,
+  type DeviceRecord,
+  type AppScript,
   type Doc,
   type Environment,
   type Fixture,
@@ -93,6 +100,7 @@ import {
 } from '../shared/entities.js'
 import { domainSpec } from './domain.js'
 import { assertUrlAllowed, executeApi } from './executor.js'
+import { stringify as toYaml } from 'yaml'
 import { runPerf } from './perf.js'
 import { buildDependencyGraph } from './dependency.js'
 import { MissingVariablesError, joinUrl, substituteVars } from './http-util.js'
@@ -204,12 +212,12 @@ type DomainFacility = {
 
 type CounterKind =
   | 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
-  | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow' | 'perf'
+  | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow' | 'perf' | 'device' | 'app'
 
 const PREFIX: Record<
   CounterKind,
   'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'
-  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF'
+  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP'
 > = {
   doc: 'DOC',
   tp: 'TP',
@@ -229,6 +237,8 @@ const PREFIX: Record<
   db: 'DB',
   flow: 'FLOW',
   perf: 'PERF',
+  device: 'DEV',
+  app: 'APP',
 }
 
 const nowIso = () => new Date().toISOString()
@@ -483,7 +493,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     name: '演示项目',
     counters: {
       doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0,
+      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0,
     },
     createdAt: at,
     updatedAt: at,
@@ -1339,13 +1349,15 @@ export function apply(ctx: {
               dbConnections: domain.table<DbConnection>('dbconnections').size,
               webFlows: domain.table<WebFlow>('webflows').size,
               perfScenarios: domain.table<PerfScenario>('perfscenarios').size,
+              devices: domain.table<DeviceRecord>('devices').size,
+              appScripts: domain.table<AppScript>('appscripts').size,
               smoke: domain.table<unknown>('smoke').size,
             },
           }
       send(res, 200, {
         ok: true,
         name,
-        version: '1.6.0-dev.0',
+        version: '1.7.0-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1547,6 +1559,7 @@ export function apply(ctx: {
           'PATCH /qa/api/clarifications/:id',
           'GET|POST /qa/api/defects',
           'GET /qa/api/defects/export',
+          'GET /qa/api/assets/export',
           'PATCH /qa/api/defects/:id',
           'GET|POST /qa/api/webscripts',
           'GET|PATCH /qa/api/webscripts/:id',
@@ -1562,6 +1575,11 @@ export function apply(ctx: {
           'GET|POST /qa/api/perf/scenarios',
           'GET|PATCH|DELETE /qa/api/perf/scenarios/:id',
           'POST /qa/api/perf/scenarios/:id/run',
+          'GET|POST /qa/api/devices',
+          'GET /qa/api/devices/detect',
+          'GET|PATCH|DELETE /qa/api/devices/:id',
+          'GET|POST /qa/api/appscripts',
+          'GET|PATCH|DELETE /qa/api/appscripts/:id',
           'POST /qa/api/smoke',
         ],
       })
@@ -1597,6 +1615,8 @@ export function apply(ctx: {
           dbConnections: (await collect(tableOf<DbConnection>('dbconnections'))).length,
           webFlows: (await collect(tableOf<WebFlow>('webflows'))).length,
           perfScenarios: (await collect(tableOf<PerfScenario>('perfscenarios'))).length,
+          devices: (await collect(tableOf<DeviceRecord>('devices'))).length,
+          appScripts: (await collect(tableOf<AppScript>('appscripts'))).length,
           fixtures: (await collect(fixtures)).length,
           suites: (await collect(suites)).length,
           plans: (await collect(plans)).length,
@@ -1652,7 +1672,7 @@ export function apply(ctx: {
         name: input.data.name,
         counters: {
           doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0,
+          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0,
         },
         createdAt: at,
         updatedAt: at,
@@ -2805,6 +2825,179 @@ export function apply(ctx: {
       }
     }
 
+    /* ---------------- APP 自动化（v1.7）：设备登记 + 脚本资产 ---------------- */
+
+    const listDevices = async (): Promise<DeviceRecord[]> => {
+      const rows: DeviceRecord[] = []
+      for await (const [, item] of tableOf<DeviceRecord>('devices').entries()) rows.push(item)
+      return rows.sort((a, b) => a.id.localeCompare(b.id))
+    }
+
+    if (method === 'GET' && path === '/qa/api/devices') {
+      send(res, 200, { ok: true, items: await listDevices() })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/devices/detect') {
+      let adbPath: string | null = null
+      let detectError: string | null = null
+      const found: Array<{ serial: string; state: string; model: string }> = []
+      try {
+        const subprocess = ctx.subprocess as { resolveExecutable?: (command: string) => Promise<string> } | undefined
+        if (!subprocess?.resolveExecutable) throw new Error('当前宿主未提供 subprocess 服务')
+        adbPath = await subprocess.resolveExecutable('adb')
+      } catch (error) {
+        detectError = error instanceof Error ? error.message : String(error)
+      }
+      if (adbPath) {
+        try {
+          const output = execFileSync(adbPath, ['devices', '-l'], { encoding: 'utf8', timeout: 3_000 })
+          for (const line of output.split('\n').slice(1)) {
+            const trimmed = line.trim()
+            if (!trimmed) continue
+            const [serial, state, ...rest] = trimmed.split(/\s+/)
+            const modelMatch = /model:(\S+)/.exec(rest.join(' '))
+            found.push({ serial, state, model: modelMatch?.[1] ?? '' })
+          }
+        } catch (error) {
+          detectError = error instanceof Error ? error.message : String(error)
+        }
+      }
+      send(res, 200, {
+        ok: true,
+        adb: { available: Boolean(adbPath), path: adbPath },
+        devices: found,
+        hint: adbPath
+          ? found.length === 0
+            ? '已找到 adb，但没有已连接且授权调试的设备。'
+            : null
+          : '未找到 adb：v1 只做设备登记与脚本资产；真机执行需要 Android SDK platform-tools（v2 计划）。',
+        error: detectError,
+      })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/devices') {
+      const input = deviceCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'device')
+      const at = nowIso()
+      const item: DeviceRecord = {
+        id,
+        name: input.data.name,
+        platform: input.data.platform ?? 'android',
+        serial: input.data.serial ?? '',
+        status: input.data.status ?? 'offline',
+        source: 'manual',
+        note: input.data.note ?? '',
+        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+      }
+      await tableOf<DeviceRecord>('devices').put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    {
+      const deviceMatch = /^\/qa\/api\/devices\/([^/]+)$/.exec(path)
+      if (deviceMatch) {
+        const deviceId = decodeURIComponent(deviceMatch[1])
+        const table = tableOf<DeviceRecord>('devices')
+        const existing = (await table.get(deviceId)) ?? null
+        if (!existing) throw new HttpError(404, `设备不存在：${deviceId}`)
+        if (method === 'GET') {
+          send(res, 200, { ok: true, item: existing })
+          return
+        }
+        if (method === 'PATCH') {
+          const input = devicePatch.safeParse(await readJson(req))
+          if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+          const updated: DeviceRecord = {
+            ...existing,
+            ...(input.data.name !== undefined ? { name: input.data.name } : {}),
+            ...(input.data.platform !== undefined ? { platform: input.data.platform } : {}),
+            ...(input.data.serial !== undefined ? { serial: input.data.serial } : {}),
+            ...(input.data.status !== undefined ? { status: input.data.status } : {}),
+            ...(input.data.note !== undefined ? { note: input.data.note } : {}),
+            meta: { ...existing.meta, updatedAt: nowIso() },
+          }
+          await table.put(deviceId, updated)
+          send(res, 200, { ok: true, item: updated })
+          return
+        }
+        if (method === 'DELETE') {
+          await table.delete?.(deviceId)
+          send(res, 200, { ok: true })
+          return
+        }
+        throw new HttpError(404, '未知的设备路由')
+      }
+    }
+
+    const listAppScripts = async (): Promise<AppScript[]> => {
+      const rows: AppScript[] = []
+      for await (const [, item] of tableOf<AppScript>('appscripts').entries()) rows.push(item)
+      return rows.sort((a, b) => a.id.localeCompare(b.id))
+    }
+
+    if (method === 'GET' && path === '/qa/api/appscripts') {
+      send(res, 200, { ok: true, items: await listAppScripts() })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/appscripts') {
+      const input = appScriptCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'app')
+      const at = nowIso()
+      const item: AppScript = {
+        id,
+        name: input.data.name,
+        platform: input.data.platform ?? 'android',
+        description: input.data.description ?? '',
+        source: input.data.source ?? '',
+        lastRunId: null,
+        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+      }
+      await tableOf<AppScript>('appscripts').put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    {
+      const appMatch = /^\/qa\/api\/appscripts\/([^/]+)$/.exec(path)
+      if (appMatch) {
+        const scriptId = decodeURIComponent(appMatch[1])
+        const table = tableOf<AppScript>('appscripts')
+        const existing = (await table.get(scriptId)) ?? null
+        if (!existing) throw new HttpError(404, `APP 脚本不存在：${scriptId}`)
+        if (method === 'GET') {
+          send(res, 200, { ok: true, item: existing })
+          return
+        }
+        if (method === 'PATCH') {
+          const input = appScriptPatch.safeParse(await readJson(req))
+          if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+          const updated: AppScript = {
+            ...existing,
+            ...(input.data.name !== undefined ? { name: input.data.name } : {}),
+            ...(input.data.platform !== undefined ? { platform: input.data.platform } : {}),
+            ...(input.data.description !== undefined ? { description: input.data.description } : {}),
+            ...(input.data.source !== undefined ? { source: input.data.source } : {}),
+            meta: { ...existing.meta, updatedAt: nowIso() },
+          }
+          await table.put(scriptId, updated)
+          send(res, 200, { ok: true, item: updated })
+          return
+        }
+        if (method === 'DELETE') {
+          await table.delete?.(scriptId)
+          send(res, 200, { ok: true })
+          return
+        }
+        throw new HttpError(404, '未知的 APP 脚本路由')
+      }
+    }
+
     if (method === 'GET' && path === '/qa/api/reports/summary') {
       const days = Math.min(Math.max(Number(url.searchParams.get('days') ?? 7) || 7, 1), 90)
       const requested = (url.searchParams.get('format') ?? 'md').toLowerCase()
@@ -3250,6 +3443,23 @@ export function apply(ctx: {
       const item: Clarification = { ...current, ...input.data, updatedAt: nowIso() }
       await clarifications.put(id, item)
       send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/assets/export') {
+      const format = (url.searchParams.get('format') ?? 'yaml').toLowerCase()
+      if (format !== 'yaml' && format !== 'json') throw new HttpError(422, 'format 仅支持 yaml 或 json')
+      const tables = ['projects', 'docs', 'functionmodules', 'businessrules', 'testpoints', 'cases', 'interfaces', 'environments', 'scenarios', 'fixtures', 'suites', 'plans', 'webscripts', 'perfscenarios', 'devices', 'appscripts'] as const
+      const payload: Record<string, unknown> = {}
+      for (const name of tables) {
+        const rows: unknown[] = []
+        for await (const [, value] of tableOf<Record<string, unknown>>(name as never).entries()) rows.push(value)
+        payload[name] = rows
+      }
+      const exportedAt = nowIso()
+      const body = format === 'json' ? JSON.stringify({ exportedAt, formatVersion: 1, ...payload }, null, 2) : toYaml({ exportedAt, formatVersion: 1, ...payload })
+      const filename = `qa-assets-${new Date().toISOString().slice(0, 10)}.${format === 'json' ? 'json' : 'yaml'}`
+      send(res, 200, { ok: true, filename, contentType: format === 'json' ? 'application/json; charset=utf-8' : 'application/yaml; charset=utf-8', content: body })
       return
     }
 

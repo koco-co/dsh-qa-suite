@@ -51,6 +51,8 @@ export const projectSchema = z.object({
     db: z.number().int().nonnegative().default(0),
     flow: z.number().int().nonnegative().default(0),
     perf: z.number().int().nonnegative().default(0),
+    device: z.number().int().nonnegative().default(0),
+    app: z.number().int().nonnegative().default(0),
     fixture: z.number().int().nonnegative().default(0),
     suite: z.number().int().nonnegative().default(0),
     plan: z.number().int().nonnegative().default(0),
@@ -352,6 +354,59 @@ export const perfResultSchema = z.object({
   errors: z.record(z.string(), z.number().int().nonnegative()).default({}),
 })
 export type PerfResult = z.infer<typeof perfResultSchema>
+
+/** Android/iOS 设备登记（v1.7）：v1 只做资产登记与 adb 探测，不执行真机自动化。 */
+export const DEVICE_PLATFORM = z.enum(['android', 'ios'])
+export const DEVICE_STATUS = z.enum(['online', 'offline', 'busy', 'unauthorized'])
+export const deviceSchema = z.object({
+  id: z.string().regex(/^DEV-\d{3,}$/),
+  name: z.string().trim().min(1).max(120),
+  platform: DEVICE_PLATFORM.default('android'),
+  serial: z.string().trim().max(200).default(''),
+  status: DEVICE_STATUS.default('offline'),
+  source: z.enum(['manual', 'adb']).default('manual'),
+  note: z.string().max(500).default(''),
+  meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
+})
+export const deviceCreate = z.object({
+  name: z.string().trim().min(1).max(120),
+  platform: DEVICE_PLATFORM.optional(),
+  serial: z.string().trim().max(200).optional(),
+  status: DEVICE_STATUS.optional(),
+  note: z.string().max(500).optional(),
+})
+export const devicePatch = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  platform: DEVICE_PLATFORM.optional(),
+  serial: z.string().trim().max(200).optional(),
+  status: DEVICE_STATUS.optional(),
+  note: z.string().max(500).optional(),
+})
+export type DeviceRecord = z.infer<typeof deviceSchema>
+
+/** APP 自动化用例（v1.7）：Appium/WebdriverIO 脚本资产；执行推迟到 v2（需 adb/模拟器）。 */
+export const appScriptSchema = z.object({
+  id: z.string().regex(/^APP-\d{3,}$/),
+  name: z.string().trim().min(1).max(120),
+  platform: DEVICE_PLATFORM.default('android'),
+  description: z.string().max(500).default(''),
+  source: z.string().max(200_000).default(''),
+  lastRunId: z.string().regex(/^RUN-\d{3,}$/).nullable().default(null),
+  meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
+})
+export const appScriptCreate = z.object({
+  name: z.string().trim().min(1).max(120),
+  platform: DEVICE_PLATFORM.optional(),
+  description: z.string().max(500).optional(),
+  source: z.string().max(200_000).optional(),
+})
+export const appScriptPatch = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  platform: DEVICE_PLATFORM.optional(),
+  description: z.string().max(500).optional(),
+  source: z.string().max(200_000).optional(),
+})
+export type AppScript = z.infer<typeof appScriptSchema>
 
 export const runSchema = z.object({
   id: z.string().regex(/^RUN-\d{3,}$/),
@@ -894,6 +949,8 @@ export type Overview = {
     dbConnections: number
     webFlows: number
     perfScenarios: number
+    devices: number
+    appScripts: number
   }
   recentDocs: Doc[]
   /** 测试设计进度（确认数 / 总数），依据当前资产状态即时计算。 */
@@ -919,7 +976,7 @@ export const ID_WIDTH = 3
 export function formatId(
   prefix:
     | 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN'
-    | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF',
+    | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP',
   n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }

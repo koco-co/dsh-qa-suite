@@ -7753,6 +7753,19 @@ window.__ModuleLoader__.load({
       const tables = backup.data?.tables ?? {}
       const names = Object.keys(tables).sort()
       const total = names.reduce((sum, name) => sum + Object.keys(tables[name] ?? {}).length, 0)
+      async function exportAssets(): Promise<void> {
+        setBusy(true)
+        setLocalError(null)
+        try {
+          const exported = (await call('/qa/api/assets/export?format=yaml')) as { filename: string; content: string; contentType: string }
+          downloadFile(exported.filename, exported.content, exported.contentType || 'application/yaml; charset=utf-8')
+          setMessage('已导出资产 YAML（含接口/用例/文档等，不含密钥）。')
+        } catch (err) {
+          setLocalError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
       function download(): void {
         if (!backup.data) return
         downloadFile(
@@ -7802,6 +7815,7 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'qa-row' },
             h('button', { type: 'button', className: 'qa-btn', onClick: download, disabled: !backup.data }, '导出备份 JSON'),
+            h('button', { type: 'button', className: 'qa-btn', onClick: () => { void exportAssets() }, disabled: busy }, '导出资产 YAML'),
             h('button', { type: 'button', className: 'qa-btn qa-btn-ghost', onClick: () => backup.reload() }, '刷新统计'),
           ),
           names.length === 0
@@ -8359,6 +8373,214 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /* ---------------- v1.7：APP 自动化（设备登记 + 脚本资产） ---------------- */
+
+    interface DeviceItem {
+      id: string
+      name: string
+      platform: string
+      serial: string
+      status: string
+      source: string
+      note: string
+      meta: { updatedAt: string }
+    }
+
+    interface AppScriptItem {
+      id: string
+      name: string
+      platform: string
+      description: string
+      source: string
+      lastRunId: string | null
+      meta: { updatedAt: string }
+    }
+
+    const DEVICE_STATUS_LABEL: Record<string, string> = { online: '在线', offline: '离线', busy: '占用', unauthorized: '未授权' }
+
+    function DevicesPage(): JSX.Element {
+      const list = useLoad<{ items: DeviceItem[] }>(() => call('/qa/api/devices'), [])
+      const [name, setName] = useState('')
+      const [platform, setPlatform] = useState('android')
+      const [serial, setSerial] = useState('')
+      const [note, setNote] = useState('')
+      const [detect, setDetect] = useState<{ adb: { available: boolean; path: string | null }; devices: Array<{ serial: string; state: string; model: string }>; hint: string | null; error: string | null } | null>(null)
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const items = list.data?.items ?? []
+
+      const submit = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          await call('/qa/api/devices', { method: 'POST', body: JSON.stringify({ name, platform, serial, note }) })
+          setName('')
+          setSerial('')
+          setNote('')
+          list.reload()
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const runDetect = async (): Promise<void> => {
+        setBusy(true)
+        setError(null)
+        try {
+          setDetect((await call('/qa/api/devices/detect')) as typeof detect)
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const patchStatus = async (id: string, status: string): Promise<void> => {
+        setBusy(true)
+        try {
+          await call(`/qa/api/devices/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) })
+          list.reload()
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h('div', { className: 'qa-panel qa-stack' },
+          h('div', { className: 'qa-panel-head' }, h('strong', null, '设备管理'), h('button', { type: 'button', className: 'qa-btn', onClick: runDetect, disabled: busy }, '刷新设备')),
+          h('p', { className: 'qa-hint' }, 'v1.7 只做设备登记与 adb 探测；真机自动化执行需要 Android SDK/模拟器与 Appium（v2 计划）。'),
+          detect
+            ? h('div', { className: 'qa-hint' }, detect.adb.available
+                ? `adb：${detect.adb.path}；检测到 ${detect.devices.length} 台设备${detect.devices.length ? `（${detect.devices.map((item) => `${item.serial} ${item.state}${item.model ? ` ${item.model}` : ''}`).join('；')}）` : ''}`
+                : (detect.hint ?? '未找到 adb。'))
+            : null,
+          h('form', { className: 'qa-form', onSubmit: submit },
+            h('label', null, '设备名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：Pixel 7 模拟器', required: true })),
+            h('label', null, '平台', h('select', { value: platform, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPlatform(event.target.value) }, h('option', { value: 'android' }, 'Android'), h('option', { value: 'ios' }, 'iOS'))),
+            h('label', null, '序列号/地址', h('input', { value: serial, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setSerial(event.target.value), placeholder: '可选，例如 emulator-5554' })),
+            h('label', null, '备注', h('input', { value: note, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setNote(event.target.value), placeholder: '可选' })),
+            h('div', { className: 'qa-form-actions' }, h('button', { type: 'submit', disabled: busy }, busy ? '保存中…' : '登记设备')),
+          ),
+          error ? h('p', { className: 'qa-error' }, error) : null,
+        ),
+        h('div', { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('strong', null, '已登记设备'), h('span', { className: 'qa-hint' }, `${items.length} 台`)),
+          items.length === 0
+            ? h(Empty, { text: '还没有登记设备。可先手动登记，或点「刷新设备」检测 adb。' })
+            : h('table', { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '平台'), h('th', null, '序列号'), h('th', null, '状态'), h('th', null, '来源'), h('th', null, '更新时间'), h('th', null, '操作'))),
+                h('tbody', null, items.map((item) => h('tr', { key: item.id },
+                  h('td', null, item.id),
+                  h('td', null, item.name),
+                  h('td', null, item.platform),
+                  h('td', null, item.serial || '-'),
+                  h('td', null, h('select', { className: 'qa-select', value: item.status, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => patchStatus(item.id, event.target.value) }, Object.keys(DEVICE_STATUS_LABEL).map((status) => h('option', { key: status, value: status }, DEVICE_STATUS_LABEL[status])))),
+                  h('td', null, item.source === 'adb' ? 'adb' : '手动'),
+                  h('td', null, nowText(item.meta.updatedAt)),
+                  h('td', null, h('button', { type: 'button', className: 'qa-btn', onClick: async () => { await call(`/qa/api/devices/${item.id}`, { method: 'DELETE' }); list.reload() } }, '删除')),
+                ))),
+              ),
+        ),
+      )
+    }
+
+    function AppScriptsPage(): JSX.Element {
+      const list = useLoad<{ items: AppScriptItem[] }>(() => call('/qa/api/appscripts'), [])
+      const [editing, setEditing] = useState<string | null>(null)
+      const [name, setName] = useState('')
+      const [platform, setPlatform] = useState('android')
+      const [description, setDescription] = useState('')
+      const [source, setSource] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const items = list.data?.items ?? []
+
+      const reset = (): void => {
+        setEditing(null)
+        setName('')
+        setPlatform('android')
+        setDescription('')
+        setSource('')
+      }
+
+      const save = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          if (editing) {
+            await call(`/qa/api/appscripts/${editing}`, { method: 'PATCH', body: JSON.stringify({ name, platform, description, source }) })
+          } else {
+            await call('/qa/api/appscripts', { method: 'POST', body: JSON.stringify({ name, platform, description, source }) })
+          }
+          reset()
+          list.reload()
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const startEdit = (item: AppScriptItem): void => {
+        setEditing(item.id)
+        setName(item.name)
+        setPlatform(item.platform)
+        setDescription(item.description)
+        setSource(item.source)
+      }
+
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h('div', { className: 'qa-panel qa-stack' },
+          h('div', { className: 'qa-panel-head' }, h('strong', null, editing ? `编辑 ${editing}` : '新建 APP 自动化用例')),
+          h('p', { className: 'qa-hint' }, 'v1.7 只做 Appium/WebdriverIO 脚本资产登记与编辑；真机执行在 v2 接入（需要 adb + 模拟器/真机）。'),
+          h('form', { className: 'qa-form', onSubmit: save },
+            h('label', null, '名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), required: true })),
+            h('label', null, '平台', h('select', { value: platform, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPlatform(event.target.value) }, h('option', { value: 'android' }, 'Android'), h('option', { value: 'ios' }, 'iOS'))),
+            h('label', null, '说明', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '可选' })),
+            h('label', null, '脚本内容（Appium / WebdriverIO，TS/JS）', h('textarea', { value: source, rows: 8, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSource(event.target.value), placeholder: '// 例如：await driver.$("~login").click()' })),
+            h('div', { className: 'qa-form-actions' },
+              editing ? h('button', { type: 'button', className: 'qa-btn', onClick: reset }, '取消编辑') : null,
+              h('button', { type: 'submit', disabled: busy }, busy ? '保存中…' : editing ? '保存修改' : '创建脚本'),
+            ),
+          ),
+          error ? h('p', { className: 'qa-error' }, error) : null,
+        ),
+        h('div', { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('strong', null, '自动化用例'), h('span', { className: 'qa-hint' }, `${items.length} 个脚本`)),
+          items.length === 0
+            ? h(Empty, { text: '还没有 APP 自动化用例。先新建一个脚本资产。' })
+            : h('table', { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '平台'), h('th', null, '说明'), h('th', null, '字符数'), h('th', null, '更新时间'), h('th', null, '操作'))),
+                h('tbody', null, items.map((item) => h('tr', { key: item.id },
+                  h('td', null, item.id),
+                  h('td', null, item.name),
+                  h('td', null, item.platform),
+                  h('td', null, item.description || '-'),
+                  h('td', null, String(item.source.length)),
+                  h('td', null, nowText(item.meta.updatedAt)),
+                  h('td', null,
+                    h('button', { type: 'button', className: 'qa-btn', onClick: () => startEdit(item) }, '编辑'),
+                    ' ',
+                    h('button', { type: 'button', className: 'qa-btn', title: 'v1.7 暂不支持执行（需要 adb + Appium 环境）', disabled: true }, '执行（v2）'),
+                    ' ',
+                    h('button', { type: 'button', className: 'qa-btn', onClick: async () => { await call(`/qa/api/appscripts/${item.id}`, { method: 'DELETE' }); list.reload() } }, '删除'),
+                  ),
+                ))),
+              ),
+        ),
+      )
+    }
+
     function WebOverviewPage(): JSX.Element {
       const scripts = useLoad<{ items: WebScript[] }>(() => call('/qa/api/webscripts'), [])
       const runs = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?kind=web&limit=50'), [])
@@ -8764,6 +8986,8 @@ window.__ModuleLoader__.load({
       'web:flow': WebFlowsPage,
       'web:report': WebReportPage,
       'defect:defects': DefectPage,
+      'app:devices': DevicesPage,
+      'app:cases': AppScriptsPage,
       'perf:overview': PerfOverviewPage,
       'perf:scenarios': PerfScenariosPage,
       'perf:records': PerfRecordsPage,

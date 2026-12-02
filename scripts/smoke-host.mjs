@@ -1109,7 +1109,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.6.0-dev.0' &&
+  health2.body.version === '1.7.0-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
@@ -1352,6 +1352,32 @@ expect(ledger.status === 200 && ledger.body.count >= 1, '缺陷台账导出失�
 expect(ledger.body.content.includes('| BUG-001 |'), '缺陷台账缺少 BUG-001 行')
 expect(ledger.body.content.includes('## 明细'), '缺陷台账缺少明细段')
 console.log(`- v1.6: 缺陷台账导出=${ledger.body.count} 条`)
+
+// v1.7：APP 设备登记 + 脚本资产
+const deviceCreated = await api('/qa/api/devices', { method: 'POST', body: JSON.stringify({ name: 'Pixel 模拟器', serial: 'emulator-5554', note: 'smoke' }) })
+expect(deviceCreated.status === 201 && deviceCreated.body.item.id === 'DEV-001', `设备创建失败：${JSON.stringify(deviceCreated.body).slice(0, 200)}`)
+expect((await api('/qa/api/devices')).body.items.length === 1, '设备列表异常')
+const devicePatched = await api('/qa/api/devices/DEV-001', { method: 'PATCH', body: JSON.stringify({ status: 'online' }) })
+expect(devicePatched.status === 200 && devicePatched.body.item.status === 'online', '设备状态更新失败')
+const detected = await api('/qa/api/devices/detect')
+expect(detected.status === 200 && detected.body.adb.available === false, 'adb 探测应返回不可用（测试环境无 adb）')
+expect(typeof detected.body.hint === 'string' && detected.body.hint.includes('未找到 adb'), 'adb 探测缺少提示')
+const appCreated = await api('/qa/api/appscripts', { method: 'POST', body: JSON.stringify({ name: '登录流程', platform: 'android', source: 'await driver.$("~login").click()' }) })
+expect(appCreated.status === 201 && appCreated.body.item.id === 'APP-001', `APP 脚本创建失败：${JSON.stringify(appCreated.body).slice(0, 200)}`)
+const appPatched = await api('/qa/api/appscripts/APP-001', { method: 'PATCH', body: JSON.stringify({ description: 'smoke 更新' }) })
+expect(appPatched.status === 200 && appPatched.body.item.description === 'smoke 更新', 'APP 脚本更新失败')
+await api('/qa/api/appscripts/APP-001', { method: 'DELETE' })
+expect((await api('/qa/api/appscripts')).body.items.length === 0, 'APP 脚本删除失败')
+await api('/qa/api/devices/DEV-001', { method: 'DELETE' })
+expect((await api('/qa/api/devices')).body.items.length === 0, '设备删除失败')
+console.log(`- v1.7: 设备=DEV-001 adb可用=no 脚本=APP-001 更新/删除=ok`)
+
+const assetsYaml = await api('/qa/api/assets/export?format=yaml')
+expect(assetsYaml.status === 200 && assetsYaml.body.content.includes('projects:') && assetsYaml.body.content.includes('interfaces:'), '资产 YAML 导出失败')
+expect(assetsYaml.body.filename.endsWith('.yaml'), '资产 YAML 文件名错误')
+const assetsJson = await api('/qa/api/assets/export?format=json')
+expect(assetsJson.status === 200 && JSON.parse(assetsJson.body.content).projects.length >= 1, '资产 JSON 导出失败')
+console.log(`- v1.7: 资产导出=YAML/JSON ok`)
 
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })
