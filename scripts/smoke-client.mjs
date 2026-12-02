@@ -384,7 +384,7 @@ for (const expected of ['公共流程与状态', '新建公共流程', '还没�
 }
 
 // v1.6：性能测试模块（概览/压测场景/压测记录）。
-for (const expected of ['新建压测场景', '压测场景列表', '开始压测', '压测结果', '压测记录', '最近压测活动', '导出台账（Markdown）', '导出资产 YAML']) {
+for (const expected of ['新建压测场景', '压测场景列表', '开始压测', '压测结果', '压测记录', '最近压测活动', '导出台账（Markdown）', '导出资产 YAML', 'AI 助手', '导出 PDF', '查看/编辑', '搜索标题或正文…', '近 7 天运行趋势', '缺陷严重级分布']) {
   assert(clientBundleText.includes(expected), `perf UI is missing ${JSON.stringify(expected)}`)
 }
 for (const [pageId, expected] of [['overview', '最近压测活动'], ['scenarios', '新建压测场景'], ['records', '压测记录']]) {

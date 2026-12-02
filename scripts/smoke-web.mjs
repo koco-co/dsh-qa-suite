@@ -190,6 +190,13 @@ try {
   const failSteps = failRun.body.run.steps
   expect(failSteps.length === 2 && failSteps[0].status === 'passed' && failSteps[1].status === 'failed', '失败步骤状态不对')
 
+  /* ---------- PDF 报告导出（系统 Chrome 渲染） ---------- */
+  const pdf = await api(`/qa/api/runs/${passedRun.id}/report?format=pdf`)
+  expect(pdf.status === 200 && pdf.body.format === 'pdf', `PDF 报告应 200/pdf：${JSON.stringify(pdf.body).slice(0, 200)}`)
+  const pdfBytes = Buffer.from(String(pdf.body.contentBase64 ?? ''), 'base64')
+  expect(pdfBytes.length > 1000 && pdfBytes.subarray(0, 5).toString() === '%PDF-', 'PDF 文件头无效')
+  console.log(`- pdf: ${passedRun.id} bytes=${pdfBytes.length}`)
+
   /* ---------- 历史查询 ---------- */
   const runs = await api('/qa/api/runs?limit=10')
   const webRuns = runs.body.items.filter((item) => item.kind === 'web')

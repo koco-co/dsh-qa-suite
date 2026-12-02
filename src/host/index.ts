@@ -323,6 +323,22 @@ function reportAssertions(run: Run): Array<{ where: string; type: string; ok: bo
   return run.assertions.map((item) => ({ where: '调试请求', ...item }))
 }
 
+/** 把单文件 HTML 报告渲染成 PDF（系统 Chrome，无头）。 */
+async function renderReportPdf(html: string): Promise<Buffer> {
+  const { chromium } = (await import('playwright-core')) as {
+    chromium: { launch(options: Record<string, unknown>): Promise<any> }
+  }
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, timeout: 20_000 })
+  try {
+    const page = await browser.newPage()
+    await page.setContent(html, { waitUntil: 'load', timeout: 20_000 })
+    const pdf: Buffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '12mm', bottom: '12mm', left: '10mm', right: '10mm' } })
+    return pdf
+  } finally {
+    await browser.close().catch(() => undefined)
+  }
+}
+
 /** 生成运行报告：Markdown（默认）/ JSON / 单文件 HTML。 */
 function buildRunReport(
   run: Run,
@@ -1357,7 +1373,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.7.0-dev.0',
+        version: '1.8.0-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1517,6 +1533,7 @@ export function apply(ctx: {
           'GET /qa/api/health',
           'GET /qa/api/bootstrap',
           'GET /qa/api/overview',
+          'POST /qa/api/ai/chat',
           'GET|POST /qa/api/projects',
           'GET|POST /qa/api/docs',
           'POST /qa/api/docs/import',
@@ -1544,7 +1561,7 @@ export function apply(ctx: {
           'GET /qa/api/runs',
           'GET /qa/api/reports/summary?days=&format=md|json|html',
           'GET /qa/api/runs/:id',
-          'GET /qa/api/runs/:id/report?format=md|json|html',
+          'GET /qa/api/runs/:id/report?format=md|json|html|pdf',
           'POST /qa/api/runs/:id/analyze',
           'POST /qa/api/runs/:id/cancel',
           'GET|POST /qa/api/fixtures',
@@ -1583,6 +1600,43 @@ export function apply(ctx: {
           'POST /qa/api/smoke',
         ],
       })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/ai/chat') {
+      if (!ctx.llm || !ctx.agentDefaultModel) {
+        throw new HttpError(503, '当前宿主未提供 llm/agentDefaultModel 服务，无法执行 AI 对话')
+      }
+      const selection = ctx.agentDefaultModel.currentSelection()
+      if (!selection) throw new HttpError(503, '未配置默认模型，请在宿主设置中选择模型后再试')
+      const body = (await readJson(req)) as { prompt?: unknown; context?: unknown }
+      const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
+      if (!prompt) throw new HttpError(422, '请输入问题')
+      if (prompt.length > 4000) throw new HttpError(422, '问题不能超过 4000 字符')
+      const context = typeof body.context === 'string' ? body.context.slice(0, 4000) : ''
+      const system = [
+        '你是 DSH QA 测试平台的内嵌助手，面向软件测试工程师。',
+        '只依据用户提供的问题与上下文回答；需要事实时先说明不知道，不要编造接口字段、编号或执行结果。',
+        '回答用中文，简洁、可执行；涉及写操作时提示用户到对应页面操作（本助手不直接改数据）。',
+      ].join('\n')
+      const messages = [{ role: 'user' as const, content: [{ type: 'text' as const, text: context ? `上下文：\n${context}\n\n问题：\n${prompt}` : prompt }] }]
+      let text = ''
+      let failure: string | null = null
+      try {
+        for await (const chunk of ctx.llm.stream({ ...selection, system, messages, temperature: 0.3 })) {
+          if (chunk.type === 'text-delta') text += chunk.text
+          if (chunk.type === 'finish') {
+            const reason = chunk.reason as { kind?: string; failure?: { message?: string } } | undefined
+            if (reason && reason.kind !== 'stop' && reason.kind !== 'tool-calls') {
+              failure = `模型调用未正常结束（${reason.kind ?? 'unknown'}）：${reason.failure?.message ?? '未知原因'}`
+            }
+          }
+        }
+      } catch (error) {
+        throw new HttpError(502, `模型调用失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (failure) throw new HttpError(502, failure)
+      send(res, 200, { ok: true, text, model: `${selection.provider}/${selection.model}` })
       return
     }
 
@@ -1650,6 +1704,26 @@ export function apply(ctx: {
           })),
         recentDocs: allDocs.slice(0, 3),
         recentRuns: allRuns.slice(0, 3),
+        runsTrend: (() => {
+          const days: Array<{ date: string; passed: number; failed: number }> = []
+          for (let offset = 6; offset >= 0; offset -= 1) {
+            const day = new Date(Date.now() - offset * 86_400_000)
+            const date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+            const dayRuns = allRuns.filter((run) => run.startedAt.slice(0, 10) === date)
+            days.push({
+              date,
+              passed: dayRuns.filter((run) => run.status === 'passed').length,
+              failed: dayRuns.filter((run) => run.status === 'failed' || run.status === 'error').length,
+            })
+          }
+          return days
+        })(),
+        defectSeverity: {
+          blocker: allDefects.filter((item) => item.severity === 'blocker').length,
+          critical: allDefects.filter((item) => item.severity === 'critical').length,
+          normal: allDefects.filter((item) => item.severity === 'normal').length,
+          minor: allDefects.filter((item) => item.severity === 'minor').length,
+        },
       }
       send(res, 200, { ok: true, ...overview })
       return
@@ -1793,7 +1867,12 @@ export function apply(ctx: {
     }
 
     if (method === 'GET' && path === '/qa/api/docs') {
-      send(res, 200, { ok: true, items: (await collect(docs)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) })
+      const keyword = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+      let items = (await collect(docs)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      if (keyword) {
+        items = items.filter((item) => `${item.title}\n${item.content}`.toLowerCase().includes(keyword))
+      }
+      send(res, 200, { ok: true, items })
       return
     }
 
@@ -3053,8 +3132,18 @@ export function apply(ctx: {
       const item = await runs.get(id)
       if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
       const requested = (url.searchParams.get('format') ?? 'md').toLowerCase()
-      const format = requested === 'json' || requested === 'html' ? requested : 'md'
       const linked = item.defectId ? ((await defects.get(item.defectId)) ?? null) : null
+      if (requested === 'pdf') {
+        const html = buildRunReport(item, linked, 'html').content
+        try {
+          const pdf = await renderReportPdf(html)
+          send(res, 200, { ok: true, format: 'pdf', filename: `${item.id}.pdf`, contentType: 'application/pdf', contentBase64: pdf.toString('base64') })
+        } catch (error) {
+          throw new HttpError(502, `PDF 渲染失败：${error instanceof Error ? error.message : String(error)}`)
+        }
+        return
+      }
+      const format = requested === 'json' || requested === 'html' ? requested : 'md'
       send(res, 200, { ok: true, ...buildRunReport(item, linked, format) })
       return
     }

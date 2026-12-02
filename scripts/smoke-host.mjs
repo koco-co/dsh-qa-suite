@@ -105,6 +105,12 @@ const ctx = {
     stream(options) {
       llmCalls.push(options)
       const system = String(options.system ?? '')
+      if (system.includes('内嵌助手')) {
+        return (async function* () {
+          yield { type: 'text-delta', index: 0, text: '这是内嵌助手的冒烟回答：请先在接口模块完成导入。' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        })()
+      }
       if (system.includes('测试用例草稿')) {
         const text = JSON.stringify({
           cases: [
@@ -243,6 +249,17 @@ expect(overview.status === 200, 'overview 失败')
 expect(overview.body.counts.docs === 1 && overview.body.counts.testpoints === 1 && overview.body.counts.cases === 1, `overview 计数错误：${JSON.stringify(overview.body.counts)}`)
 expect(overview.body.recentDocs.length === 1 && overview.body.recentDocs[0].title === '演示 PRD', 'recentDocs 错误')
 
+const docSearchHit = await api('/qa/api/docs?q=' + encodeURIComponent('登录需求'))
+expect(docSearchHit.status === 200 && docSearchHit.body.items.length >= 1, '文档全文检索未命中')
+const docSearchMiss = await api('/qa/api/docs?q=' + encodeURIComponent('不存在的关键字zzz'))
+expect(docSearchMiss.status === 200 && docSearchMiss.body.items.length === 0, '文档全文检索误命中')
+const aiChat = await api('/qa/api/ai/chat', { method: 'POST', body: JSON.stringify({ prompt: '帮我梳理登录测试点' }) })
+expect(aiChat.status === 200 && String(aiChat.body.text ?? '').includes('内嵌助手的冒烟回答'), 'AI 对话回答异常')
+expect(aiChat.body.model === 'fake/fake-model', 'AI 对话模型标识异常')
+const aiChatEmpty = await api('/qa/api/ai/chat', { method: 'POST', body: JSON.stringify({ prompt: '' }) })
+expect(aiChatEmpty.status === 422, `AI 空问题应返回 422，实际 ${aiChatEmpty.status}`)
+console.log(`- v1.8: 文档检索=${docSearchHit.body.items.length} AI对话=ok`)
+
 const notFound = await api('/qa/api/docs/NOPE')
 expect(notFound.status === 404, '未知文档应 404')
 
@@ -380,8 +397,8 @@ expect(
   `AI 生成用例失败：${JSON.stringify(generate.body)}`,
 )
 expect(
-  llmCalls.length === 1 && String(llmCalls[0].system).includes('测试用例草稿'),
-  `生成用例应调用一次模型且使用生成提示：${JSON.stringify(llmCalls.map((item) => item.system))}`,
+  llmCalls.some((item) => String(item.system).includes('测试用例草稿')),
+  `生成用例应使用生成提示：${JSON.stringify(llmCalls.map((item) => item.system))}`,
 )
 const generatedIds = generate.body.created.map((item) => item.id)
 expect(generatedIds.every((id) => /^CASE-\d{3,}$/.test(id)), `生成用例编号错误：${generatedIds.join(',')}`)
@@ -674,7 +691,7 @@ expect(
     !reportHtmlText.includes('undefined'),
   'HTML 报告导出错误',
 )
-const reportDefault = await api(`/qa/api/runs/${failRun.body.run.id}/report?format=pdf`)
+const reportDefault = await api(`/qa/api/runs/${failRun.body.run.id}/report?format=docx`)
 expect(reportDefault.status === 200 && reportDefault.body.format === 'md', '非法 format 应回退为 Markdown')
 const reportMissing = await api('/qa/api/runs/RUN-999/report')
 expect(reportMissing.status === 404, `不存在的运行导出应 404，实际 ${reportMissing.status}`)
@@ -714,7 +731,7 @@ expect(
     !String(summaryHtml.body.content).includes('undefined'),
   '汇总报告（HTML）错误',
 )
-const summaryFallback = await api('/qa/api/reports/summary?format=pdf')
+const summaryFallback = await api('/qa/api/reports/summary?format=docx')
 expect(summaryFallback.status === 200 && summaryFallback.body.format === 'md', '汇总报告非法 format 应回退 md')
 
 const toolGenerateScenario = await registeredTools.get('qa_generate_cases_for_scenario').execute({ scenarioId: 'SCN-001', count: 1 }, undefined)
@@ -1109,7 +1126,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.7.0-dev.0' &&
+  health2.body.version === '1.8.0-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&

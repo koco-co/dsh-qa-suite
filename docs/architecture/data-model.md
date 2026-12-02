@@ -585,3 +585,10 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 
 - `GET /qa/api/assets/export?format=yaml|json`：导出项目、文档、功能模块、业务规则、测试点、用例、接口、环境、节点流、夹具、套件、执行计划、Web 脚本、压测场景、设备、APP 脚本共 16 张资产表；返回 `{ ok, filename, contentType, content }`（JSON 信封，便于客户端 Blob 下载）。
 - 不含运行记录、缺陷、设置与密钥（环境变量中的 secret 本就不落域表，值为空）；YAML 由 `yaml` 包 stringify。项目设置与数据页「导出资产 YAML」使用。
+
+## 33. 增补（2026-12-03，v1.8.0 内嵌 AI / 文档编辑 / PDF / 概览增强）
+
+- **内嵌 AI 助手**：`POST /qa/api/ai/chat` body `{prompt 1..4000, context? ≤4000}`；使用宿主默认模型（`agentDefaultModel.currentSelection()`）流式收集文本后一次性返回 `{ok,text,model}`；无 llm/未配模型 503、空问题 422、模型异常 502。只读问答，不写数据（ADR-0038）。
+- **文档检索与编辑**：`GET /qa/api/docs?q=` 对标题+正文做大小写无关包含匹配；`PATCH /qa/api/docs/:id` 已支持 title/content/format/status（客户端「查看/编辑」抽屉直接复用）。
+- **PDF 报告**：`GET /qa/api/runs/:id/report?format=pdf` 先生成单文件 HTML，再用系统 Chrome（`playwright-core` + `channel:'chrome'`）无头渲染 A4 PDF，返回 JSON 信封 `{format:'pdf',filename,contentType,contentBase64}`；渲染失败 502。PDF 不是必需链路，失败时可继续用 HTML。
+- **概览增强**：`/qa/api/overview` 增 `runsTrend[7]`（本地日期，通过/失败计数）与 `defectSeverity`（blocker/critical/normal/minor 分布）；对应概览「近 7 天运行趋势」「缺陷严重级分布」两个面板。

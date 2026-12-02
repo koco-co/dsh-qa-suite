@@ -39,6 +39,23 @@ const CSS_TEXT = `
 .qa-progress-label { display:flex; justify-content:space-between; gap:12px; font-size:12px; color:#4b5563; }
 .qa-progress { height:8px; background:#eef2f7; border-radius:999px; overflow:hidden; }
 .qa-progress-fill { height:100%; background:#247bbf; border-radius:999px; }
+.qa-trend { display:flex; align-items:flex-end; gap:8px; height:96px; padding-top:6px; }
+.qa-trend-col { flex:1; display:flex; flex-direction:column; align-items:center; gap:4px; }
+.qa-trend-bars { display:flex; align-items:flex-end; gap:2px; height:72px; }
+.qa-trend-bar { width:8px; border-radius:2px 2px 0 0; }
+.qa-trend-pass { background:#1f9d63; }
+.qa-trend-fail { background:#d64545; }
+.qa-trend-label { font-size:11px; color:#8a94a6; white-space:nowrap; }
+.qa-sev-list { display:flex; flex-direction:column; gap:8px; }
+.qa-sev-row { display:flex; align-items:center; gap:8px; }
+.qa-sev-name { width:44px; font-size:12px; color:#5a6472; }
+.qa-sev-bar { flex:1; height:8px; border-radius:999px; background:#eef2f7; overflow:hidden; }
+.qa-sev-bar > div { height:100%; border-radius:999px; }
+.qa-sev-num { width:26px; text-align:right; font-variant-numeric:tabular-nums; font-size:12px; color:#5a6472; }
+.qa-ai-launcher { position:fixed; right:28px; bottom:28px; z-index:40; border-radius:999px; padding:10px 18px; box-shadow:0 6px 24px rgba(20,40,70,.25); }
+.qa-ai-answer { white-space:pre-wrap; background:#f7f9fc; border:1px solid #e3e9f2; border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.65; color:#26303d; max-height:420px; overflow:auto; }
+.qa-doc-editor { display:flex; flex-direction:column; gap:10px; }
+.qa-doc-editor textarea { min-height:340px; font-family:inherit; }
 .qa-panel { border:1px solid #e5e7eb; border-radius:10px; background:#fff; overflow:hidden; }
 .qa-panel-head { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid #eef0f3; gap:12px; }
 .qa-panel-head h3 { margin:0; font-size:13px; font-weight:600; }
@@ -787,6 +804,8 @@ window.__ModuleLoader__.load({
       modules: Array<{ id: string; name: string; status: string; ruleCount: number; caseCount: number; updatedAt: string }>
       recentDocs: Array<{ id: string; title: string; status: string; updatedAt: string }>
       recentRuns: Array<{ id: string; kind: string; status: string; startedAt: string }>
+      runsTrend: Array<{ date: string; passed: number; failed: number }>
+      defectSeverity: Record<string, number>
     }
 
     function ProgressRow(props: { label: string; current: number; total: number }): JSX.Element {
@@ -896,6 +915,68 @@ window.__ModuleLoader__.load({
               )
             : h(Empty, { text: '从第一份需求文档开始：在「项目文档」粘贴 PRD，再用「测试模式」会话生成功能模块、业务规则与测试点草稿。' }),
         ),
+        h(
+          'div',
+          { className: 'qa-dash-grid' },
+          h(
+            'div',
+            { className: 'qa-panel' },
+            h('div', { className: 'qa-panel-head' }, h('h3', null, '近 7 天运行趋势'), h('span', { className: 'qa-hint' }, '按天统计通过 / 失败')),
+            (() => {
+              const trend = overview.data?.runsTrend ?? []
+              if (trend.length === 0) return h(Empty, { text: '还没有运行记录。' })
+              const max = Math.max(1, ...trend.map((day) => day.passed + day.failed))
+              return h(
+                'div',
+                { className: 'qa-trend' },
+                trend.map((day) => {
+                  const passH = Math.round((day.passed / max) * 72)
+                  const failH = Math.round((day.failed / max) * 72)
+                  return h(
+                    'div',
+                    { key: day.date, className: 'qa-trend-col', title: `${day.date}：通过 ${day.passed} / 失败 ${day.failed}` },
+                    h(
+                      'div',
+                      { className: 'qa-trend-bars' },
+                      h('div', { className: 'qa-trend-bar qa-trend-pass', style: { height: `${Math.max(passH, day.passed > 0 ? 3 : 0)}px` } }),
+                      h('div', { className: 'qa-trend-bar qa-trend-fail', style: { height: `${Math.max(failH, day.failed > 0 ? 3 : 0)}px` } }),
+                    ),
+                    h('div', { className: 'qa-trend-label' }, day.date.slice(5)),
+                  )
+                }),
+              )
+            })(),
+          ),
+          h(
+            'div',
+            { className: 'qa-panel' },
+            h('div', { className: 'qa-panel-head' }, h('h3', null, '缺陷严重级分布'), h('span', { className: 'qa-hint' }, '未关闭与已关闭合计')),
+            (() => {
+              const severity = overview.data?.defectSeverity ?? {}
+              const rows = [
+                { key: 'blocker', label: '阻断', color: '#b42318' },
+                { key: 'critical', label: '严重', color: '#d64545' },
+                { key: 'normal', label: '一般', color: '#e08a00' },
+                { key: 'minor', label: '轻微', color: '#8a94a6' },
+              ]
+              const total = rows.reduce((sum, row) => sum + (severity[row.key] ?? 0), 0)
+              if (total === 0) return h(Empty, { text: '还没有缺陷记录。' })
+              return h(
+                'div',
+                { className: 'qa-sev-list' },
+                rows.map((row) =>
+                  h(
+                    'div',
+                    { key: row.key, className: 'qa-sev-row' },
+                    h('span', { className: 'qa-sev-name' }, row.label),
+                    h('div', { className: 'qa-sev-bar' }, h('div', { style: { width: `${Math.round(((severity[row.key] ?? 0) / total) * 100)}%`, background: row.color } })),
+                    h('span', { className: 'qa-sev-num' }, String(severity[row.key] ?? 0)),
+                  ),
+                ),
+              )
+            })(),
+          ),
+        ),
         h('div', { className: 'qa-hint' }, 'AI 生成走「测试模式」预设的 qa.* 工具（只写草稿）；环境密钥只存 DSH 凭据，运行记录自动脱敏。'),
       )
     }
@@ -910,7 +991,12 @@ window.__ModuleLoader__.load({
     }
 
     function DocsTab(): JSX.Element {
-      const docs = useLoad<{ items: DocItem[] }>(() => call('/qa/api/docs'), [])
+      const [search, setSearch] = useState('')
+      const docs = useLoad<{ items: DocItem[] }>(() => call(`/qa/api/docs${search.trim() ? `?q=${encodeURIComponent(search.trim())}` : ''}`), [search])
+      const [selected, setSelected] = useState<DocItem | null>(null)
+      const [editTitle, setEditTitle] = useState('')
+      const [editContent, setEditContent] = useState('')
+      const [saveBusy, setSaveBusy] = useState(false)
       const [openForm, setOpenForm] = useState(false)
       const [title, setTitle] = useState('')
       const [content, setContent] = useState('')
@@ -972,6 +1058,31 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const openDoc = (doc: DocItem): void => {
+        setSelected(doc)
+        setEditTitle(doc.title)
+        setEditContent(doc.content ?? '')
+        setError(null)
+      }
+
+      const saveDoc = async (): Promise<void> => {
+        if (!selected) return
+        setSaveBusy(true)
+        setError(null)
+        try {
+          const data = await call(`/qa/api/docs/${selected.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ title: editTitle.trim(), content: editContent }),
+          })
+          setSelected(data.item as DocItem)
+          docs.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setSaveBusy(false)
+        }
+      }
+
       const items = docs.data?.items ?? []
       return h(
         'div',
@@ -987,6 +1098,13 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'qa-row' },
+              h('input', {
+                value: search,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => setSearch(event.target.value),
+                placeholder: '搜索标题或正文…',
+                'aria-label': '搜索需求文档',
+                style: { width: 200 },
+              }),
               h(
                 'button',
                 {
@@ -1026,7 +1144,14 @@ window.__ModuleLoader__.load({
                       h('td', null, doc.title, h('div', { className: 'qa-hint' }, doc.content ? `${doc.content.length} 字符` : '空内容')),
                       h('td', null, h(Badge, { status: doc.status })),
                       h('td', { className: 'qa-hint' }, nowText(doc.updatedAt)),
-                      h('td', null, doc.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => confirm(doc.id) }, '确认') : h('span', { className: 'qa-hint' }, '已生效')),
+                      h(
+                        'td',
+                        null,
+                        h('div', { className: 'qa-row', style: { gap: 6 } },
+                          h('button', { className: 'qa-btn', onClick: () => openDoc(doc) }, '查看/编辑'),
+                          doc.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => confirm(doc.id) }, '确认') : h('span', { className: 'qa-hint' }, '已生效'),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -1042,6 +1167,32 @@ window.__ModuleLoader__.load({
               )
             : null,
         ),
+        selected
+          ? h(
+              Drawer,
+              {
+                title: `文档 ${selected.id}`,
+                subtitle: `${selected.format} · ${selected.content.length} 字符 · ${selected.status}`,
+                wide: true,
+                onClose: () => setSelected(null),
+              },
+              h(ErrorBanner, { error }),
+              h(
+                'div',
+                { className: 'qa-doc-editor' },
+                h(Field, { label: '标题' }, h('input', { value: editTitle, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setEditTitle(event.target.value) })),
+                h(Field, { label: '正文（Markdown / 纯文本）' }, h('textarea', { value: editContent, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setEditContent(event.target.value) })),
+                h(
+                  'div',
+                  { className: 'qa-row' },
+                  h('button', { className: 'qa-btn qa-btn-primary', disabled: saveBusy || !editTitle.trim(), onClick: () => { void saveDoc() } }, saveBusy ? '保存中…' : '保存'),
+                  selected.status === 'draft'
+                    ? h('button', { className: 'qa-btn', onClick: () => { void confirm(selected.id); setSelected(null) } }, '确认生效')
+                    : h('span', { className: 'qa-hint' }, '已生效（修改会自动保存为已生效内容）'),
+                ),
+              ),
+            )
+          : null,
       )
     }
 
@@ -3397,8 +3548,8 @@ window.__ModuleLoader__.load({
 
     /** 运行记录详情抽屉：请求 / 响应 / 断言明细 / 提取变量 / 错误 + AI 失败归因 + 缺陷闭环。 */
     /** 触发浏览器下载（运行报告导出：Markdown / JSON / HTML）。 */
-    function downloadFile(filename: string, content: string, mime: string): void {
-      const blob = new Blob([content], { type: mime })
+    function downloadFile(filename: string, content: string | Blob, mime: string): void {
+      const blob = content instanceof Blob ? content : new Blob([content], { type: mime })
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
@@ -3413,17 +3564,25 @@ window.__ModuleLoader__.load({
     function ReportExportSection({ run }: { run: RunRecord }): JSX.Element {
       const [busy, setBusy] = useState<string | null>(null)
       const [error, setError] = useState<string | null>(null)
-      const formats: Array<{ value: 'md' | 'json' | 'html'; label: string }> = [
+      const formats: Array<{ value: 'md' | 'json' | 'html' | 'pdf'; label: string }> = [
         { value: 'md', label: '导出 Markdown' },
         { value: 'json', label: '导出 JSON' },
         { value: 'html', label: '导出 HTML' },
+        { value: 'pdf', label: '导出 PDF' },
       ]
-      const exportAs = async (format: 'md' | 'json' | 'html'): Promise<void> => {
+      const exportAs = async (format: 'md' | 'json' | 'html' | 'pdf'): Promise<void> => {
         setBusy(format)
         setError(null)
         try {
           const data = await call(`/qa/api/runs/${encodeURIComponent(run.id)}/report?format=${format}`)
-          downloadFile(String(data.filename ?? `${run.id}.${format}`), String(data.content ?? ''), String(data.contentType ?? 'text/plain'))
+          if (format === 'pdf') {
+            const binary = window.atob(String(data.contentBase64 ?? ''))
+            const bytes = new Uint8Array(binary.length)
+            for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+            downloadFile(String(data.filename ?? `${run.id}.pdf`), new Blob([bytes], { type: 'application/pdf' }), 'application/pdf')
+          } else {
+            downloadFile(String(data.filename ?? `${run.id}.${format}`), String(data.content ?? ''), String(data.contentType ?? 'text/plain'))
+          }
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err))
         } finally {
@@ -3444,7 +3603,7 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
-        h('div', { className: 'qa-hint' }, '报告包含请求/响应、断言明细、执行步骤、AI 归因与关联缺陷；PDF 导出在 v1.1 后续版本提供。'),
+        h('div', { className: 'qa-hint' }, '报告包含请求/响应、断言明细、执行步骤、AI 归因与关联缺陷；PDF 由宿主用系统 Chrome 渲染（需本机安装 Google Chrome）。'),
         h(ErrorBanner, { error }),
       )
     }
@@ -9084,6 +9243,54 @@ window.__ModuleLoader__.load({
     }
 
     /** 主面板：单一工作台入口，顶部菜单 + 模块标题区 + 左侧子菜单 + 内容区。 */
+    /** 内嵌 AI 助手：调用宿主当前默认模型，只读问答，不直接改数据。 */
+    function AiDrawer(props: { t: (key: string) => string }): JSX.Element {
+      const [open, setOpen] = useState(false)
+      const [prompt, setPrompt] = useState('')
+      const [answer, setAnswer] = useState('')
+      const [model, setModel] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const ask = async (): Promise<void> => {
+        if (!prompt.trim()) return
+        setBusy(true)
+        setError(null)
+        setAnswer('')
+        try {
+          const data = await call('/qa/api/ai/chat', { method: 'POST', body: JSON.stringify({ prompt: prompt.trim() }) })
+          setAnswer(String(data.text ?? ''))
+          setModel(String(data.model ?? ''))
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h(
+        React.Fragment,
+        null,
+        h('button', { className: 'qa-btn qa-btn-primary qa-ai-launcher', onClick: () => setOpen(true), 'aria-label': '打开 AI 助手' }, 'AI 助手'),
+        open
+          ? h(
+              Drawer,
+              { title: 'AI 助手', subtitle: '使用宿主当前默认模型；只读问答，不会直接修改数据', wide: true, onClose: () => setOpen(false) },
+              h(ErrorBanner, { error }),
+              h(
+                'div',
+                { className: 'qa-doc-editor' },
+                h(Field, { label: '问题' }, h('textarea', { value: prompt, placeholder: '例如：这次接口失败可能是哪三类原因？怎么补测试点？', onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setPrompt(event.target.value), style: { minHeight: 120 } })),
+                h('div', { className: 'qa-row' },
+                  h('button', { className: 'qa-btn qa-btn-primary', disabled: busy || !prompt.trim(), onClick: () => { void ask() } }, busy ? '思考中…' : '提问'),
+                  h('button', { className: 'qa-btn', disabled: !answer, onClick: () => { void navigator.clipboard?.writeText(answer) } }, '复制回答'),
+                ),
+                answer ? h('div', { className: 'qa-ai-answer' }, answer) : h('div', { className: 'qa-hint' }, '回答只基于你输入的问题；涉及写操作请到对应页面完成。'),
+                model ? h('div', { className: 'qa-hint' }, `模型：${model}`) : null,
+              ),
+            )
+          : null,
+      )
+    }
+
     function WorkbenchPanel(props: { t: (key: string) => string; initialView?: WorkbenchInitialView }): JSX.Element {
       const t = props.t
       const [settings, setSettings] = useState<WorkspaceSettingsData>(() => normalizeSettings(props.initialView?.settings))
@@ -9269,6 +9476,7 @@ window.__ModuleLoader__.load({
                   : h(Empty, { text: '该模块下没有可见的子菜单，请在「设置」中打开。' }),
           ),
         ),
+        h(AiDrawer, { t }),
       )
     }
 

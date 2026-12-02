@@ -969,6 +969,10 @@ export type Overview = {
     updatedAt: string
   }>
   recentRuns: Run[]
+  /** 近 7 天运行趋势（本地日期，按天汇总通过/失败）。 */
+  runsTrend: Array<{ date: string; passed: number; failed: number }>
+  /** 缺陷按严重级分布（v1.7 看板用）。 */
+  defectSeverity: Record<string, number>
 }
 
 export const ID_WIDTH = 3
