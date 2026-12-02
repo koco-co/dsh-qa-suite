@@ -1,0 +1,34 @@
+# 架构决策记录（ADR）
+
+> 状态：持续维护｜规则：影响架构 / 范围 / 数据模型 / 安全的决定必须登记。
+> 简化流程：小决策直接加行；大决策（涉及推翻已接受决策、引入新依赖、改变范围）另开编号文件。
+
+## 索引
+
+| ID | 决策 | 理由 | 状态 | 日期 |
+|---|---|---|---|---|
+| ADR-0001 | 产品形态：DSH 纯插件（host + web client 单包双面），无独立服务端 | DSH 槽位/服务已支持整页与运行期能力；个人自用无多端需求 | Accepted | 2026-12-02 |
+| ADR-0002 | v1 范围：纵向闭环（项目/用例 + 接口 + Web + 缺陷）；APP/性能/数据库移出 v1 | 6–8 周工时预算下闭环优先；三大模块依赖缺失 | Accepted | 2026-12-02 |
+| ADR-0003 | 前端：原生 React 18 client + DSH primitives + 主题 token，不用 iframe | 主题/布局/常驻面板一致；iframe 割裂且调试链路长 | Accepted | 2026-12-02 |
+| ADR-0004 | 数据：`storageDomain` JSON per-record 为唯一真相；SQLite 推迟 | DSH 已内置存储服务；Electron Node 24.21 对原生模块有兼容风险 | Accepted（推翻早期 SQLite 决定） | 2026-12-02 |
+| ADR-0005 | AI：独立「QA 测试模式」preset + `qa.*` 工具 + host 侧 `ctx.llm.stream` | 工具 schema 不污染普通会话；页面按钮不依赖会话 | Accepted | 2026-12-02 |
+| ADR-0006 | 执行：host 通过 `ctx.subprocess` 拉起 runner 子进程，`ctx.jobs` 后台任务 + SSE 进度 | 隔离崩溃；取消/超时可控；与 UI 解耦 | Accepted | 2026-12-02 |
+| ADR-0007 | 靶场：`examples/target` 自建 Node 单进程电商 API + 极简 Web，一键启动 | 零外部依赖、可故意造缺陷、可复现 | Accepted | 2026-12-02 |
+| ADR-0008 | 接口场景：用例节点流（前置→主接口→后置，串行），不做通用编排 | 覆盖主流接口用例形态；分支/循环推迟 v1.2 | Accepted | 2026-12-02 |
+| ADR-0009 | 文档与仓库规范：docs 分区 + ADR + roadmap 登记推迟项 + Conventional Commits；GitHub 仓库 `koco-co/dsh-qa-suite`（private，后续可转 public） | 防止资料乱放与推迟功能丢失；便于后续开源 | Accepted | 2026-12-02 |
+| ADR-0010 | 验收：两条端到端闭环 + 16 页工作台 + 3 个视频场景的可见能力 | 以可演示、可复现为验收口径 | Accepted | 2026-12-02 |
+| ADR-0011 | AI 产出写入门控：一律先 draft，人工确认后生效；禁止 AI 覆盖已确认资产 | 防止 AI 幻觉污染资产；保持可追溯 | Proposed（待确认） | 2026-12-02 |
+| ADR-0012 | 密钥与接口鉴权：密钥只存 DSH credentials 引用；自定义路由仅 127.0.0.1 + 本机令牌 | 无内建鉴权；密钥不得落库/落日志 | Proposed（待确认） | 2026-12-02 |
+
+## 模板（新增大决策时复制）
+
+```markdown
+### ADR-00XX <标题>
+
+- 状态：Proposed / Accepted / Superseded by ADR-00YY
+- 日期：YYYY-MM-DD
+- 背景：<为什么需要决定，事实与约束>
+- 决策：<一句话>
+- 备选：<选项 A/B/C 及被放弃原因>
+- 后果：<正面/负面/需要跟进的事>
+```

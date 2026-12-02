@@ -1,0 +1,25 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# build outputs
+dist/
+lib/
+*.tsbuildinfo
+
+# local raw evidence (frames, OCR, screenshots, logs)
+artifacts/
+
+# secrets / local env
+.env
+.env.*
+!.env.example
+
+# test & coverage output
+coverage/
+playwright-report/
+test-results/
+
+# misc
+.DS_Store
+*.log

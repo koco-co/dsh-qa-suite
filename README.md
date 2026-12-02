@@ -1,0 +1,36 @@
+# dsh-qa-suite
+
+基于 [DeepSeek Harness](https://github.com/deepseek-ai/dsh)（DSH）插件体系的 **AI 赋能测试工作台**。
+
+目标：把「需求 → 测试点 → 用例 → 接口 / Web 自动化执行 → 报告 → 缺陷 → 回归」这条链路，
+收进 DSH 的一个整页插件里。AI 只做**生成与归因**，执行与断言始终可复现、可追溯。
+
+- **定位**：个人自用（单机、localhost）；架构与文档按「后续可开源」的标准建设。
+- **当前阶段**：Phase 0 — 设计定稿（v1 范围见 [docs/product/scope-v1.md](docs/product/scope-v1.md)）。
+- **形态**：DSH bundle 插件（host + web client 单包双面），不引入独立服务端，
+  v1 不依赖 MySQL / Redis / Docker 等外部服务。
+
+## 文档入口
+
+| 文档 | 内容 |
+|---|---|
+| [docs/README.md](docs/README.md) | 文档索引与「文件放哪里」的目录规范 |
+| [docs/product/scope-v1.md](docs/product/scope-v1.md) | v1 范围、页面清单、验收标准 |
+| [docs/product/roadmap.md](docs/product/roadmap.md) | v1 / v1.1 / v2 与全部推迟项（必须维护） |
+| [docs/architecture/overview.md](docs/architecture/overview.md) | 插件架构、数据流、执行引擎、AI 集成 |
+| [docs/adr/README.md](docs/adr/README.md) | 架构决策记录（ADR） |
+| [docs/reference/README.md](docs/reference/README.md) | 外部调研与参考资料索引 |
+
+## 仓库布局
+
+```text
+src/host/        DSH host 侧插件代码（Node/Electron 主进程）
+src/client/      DSH web client 插件代码（React 18，构建为 ModuleLoader 产物）
+src/shared/      host/client/runner 共享的类型与契约
+src/runner/      执行引擎（独立子进程入口，由 host 通过 ctx.subprocess 拉起）
+examples/target/ 自建演示靶场（电商 API + 极简 Web），v1 验收用
+tests/           单元测试与端到端测试
+scripts/         开发脚本（构建、安装、靶场启动等）
+docs/            设计与开发文档（入库）
+artifacts/       原始证据与临时产物（不入库，本地保留）
+```
