@@ -1064,6 +1064,8 @@ window.__ModuleLoader__.load({
       status: string
       steps: string[]
       moduleId: string | null
+      interfaceId?: string | null
+      scenarioId?: string | null
       review: string
       updatedAt: string
     }
@@ -1130,7 +1132,13 @@ window.__ModuleLoader__.load({
                       'tr',
                       { key: item.id },
                       h('td', { className: 'qa-mono' }, item.id),
-                      h('td', null, item.title, h('div', { className: 'qa-hint' }, item.steps.length > 0 ? `${item.steps.length} 个步骤` : '无步骤')),
+                      h(
+                        'td',
+                        null,
+                        item.title,
+                        item.interfaceId ? h('span', { className: 'qa-mono' }, `来源接口 ${item.interfaceId}`) : null,
+                        h('div', { className: 'qa-hint' }, item.steps.length > 0 ? `${item.steps.length} 个步骤` : '无步骤'),
+                      ),
                       h('td', null, KIND_LABEL[item.kind] ?? item.kind),
                       h('td', null, item.priority),
                       h('td', null, h(Badge, { status: item.status })),
@@ -1689,6 +1697,7 @@ window.__ModuleLoader__.load({
       const [sourceFilter, setSourceFilter] = useState('')
       const [detailId, setDetailId] = useState<string | null>(null)
       const [debugId, setDebugId] = useState<string | null>(null)
+      const [generateId, setGenerateId] = useState<string | null>(null)
 
       const doImport = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault()
@@ -1818,6 +1827,7 @@ window.__ModuleLoader__.load({
                         h(
                           'div',
                           { className: 'qa-api-actions' },
+                          h('button', { type: 'button', className: 'qa-link', onClick: () => setGenerateId(item.id) }, '生成用例'),
                           h('button', { type: 'button', className: 'qa-link', onClick: () => setDetailId(item.id) }, '查看详情'),
                           h(
                             'button',
@@ -1840,6 +1850,16 @@ window.__ModuleLoader__.load({
             : null,
         ),
         detailId ? h(InterfaceDrawer, { apiId: detailId, onClose: () => setDetailId(null), onChanged: () => list.reload() }) : null,
+        generateId
+          ? h(GenerateCasesDrawer, {
+              apiId: generateId,
+              apiName: filtered.find((entry) => entry.id === generateId)?.name ?? generateId,
+              onClose: () => {
+                setGenerateId(null)
+                list.reload()
+              },
+            })
+          : null,
       )
     }
 
@@ -2058,6 +2078,102 @@ window.__ModuleLoader__.load({
       baseUrl: string
       variables: Array<{ key: string; value: string; secret: boolean; masked?: string | null }>
       updatedAt: string
+    }
+
+    /** 接口「生成用例」抽屉：用 AI 根据接口定义生成用例草稿（只写 draft，ADR-0023）。 */
+    function GenerateCasesDrawer(props: { apiId: string; apiName: string; onClose: () => void }): JSX.Element {
+      const [count, setCount] = useState('3')
+      const [focus, setFocus] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const [result, setResult] = useState<{
+        created: Array<{ id: string; title: string; priority: string; steps: string[] }>
+        model: string
+        notes: string | null
+      } | null>(null)
+      const submit = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          const data = await call(`/qa/api/interfaces/${encodeURIComponent(props.apiId)}/generate-cases`, {
+            method: 'POST',
+            body: JSON.stringify({ count: Number(count), focus: focus.trim() || undefined }),
+          })
+          setResult({
+            created: (data.created ?? []) as Array<{ id: string; title: string; priority: string; steps: string[] }>,
+            model: String(data.model ?? ''),
+            notes: (data.notes as string | null) ?? null,
+          })
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h(
+        Drawer,
+        { title: '生成用例', subtitle: `${props.apiId} · ${props.apiName}`, wide: true, onClose: props.onClose },
+        h(ErrorBanner, { error }),
+        result === null
+          ? h(
+              'form',
+              { className: 'qa-form', onSubmit: submit },
+              h('div', { className: 'qa-hint' }, 'AI 会先分析接口的方法、路径、参数与响应字段，再给出覆盖正常 / 边界 / 异常场景的用例步骤。生成结果只保存为草稿，需要人工确认。'),
+              h(
+                Field,
+                { label: '生成数量' },
+                h(
+                  'select',
+                  { className: 'qa-select', value: count, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setCount(event.target.value), 'aria-label': '生成数量' },
+                  ['1', '2', '3', '5'].map((value) => h('option', { key: value, value }, `${value} 条`)),
+                ),
+              ),
+              h(Field, { label: '关注点（可选）' }, h('input', { value: focus, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setFocus(event.target.value), placeholder: '例如：优先覆盖异常与边界' })),
+              h(
+                'div',
+                { className: 'qa-form-actions' },
+                h('button', { type: 'button', className: 'qa-btn', onClick: props.onClose }, '取消'),
+                h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '生成中…' : '生成用例'),
+              ),
+            )
+          : h(
+              React.Fragment,
+              null,
+              h('div', { className: 'qa-hint' }, `已生成 ${result.created.length} 条用例草稿（模型 ${result.model}）。在「测试用例」页确认后才会生效。`),
+              result.notes ? h('div', { className: 'qa-hint' }, result.notes) : null,
+              h(
+                'div',
+                { className: 'qa-panel' },
+                h('div', { className: 'qa-panel-head' }, h('h3', null, '生成的用例')),
+                h(
+                  'table',
+                  { className: 'qa-table' },
+                  h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '标题'), h('th', null, '优先级'), h('th', null, '步骤'))),
+                  h(
+                    'tbody',
+                    null,
+                    result.created.map((item) =>
+                      h(
+                        'tr',
+                        { key: item.id },
+                        h('td', { className: 'qa-mono' }, item.id),
+                        h('td', null, item.title),
+                        h('td', null, item.priority),
+                        h('td', { className: 'qa-hint' }, `${item.steps.length} 步`),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'qa-form-actions' },
+                h('button', { type: 'button', className: 'qa-btn', onClick: () => setResult(null) }, '再生成一批'),
+                h('button', { type: 'button', className: 'qa-btn qa-btn-primary', onClick: props.onClose }, '完成'),
+              ),
+            ),
+      )
     }
 
     function EnvironmentsTab(): JSX.Element {

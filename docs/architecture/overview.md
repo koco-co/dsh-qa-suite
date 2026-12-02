@@ -96,7 +96,7 @@ examples/target/         # 演示靶场（零依赖 Node http）
    用 `ctx.subprocess.spawn(node dist/runner/web.cjs <job.json>)`，runner 写回 `result.json`
    与截图/trace，host 复制为可回看的证据文件（`/qa/api/artifacts`）。
 6. **AI 层**：`ctx.llm.stream()` 做测试点/用例生成、失败归因；界面按钮调用 host 端点；
-   另为「测试模式」会话提供 17 个 `qa.*` 工具（文档/测试点/用例/接口/环境/节点流的查询、草稿创建与执行，
+   另为「测试模式」会话提供 18 个 `qa.*` 工具（文档/测试点/用例/接口/环境/节点流的查询、草稿创建与执行，
    `qa_set_status`；M2 增加 `qa_list_interfaces`、`qa_create_interfaces`、`qa_run_interface`；
    M4 增加 `qa_list_function_modules`、`qa_list_business_rules`、`qa_create_business_rules`、
    `qa_analyze_run`、`qa_list_defects`、`qa_create_defect`、`qa_update_defect_status`，

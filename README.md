@@ -14,7 +14,7 @@
   运行中心支持节点流/Web 后台执行、轮询进度、取消与状态筛选（ADR-0021，SSE/并发队列推迟 v1.1）。
   失败归因与缺陷闭环已落地（ADR-0019：运行详情 AI 归因、一键建缺陷、状态流转）。
   Web 自动化执行与证据已实现（脚本编辑/执行、截图与 trace 回看，ADR-0020）。
-  AI 通过「测试模式」preset 的 17 个 `qa.*` 工具读写资产（只能建草稿；环境密钥只存 DSH 凭据、运行记录脱敏；v1 范围见
+  AI 通过「测试模式」preset 的 18 个 `qa.*` 工具读写资产（只能建草稿；环境密钥只存 DSH 凭据、运行记录脱敏；v1 范围见
   [docs/product/scope-v1.md](docs/product/scope-v1.md)）。
 - **形态**：DSH bundle 插件（host + web client 单包双面），不引入独立服务端，
   v1 不依赖 MySQL / Redis / Docker 等外部服务。

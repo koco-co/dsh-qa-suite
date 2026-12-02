@@ -457,6 +457,45 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
       },
     },
     {
+      name: 'qa_generate_cases_for_interface',
+      description:
+        '根据接口定义用 AI 生成测试用例草稿（只写 draft，不自动确认；可在「接口自动化 → 接口管理 → 生成用例」查看）。生成结果需要人工在测试用例页确认。',
+      parameters: {
+        type: 'object',
+        properties: {
+          interfaceId: { type: 'string', description: '接口编号，例如 API-001' },
+          count: { type: 'number', description: '期望生成数量 1–10，默认 3' },
+          focus: { type: 'string', description: '关注点或约束，例如「优先覆盖异常与边界」' },
+        },
+        required: ['interfaceId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            ok: { type: 'boolean' },
+            created: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            model: { type: 'string' },
+            notes: { type: ['string', 'null'] },
+          },
+          required: ['ok', 'created', 'model'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const interfaceId = readString(args.interfaceId, 'interfaceId')
+        const count = typeof args.count === 'number' ? args.count : undefined
+        const body = await request(`/qa/api/interfaces/${encodeURIComponent(interfaceId)}/generate-cases`, {
+          method: 'POST',
+          body: JSON.stringify({ count, focus: readOptionalString(args.focus) }),
+        })
+        return body
+      },
+    },
+    {
       name: 'qa_list_function_modules',
       description: '列出功能测试的功能模块（MOD-编号/名称/状态/业务规则数/用例数），生成业务规则与用例前先查看。',
       parameters: {
@@ -673,6 +712,7 @@ export const QA_TOOL_NAMES = [
   'qa_list_interfaces',
   'qa_create_interfaces',
   'qa_run_interface',
+  'qa_generate_cases_for_interface',
   'qa_list_function_modules',
   'qa_list_business_rules',
   'qa_create_business_rules',

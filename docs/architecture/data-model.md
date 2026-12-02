@@ -105,6 +105,10 @@
 `status: 'draft' | 'confirmed' | 'deprecated'`、`review: 'pending' | 'passed' | 'rejected'`
 （M4 新增，默认 `pending`）。早期草案里的 `type`/`bindings` 字段未落地。
 
+v1.1（ADR-0023）新增 `interfaceId: API-### | null` 与 `scenarioId: SCN-### | null`：AI 按接口生成的
+用例回链来源接口（列表/详情可跳回），按节点流生成时回链场景；手工/功能测试/Web 用例为 `null`。
+`createdBy: 'ai'` 标记生成来源，全部先落为 `draft` + `review: 'pending'`。
+
 ### 3.5 Interface
 
 | 字段 | 类型 | 说明 |
@@ -294,14 +298,15 @@ Defect: open ──▶ in_progress ──▶ resolved ──▶ closed
 域 `qa_suite` 的 `tables` 与实体一一对应（M0 仅建 `projects` / `smoke`，M1 起补齐）。
 域版本历史：v2（M1 基础表）→ v3（M2 接口/环境/运行）→ v4（M3 节点流 + Run.steps）→
 v5（M4 功能模块/业务规则/用例评审字段）→ v6（M4 Interface.params/responseFields）→
-v7（M4 缺陷闭环：`defects` 表 + Run.analysis/Run.defectId），`compatibleVersions` 覆盖旧数据。
+v7（M4 缺陷闭环：`defects` 表 + Run.analysis/Run.defectId）→ v8（M3 Web：`webscripts` 表 + Run.artifacts）→
+v9（v1.1 生成用例：TestCase.interfaceId/scenarioId），`compatibleVersions` 覆盖旧数据。
 
 | 域表名 | 实体 | 备注 |
 |---|---|---|
 | `projects` | Project | M0 已建 |
 | `docs` | RequirementDoc | M1 |
 | `testpoints` | TestPoint | M1 |
-| `cases` | TestCase | M1；M4 增 `moduleId/review` |
+| `cases` | TestCase | M1；M4 增 `moduleId/review`；v1.1 增 `interfaceId/scenarioId`（域 v9） |
 | `functionmodules` | FunctionModule | M4（域 v5） |
 | `businessrules` | BusinessRule | M4（域 v5） |
 | `interfaces` | Interface | M2；M4 增 `params/responseFields`（依赖图谱） |
@@ -420,3 +425,19 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - client「项目概览」按视频结构重写：4 KPI（来源文档/功能模块/业务规则/测试点）、测试设计进度
   （三条确认率进度条）、需要跟进（草稿资产 + 最近失败运行）、功能需求进度表（功能模块/编号/
   业务规则数/测试用例数/状态/更新时间）；空态引导「从第一份需求文档开始」。
+
+## 15. 增补（2026-12-03，ADR-0023 / 接口 AI 生成用例）
+
+- 触发：接口列表/详情「生成用例」→ `POST /qa/api/interfaces/:id/generate-cases`，body
+  `{ count?: 1–10（默认 3）, focus?: ≤500 }`；模型取当前默认（`ctx.agentDefaultModel.currentSelection()`）。
+- 输入证据：接口 `id/name/method/path/module/summary/headers/params/responseFields/assertions` 的
+  JSON；system 固定「资深软件测试工程师…只输出一个 JSON 对象…不要编造接口定义里不存在的路径、参数或字段」。
+- 输出契约（`generatedCasesSchema`）：`{"cases":[{title, priority?, kind?, steps[1..20], summary?}], "notes"?}`；
+  host 侧 `extractJsonObject` 解析后校验，解析失败 502「模型输出无法解析为用例 JSON：…」，
+  模型/凭证缺失 503，调用异常 502。
+- 落库：逐条分配 `CASE-###`，写 `interfaceId`、`kind='api'`、`status='draft'`、`review='pending'`、
+  `createdBy='ai'`，`testPointId/moduleId=null`；不自动确认、不自动执行（「生成并运行」保持 v1.2 候选）。
+- 工具：`qa_generate_cases_for_interface`（工具总数 17→18）；页面出现「生成用例」抽屉，
+  结果只读展示批次，关闭后刷新列表；测试用例页对 `interfaceId` 非空行显示「来源接口 API-###」。
+- 按场景生成（`scenarioId`）字段已预留，入口与契约在 v1.1 后续补；早期模型提案中的
+  `type/bindings/TestStep` 仍未落地。

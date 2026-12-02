@@ -83,6 +83,10 @@ export const testCaseSchema = z.object({
   testPointId: z.string().nullable(),
   /** 功能测试模块（MOD-###）；接口/Web 用例为 null。 */
   moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().default(null),
+  /** 来源接口（API-###）：接口生成用例回链到接口详情；功能/Web 用例为 null。 */
+  interfaceId: z.string().regex(/^API-\d{3,}$/).nullable().default(null),
+  /** 来源节点流（SCN-###）：按场景生成的用例回链；单接口/手工用例为 null。 */
+  scenarioId: z.string().regex(/^SCN-\d{3,}$/).nullable().default(null),
   title: z.string().min(1).max(200),
   kind: CASE_KIND,
   priority: CASE_PRIORITY,
@@ -369,6 +373,28 @@ export const testPointPatch = z.object({
   status: TP_STATUS.optional(),
 })
 
+/** AI 生成用例的请求（按接口/场景生成时使用；系统提示与输出契约见 ADR-0023）。 */
+export const generateCasesRequest = z.object({
+  /** 期望生成数量，默认 3。 */
+  count: z.number().int().min(1).max(10).optional(),
+  /** 关注点/约束（例如「优先覆盖异常与边界」），可选。 */
+  focus: z.string().trim().max(500).optional(),
+})
+
+export const generatedCaseItem = z.object({
+  title: z.string().trim().min(1).max(200),
+  priority: CASE_PRIORITY.optional(),
+  kind: CASE_KIND.optional(),
+  steps: z.array(z.string().trim().min(1).max(500)).min(1).max(20),
+  summary: z.string().trim().max(500).optional(),
+})
+
+/** 模型输出契约：只认 cases 数组，多余字段忽略。 */
+export const generatedCasesSchema = z.object({
+  cases: z.array(generatedCaseItem).min(1).max(10),
+  notes: z.string().trim().max(2000).optional(),
+})
+
 export const testCaseCreate = z.object({
   title: z.string().trim().min(1).max(200),
   kind: CASE_KIND.optional(),
@@ -376,6 +402,8 @@ export const testCaseCreate = z.object({
   steps: z.array(z.string().max(500)).max(100).optional(),
   testPointId: z.string().nullable().optional(),
   moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().optional(),
+  interfaceId: z.string().regex(/^API-\d{3,}$/).nullable().optional(),
+  scenarioId: z.string().regex(/^SCN-\d{3,}$/).nullable().optional(),
 })
 
 export const interfaceCreate = z.object({
@@ -510,6 +538,8 @@ export const testCasePatch = z.object({
   steps: z.array(z.string().max(500)).max(100).optional(),
   status: CASE_STATUS.optional(),
   moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().optional(),
+  interfaceId: z.string().regex(/^API-\d{3,}$/).nullable().optional(),
+  scenarioId: z.string().regex(/^SCN-\d{3,}$/).nullable().optional(),
   review: CASE_REVIEW.optional(),
 })
 
@@ -547,6 +577,8 @@ export type Project = z.infer<typeof projectSchema>
 export type Doc = z.infer<typeof docSchema>
 export type TestPoint = z.infer<typeof testPointSchema>
 export type TestCase = z.infer<typeof testCaseSchema>
+export type GenerateCasesRequest = z.infer<typeof generateCasesRequest>
+export type GeneratedCaseItem = z.infer<typeof generatedCaseItem>
 export type FunctionModule = z.infer<typeof functionModuleSchema>
 export type BusinessRule = z.infer<typeof businessRuleSchema>
 export type WorkspaceSettings = z.infer<typeof workspaceSettingsSchema>
