@@ -65,7 +65,7 @@ export function artifactsRoot(): string {
 }
 
 /** dist/host/index.js → 仓库根目录（bundle 内 import.meta.url 指向产物位置）。 */
-function pluginRoot(): string {
+export function pluginRoot(): string {
   const here = dirname(fileURLToPath(import.meta.url))
   return resolve(here, '..', '..')
 }

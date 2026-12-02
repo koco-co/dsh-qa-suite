@@ -13,6 +13,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readFile, stat } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   newmanImportRequest,
@@ -117,12 +118,25 @@ import { runPerf } from './perf.js'
 import { buildDependencyGraph } from './dependency.js'
 import { parseNewmanReport } from './newman.js'
 import { readGitDiff, readGitOverview } from './source.js'
+
+/** 代码分析的仓库目录：默认插件仓库根（linked 安装时指向源仓库），可用 QA_SUITE_REPO_DIR 覆盖。 */
+function repoDir(): string {
+  const configured = process.env.QA_SUITE_REPO_DIR?.trim()
+  if (configured) return configured
+  return pluginRoot()
+}
 import { MissingVariablesError, joinUrl, substituteVars } from './http-util.js'
 import { parseOpenApi } from './openapi.js'
 import { isPostmanCollection, parsePostmanCollection } from './postman.js'
 import { executeScenario } from './scenario.js'
 import { QA_TOOL_NAMES, registerQaTools } from './tools.js'
-import { resolveArtifact, runWebScript, type WebOutcome, type WebSpawnFn } from './web.js'
+import {
+  resolveArtifact,
+  runWebScript,
+  type WebOutcome,
+  type WebSpawnFn,
+  pluginRoot,
+} from './web.js'
 import { extractDocxText, isDocxFileName } from './docx.js'
 import { assertReadOnlySql, checkSqliteFile, describeSqliteTable, listSqliteTables, runSqlite } from './sqlite.js'
 
@@ -1648,7 +1662,7 @@ export function apply(ctx: {
 
     if (method === 'GET' && path === '/qa/api/source/overview') {
       try {
-        const overview = readGitOverview(process.cwd())
+        const overview = readGitOverview(repoDir())
         send(res, 200, { ok: true, ...overview })
       } catch (error) {
         throw new HttpError(503, error instanceof Error ? error.message : String(error))
@@ -1664,7 +1678,7 @@ export function apply(ctx: {
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       let diff: { stat: string; diff: string }
       try {
-        diff = readGitDiff(process.cwd())
+        diff = readGitDiff(repoDir())
       } catch (error) {
         throw new HttpError(503, error instanceof Error ? error.message : String(error))
       }
