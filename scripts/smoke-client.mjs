@@ -390,10 +390,23 @@ for (const expected of [
 assert(!webReportHtml.includes('这个页面还没有实现'), 'web:report must render a real page, not the placeholder')
 assert(!webReportHtml.includes('undefined'), 'web:report leaked undefined values')
 
-// 其余 web 子页仍为占位页（文案不变）。
+// Web 模块概览/环境/覆盖率/推迟页（v1.2.2）。
 const webOverviewHtml = renderView('overview')
-assert(webOverviewHtml.includes('这个页面还没有实现，后续版本补齐。'), 'web:overview must stay a placeholder page')
-assert(webOverviewHtml.includes('测试概览'), 'web:overview placeholder keeps the page title')
+for (const expected of ['测试概览', '自动化用例', '执行次数', '通过率', '最近失败', '最近测试活动']) {
+  assert(webOverviewHtml.includes(expected), `web:overview render is missing ${JSON.stringify(expected)}`)
+}
+assert(!webOverviewHtml.includes('这个页面还没有实现'), 'web:overview must render a real page')
+const webEnvHtml = renderView('env')
+assert(webEnvHtml.includes('环境'), 'web:env render is missing environment content')
+const webCoverageHtml = renderView('coverage')
+for (const expected of ['覆盖率分析', '脚本覆盖率', '未覆盖用例']) {
+  assert(webCoverageHtml.includes(expected), `web:coverage render is missing ${JSON.stringify(expected)}`)
+}
+for (const [pageId, expected] of [['explore', '探索测试'], ['suite', '测试套件'], ['flow', '公共流程与状态']]) {
+  const html = renderView(pageId)
+  assert(html.includes(expected), `web:${pageId} deferred page is missing ${JSON.stringify(expected)}`)
+  assert(html.includes('当前版本可直接使用'), `web:${pageId} should explain capability boundaries`)
+}
 
 // 交互部分（新建/编辑抽屉、执行结果、证据图片）SSR 到不了，用构建产物断言关键文案与端点。
 for (const expected of [

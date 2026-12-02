@@ -7437,6 +7437,95 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /* ---------- Web 自动化（v1.2.2）：测试概览 / 环境配置 / 覆盖率分析 ---------- */
+
+    function WebOverviewPage(): JSX.Element {
+      const scripts = useLoad<{ items: WebScript[] }>(() => call('/qa/api/webscripts'), [])
+      const runs = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?kind=web&limit=50'), [])
+      const [openRunId, setOpenRunId] = useState<string | null>(null)
+      const scriptItems = scripts.data?.items ?? []
+      const runItems = runs.data?.items ?? []
+      const finished = runItems.filter((run) => !isRunActive(run.status))
+      const passed = finished.filter((run) => run.status === 'passed').length
+      const failed = finished.filter((run) => run.status === 'failed' || run.status === 'error').length
+      const passRate = finished.length > 0 ? `${Math.round((passed / finished.length) * 1000) / 10}%` : '—'
+      const recent = runItems.slice(0, 8)
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: scripts.error ?? runs.error }),
+        h(
+          'div',
+          { className: 'qa-grid', style: { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' } },
+          h('div', { className: 'qa-card' }, h('h3', null, '自动化用例'), h('div', { className: 'qa-num' }, scriptItems.length)),
+          h('div', { className: 'qa-card' }, h('h3', null, '执行次数'), h('div', { className: 'qa-num' }, finished.length)),
+          h('div', { className: 'qa-card' }, h('h3', null, '通过率'), h('div', { className: 'qa-num' }, passRate)),
+          h('div', { className: 'qa-card' }, h('h3', null, '最近失败'), h('div', { className: 'qa-num' }, failed)),
+        ),
+        h('div', { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('strong', null, '最近测试活动'), h('span', { className: 'qa-hint' }, 'AI 探索测试与视觉断言在后续版本开放，当前以脚本用例执行')),
+          recent.length === 0
+            ? h(Empty, { text: '还没有 Web 执行记录。到「自动化用例」新建脚本并执行。' })
+            : h('table', { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '运行'), h('th', null, '用例'), h('th', null, '状态'), h('th', null, '开始时间'), h('th', null, '耗时'), h('th', null, '操作'))),
+                h('tbody', null,
+                  recent.map((run) => h('tr', { key: run.id },
+                    h('td', { className: 'qa-mono' }, run.id),
+                    h('td', null, webRunScriptName(run, scriptItems)),
+                    h('td', null, h('span', { className: statusMeta(run.status).className }, statusMeta(run.status).label)),
+                    h('td', { className: 'qa-mono' }, nowText(run.startedAt)),
+                    h('td', { className: 'qa-mono' }, webRunDuration(run)),
+                    h('td', null, h('button', { className: 'qa-btn qa-btn-sm', onClick: () => setOpenRunId(run.id) }, '查看')),
+                  )),
+                ),
+              ),
+        ),
+        openRunId ? h(RunDrawer, { runId: openRunId, onClose: () => setOpenRunId(null), onRunChange: () => void runs.reload() }) : null,
+      )
+    }
+
+    function WebCoveragePage(): JSX.Element {
+      const scripts = useLoad<{ items: WebScript[] }>(() => call('/qa/api/webscripts'), [])
+      const runs = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?kind=web&limit=200'), [])
+      const scriptItems = scripts.data?.items ?? []
+      const executedIds = new Set((runs.data?.items ?? []).map((run) => webRunScriptId(run)).filter(Boolean))
+      const covered = scriptItems.filter((script) => executedIds.has(script.id) || script.lastRunId !== null)
+      const uncovered = scriptItems.filter((script) => !covered.includes(script))
+      const rate = scriptItems.length > 0 ? `${Math.round((covered.length / scriptItems.length) * 1000) / 10}%` : '—'
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: scripts.error ?? runs.error }),
+        h(
+          'div',
+          { className: 'qa-grid', style: { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' } },
+          h('div', { className: 'qa-card' }, h('h3', null, '自动化用例'), h('div', { className: 'qa-num' }, scriptItems.length)),
+          h('div', { className: 'qa-card' }, h('h3', null, '已执行'), h('div', { className: 'qa-num' }, covered.length)),
+          h('div', { className: 'qa-card' }, h('h3', null, '脚本覆盖率'), h('div', { className: 'qa-num' }, rate)),
+          h('div', { className: 'qa-card' }, h('h3', null, '未覆盖'), h('div', { className: 'qa-num' }, uncovered.length)),
+        ),
+        h('div', { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('strong', null, '未覆盖用例'), h('span', { className: 'qa-hint' }, '口径：至少执行过一次的 Web 用例；页面元素级覆盖率后续版本评估')),
+          uncovered.length === 0
+            ? h(Empty, { text: '所有 Web 用例都至少执行过一次。' })
+            : h('ul', { className: 'qa-gap-list' }, uncovered.map((script) => h('li', { key: script.id }, `${script.id} · ${script.name}（最近更新 ${nowText(script.updatedAt)}）`))),
+        ),
+      )
+    }
+
+    /** Web 模块推迟页：说明能力边界与后续版本，避免误导为已实现。 */
+    function WebDeferredPage(props: { title: string; hint: string }): JSX.Element {
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h('div', { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('strong', null, props.title)),
+          h('p', { className: 'qa-hint' }, props.hint),
+          h('p', { className: 'qa-hint' }, '当前版本可直接使用：自动化用例（Playwright 脚本）、测试报告（含截图/trace 证据）、测试概览与覆盖率分析。'),
+        ),
+      )
+    }
+
     const PAGE_RENDERERS: Record<string, () => JSX.Element> = {
       'testsuite:overview': OverviewTab,
       'testsuite:docs': DocsTab,
@@ -7462,6 +7551,12 @@ window.__ModuleLoader__.load({
       'api:environments': EnvironmentsTab,
       'api:reports': RunsTab,
       'web:cases': WebCasesPage,
+      'web:overview': WebOverviewPage,
+      'web:env': EnvironmentsTab,
+      'web:coverage': WebCoveragePage,
+      'web:explore': () => h(WebDeferredPage, { title: '探索测试', hint: 'AI 探索测试需要浏览器视觉理解与自主操作，规划在 v1.1 之后评估；当前可先用脚本用例覆盖主流程。' }),
+      'web:suite': () => h(WebDeferredPage, { title: '测试套件', hint: 'Web 用例套件（按顺序批量执行脚本）规划在后续版本；当前可在测试报告页查看单次执行记录。' }),
+      'web:flow': () => h(WebDeferredPage, { title: '公共流程与状态', hint: '公共流程（登录/准备数据等可复用片段）规划在后续版本；当前请在脚本内直接封装。' }),
       'web:report': WebReportPage,
       'defect:defects': DefectPage,
     }
