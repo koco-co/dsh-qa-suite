@@ -18,378 +18,490 @@ declare global {
   }
 }
 
-const STYLE_ID = 'qa-suite-style'
-
-const CSS_TEXT = `
-.qa-page { display:flex; flex-direction:column; gap:16px; padding:20px 24px 32px; height:100%; overflow:auto; color:var(--dsh-color-text, #1f2328); font-size:13px; }
-.qa-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
-.qa-title { font-size:18px; font-weight:600; margin:0; }
-.qa-sub { margin:4px 0 0; color:var(--dsh-color-text-secondary, #6b7280); font-size:12px; }
-.qa-badge-version { font-size:11px; padding:2px 8px; border-radius:999px; background:#eef4fb; color:#247bbf; border:1px solid #d5e5f5; }
-.qa-tab { appearance:none; border:0; background:transparent; padding:8px 14px; font-size:13px; color:#6b7280; border-bottom:2px solid transparent; cursor:pointer; }
-.qa-tab:hover { color:#1f2328; }
-.qa-tab-active { color:#247bbf; border-bottom-color:#247bbf; font-weight:600; }
-.qa-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; }
-.qa-card { border:1px solid #e5e7eb; border-radius:10px; padding:14px 16px; background:#fff; }
-.qa-card h3 { margin:0 0 6px; font-size:12px; font-weight:500; color:#6b7280; }
-.qa-num { font-size:26px; font-weight:600; line-height:1.1; }
-.qa-dash-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
-.qa-progress-body { padding:14px 16px; display:flex; flex-direction:column; gap:10px; }
-.qa-progress-row { display:flex; flex-direction:column; gap:6px; }
-.qa-progress-label { display:flex; justify-content:space-between; gap:12px; font-size:12px; color:#4b5563; }
-.qa-progress { height:8px; background:#eef2f7; border-radius:999px; overflow:hidden; }
-.qa-progress-fill { height:100%; background:#247bbf; border-radius:999px; }
-.qa-trend { display:flex; align-items:flex-end; gap:8px; height:96px; padding-top:6px; }
-.qa-trend-col { flex:1; display:flex; flex-direction:column; align-items:center; gap:4px; }
-.qa-trend-bars { display:flex; align-items:flex-end; gap:2px; height:72px; }
-.qa-trend-bar { width:8px; border-radius:2px 2px 0 0; }
-.qa-trend-pass { background:#1f9d63; }
-.qa-trend-fail { background:#d64545; }
-.qa-trend-label { font-size:11px; color:#8a94a6; white-space:nowrap; }
-.qa-sev-list { display:flex; flex-direction:column; gap:8px; }
-.qa-sev-row { display:flex; align-items:center; gap:8px; }
-.qa-sev-name { width:44px; font-size:12px; color:#5a6472; }
-.qa-sev-bar { flex:1; height:8px; border-radius:999px; background:#eef2f7; overflow:hidden; }
-.qa-sev-bar > div { height:100%; border-radius:999px; }
-.qa-sev-num { width:26px; text-align:right; font-variant-numeric:tabular-nums; font-size:12px; color:#5a6472; }
-.qa-ai-launcher { position:fixed; right:28px; bottom:28px; z-index:40; border-radius:999px; padding:10px 18px; box-shadow:0 6px 24px rgba(20,40,70,.25); }
-.qa-ai-answer { white-space:pre-wrap; background:#f7f9fc; border:1px solid #e3e9f2; border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.65; color:#26303d; max-height:420px; overflow:auto; }
-.qa-doc-editor { display:flex; flex-direction:column; gap:10px; }
-.qa-doc-editor textarea { min-height:340px; font-family:inherit; }
-.qa-panel { border:1px solid #e5e7eb; border-radius:10px; background:#fff; overflow:hidden; }
-.qa-panel-head { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid #eef0f3; gap:12px; }
-.qa-panel-head h3 { margin:0; font-size:13px; font-weight:600; }
-.qa-table { width:100%; border-collapse:collapse; font-size:12px; }
-.qa-table th { text-align:left; padding:9px 16px; color:#6b7280; font-weight:500; background:#fafbfc; border-bottom:1px solid #eef0f3; white-space:nowrap; }
-.qa-table td { padding:10px 16px; border-bottom:1px solid #f2f4f7; vertical-align:top; }
-.qa-table tr:last-child td { border-bottom:0; }
-.qa-mono { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; color:#6b7280; }
-.qa-badge { display:inline-block; font-size:11px; padding:1px 8px; border-radius:999px; border:1px solid transparent; }
-.qa-badge-draft { background:#fff7e6; color:#b45309; border-color:#fde3b3; }
-.qa-badge-confirmed { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
-.qa-badge-deprecated { background:#f3f4f6; color:#6b7280; border-color:#e5e7eb; }
-.qa-btn { appearance:none; border:1px solid #d5d9e0; background:#fff; color:#1f2328; font-size:12px; padding:5px 12px; border-radius:7px; cursor:pointer; }
-.qa-btn:hover { background:#f7f9fc; }
-.qa-btn-primary { background:#247bbf; border-color:#247bbf; color:#fff; }
-.qa-btn-primary:hover { background:#1f6cab; }
-.qa-btn:disabled { opacity:.5; cursor:not-allowed; }
-.qa-form { display:flex; flex-direction:column; gap:10px; padding:14px 16px; border-top:1px dashed #e5e7eb; background:#fbfcfe; }
-.qa-field { display:flex; flex-direction:column; gap:4px; }
-.qa-field label { font-size:11px; color:#6b7280; }
-.qa-field input, .qa-field textarea, .qa-field select { font:inherit; font-size:12px; padding:7px 9px; border:1px solid #d5d9e0; border-radius:7px; background:#fff; color:inherit; }
-.qa-field textarea { min-height:64px; resize:vertical; }
-.qa-row { display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; }
-.qa-form-actions { display:flex; gap:8px; justify-content:flex-end; }
-.qa-empty { padding:28px 16px; text-align:center; color:#9ca3af; font-size:12px; }
-.qa-error { border:1px solid #fecaca; background:#fef2f2; color:#b91c1c; padding:8px 12px; border-radius:8px; font-size:12px; }
-.qa-hint { color:#6b7280; font-size:12px; line-height:1.7; }
-.qa-chip { display:inline-flex; align-items:center; gap:4px; font-size:11px; color:#6b7280; }
-/* 模块页外壳：顶部标题区 + 模块内二级导航 + 右侧内容区（7 个平级入口） */
-.qa-module { display:flex; flex-direction:column; height:100%; min-height:0; color:var(--dsh-color-text, #1f2328); font-size:13px; }
-.qa-module-head { flex:0 0 auto; padding:20px 24px 14px; border-bottom:1px solid #eceef2; }
-.qa-module-title { margin:0; font-size:19px; font-weight:600; }
-.qa-module-body { display:flex; flex:1 1 auto; min-height:0; }
-.qa-subnav { flex:0 0 218px; width:218px; display:flex; flex-direction:column; gap:16px; padding:16px 10px 20px; border-right:1px solid #eceef2; background:#fbfcfd; overflow:auto; }
-.qa-subnav-group { display:flex; flex-direction:column; gap:2px; }
-.qa-subnav-title { display:flex; align-items:center; gap:6px; padding:0 10px 6px; font-size:11px; font-weight:600; color:#8a94a6; }
-.qa-subnav-eyebrow { font-size:9px; font-weight:700; letter-spacing:.12em; color:#a3abba; }
-.qa-subnav-item { appearance:none; border:0; background:transparent; text-align:left; padding:7px 10px; border-radius:7px; font-size:13px; line-height:1.2; color:#3f4756; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.qa-subnav-item:hover { background:#eef3fa; color:#1f2328; }
-.qa-subnav-item-active { background:#e8f2fc; color:#247bbf; font-weight:600; }
-.qa-subnav-bottom { margin-top:auto; padding-top:10px; border-top:1px dashed #e2e6ec; }
-.qa-content { flex:1 1 auto; min-width:0; overflow:auto; padding:18px 24px 32px; }
-.qa-content-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin:0 0 14px; }
-.qa-content-title { margin:0; font-size:15px; font-weight:600; }
-.qa-content-sub { margin:4px 0 0; color:var(--dsh-color-text-secondary, #6b7280); font-size:12px; }
-.qa-stack { display:flex; flex-direction:column; gap:12px; }
-.qa-placeholder { border:1px dashed #dbe0e8; border-radius:10px; background:#fbfcfe; padding:40px 20px; text-align:center; color:#8a94a6; font-size:12px; }
-.qa-defect-blank { width:100%; height:100%; }
-/* 接口管理：KPI / 筛选 / 行操作 / 详情抽屉 */
-.qa-filter-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:12px 16px; border-bottom:1px solid #eef0f3; background:#fbfcfe; }
-.qa-input, .qa-select { font:inherit; font-size:12px; padding:7px 9px; border:1px solid #d5d9e0; border-radius:7px; background:#fff; color:inherit; }
-.qa-input:focus, .qa-select:focus { outline:none; border-color:#9dc3e6; box-shadow:0 0 0 2px rgba(36,123,191,.12); }
-.qa-filter-search { flex:1 1 220px; min-width:160px; }
-.qa-filter-bar .qa-select { max-width:180px; }
-.qa-table-actions { display:flex; gap:6px; align-items:center; }
-.qa-table-actions .qa-btn { padding:3px 9px; }
-.qa-badge-failed { background:#fef2f2; color:#b91c1c; border-color:#fecaca; }
-.qa-drawer-mask { position:fixed; inset:0; z-index:1200; background:rgba(15,23,42,.34); display:flex; justify-content:flex-end; }
-.qa-drawer { width:420px; max-width:100vw; height:100%; background:#fff; display:flex; flex-direction:column; box-shadow:-10px 0 30px rgba(15,23,42,.2); }
-.qa-drawer-wide { width:560px; }
-.qa-drawer-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:16px 18px; border-bottom:1px solid #eef0f3; }
-.qa-drawer-title { margin:0; font-size:15px; font-weight:600; }
-.qa-drawer-actions { display:flex; align-items:center; gap:8px; flex-shrink:0; }
-.qa-drawer-body { flex:1 1 auto; min-height:0; overflow:auto; padding:16px 18px 28px; display:flex; flex-direction:column; gap:14px; }
-.qa-drawer-section { border:1px solid #eef0f3; border-radius:10px; padding:12px 14px; display:flex; flex-direction:column; gap:8px; background:#fff; }
-.qa-drawer-section h4 { margin:0; font-size:12px; font-weight:600; color:#374151; }
-.qa-kv { display:grid; grid-template-columns:88px minmax(0,1fr); gap:6px 10px; margin:0; font-size:12px; align-items:start; }
-.qa-kv dt { color:#6b7280; }
-.qa-kv dd { margin:0; word-break:break-word; }
-.qa-code { margin:0; padding:8px 10px; border:1px solid #eef0f3; border-radius:8px; background:#fafbfc; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; line-height:1.5; color:#4b5563; overflow:auto; max-height:220px; white-space:pre-wrap; word-break:break-all; }
-.qa-break { word-break:break-word; }
-.qa-assert-row { display:flex; gap:8px; padding:6px 0; border-bottom:1px dashed #eef0f3; font-size:11px; align-items:flex-start; }
-.qa-assert-row:last-child { border-bottom:0; }
-.qa-pass { color:#047857; font-weight:600; }
-.qa-fail { color:#b91c1c; font-weight:600; }
-.qa-drawer .qa-table { font-size:11px; }
-.qa-drawer .qa-table th, .qa-drawer .qa-table td { padding:6px 8px; }
-.qa-drawer .qa-empty { padding:14px 8px; }
-.qa-exec-box { display:flex; flex-direction:column; gap:8px; }
-/* 运行详情：AI 失败归因 + 缺陷闭环 */
-.qa-analysis-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-.qa-analysis-panel { border:1px solid #e3eef9; border-radius:9px; background:#f8fbff; padding:12px 14px; display:flex; flex-direction:column; gap:10px; }
-.qa-analysis-title { font-size:12px; font-weight:600; color:#247bbf; }
-.qa-analysis-cause { display:flex; align-items:center; gap:6px; font-size:12px; color:#475569; }
-.qa-cause { padding:1px 8px; border-radius:999px; background:#eef2f7; color:#334155; font-weight:600; }
-.qa-cause-case { background:#fef3c7; color:#92400e; }
-.qa-cause-env { background:#dbeafe; color:#1d4ed8; }
-.qa-cause-product { background:#fee2e2; color:#991b1b; }
-.qa-analysis-summary { margin:0; font-size:12px; line-height:1.7; color:#1f2328; }
-.qa-analysis-block { display:flex; flex-direction:column; gap:4px; }
-.qa-analysis-block h5 { margin:0; font-size:11px; font-weight:600; color:#6b7280; }
-.qa-analysis-text { margin:0; font-size:12px; line-height:1.7; color:#374151; white-space:pre-wrap; word-break:break-word; }
-.qa-analysis-list { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; font-size:12px; line-height:1.6; color:#374151; }
-.qa-analysis-muted { font-size:12px; color:#9ca3af; line-height:1.7; }
-.qa-analysis-foot { font-size:11px; color:#9ca3af; border-top:1px dashed #e3eaf3; padding-top:8px; }
-.qa-defect-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.qa-defect-id { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; font-weight:600; color:#b91c1c; }
-.qa-defect-status { font-size:11px; padding:1px 8px; border-radius:999px; border:1px solid transparent; }
-.qa-defect-status-open { background:#fff7e6; color:#b45309; border-color:#fde3b3; }
-.qa-defect-status-in_progress { background:#eef4fb; color:#247bbf; border-color:#d5e5f5; }
-.qa-defect-status-resolved { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
-.qa-defect-status-closed { background:#f3f4f6; color:#6b7280; border-color:#e5e7eb; }
-.qa-defect-title { margin:0; font-size:12px; line-height:1.6; color:#1f2328; }
-.qa-defect-fields { display:grid; grid-template-columns:48px minmax(0,1fr); gap:5px 10px; margin:0; font-size:12px; align-items:start; }
-.qa-defect-fields dt { color:#6b7280; }
-.qa-defect-fields dd { margin:0; word-break:break-word; }
-.qa-defect-steps { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:3px; font-size:11px; line-height:1.6; color:#4b5563; }
-.qa-defect-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.qa-defect-meta { font-size:11px; color:#9ca3af; }
-.qa-defect-row-badge { appearance:none; margin-left:6px; padding:1px 7px; border:1px solid #fecaca; border-radius:999px; background:#fef2f2; color:#b91c1c; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:10px; line-height:1.6; cursor:pointer; }
-.qa-defect-row-badge:hover { background:#fee2e2; }
-.qa-sev { font-size:11px; padding:1px 8px; border-radius:999px; border:1px solid transparent; white-space:nowrap; }
-.qa-sev-blocker { background:#fef2f2; color:#b91c1c; border-color:#fecaca; }
-.qa-sev-critical { background:#fff7ed; color:#c2410c; border-color:#fed7aa; }
-.qa-sev-normal { background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe; }
-.qa-sev-minor { background:#f3f4f6; color:#4b5563; border-color:#e5e7eb; }
-.qa-btn-sm { padding:3px 9px; font-size:11px; border-radius:6px; }
-/* 测试概览：回放趋势 / 结果分布 */
-.qa-chart-grid { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(260px,1fr); gap:12px; }
-.qa-chart-body { padding:14px 16px 12px; display:flex; flex-direction:column; gap:10px; }
-.qa-legend { display:flex; align-items:center; gap:16px; font-size:11px; color:#6b7280; }
-.qa-legend-item { display:inline-flex; align-items:center; gap:5px; }
-.qa-legend-dot { width:8px; height:8px; border-radius:2px; display:inline-block; }
-.qa-legend-dot-pass { background:#34a86b; }
-.qa-legend-dot-fail { background:#ef4444; }
-/* v1.2：模块资产页（规范/业务流程/夹具/套件/计划/待澄清/覆盖审计）通用样式 */
-.qa-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:10px 12px; border:1px solid #eef0f3; border-radius:10px; background:#fff; }
-.qa-toolbar-info { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-.qa-toolbar-actions { display:flex; align-items:center; gap:8px; }
-.qa-gap-list { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; font-size:12px; color:#4b5563; }
-.qa-check-list { display:flex; flex-direction:column; gap:6px; max-height:220px; overflow:auto; border:1px solid #eef0f3; border-radius:8px; padding:10px 12px; }
-.qa-check-item { font-size:12px; color:#374151; display:flex; align-items:center; gap:6px; }
-.qa-pill { display:inline-block; font-size:10px; font-weight:600; padding:1px 8px; border-radius:999px; border:1px solid transparent; }
-.qa-pill-green { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
-.qa-pill-amber { background:#fffbeb; color:#b45309; border-color:#fde68a; }
-.qa-pill-gray { background:#f3f4f6; color:#6b7280; border-color:#e5e7eb; }
-.qa-success { padding:8px 12px; border-radius:8px; font-size:12px; background:#ecfdf5; color:#047857; border:1px solid #b7ebd4; }
-.qa-legend-dot-idle { background:#d5d9e0; }
-.qa-bars { display:flex; align-items:stretch; gap:8px; padding:4px 2px 0; }
-.qa-bar-col { flex:1 1 0; min-width:0; display:flex; flex-direction:column; align-items:center; gap:4px; }
-.qa-bar-total { font-size:10px; color:#9ca3af; line-height:1; height:12px; }
-.qa-bar-track { height:130px; width:100%; max-width:46px; display:flex; align-items:flex-end; }
-.qa-bar-stack { width:100%; display:flex; flex-direction:column-reverse; min-height:2px; border-radius:3px 3px 1px 1px; overflow:hidden; }
-.qa-bar-pass { background:#34a86b; }
-.qa-bar-fail { background:#ef4444; }
-.qa-bar-label { font-size:10px; color:#9ca3af; white-space:nowrap; }
-.qa-donut-body { display:flex; align-items:center; gap:18px; padding:18px 16px; flex-wrap:wrap; }
-.qa-donut-legend { display:flex; flex-direction:column; gap:8px; font-size:12px; }
-/* 用例节点流：步骤编排 + 执行进度流水（逐节点结果） */
-.qa-drawer-flow { width:520px; }
-.qa-flow { display:flex; flex-direction:column; }
-.qa-flow-item { display:flex; gap:10px; }
-.qa-flow-rail { flex:0 0 28px; display:flex; flex-direction:column; align-items:center; }
-.qa-flow-node { flex:0 0 auto; width:26px; height:26px; border-radius:999px; display:flex; align-items:center; justify-content:center; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; font-weight:600; background:#eef4fb; color:#247bbf; border:1px solid #d5e5f5; }
-.qa-flow-node-pass { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
-.qa-flow-node-fail { background:#fef2f2; color:#b91c1c; border-color:#fecaca; }
-.qa-flow-connector { width:1px; flex:1 1 auto; min-height:10px; background:#e5e7eb; }
-.qa-flow-body { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:6px; padding-bottom:12px; }
-.qa-flow-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.qa-flow-title { font-size:12px; font-weight:600; }
-.qa-flow-meta { font-size:11px; color:#6b7280; }
-.qa-flow-toggle { appearance:none; border:0; background:transparent; padding:0; font-size:11px; color:#247bbf; cursor:pointer; }
-.qa-flow-detail { display:flex; flex-direction:column; gap:8px; padding:8px 10px; border:1px dashed #e2e6ec; border-radius:8px; background:#fbfcfe; }
-.qa-flow-actions { display:flex; gap:4px; margin-left:auto; }
-.qa-flow-actions .qa-btn { padding:2px 8px; }
-.qa-step-editor { display:flex; flex-direction:column; gap:8px; padding:10px 12px; border:1px solid #eef0f3; border-radius:8px; background:#fbfcfe; }
-.qa-step-editor-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.qa-step-grid { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:8px; }
-.qa-run-summary { display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
-.qa-run-total { font-size:18px; font-weight:600; }
-/* 测试工作台：单入口 = 顶部模块菜单 + 模块标题 + 左侧子菜单 */
-.qa-workbench-top { flex:0 0 auto; display:flex; align-items:flex-end; gap:4px; padding:0 20px; border-bottom:1px solid #eceef2; background:#fbfcfd; }
-.qa-topnav { display:flex; align-items:flex-end; gap:2px; flex-wrap:wrap; min-width:0; }
-.qa-topnav-item { appearance:none; border:0; background:transparent; padding:10px 12px 9px; font-size:13px; line-height:1.2; color:#3f4756; cursor:pointer; border-bottom:2px solid transparent; }
-.qa-topnav-item:hover { color:#1f2328; background:#eef3fa; }
-.qa-topnav-item-active { color:#247bbf; border-bottom-color:#247bbf; font-weight:600; }
-.qa-topnav-settings { margin-left:auto; }
-.qa-content-blank { padding:0; }
-/* 设置：顶部菜单 / 左侧子菜单开关 */
-.qa-settings-rows { display:flex; flex-direction:column; }
-.qa-settings-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:10px 16px; border-bottom:1px solid #f2f4f7; }
-.qa-settings-row:last-child { border-bottom:0; }
-.qa-settings-label { display:flex; flex-direction:column; gap:2px; min-width:0; }
-.qa-settings-name { font-size:12px; font-weight:500; }
-.qa-settings-hint { font-size:11px; color:#8a94a6; }
-.qa-settings-group { border-top:1px solid #eef0f3; }
-.qa-settings-group:first-child { border-top:0; }
-.qa-settings-group-head { padding:9px 16px 3px; font-size:11px; font-weight:600; color:#8a94a6; background:#fafbfc; }
-.qa-settings-empty { padding:8px 16px 12px; font-size:11px; color:#9ca3af; }
-.qa-switch { appearance:none; flex:0 0 auto; width:36px; height:20px; padding:0; border:1px solid #cbd2db; border-radius:999px; background:#e5e7eb; position:relative; cursor:pointer; transition:background .15s ease; }
-.qa-switch-on { background:#247bbf; border-color:#247bbf; }
-.qa-switch:disabled { opacity:.45; cursor:not-allowed; }
-.qa-switch-thumb { position:absolute; top:1px; left:1px; width:16px; height:16px; border-radius:50%; background:#fff; transition:left .15s ease; box-shadow:0 1px 2px rgba(15, 23, 42, .18); }
-.qa-switch-on .qa-switch-thumb { left:17px; }
-/* 接口管理：视频卡片行 */
-.qa-api-list { display:flex; flex-direction:column; }
-.qa-api-row { display:flex; flex-direction:column; gap:10px; padding:13px 16px; border-bottom:1px solid #f2f4f7; }
-.qa-api-row:last-child { border-bottom:0; }
-.qa-api-row-top { display:flex; align-items:flex-start; gap:16px; }
-.qa-api-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:6px; }
-.qa-api-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.qa-api-name { font-size:13px; font-weight:600; }
-.qa-api-source { font-size:11px; color:#8a94a6; }
-.qa-api-meta { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
-.qa-api-actions { display:flex; align-items:center; gap:12px; flex:0 0 auto; padding-top:2px; }
-.qa-link { appearance:none; border:0; background:transparent; padding:2px 0; font-size:12px; color:#247bbf; cursor:pointer; }
-.qa-link:hover { text-decoration:underline; }
-.qa-link:disabled { color:#9ca3af; cursor:not-allowed; text-decoration:none; }
-.qa-method { display:inline-block; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:10px; font-weight:700; letter-spacing:.04em; padding:1px 6px; border-radius:4px; border:1px solid transparent; }
-.qa-method-get { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
-.qa-method-post { background:#eef4fb; color:#247bbf; border-color:#d5e5f5; }
-.qa-method-put { background:#fff7e6; color:#b45309; border-color:#fde3b3; }
-.qa-method-patch { background:#f5f3ff; color:#6d28d9; border-color:#ddd6fe; }
-.qa-method-delete { background:#fef2f2; color:#b91c1c; border-color:#fecaca; }
-.qa-method-other { background:#f3f4f6; color:#6b7280; border-color:#e5e7eb; }
-.qa-inline-debug { margin:0; padding:12px 14px; border:1px dashed #dbe0e8; border-radius:8px; background:#fbfcfe; display:flex; flex-direction:column; gap:10px; }
-/* 接口依赖图谱：KPI / 接口目录 / 参数流向 / 全局拓扑 / 映射清单 */
-.qa-deps-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
-.qa-deps-kpi-warn { border-color:#fde3b3; background:#fffdf7; }
-.qa-deps-kpi-warn .qa-num { color:#b45309; }
-.qa-deps-loading { color:#8a94a6; font-size:12px; }
-.qa-deps-error-body { display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:16px; }
-.qa-deps-toolbar { border:1px solid #e5e7eb; border-radius:10px; background:#fbfcfe; }
-.qa-deps-layout { display:grid; grid-template-columns:270px minmax(0,1fr); gap:12px; align-items:start; }
-.qa-deps-catalog { position:sticky; top:0; overflow:hidden; }
-.qa-deps-catalog-filter { padding:10px 12px; border-bottom:1px solid #eef0f3; background:#fbfcfe; }
-.qa-deps-catalog-select { width:100%; }
-.qa-deps-catalog-list { display:flex; flex-direction:column; max-height:600px; overflow:auto; }
-.qa-deps-catalog-item { appearance:none; border:0; border-bottom:1px solid #f2f4f7; background:#fff; text-align:left; padding:10px 12px; display:flex; flex-direction:column; gap:4px; cursor:pointer; font:inherit; color:inherit; }
-.qa-deps-catalog-item:last-child { border-bottom:0; }
-.qa-deps-catalog-item:hover { background:#f7f9fc; }
-.qa-deps-catalog-item-active { background:#e8f2fc; box-shadow:inset 3px 0 0 #247bbf; }
-.qa-deps-catalog-line { display:flex; align-items:center; gap:6px; min-width:0; }
-.qa-deps-catalog-path { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; color:#1f2328; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.qa-deps-catalog-name { font-size:11px; color:#6b7280; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.qa-deps-catalog-meta { font-size:10px; color:#8a94a6; }
-.qa-deps-catalog-muted { font-size:10px; color:#9ca3af; }
-.qa-deps-main { min-width:0; }
-.qa-deps-tabs { display:flex; align-items:center; gap:2px; padding:0 12px; border-bottom:1px solid #eef0f3; background:#fbfcfe; }
-.qa-deps-graph { position:relative; height:520px; overflow:hidden; background-color:#fbfcfe; background-image:radial-gradient(#e2e8f0 1px, transparent 1px); background-size:18px 18px; cursor:grab; user-select:none; touch-action:none; }
-.qa-deps-graph-dragging { cursor:grabbing; }
-.qa-deps-graph-svg { display:block; width:100%; height:100%; }
-.qa-deps-node { cursor:pointer; }
-.qa-deps-node-active .qa-deps-node-card { stroke:#247bbf; stroke-width:2; }
-.qa-deps-node:focus { outline:none; }
-.qa-deps-node:focus-visible .qa-deps-node-card { stroke:#247bbf; stroke-width:2; stroke-dasharray:4 3; }
-.qa-deps-graph-toolbar { position:absolute; top:10px; left:12px; display:flex; gap:4px; z-index:1; }
-.qa-deps-graph-toolbar .qa-btn { padding:3px 8px; font-size:11px; background:rgba(255,255,255,.94); }
-.qa-deps-graph-empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:0 24px; color:#9ca3af; font-size:12px; pointer-events:none; }
-.qa-deps-graph-count { position:absolute; right:12px; bottom:10px; padding:2px 8px; border:1px solid #e5e7eb; border-radius:6px; background:rgba(255,255,255,.9); color:#6b7280; font-size:11px; pointer-events:none; }
-.qa-deps-flow { display:flex; flex-direction:column; gap:12px; padding:14px 16px; }
-.qa-deps-flow-group { border:1px solid #eef0f3; border-radius:9px; overflow:hidden; }
-.qa-deps-flow-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:9px 12px; background:#fbfcfe; border-bottom:1px solid #eef0f3; }
-.qa-deps-flow-name { font-size:12px; font-weight:600; }
-.qa-deps-flow-count { margin-left:auto; font-size:11px; color:#8a94a6; }
-.qa-deps-flow-rows { display:flex; flex-direction:column; }
-.qa-deps-flow-row { display:grid; grid-template-columns:minmax(110px,1fr) 20px minmax(0,1.6fr) auto minmax(90px,1fr); align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid #f5f7fa; font-size:11px; }
-.qa-deps-flow-row:last-child { border-bottom:0; }
-.qa-deps-flow-row .qa-mono { overflow-wrap:anywhere; }
-.qa-deps-flow-target { display:flex; align-items:center; gap:6px; min-width:0; }
-.qa-deps-flow-target .qa-mono { overflow-wrap:anywhere; }
-.qa-deps-arrow { text-align:center; color:#9ca3af; }
-.qa-deps-param-in { display:inline-block; padding:1px 6px; border-radius:4px; border:1px solid #e5e7eb; background:#f3f4f6; color:#4b5563; font-size:10px; font-weight:600; }
-.qa-deps-param-in-path { background:#eef4fb; border-color:#d5e5f5; color:#247bbf; }
-.qa-deps-param-in-query { background:#ecfdf5; border-color:#b7ebd4; color:#047857; }
-.qa-deps-param-in-header { background:#fff7e6; border-color:#fde3b3; color:#b45309; }
-.qa-deps-param-in-body { background:#f5f3ff; border-color:#ddd6fe; color:#6d28d9; }
-.qa-deps-node-ref { display:flex; align-items:center; gap:6px; min-width:0; }
-.qa-deps-node-ref .qa-mono { white-space:nowrap; }
-.qa-deps-basis { max-width:280px; color:#6b7280; overflow-wrap:anywhere; }
-.qa-deps-table-wrap { overflow-x:auto; }
-.qa-deps-table-wrap .qa-table { min-width:860px; font-size:11px; }
-.qa-deps-table-wrap .qa-table th, .qa-deps-table-wrap .qa-table td { padding:7px 8px; white-space:nowrap; }
-.qa-deps-table-wrap .qa-badge { white-space:nowrap; }
-.qa-deps-table-wrap .qa-table td.qa-deps-basis { min-width:170px; white-space:normal; overflow-wrap:anywhere; }
-/* Web 自动化：脚本列表 / 脚本编辑 / 执行证据 */
-.qa-web-list { display:flex; flex-direction:column; }
-.qa-web-row { display:flex; flex-direction:column; gap:8px; padding:13px 16px; border-bottom:1px solid #f2f4f7; }
-.qa-web-row:last-child { border-bottom:0; }
-.qa-web-row-top { display:flex; align-items:flex-start; gap:16px; }
-.qa-web-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:6px; }
-.qa-web-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.qa-web-name { font-size:13px; font-weight:600; }
-.qa-web-desc { font-size:12px; color:#6b7280; line-height:1.6; overflow-wrap:anywhere; }
-.qa-web-meta { display:flex; align-items:center; gap:14px; flex-wrap:wrap; font-size:11px; color:#8a94a6; }
-.qa-web-actions { display:flex; align-items:center; gap:10px; flex:0 0 auto; padding-top:2px; }
-.qa-web-editor { width:100%; min-height:380px; box-sizing:border-box; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; line-height:1.6; padding:10px 12px; border:1px solid #d5d9e0; border-radius:8px; background:#fbfcfe; color:#1f2328; resize:vertical; }
-.qa-web-editor:focus { outline:none; border-color:#9dc3e6; box-shadow:0 0 0 2px rgba(36,123,191,.12); }
-.qa-web-editor-meta { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
-.qa-check { display:flex; align-items:center; gap:6px; font-size:12px; color:#374151; }
-.qa-check input { margin:0; }
-.qa-evidence-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px; }
-.qa-evidence-item { border:1px solid #eef0f3; border-radius:9px; background:#fbfcfe; overflow:hidden; display:flex; flex-direction:column; }
-.qa-evidence-img { display:block; width:100%; height:auto; background:#fff; }
-.qa-evidence-caption { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; font-size:11px; color:#6b7280; border-top:1px solid #eef0f3; }
-/* 运行中心：异步执行状态 / 取消 / 后台执行 */
-.qa-badge-queued { background:#eef2ff; color:#4338ca; border-color:#c7d2fe; }
-.qa-badge-running { background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe; }
-.qa-badge-canceled { background:#f3f4f6; color:#6b7280; border-color:#e5e7eb; }
-.qa-btn-danger { color:#b91c1c; border-color:#fecaca; background:#fff; }
-.qa-btn-danger:hover:not(:disabled) { background:#fef2f2; border-color:#fca5a5; }
-.qa-table-actions .qa-btn-danger { color:#b91c1c; }
-.qa-run-live { display:flex; flex-direction:column; gap:8px; padding:12px 16px; }
-.qa-run-live-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 10px; border:1px solid #eef0f3; border-radius:8px; background:#fbfcfe; }
-.qa-run-live-id { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; color:#374151; }
-.qa-run-live-name { flex:1 1 auto; min-width:120px; font-size:12px; color:#374151; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.qa-run-live-time { font-size:11px; color:#8a94a6; }
-.qa-run-live-notice { margin:0 16px 12px; font-size:12px; color:#9a3412; background:#fff7ed; border:1px solid #fed7aa; border-radius:8px; padding:8px 10px; }
-.qa-run-poll-note { font-size:11px; color:#8a94a6; }
-@media (max-width: 980px) {
-  .qa-chart-grid { grid-template-columns:1fr; }
-  .qa-drawer, .qa-drawer-wide, .qa-drawer-flow { width:100vw; }
-  .qa-step-grid { grid-template-columns:1fr; }
-  .qa-deps-layout { grid-template-columns:1fr; }
-  .qa-deps-catalog { position:static; }
-  .qa-deps-graph { height:420px; }
-  .qa-deps-flow-row { grid-template-columns:1fr; }
-}
-`
-
-function ensureStyle(doc: Document): void {
-  if (doc.getElementById(STYLE_ID)) return
-  const style = doc.createElement('style')
-  style.id = STYLE_ID
-  style.textContent = CSS_TEXT
-  doc.head.appendChild(style)
-}
-
 window.__ModuleLoader__.load({
   id: 'dsh-qa-suite',
   factory(req) {
     const React = req('react') as typeof import('react')
     const { useEffect, useState, useCallback } = React
     const h = React.createElement
+    // 样式与 CSS 必须留在 factory 内：DSH 的 client bundle 契约是脚本执行只注册 factory，
+    // 所有副作用（含 CSS 注入）都在 materialize 时发生；顶层 lexical 声明会污染 combo
+    // 脚本的全局作用域（bundle 被重复执行时报 Identifier already declared）。
+    const STYLE_ID = 'qa-suite-style'
+
+    const CSS_TEXT = `
+
+    .qa-page { display:flex; flex-direction:column; gap:16px; padding:20px 24px 32px; height:100%; overflow:auto; color:var(--dsh-color-text, var(--dsw-alias-label-primary,#1f2328)); font-size:13px; }
+    .qa-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+    .qa-title { font-size:18px; font-weight:600; margin:0; }
+    .qa-sub { margin:4px 0 0; color:var(--dsh-color-text-secondary, var(--dsw-alias-label-secondary,#6b7280)); font-size:12px; }
+    .qa-badge-version { font-size:11px; padding:2px 8px; border-radius:999px; background:var(--dsw-alias-state-business-tertiary,#eef4fb); color:var(--dsw-alias-state-business-primary,#247bbf); border:1px solid var(--dsw-alias-border-l3,#d5e5f5); }
+    .qa-tab { appearance:none; border:0; background:transparent; padding:8px 14px; font-size:13px; color:var(--dsw-alias-label-secondary,#6b7280); border-bottom:2px solid transparent; cursor:pointer; }
+    .qa-tab:hover { color:var(--dsw-alias-label-primary,#1f2328); }
+    .qa-tab-active { color:var(--dsw-alias-state-business-primary,#247bbf); border-bottom-color:var(--dsw-alias-state-business-primary,#247bbf); font-weight:600; }
+    .qa-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; }
+    .qa-card { border:1px solid var(--dsw-alias-border-l2,#e5e7eb); border-radius:10px; padding:14px 16px; background:var(--dsw-alias-bg-base,#fff); }
+    .qa-card h3 { margin:0 0 6px; font-size:12px; font-weight:500; color:var(--dsw-alias-label-secondary,#6b7280); }
+    .qa-num { font-size:26px; font-weight:600; line-height:1.1; }
+    .qa-dash-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    .qa-progress-body { padding:14px 16px; display:flex; flex-direction:column; gap:10px; }
+    .qa-progress-row { display:flex; flex-direction:column; gap:6px; }
+    .qa-progress-label { display:flex; justify-content:space-between; gap:12px; font-size:12px; color:var(--dsw-alias-label-secondary,#4b5563); }
+    .qa-progress { height:8px; background:var(--dsw-alias-border-l1,#eef2f7); border-radius:999px; overflow:hidden; }
+    .qa-progress-fill { height:100%; background:var(--dsw-alias-state-business-primary,#247bbf); border-radius:999px; }
+    .qa-trend { display:flex; align-items:flex-end; gap:8px; height:96px; padding-top:6px; }
+    .qa-trend-col { flex:1; display:flex; flex-direction:column; align-items:center; gap:4px; }
+    .qa-trend-bars { display:flex; align-items:flex-end; gap:2px; height:72px; }
+    .qa-trend-bar { width:8px; border-radius:2px 2px 0 0; }
+    .qa-trend-pass { background:var(--dsw-alias-state-success-primary,#1f9d63); }
+    .qa-trend-fail { background:var(--dsw-alias-state-error-primary,#d64545); }
+    .qa-trend-label { font-size:11px; color:var(--dsw-alias-label-tertiary,#8a94a6); white-space:nowrap; }
+    .qa-sev-list { display:flex; flex-direction:column; gap:8px; }
+    .qa-sev-row { display:flex; align-items:center; gap:8px; }
+    .qa-sev-name { width:44px; font-size:12px; color:var(--dsw-alias-label-secondary,#5a6472); }
+    .qa-sev-bar { flex:1; height:8px; border-radius:999px; background:var(--dsw-alias-border-l1,#eef2f7); overflow:hidden; }
+    .qa-sev-bar > div { height:100%; border-radius:999px; }
+    .qa-sev-num { width:26px; text-align:right; font-variant-numeric:tabular-nums; font-size:12px; color:var(--dsw-alias-label-secondary,#5a6472); }
+    .qa-ai-launcher { position:fixed; right:28px; bottom:28px; z-index:40; border-radius:999px; padding:10px 18px; box-shadow:0 6px 24px rgba(0,0,0,.18); }
+    .qa-ai-answer { white-space:pre-wrap; background:var(--dsw-alias-card-fill-hover,#f7f9fc); border:1px solid var(--dsw-alias-border-l2,#e3e9f2); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.65; color:var(--dsw-alias-label-primary,#26303d); max-height:420px; overflow:auto; }
+    .qa-doc-editor { display:flex; flex-direction:column; gap:10px; }
+    .qa-doc-editor textarea { min-height:340px; font-family:inherit; }
+    .qa-panel { border:1px solid var(--dsw-alias-border-l2,#e5e7eb); border-radius:10px; background:var(--dsw-alias-bg-base,#fff); overflow:hidden; }
+    .qa-panel-head { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid var(--dsw-alias-border-l1,#eef0f3); gap:12px; }
+    .qa-panel-head h3 { margin:0; font-size:13px; font-weight:600; }
+    .qa-table { width:100%; border-collapse:collapse; font-size:12px; }
+    .qa-table th { text-align:left; padding:9px 16px; color:var(--dsw-alias-label-secondary,#6b7280); font-weight:500; background:var(--dsw-alias-card-fill,#fafbfc); border-bottom:1px solid var(--dsw-alias-border-l1,#eef0f3); white-space:nowrap; }
+    .qa-table td { padding:10px 16px; border-bottom:1px solid var(--dsw-alias-border-l1,#f2f4f7); vertical-align:top; }
+    .qa-table tr:last-child td { border-bottom:0; }
+    .qa-mono { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
+    .qa-badge { display:inline-block; font-size:11px; padding:1px 8px; border-radius:999px; border:1px solid transparent; }
+    .qa-badge-draft { background:#fff7e6; color:#b45309; border-color:#fde3b3; }
+    .qa-badge-confirmed { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
+    .qa-badge-deprecated { background:#f3f4f6; color:var(--dsw-alias-label-secondary,#6b7280); border-color:var(--dsw-alias-border-l2,#e5e7eb); }
+    .qa-btn { appearance:none; border:1px solid var(--dsw-alias-border-l2,#d5d9e0); background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-primary,#1f2328); font-size:12px; padding:5px 12px; border-radius:7px; cursor:pointer; }
+    .qa-btn:hover { background:var(--dsw-alias-card-fill-hover,#f7f9fc); }
+    .qa-btn-primary { background:var(--dsw-alias-state-business-primary,#247bbf); border-color:var(--dsw-alias-state-business-primary,#247bbf); color:var(--dsw-alias-bg-base,#fff); }
+    .qa-btn-primary:hover { background:var(--dsw-alias-button-primary-hover,#1f6cab); }
+    .qa-btn:disabled { opacity:.5; cursor:not-allowed; }
+    .qa-form { display:flex; flex-direction:column; gap:10px; padding:14px 16px; border-top:1px dashed var(--dsw-alias-border-l2,#e5e7eb); background:var(--dsw-alias-card-fill,#fbfcfe); }
+    .qa-field { display:flex; flex-direction:column; gap:4px; }
+    .qa-field label { font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
+    .qa-field input, .qa-field textarea, .qa-field select { font:inherit; font-size:12px; padding:7px 9px; border:1px solid var(--dsw-alias-border-l2,#d5d9e0); border-radius:7px; background:var(--dsw-alias-bg-base,#fff); color:inherit; }
+    .qa-field textarea { min-height:64px; resize:vertical; }
+    .qa-row { display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; }
+    .qa-form-actions { display:flex; gap:8px; justify-content:flex-end; }
+    .qa-empty { padding:28px 16px; text-align:center; color:var(--dsw-alias-label-tertiary,#9ca3af); font-size:12px; }
+    .qa-error { border:1px solid #fecaca; background:#fef2f2; color:#b91c1c; padding:8px 12px; border-radius:8px; font-size:12px; }
+    .qa-hint { color:var(--dsw-alias-label-secondary,#6b7280); font-size:12px; line-height:1.7; }
+    .qa-chip { display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
+    /* 模块页外壳：顶部标题区 + 模块内二级导航 + 右侧内容区（7 个平级入口） */
+    .qa-module { display:flex; flex-direction:column; height:100%; min-height:0; color:var(--dsh-color-text, var(--dsw-alias-label-primary,#1f2328)); font-size:13px; }
+    .qa-module-head { flex:0 0 auto; padding:20px 24px 14px; border-bottom:1px solid var(--dsw-alias-border-l1,#eceef2); }
+    .qa-module-title { margin:0; font-size:19px; font-weight:600; }
+    .qa-module-body { display:flex; flex:1 1 auto; min-height:0; }
+    .qa-subnav { flex:0 0 218px; width:218px; display:flex; flex-direction:column; gap:16px; padding:16px 10px 20px; border-right:1px solid var(--dsw-alias-border-l1,#eceef2); background:var(--dsw-alias-card-fill,#fbfcfd); overflow:auto; }
+    .qa-subnav-group { display:flex; flex-direction:column; gap:2px; }
+    .qa-subnav-title { display:flex; align-items:center; gap:6px; padding:0 10px 6px; font-size:11px; font-weight:600; color:var(--dsw-alias-label-tertiary,#8a94a6); }
+    .qa-subnav-eyebrow { font-size:9px; font-weight:700; letter-spacing:.12em; color:var(--dsw-alias-label-tertiary,#a3abba); }
+    .qa-subnav-item { appearance:none; border:0; background:transparent; text-align:left; padding:7px 10px; border-radius:7px; font-size:13px; line-height:1.2; color:var(--dsw-alias-label-secondary,#3f4756); cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .qa-subnav-item:hover { background:var(--dsw-alias-interactive-bg-hover,#eef3fa); color:var(--dsw-alias-label-primary,#1f2328); }
+    .qa-subnav-item-active { background:var(--dsw-alias-state-business-tertiary,#e8f2fc); color:var(--dsw-alias-state-business-primary,#247bbf); font-weight:600; }
+    .qa-subnav-bottom { margin-top:auto; padding-top:10px; border-top:1px dashed var(--dsw-alias-border-l2,#e2e6ec); }
+    .qa-content { flex:1 1 auto; min-width:0; overflow:auto; padding:18px 24px 32px; }
+    .qa-content-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin:0 0 14px; }
+    .qa-content-title { margin:0; font-size:15px; font-weight:600; }
+    .qa-content-sub { margin:4px 0 0; color:var(--dsh-color-text-secondary, var(--dsw-alias-label-secondary,#6b7280)); font-size:12px; }
+    .qa-stack { display:flex; flex-direction:column; gap:12px; }
+    .qa-placeholder { border:1px dashed var(--dsw-alias-border-l2,#dbe0e8); border-radius:10px; background:var(--dsw-alias-card-fill,#fbfcfe); padding:40px 20px; text-align:center; color:var(--dsw-alias-label-tertiary,#8a94a6); font-size:12px; }
+    .qa-defect-blank { width:100%; height:100%; }
+    /* 接口管理：KPI / 筛选 / 行操作 / 详情抽屉 */
+    .qa-filter-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--dsw-alias-border-l1,#eef0f3); background:var(--dsw-alias-card-fill,#fbfcfe); }
+    .qa-input, .qa-select { font:inherit; font-size:12px; padding:7px 9px; border:1px solid var(--dsw-alias-border-l2,#d5d9e0); border-radius:7px; background:var(--dsw-alias-bg-base,#fff); color:inherit; }
+    .qa-input:focus, .qa-select:focus { outline:none; border-color:var(--dsw-alias-state-business-primary,#9dc3e6); box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary,#247bbf) 15%, transparent); }
+    .qa-filter-search { flex:1 1 220px; min-width:160px; }
+    .qa-filter-bar .qa-select { max-width:180px; }
+    .qa-table-actions { display:flex; gap:6px; align-items:center; }
+    .qa-table-actions .qa-btn { padding:3px 9px; }
+    .qa-badge-failed { background:#fef2f2; color:#b91c1c; border-color:#fecaca; }
+    .qa-drawer-mask { position:fixed; inset:0; z-index:1200; background:rgba(0,0,0,.32); display:flex; justify-content:flex-end; }
+    .qa-drawer { width:420px; max-width:100vw; height:100%; background:var(--dsw-alias-bg-base,#fff); display:flex; flex-direction:column; box-shadow:-10px 0 30px rgba(0,0,0,.12); }
+    .qa-drawer-wide { width:560px; }
+    .qa-drawer-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:16px 18px; border-bottom:1px solid var(--dsw-alias-border-l1,#eef0f3); }
+    .qa-drawer-title { margin:0; font-size:15px; font-weight:600; }
+    .qa-drawer-actions { display:flex; align-items:center; gap:8px; flex-shrink:0; }
+    .qa-drawer-body { flex:1 1 auto; min-height:0; overflow:auto; padding:16px 18px 28px; display:flex; flex-direction:column; gap:14px; }
+    .qa-drawer-section { border:1px solid var(--dsw-alias-border-l1,#eef0f3); border-radius:10px; padding:12px 14px; display:flex; flex-direction:column; gap:8px; background:var(--dsw-alias-bg-base,#fff); }
+    .qa-drawer-section h4 { margin:0; font-size:12px; font-weight:600; color:var(--dsw-alias-label-secondary,#374151); }
+    .qa-kv { display:grid; grid-template-columns:88px minmax(0,1fr); gap:6px 10px; margin:0; font-size:12px; align-items:start; }
+    .qa-kv dt { color:var(--dsw-alias-label-secondary,#6b7280); }
+    .qa-kv dd { margin:0; word-break:break-word; }
+    .qa-code { margin:0; padding:8px 10px; border:1px solid var(--dsw-alias-border-l1,#eef0f3); border-radius:8px; background:var(--dsw-alias-card-fill,#fafbfc); font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; line-height:1.5; color:var(--dsw-alias-label-secondary,#4b5563); overflow:auto; max-height:220px; white-space:pre-wrap; word-break:break-all; }
+    .qa-break { word-break:break-word; }
+    .qa-assert-row { display:flex; gap:8px; padding:6px 0; border-bottom:1px dashed var(--dsw-alias-border-l1,#eef0f3); font-size:11px; align-items:flex-start; }
+    .qa-assert-row:last-child { border-bottom:0; }
+    .qa-pass { color:#047857; font-weight:600; }
+    .qa-fail { color:#b91c1c; font-weight:600; }
+    .qa-drawer .qa-table { font-size:11px; }
+    .qa-drawer .qa-table th, .qa-drawer .qa-table td { padding:6px 8px; }
+    .qa-drawer .qa-empty { padding:14px 8px; }
+    .qa-exec-box { display:flex; flex-direction:column; gap:8px; }
+    /* 运行详情：AI 失败归因 + 缺陷闭环 */
+    .qa-analysis-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    .qa-analysis-panel { border:1px solid #e3eef9; border-radius:9px; background:#f8fbff; padding:12px 14px; display:flex; flex-direction:column; gap:10px; }
+    .qa-analysis-title { font-size:12px; font-weight:600; color:var(--dsw-alias-state-business-primary,#247bbf); }
+    .qa-analysis-cause { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--dsw-alias-label-secondary,#475569); }
+    .qa-cause { padding:1px 8px; border-radius:999px; background:var(--dsw-alias-border-l1,#eef2f7); color:var(--dsw-alias-label-secondary,#334155); font-weight:600; }
+    .qa-cause-case { background:#fef3c7; color:#92400e; }
+    .qa-cause-env { background:#dbeafe; color:#1d4ed8; }
+    .qa-cause-product { background:#fee2e2; color:#991b1b; }
+    .qa-analysis-summary { margin:0; font-size:12px; line-height:1.7; color:var(--dsw-alias-label-primary,#1f2328); }
+    .qa-analysis-block { display:flex; flex-direction:column; gap:4px; }
+    .qa-analysis-block h5 { margin:0; font-size:11px; font-weight:600; color:var(--dsw-alias-label-secondary,#6b7280); }
+    .qa-analysis-text { margin:0; font-size:12px; line-height:1.7; color:var(--dsw-alias-label-secondary,#374151); white-space:pre-wrap; word-break:break-word; }
+    .qa-analysis-list { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; font-size:12px; line-height:1.6; color:var(--dsw-alias-label-secondary,#374151); }
+    .qa-analysis-muted { font-size:12px; color:var(--dsw-alias-label-tertiary,#9ca3af); line-height:1.7; }
+    .qa-analysis-foot { font-size:11px; color:var(--dsw-alias-label-tertiary,#9ca3af); border-top:1px dashed #e3eaf3; padding-top:8px; }
+    .qa-defect-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .qa-defect-id { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; font-weight:600; color:#b91c1c; }
+    .qa-defect-status { font-size:11px; padding:1px 8px; border-radius:999px; border:1px solid transparent; }
+    .qa-defect-status-open { background:#fff7e6; color:#b45309; border-color:#fde3b3; }
+    .qa-defect-status-in_progress { background:var(--dsw-alias-state-business-tertiary,#eef4fb); color:var(--dsw-alias-state-business-primary,#247bbf); border-color:var(--dsw-alias-border-l3,#d5e5f5); }
+    .qa-defect-status-resolved { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
+    .qa-defect-status-closed { background:#f3f4f6; color:var(--dsw-alias-label-secondary,#6b7280); border-color:var(--dsw-alias-border-l2,#e5e7eb); }
+    .qa-defect-title { margin:0; font-size:12px; line-height:1.6; color:var(--dsw-alias-label-primary,#1f2328); }
+    .qa-defect-fields { display:grid; grid-template-columns:48px minmax(0,1fr); gap:5px 10px; margin:0; font-size:12px; align-items:start; }
+    .qa-defect-fields dt { color:var(--dsw-alias-label-secondary,#6b7280); }
+    .qa-defect-fields dd { margin:0; word-break:break-word; }
+    .qa-defect-steps { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:3px; font-size:11px; line-height:1.6; color:var(--dsw-alias-label-secondary,#4b5563); }
+    .qa-defect-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .qa-defect-meta { font-size:11px; color:var(--dsw-alias-label-tertiary,#9ca3af); }
+    .qa-defect-row-badge { appearance:none; margin-left:6px; padding:1px 7px; border:1px solid #fecaca; border-radius:999px; background:#fef2f2; color:#b91c1c; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:10px; line-height:1.6; cursor:pointer; }
+    .qa-defect-row-badge:hover { background:#fee2e2; }
+    .qa-sev { font-size:11px; padding:1px 8px; border-radius:999px; border:1px solid transparent; white-space:nowrap; }
+    .qa-sev-blocker { background:#fef2f2; color:#b91c1c; border-color:#fecaca; }
+    .qa-sev-critical { background:#fff7ed; color:#c2410c; border-color:#fed7aa; }
+    .qa-sev-normal { background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe; }
+    .qa-sev-minor { background:#f3f4f6; color:var(--dsw-alias-label-secondary,#4b5563); border-color:var(--dsw-alias-border-l2,#e5e7eb); }
+    .qa-btn-sm { padding:3px 9px; font-size:11px; border-radius:6px; }
+    /* 测试概览：回放趋势 / 结果分布 */
+    .qa-chart-grid { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(260px,1fr); gap:12px; }
+    .qa-chart-body { padding:14px 16px 12px; display:flex; flex-direction:column; gap:10px; }
+    .qa-legend { display:flex; align-items:center; gap:16px; font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
+    .qa-legend-item { display:inline-flex; align-items:center; gap:5px; }
+    .qa-legend-dot { width:8px; height:8px; border-radius:2px; display:inline-block; }
+    .qa-legend-dot-pass { background:var(--dsw-alias-state-success-primary,#34a86b); }
+    .qa-legend-dot-fail { background:var(--dsw-alias-state-error-primary,#ef4444); }
+    /* v1.2：模块资产页（规范/业务流程/夹具/套件/计划/待澄清/覆盖审计）通用样式 */
+    .qa-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:10px 12px; border:1px solid var(--dsw-alias-border-l1,#eef0f3); border-radius:10px; background:var(--dsw-alias-bg-base,#fff); }
+    .qa-toolbar-info { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    .qa-toolbar-actions { display:flex; align-items:center; gap:8px; }
+    .qa-gap-list { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--dsw-alias-label-secondary,#4b5563); }
+    .qa-check-list { display:flex; flex-direction:column; gap:6px; max-height:220px; overflow:auto; border:1px solid var(--dsw-alias-border-l1,#eef0f3); border-radius:8px; padding:10px 12px; }
+    .qa-check-item { font-size:12px; color:var(--dsw-alias-label-secondary,#374151); display:flex; align-items:center; gap:6px; }
+    .qa-pill { display:inline-block; font-size:10px; font-weight:600; padding:1px 8px; border-radius:999px; border:1px solid transparent; }
+    .qa-pill-green { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
+    .qa-pill-amber { background:#fffbeb; color:#b45309; border-color:#fde68a; }
+    .qa-pill-gray { background:#f3f4f6; color:var(--dsw-alias-label-secondary,#6b7280); border-color:var(--dsw-alias-border-l2,#e5e7eb); }
+    .qa-success { padding:8px 12px; border-radius:8px; font-size:12px; background:#ecfdf5; color:#047857; border:1px solid #b7ebd4; }
+    .qa-legend-dot-idle { background:var(--dsw-alias-border-l2,#d5d9e0); }
+    .qa-bars { display:flex; align-items:stretch; gap:8px; padding:4px 2px 0; }
+    .qa-bar-col { flex:1 1 0; min-width:0; display:flex; flex-direction:column; align-items:center; gap:4px; }
+    .qa-bar-total { font-size:10px; color:var(--dsw-alias-label-tertiary,#9ca3af); line-height:1; height:12px; }
+    .qa-bar-track { height:130px; width:100%; max-width:46px; display:flex; align-items:flex-end; }
+    .qa-bar-stack { width:100%; display:flex; flex-direction:column-reverse; min-height:2px; border-radius:3px 3px 1px 1px; overflow:hidden; }
+    .qa-bar-pass { background:var(--dsw-alias-state-success-primary,#34a86b); }
+    .qa-bar-fail { background:var(--dsw-alias-state-error-primary,#ef4444); }
+    .qa-bar-label { font-size:10px; color:var(--dsw-alias-label-tertiary,#9ca3af); white-space:nowrap; }
+    .qa-donut-body { display:flex; align-items:center; gap:18px; padding:18px 16px; flex-wrap:wrap; }
+    .qa-donut-legend { display:flex; flex-direction:column; gap:8px; font-size:12px; }
+    /* 用例节点流：步骤编排 + 执行进度流水（逐节点结果） */
+    .qa-drawer-flow { width:520px; }
+    .qa-flow { display:flex; flex-direction:column; }
+    .qa-flow-item { display:flex; gap:10px; }
+    .qa-flow-rail { flex:0 0 28px; display:flex; flex-direction:column; align-items:center; }
+    .qa-flow-node { flex:0 0 auto; width:26px; height:26px; border-radius:999px; display:flex; align-items:center; justify-content:center; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; font-weight:600; background:var(--dsw-alias-state-business-tertiary,#eef4fb); color:var(--dsw-alias-state-business-primary,#247bbf); border:1px solid var(--dsw-alias-border-l3,#d5e5f5); }
+    .qa-flow-node-pass { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
+    .qa-flow-node-fail { background:#fef2f2; color:#b91c1c; border-color:#fecaca; }
+    .qa-flow-connector { width:1px; flex:1 1 auto; min-height:10px; background:var(--dsw-alias-border-l2,#e5e7eb); }
+    .qa-flow-body { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:6px; padding-bottom:12px; }
+    .qa-flow-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .qa-flow-title { font-size:12px; font-weight:600; }
+    .qa-flow-meta { font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
+    .qa-flow-toggle { appearance:none; border:0; background:transparent; padding:0; font-size:11px; color:var(--dsw-alias-state-business-primary,#247bbf); cursor:pointer; }
+    .qa-flow-detail { display:flex; flex-direction:column; gap:8px; padding:8px 10px; border:1px dashed var(--dsw-alias-border-l2,#e2e6ec); border-radius:8px; background:var(--dsw-alias-card-fill,#fbfcfe); }
+    .qa-flow-actions { display:flex; gap:4px; margin-left:auto; }
+    .qa-flow-actions .qa-btn { padding:2px 8px; }
+    .qa-step-editor { display:flex; flex-direction:column; gap:8px; padding:10px 12px; border:1px solid var(--dsw-alias-border-l1,#eef0f3); border-radius:8px; background:var(--dsw-alias-card-fill,#fbfcfe); }
+    .qa-step-editor-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .qa-step-grid { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:8px; }
+    .qa-run-summary { display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+    .qa-run-total { font-size:18px; font-weight:600; }
+    /* 测试工作台：单入口 = 顶部模块菜单 + 模块标题 + 左侧子菜单 */
+    .qa-workbench-top { flex:0 0 auto; display:flex; align-items:flex-end; gap:4px; padding:0 20px; border-bottom:1px solid var(--dsw-alias-border-l1,#eceef2); background:var(--dsw-alias-card-fill,#fbfcfd); }
+    .qa-topnav { display:flex; align-items:flex-end; gap:2px; flex-wrap:wrap; min-width:0; }
+    .qa-topnav-item { appearance:none; border:0; background:transparent; padding:10px 12px 9px; font-size:13px; line-height:1.2; color:var(--dsw-alias-label-secondary,#3f4756); cursor:pointer; border-bottom:2px solid transparent; }
+    .qa-topnav-item:hover { color:var(--dsw-alias-label-primary,#1f2328); background:var(--dsw-alias-interactive-bg-hover,#eef3fa); }
+    .qa-topnav-item-active { color:var(--dsw-alias-state-business-primary,#247bbf); border-bottom-color:var(--dsw-alias-state-business-primary,#247bbf); font-weight:600; }
+    .qa-topnav-settings { margin-left:auto; }
+    .qa-content-blank { padding:0; }
+    /* 设置：顶部菜单 / 左侧子菜单开关 */
+    .qa-settings-rows { display:flex; flex-direction:column; }
+    .qa-settings-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:10px 16px; border-bottom:1px solid var(--dsw-alias-border-l1,#f2f4f7); }
+    .qa-settings-row:last-child { border-bottom:0; }
+    .qa-settings-label { display:flex; flex-direction:column; gap:2px; min-width:0; }
+    .qa-settings-name { font-size:12px; font-weight:500; }
+    .qa-settings-hint { font-size:11px; color:var(--dsw-alias-label-tertiary,#8a94a6); }
+    .qa-settings-group { border-top:1px solid var(--dsw-alias-border-l1,#eef0f3); }
+    .qa-settings-group:first-child { border-top:0; }
+    .qa-settings-group-head { padding:9px 16px 3px; font-size:11px; font-weight:600; color:var(--dsw-alias-label-tertiary,#8a94a6); background:var(--dsw-alias-card-fill,#fafbfc); }
+    .qa-settings-empty { padding:8px 16px 12px; font-size:11px; color:var(--dsw-alias-label-tertiary,#9ca3af); }
+    .qa-switch { appearance:none; flex:0 0 auto; width:36px; height:20px; padding:0; border:1px solid var(--dsw-alias-border-l3,#cbd2db); border-radius:999px; background:var(--dsw-alias-border-l2,#e5e7eb); position:relative; cursor:pointer; transition:background .15s ease; }
+    .qa-switch-on { background:var(--dsw-alias-state-business-primary,#247bbf); border-color:var(--dsw-alias-state-business-primary,#247bbf); }
+    .qa-switch:disabled { opacity:.45; cursor:not-allowed; }
+    .qa-switch-thumb { position:absolute; top:1px; left:1px; width:16px; height:16px; border-radius:50%; background:var(--dsw-alias-switch-thumb,#fff); transition:left .15s ease; box-shadow:0 1px 2px rgba(0,0,0,.12); }
+    .qa-switch-on .qa-switch-thumb { left:17px; }
+    /* 接口管理：视频卡片行 */
+    .qa-api-list { display:flex; flex-direction:column; }
+    .qa-api-row { display:flex; flex-direction:column; gap:10px; padding:13px 16px; border-bottom:1px solid var(--dsw-alias-border-l1,#f2f4f7); }
+    .qa-api-row:last-child { border-bottom:0; }
+    .qa-api-row-top { display:flex; align-items:flex-start; gap:16px; }
+    .qa-api-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:6px; }
+    .qa-api-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .qa-api-name { font-size:13px; font-weight:600; }
+    .qa-api-source { font-size:11px; color:var(--dsw-alias-label-tertiary,#8a94a6); }
+    .qa-api-meta { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
+    .qa-api-actions { display:flex; align-items:center; gap:12px; flex:0 0 auto; padding-top:2px; }
+    .qa-link { appearance:none; border:0; background:transparent; padding:2px 0; font-size:12px; color:var(--dsw-alias-state-business-primary,#247bbf); cursor:pointer; }
+    .qa-link:hover { text-decoration:underline; }
+    .qa-link:disabled { color:var(--dsw-alias-label-tertiary,#9ca3af); cursor:not-allowed; text-decoration:none; }
+    .qa-method { display:inline-block; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:10px; font-weight:700; letter-spacing:.04em; padding:1px 6px; border-radius:4px; border:1px solid transparent; }
+    .qa-method-get { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
+    .qa-method-post { background:var(--dsw-alias-state-business-tertiary,#eef4fb); color:var(--dsw-alias-state-business-primary,#247bbf); border-color:var(--dsw-alias-border-l3,#d5e5f5); }
+    .qa-method-put { background:#fff7e6; color:#b45309; border-color:#fde3b3; }
+    .qa-method-patch { background:#f5f3ff; color:#6d28d9; border-color:#ddd6fe; }
+    .qa-method-delete { background:#fef2f2; color:#b91c1c; border-color:#fecaca; }
+    .qa-method-other { background:#f3f4f6; color:var(--dsw-alias-label-secondary,#6b7280); border-color:var(--dsw-alias-border-l2,#e5e7eb); }
+    .qa-inline-debug { margin:0; padding:12px 14px; border:1px dashed var(--dsw-alias-border-l2,#dbe0e8); border-radius:8px; background:var(--dsw-alias-card-fill,#fbfcfe); display:flex; flex-direction:column; gap:10px; }
+    /* 接口依赖图谱：KPI / 接口目录 / 参数流向 / 全局拓扑 / 映射清单 */
+    .qa-deps-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+    .qa-deps-kpi-warn { border-color:#fde3b3; background:#fffdf7; }
+    .qa-deps-kpi-warn .qa-num { color:#b45309; }
+    .qa-deps-loading { color:var(--dsw-alias-label-tertiary,#8a94a6); font-size:12px; }
+    .qa-deps-error-body { display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:16px; }
+    .qa-deps-toolbar { border:1px solid var(--dsw-alias-border-l2,#e5e7eb); border-radius:10px; background:var(--dsw-alias-card-fill,#fbfcfe); }
+    .qa-deps-layout { display:grid; grid-template-columns:270px minmax(0,1fr); gap:12px; align-items:start; }
+    .qa-deps-catalog { position:sticky; top:0; overflow:hidden; }
+    .qa-deps-catalog-filter { padding:10px 12px; border-bottom:1px solid var(--dsw-alias-border-l1,#eef0f3); background:var(--dsw-alias-card-fill,#fbfcfe); }
+    .qa-deps-catalog-select { width:100%; }
+    .qa-deps-catalog-list { display:flex; flex-direction:column; max-height:600px; overflow:auto; }
+    .qa-deps-catalog-item { appearance:none; border:0; border-bottom:1px solid var(--dsw-alias-border-l1,#f2f4f7); background:var(--dsw-alias-bg-base,#fff); text-align:left; padding:10px 12px; display:flex; flex-direction:column; gap:4px; cursor:pointer; font:inherit; color:inherit; }
+    .qa-deps-catalog-item:last-child { border-bottom:0; }
+    .qa-deps-catalog-item:hover { background:var(--dsw-alias-card-fill-hover,#f7f9fc); }
+    .qa-deps-catalog-item-active { background:var(--dsw-alias-state-business-tertiary,#e8f2fc); box-shadow:inset 3px 0 0 var(--dsw-alias-state-business-primary,#247bbf); }
+    .qa-deps-catalog-line { display:flex; align-items:center; gap:6px; min-width:0; }
+    .qa-deps-catalog-path { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; color:var(--dsw-alias-label-primary,#1f2328); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .qa-deps-catalog-name { font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .qa-deps-catalog-meta { font-size:10px; color:var(--dsw-alias-label-tertiary,#8a94a6); }
+    .qa-deps-catalog-muted { font-size:10px; color:var(--dsw-alias-label-tertiary,#9ca3af); }
+    .qa-deps-main { min-width:0; }
+    .qa-deps-tabs { display:flex; align-items:center; gap:2px; padding:0 12px; border-bottom:1px solid var(--dsw-alias-border-l1,#eef0f3); background:var(--dsw-alias-card-fill,#fbfcfe); }
+    .qa-deps-graph { position:relative; height:520px; overflow:hidden; background-color:var(--dsw-alias-card-fill,#fbfcfe); background-image:radial-gradient(var(--dsw-alias-border-l2,#e2e8f0) 1px, transparent 1px); background-size:18px 18px; cursor:grab; user-select:none; touch-action:none; }
+    .qa-deps-graph-dragging { cursor:grabbing; }
+    .qa-deps-graph-svg { display:block; width:100%; height:100%; }
+    .qa-deps-node { cursor:pointer; }
+    .qa-deps-node-active .qa-deps-node-card { stroke:var(--dsw-alias-state-business-primary,#247bbf); stroke-width:2; }
+    .qa-deps-node:focus { outline:none; }
+    .qa-deps-node:focus-visible .qa-deps-node-card { stroke:var(--dsw-alias-state-business-primary,#247bbf); stroke-width:2; stroke-dasharray:4 3; }
+    .qa-deps-graph-toolbar { position:absolute; top:10px; left:12px; display:flex; gap:4px; z-index:1; }
+    .qa-deps-graph-toolbar .qa-btn { padding:3px 8px; font-size:11px; background:rgba(255,255,255,.94); }
+    .qa-deps-graph-empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:0 24px; color:var(--dsw-alias-label-tertiary,#9ca3af); font-size:12px; pointer-events:none; }
+    .qa-deps-graph-count { position:absolute; right:12px; bottom:10px; padding:2px 8px; border:1px solid var(--dsw-alias-border-l2,#e5e7eb); border-radius:6px; background:rgba(255,255,255,.9); color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; pointer-events:none; }
+    .qa-deps-flow { display:flex; flex-direction:column; gap:12px; padding:14px 16px; }
+    .qa-deps-flow-group { border:1px solid var(--dsw-alias-border-l1,#eef0f3); border-radius:9px; overflow:hidden; }
+    .qa-deps-flow-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:9px 12px; background:var(--dsw-alias-card-fill,#fbfcfe); border-bottom:1px solid var(--dsw-alias-border-l1,#eef0f3); }
+    .qa-deps-flow-name { font-size:12px; font-weight:600; }
+    .qa-deps-flow-count { margin-left:auto; font-size:11px; color:var(--dsw-alias-label-tertiary,#8a94a6); }
+    .qa-deps-flow-rows { display:flex; flex-direction:column; }
+    .qa-deps-flow-row { display:grid; grid-template-columns:minmax(110px,1fr) 20px minmax(0,1.6fr) auto minmax(90px,1fr); align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--dsw-alias-border-l1,#f5f7fa); font-size:11px; }
+    .qa-deps-flow-row:last-child { border-bottom:0; }
+    .qa-deps-flow-row .qa-mono { overflow-wrap:anywhere; }
+    .qa-deps-flow-target { display:flex; align-items:center; gap:6px; min-width:0; }
+    .qa-deps-flow-target .qa-mono { overflow-wrap:anywhere; }
+    .qa-deps-arrow { text-align:center; color:var(--dsw-alias-label-tertiary,#9ca3af); }
+    .qa-deps-param-in { display:inline-block; padding:1px 6px; border-radius:4px; border:1px solid var(--dsw-alias-border-l2,#e5e7eb); background:#f3f4f6; color:var(--dsw-alias-label-secondary,#4b5563); font-size:10px; font-weight:600; }
+    .qa-deps-param-in-path { background:var(--dsw-alias-state-business-tertiary,#eef4fb); border-color:var(--dsw-alias-border-l3,#d5e5f5); color:var(--dsw-alias-state-business-primary,#247bbf); }
+    .qa-deps-param-in-query { background:#ecfdf5; border-color:#b7ebd4; color:#047857; }
+    .qa-deps-param-in-header { background:#fff7e6; border-color:#fde3b3; color:#b45309; }
+    .qa-deps-param-in-body { background:#f5f3ff; border-color:#ddd6fe; color:#6d28d9; }
+    .qa-deps-node-ref { display:flex; align-items:center; gap:6px; min-width:0; }
+    .qa-deps-node-ref .qa-mono { white-space:nowrap; }
+    .qa-deps-basis { max-width:280px; color:var(--dsw-alias-label-secondary,#6b7280); overflow-wrap:anywhere; }
+    .qa-deps-table-wrap { overflow-x:auto; }
+    .qa-deps-table-wrap .qa-table { min-width:860px; font-size:11px; }
+    .qa-deps-table-wrap .qa-table th, .qa-deps-table-wrap .qa-table td { padding:7px 8px; white-space:nowrap; }
+    .qa-deps-table-wrap .qa-badge { white-space:nowrap; }
+    .qa-deps-table-wrap .qa-table td.qa-deps-basis { min-width:170px; white-space:normal; overflow-wrap:anywhere; }
+    /* Web 自动化：脚本列表 / 脚本编辑 / 执行证据 */
+    .qa-web-list { display:flex; flex-direction:column; }
+    .qa-web-row { display:flex; flex-direction:column; gap:8px; padding:13px 16px; border-bottom:1px solid var(--dsw-alias-border-l1,#f2f4f7); }
+    .qa-web-row:last-child { border-bottom:0; }
+    .qa-web-row-top { display:flex; align-items:flex-start; gap:16px; }
+    .qa-web-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:6px; }
+    .qa-web-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .qa-web-name { font-size:13px; font-weight:600; }
+    .qa-web-desc { font-size:12px; color:var(--dsw-alias-label-secondary,#6b7280); line-height:1.6; overflow-wrap:anywhere; }
+    .qa-web-meta { display:flex; align-items:center; gap:14px; flex-wrap:wrap; font-size:11px; color:var(--dsw-alias-label-tertiary,#8a94a6); }
+    .qa-web-actions { display:flex; align-items:center; gap:10px; flex:0 0 auto; padding-top:2px; }
+    .qa-web-editor { width:100%; min-height:380px; box-sizing:border-box; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; line-height:1.6; padding:10px 12px; border:1px solid var(--dsw-alias-border-l2,#d5d9e0); border-radius:8px; background:var(--dsw-alias-card-fill,#fbfcfe); color:var(--dsw-alias-label-primary,#1f2328); resize:vertical; }
+    .qa-web-editor:focus { outline:none; border-color:var(--dsw-alias-state-business-primary,#9dc3e6); box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary,#247bbf) 15%, transparent); }
+    .qa-web-editor-meta { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+    .qa-check { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--dsw-alias-label-secondary,#374151); }
+    .qa-check input { margin:0; }
+    .qa-evidence-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px; }
+    .qa-evidence-item { border:1px solid var(--dsw-alias-border-l1,#eef0f3); border-radius:9px; background:var(--dsw-alias-card-fill,#fbfcfe); overflow:hidden; display:flex; flex-direction:column; }
+    .qa-evidence-img { display:block; width:100%; height:auto; background:var(--dsw-alias-bg-base,#fff); }
+    .qa-evidence-caption { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); border-top:1px solid var(--dsw-alias-border-l1,#eef0f3); }
+    /* 运行中心：异步执行状态 / 取消 / 后台执行 */
+    .qa-badge-queued { background:#eef2ff; color:#4338ca; border-color:#c7d2fe; }
+    .qa-badge-running { background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe; }
+    .qa-badge-canceled { background:#f3f4f6; color:var(--dsw-alias-label-secondary,#6b7280); border-color:var(--dsw-alias-border-l2,#e5e7eb); }
+    .qa-btn-danger { color:#b91c1c; border-color:#fecaca; background:var(--dsw-alias-bg-base,#fff); }
+    .qa-btn-danger:hover:not(:disabled) { background:#fef2f2; border-color:#fca5a5; }
+    .qa-table-actions .qa-btn-danger { color:#b91c1c; }
+    .qa-run-live { display:flex; flex-direction:column; gap:8px; padding:12px 16px; }
+    .qa-run-live-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 10px; border:1px solid var(--dsw-alias-border-l1,#eef0f3); border-radius:8px; background:var(--dsw-alias-card-fill,#fbfcfe); }
+    .qa-run-live-id { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; color:var(--dsw-alias-label-secondary,#374151); }
+    .qa-run-live-name { flex:1 1 auto; min-width:120px; font-size:12px; color:var(--dsw-alias-label-secondary,#374151); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .qa-run-live-time { font-size:11px; color:var(--dsw-alias-label-tertiary,#8a94a6); }
+    .qa-run-live-notice { margin:0 16px 12px; font-size:12px; color:#9a3412; background:#fff7ed; border:1px solid #fed7aa; border-radius:8px; padding:8px 10px; }
+    .qa-run-poll-note { font-size:11px; color:var(--dsw-alias-label-tertiary,#8a94a6); }
+    @media (max-width: 980px) {
+      .qa-chart-grid { grid-template-columns:1fr; }
+      .qa-drawer, .qa-drawer-wide, .qa-drawer-flow { width:100vw; }
+      .qa-step-grid { grid-template-columns:1fr; }
+      .qa-deps-layout { grid-template-columns:1fr; }
+      .qa-deps-catalog { position:static; }
+      .qa-deps-graph { height:420px; }
+      .qa-deps-flow-row { grid-template-columns:1fr; }
+    }
+
+    /* ===== DSH 原生视觉对齐：Claude 主题 token + 原生控件几何（v1.9） ===== */
+    .qa-module, .qa-page { color:var(--dsw-alias-label-primary,#161616); font-size:13px; -webkit-font-smoothing:antialiased; }
+    .qa-workbench-top { align-items:center; gap:12px; padding:10px 24px; background:transparent; border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); }
+    .qa-topnav { align-items:center; gap:2px; padding:2px; border-radius:14px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 5%, transparent); }
+    .qa-topnav-item { height:30px; padding:0 14px; border:0; border-radius:12px; font-size:13px; font-weight:500; line-height:1.2; color:var(--dsw-alias-label-secondary,#70696b); }
+    .qa-topnav-item:hover { color:var(--dsw-alias-label-primary,#161616); background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 5%, transparent); }
+    .qa-topnav-item-active { color:var(--dsw-alias-label-primary,#161616); background:var(--dsw-alias-bg-base,#fff); box-shadow:0 0 0 .5px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.04); font-weight:500; }
+    .qa-topnav-settings { height:30px; padding:0 12px; border-radius:12px; border:1px solid var(--dsw-alias-border-l3,#cfcfcf); background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-secondary,#70696b); font-weight:500; }
+    .qa-topnav-settings:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.08)); color:var(--dsw-alias-label-primary,#161616); }
+    .qa-module-head { padding:20px 24px 12px; border-bottom:0; }
+    .qa-module-title { font-size:20px; font-weight:500; letter-spacing:0; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-subnav { flex:0 0 208px; width:208px; padding:14px 10px 20px; gap:18px; border-right:1px solid var(--dsw-alias-border-l1,#e9e9e9); background:transparent; }
+    .qa-subnav-title { padding:0 10px 4px; font-size:11px; font-weight:500; color:var(--dsw-alias-label-tertiary,#91888b); }
+    .qa-subnav-eyebrow { font-size:9px; letter-spacing:.14em; color:var(--dsw-alias-label-tertiary,#91888b); }
+    .qa-subnav-item { height:30px; padding:0 10px; border-radius:8px; font-size:13px; color:var(--dsw-alias-label-secondary,#70696b); display:flex; align-items:center; }
+    .qa-subnav-item:hover { background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 6%, transparent); color:var(--dsw-alias-label-primary,#161616); }
+    .qa-subnav-item-active { background:var(--dsw-specific-sidebar-nav-item-active,#ebeef2); color:var(--dsw-alias-label-primary,#161616); font-weight:500; }
+    .qa-content { padding:16px 24px 32px; }
+    .qa-content-head { margin:0 0 14px; align-items:flex-start; }
+    .qa-content-title { font-size:17px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-content-sub { margin-top:4px; color:var(--dsw-alias-label-secondary,#70696b); font-size:12.5px; }
+    /* 按钮：原生 32px / 12px 圆角 / 13px 字号；主按钮用主题强调色 */
+    .qa-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 14px; border-radius:12px; border:1px solid var(--dsw-alias-border-l3,#cfcfcf); background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-primary,#161616); font-size:13px; font-weight:400; line-height:1; white-space:nowrap; transition:background .12s ease,border-color .12s ease; }
+    .qa-btn:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.08)); }
+    .qa-btn:active:not(:disabled) { background:var(--dsw-alias-interactive-bg-active,rgba(246,136,98,.26)); }
+    .qa-btn-primary { background:var(--dsw-alias-button-primary-fill,#d97757); border-color:transparent; color:var(--dsw-alias-label-on-color,#fff); }
+    .qa-btn-primary:hover:not(:disabled) { background:var(--dsw-alias-button-primary-hover,#c46343); }
+    .qa-btn-sm { height:26px; padding:0 10px; font-size:12px; border-radius:9px; }
+    .qa-btn:disabled { opacity:.4; cursor:not-allowed; }
+    .qa-btn:focus-visible, .qa-input:focus-visible, .qa-select:focus-visible, .qa-subnav-item:focus-visible, .qa-topnav-item:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary,#d97757); outline-offset:2px; }
+    .qa-link { color:var(--dsw-alias-link,#bf6446); font-size:13px; border-radius:6px; }
+    .qa-link:hover { text-decoration:none; background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 8%, transparent); }
+    .qa-table-actions .qa-btn { height:26px; padding:0 9px; font-size:12px; border-radius:9px; }
+    /* 输入控件：32px / 12px 圆角 / 聚焦强调色描边 */
+    .qa-input, .qa-select, .qa-field input, .qa-field select, .qa-field textarea { height:32px; border-radius:12px; border:1px solid var(--dsw-alias-border-l3,#cfcfcf); background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-primary,#161616); font-size:13px; padding:0 12px; }
+    .qa-field textarea, .qa-input.qa-textarea { height:auto; min-height:84px; padding:9px 12px; line-height:1.6; }
+    .qa-input:focus, .qa-select:focus, .qa-field input:focus, .qa-field select:focus, .qa-field textarea:focus { outline:none; border-color:var(--dsw-alias-state-business-primary,#d97757); box-shadow:0 0 0 .5px var(--dsw-alias-state-business-primary,#d97757); }
+    .qa-field { gap:6px; }
+    .qa-field label { font-size:12px; color:var(--dsw-alias-label-secondary,#70696b); }
+    .qa-form { background:var(--dsw-alias-card-fill,#fafafa); border-top:1px solid var(--dsw-alias-border-l1,#e9e9e9); padding:14px 16px; }
+    /* 卡片 / 面板 / 表格 */
+    .qa-card { border-radius:16px; border:1px solid var(--dsw-alias-border-l1,#e9e9e9); background:var(--dsw-alias-bg-base,#fff); padding:16px 18px; }
+    .qa-card h3 { font-size:12px; font-weight:500; color:var(--dsw-alias-label-secondary,#70696b); margin-bottom:8px; }
+    .qa-num { font-size:28px; font-weight:500; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+    .qa-panel { border-radius:16px; border:1px solid var(--dsw-alias-border-l1,#e9e9e9); background:var(--dsw-alias-bg-base,#fff); }
+    .qa-panel-head { padding:12px 16px; border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); }
+    .qa-panel-head h3 { font-size:13px; font-weight:500; }
+    .qa-table { font-size:13px; }
+    .qa-table th { height:36px; padding:8px 16px; font-size:12px; font-weight:500; color:var(--dsw-alias-label-secondary,#70696b); background:var(--dsw-alias-bg-base,#fff); border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); }
+    .qa-table td { padding:11px 16px; color:var(--dsw-alias-label-primary,#161616); border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); vertical-align:middle; line-height:1.5; }
+    .qa-table tbody tr:hover td { background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 3%, transparent); }
+    .qa-table-actions .qa-btn { margin:0; }
+    .qa-mono { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11.5px; color:var(--dsw-alias-label-secondary,#70696b); }
+    /* 徽标统一几何（保留语义色） */
+    .qa-badge, .qa-pill, .qa-sev, .qa-defect-status { display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:999px; font-size:11px; font-weight:500; line-height:1; }
+    .qa-badge-version { height:20px; display:inline-flex; align-items:center; padding:0 8px; border-radius:999px; font-size:11px; background:var(--dsw-alias-state-business-tertiary,#f6ded7); color:var(--dsw-alias-state-business-primary,#d97757); border:0; }
+    /* 进度 / 图表 */
+    .qa-progress { height:6px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 8%, transparent); }
+    .qa-progress-fill { background:var(--dsw-alias-state-business-primary,#d97757); }
+    .qa-sev-bar { height:6px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 8%, transparent); }
+    /* 筛选栏 / 工具条 */
+    .qa-filter-bar { padding:10px 16px; background:var(--dsw-alias-card-fill,#fafafa); border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); }
+    .qa-toolbar { border-radius:14px; border:1px solid var(--dsw-alias-border-l1,#e9e9e9); background:var(--dsw-alias-bg-base,#fff); }
+    /* 抽屉 / 弹层 / Toast / 空态 / 加载 */
+    .qa-drawer-mask { background:rgba(0,0,0,.32); }
+    .qa-drawer { width:480px; background:var(--dsw-alias-bg-base,#fff); border-left:1px solid var(--dsw-alias-border-l1,#e9e9e9); box-shadow:-12px 0 40px rgba(0,0,0,.14); }
+    .qa-drawer-wide { width:640px; }
+    .qa-drawer-flow { width:560px; }
+    .qa-drawer-head { padding:18px 20px; border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); }
+    .qa-drawer-title { font-size:16px; font-weight:500; }
+    .qa-drawer-body { padding:16px 20px 28px; }
+    .qa-drawer-section { border:1px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:12px; padding:12px 14px; }
+    .qa-drawer-section h4 { font-size:12px; font-weight:500; color:var(--dsw-alias-label-secondary,#70696b); }
+    .qa-empty { padding:36px 16px; color:var(--dsw-alias-label-tertiary,#91888b); font-size:13px; }
+    .qa-placeholder { border:1px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:16px; background:var(--dsw-alias-card-fill,#fafafa); padding:44px 20px; color:var(--dsw-alias-label-tertiary,#91888b); font-size:13px; }
+    .qa-hint { color:var(--dsw-alias-label-secondary,#70696b); font-size:12px; line-height:1.65; }
+    .qa-error { border:1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 30%, transparent); background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 7%, transparent); color:var(--dsw-alias-state-error-primary,#ec1313); padding:8px 12px; border-radius:10px; font-size:12px; }
+    .qa-success { background:color-mix(in srgb, var(--dsw-alias-state-success-primary,#22c55e) 10%, transparent); color:var(--dsw-alias-state-success-primary,#16a34a); border:1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary,#22c55e) 30%, transparent); border-radius:10px; }
+    .qa-ai-answer { background:var(--dsw-alias-card-fill,#fafafa); border:1px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:12px; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-ai-launcher { border-radius:999px; box-shadow:0 8px 28px rgba(0,0,0,.18); }
+    .qa-switch { border:0; background:#cfcfcf; }
+    .qa-switch-on { background:var(--dsw-alias-button-primary-fill,#d97757); }
+    .qa-tab { height:32px; padding:0 12px; border:0; border-radius:10px; color:var(--dsw-alias-label-secondary,#70696b); font-size:13px; }
+    .qa-tab:hover { background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 5%, transparent); color:var(--dsw-alias-label-primary,#161616); }
+    .qa-tab-active { color:var(--dsw-alias-label-primary,#161616); background:var(--dsw-alias-bg-base,#fff); box-shadow:0 0 0 .5px rgba(0,0,0,.08); font-weight:500; }
+    .qa-deps-tabs { border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); background:transparent; gap:4px; padding:6px 12px; }
+    /* 新增组件层工具类 */
+    .qa-empty-state { display:flex; flex-direction:column; align-items:center; gap:8px; padding:44px 16px; text-align:center; }
+    .qa-empty-title { font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-empty-desc { font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); line-height:1.7; max-width:460px; }
+    .qa-loading { display:inline-flex; align-items:center; gap:8px; color:var(--dsw-alias-label-tertiary,#91888b); font-size:12px; }
+    .qa-spinner { width:14px; height:14px; border-radius:50%; border:2px solid var(--dsw-alias-border-l2,#dedede); border-top-color:var(--dsw-alias-state-business-primary,#d97757); animation:qa-spin .7s linear infinite; }
+    @keyframes qa-spin { to { transform:rotate(360deg); } }
+    .qa-toast { position:fixed; left:50%; bottom:32px; transform:translateX(-50%); background:var(--dsw-alias-toast-bg,#353638); color:var(--dsw-alias-toast-label,#fff); padding:9px 16px; border-radius:12px; font-size:13px; box-shadow:0 8px 28px rgba(0,0,0,.22); z-index:2000; }
+    .qa-toast-error { background:var(--dsw-alias-state-error-primary,#ec1313); }
+    .qa-modal-mask { position:fixed; inset:0; z-index:1300; background:rgba(0,0,0,.32); display:flex; align-items:center; justify-content:center; padding:24px; }
+    .qa-modal { width:min(560px,100%); max-height:calc(100vh - 48px); overflow:auto; background:var(--dsw-alias-bg-base,#fff); border-radius:24px; box-shadow:0 0 0 .5px rgba(0,0,0,.16),0 24px 60px rgba(0,0,0,.18); padding:22px 24px 20px; display:flex; flex-direction:column; gap:14px; }
+    .qa-modal-title { margin:0; font-size:17px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-modal-desc { margin:0; font-size:13px; color:var(--dsw-alias-label-secondary,#70696b); line-height:1.7; }
+    .qa-modal-foot { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }
+    .qa-tag { display:inline-flex; align-items:center; gap:4px; height:22px; padding:0 8px; border-radius:999px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 6%, transparent); color:var(--dsw-alias-label-secondary,#70696b); font-size:11px; }
+    .qa-kpi-note { font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); line-height:1.6; }
+    .qa-ellipsis { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+    .qa-content::-webkit-scrollbar { width:10px; height:10px; }
+    .qa-content::-webkit-scrollbar-thumb { background:var(--dsw-alias-scrollbar-bg-l1,#e5e5e5); border-radius:999px; border:3px solid transparent; background-clip:content-box; }
+    .qa-content::-webkit-scrollbar-track { background:transparent; }
+
+    `
+
+    function ensureStyle(doc: Document): void {
+      if (doc.getElementById(STYLE_ID)) return
+      const style = doc.createElement('style')
+      style.id = STYLE_ID
+      style.textContent = CSS_TEXT
+      doc.head.appendChild(style)
+    }
+
 
     let cachedToken: string | null = null
 
@@ -1204,11 +1316,15 @@ window.__ModuleLoader__.load({
       category: string
       priority: string
       description: string
+      moduleId: string | null
+      docId?: string | null
       updatedAt: string
     }
 
     function TestPointsTab(): JSX.Element {
       const list = useLoad<{ items: TpItem[] }>(() => call('/qa/api/testpoints'), [])
+      const modules = useLoad<{ items: Array<{ id: string; name: string }> }>(() => call('/qa/api/function-modules'), [])
+      const docs = useLoad<{ items: Array<{ id: string; title: string }> }>(() => call('/qa/api/docs'), [])
       const [picked, setPicked] = useState<Record<string, boolean>>({})
       const bulkUpdate = async (status: 'confirmed' | 'deprecated'): Promise<void> => {
         const ids = Object.keys(picked).filter((id) => picked[id])
@@ -1226,15 +1342,26 @@ window.__ModuleLoader__.load({
       const [category, setCategory] = useState('functional')
       const [priority, setPriority] = useState('P2')
       const [description, setDescription] = useState('')
+      const [moduleId, setModuleId] = useState('')
+      const [docId, setDocId] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
+
+      const assignModule = async (id: string, value: string): Promise<void> => {
+        try {
+          await call(`/qa/api/testpoints/${id}`, { method: 'PATCH', body: JSON.stringify({ moduleId: value === '' ? null : value }) })
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      }
 
       const submit = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault()
         setBusy(true)
         setError(null)
         try {
-          await call('/qa/api/testpoints', { method: 'POST', body: JSON.stringify({ title, category, priority, description }) })
+          await call('/qa/api/testpoints', { method: 'POST', body: JSON.stringify({ title, category, priority, description, moduleId: moduleId === '' ? null : moduleId, docId: docId === '' ? null : docId }) })
           setTitle('')
           setDescription('')
           setOpenForm(false)
@@ -1278,7 +1405,7 @@ window.__ModuleLoader__.load({
             ? h(
                 'table',
                 { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, ''), h('th', null, '编号'), h('th', null, '标题'), h('th', null, '分类'), h('th', null, '优先级'), h('th', null, '状态'), h('th', null, '操作'))),
+                h('thead', null, h('tr', null, h('th', null, ''), h('th', null, '编号'), h('th', null, '标题'), h('th', null, '所属模块'), h('th', null, '分类'), h('th', null, '优先级'), h('th', null, '状态'), h('th', null, '操作'))),
                 h(
                   'tbody',
                   null,
@@ -1288,7 +1415,8 @@ window.__ModuleLoader__.load({
                       { key: tp.id },
                       h('td', null, h('input', { type: 'checkbox', checked: picked[tp.id] === true, 'aria-label': `选择测试点 ${tp.id}`, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setPicked((prev) => ({ ...prev, [tp.id]: event.target.checked })) })),
                       h('td', { className: 'qa-mono' }, tp.id),
-                      h('td', null, tp.title, tp.description ? h('div', { className: 'qa-hint' }, tp.description.slice(0, 60)) : null),
+                      h('td', null, tp.title, tp.description ? h('div', { className: 'qa-hint' }, tp.description.slice(0, 60)) : null, tp.docId ? h('div', { className: 'qa-hint qa-mono' }, `来源 ${tp.docId}`) : null),
+                      h('td', null, h('select', { className: 'qa-select', style: { minWidth: 150 }, value: tp.moduleId ?? '', 'aria-label': `设置 ${tp.id} 所属模块`, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { void assignModule(tp.id, event.target.value) } }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
                       h('td', null, CATEGORY_LABEL[tp.category] ?? tp.category),
                       h('td', null, tp.priority),
                       h('td', null, h(Badge, { status: tp.status })),
@@ -1308,6 +1436,12 @@ window.__ModuleLoader__.load({
                   { className: 'qa-row' },
                   h(Field, { label: '分类' }, h('select', { value: category, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setCategory(e.target.value) }, Object.entries(CATEGORY_LABEL).map(([value, label]) => h('option', { key: value, value }, label)))),
                   h(Field, { label: '优先级' }, h('select', { value: priority, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setPriority(e.target.value) }, ['P0', 'P1', 'P2', 'P3'].map((value) => h('option', { key: value, value }, value)))),
+                ),
+                h(
+                  'div',
+                  { className: 'qa-row' },
+                  h(Field, { label: '所属功能模块（可选）' }, h('select', { value: moduleId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setModuleId(e.target.value) }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
+                  h(Field, { label: '来源文档（可选）' }, h('select', { value: docId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setDocId(e.target.value) }, h('option', { value: '' }, '不关联'), (docs.data?.items ?? []).map((doc) => h('option', { key: doc.id, value: doc.id }, `${doc.id} ${doc.title}`)))),
                 ),
                 h(Field, { label: '说明（可选）' }, h('textarea', { value: description, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value), placeholder: '业务规则 / 边界条件 / 预期结果…' })),
                 h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setOpenForm(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存草稿')),
@@ -1333,14 +1467,25 @@ window.__ModuleLoader__.load({
 
     function CasesTab(): JSX.Element {
       const list = useLoad<{ items: CaseItem[] }>(() => call('/qa/api/cases'), [])
+      const modules = useLoad<{ items: Array<{ id: string; name: string }> }>(() => call('/qa/api/function-modules'), [])
       const [picked, setPicked] = useState<Record<string, boolean>>({})
       const [openForm, setOpenForm] = useState(false)
       const [title, setTitle] = useState('')
       const [kind, setKind] = useState('manual')
       const [priority, setPriority] = useState('P2')
+      const [moduleId, setModuleId] = useState('')
       const [stepsText, setStepsText] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
+
+      const assignModule = async (id: string, value: string): Promise<void> => {
+        try {
+          await call(`/qa/api/cases/${id}`, { method: 'PATCH', body: JSON.stringify({ moduleId: value === '' ? null : value }) })
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      }
 
       const submit = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault()
@@ -1351,7 +1496,7 @@ window.__ModuleLoader__.load({
             .split('\n')
             .map((line) => line.trim())
             .filter(Boolean)
-          await call('/qa/api/cases', { method: 'POST', body: JSON.stringify({ title, kind, priority, steps }) })
+          await call('/qa/api/cases', { method: 'POST', body: JSON.stringify({ title, kind, priority, steps, moduleId: moduleId === '' ? null : moduleId }) })
           setTitle('')
           setStepsText('')
           setOpenForm(false)
@@ -1407,7 +1552,7 @@ window.__ModuleLoader__.load({
             ? h(
                 'table',
                 { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, ''), h('th', null, '编号'), h('th', null, '标题'), h('th', null, '类型'), h('th', null, '优先级'), h('th', null, '状态'), h('th', null, '操作'))),
+                h('thead', null, h('tr', null, h('th', null, ''), h('th', null, '编号'), h('th', null, '标题'), h('th', null, '所属模块'), h('th', null, '类型'), h('th', null, '优先级'), h('th', null, '状态'), h('th', null, '操作'))),
                 h(
                   'tbody',
                   null,
@@ -1424,6 +1569,7 @@ window.__ModuleLoader__.load({
                         item.interfaceId ? h('span', { className: 'qa-mono' }, `来源接口 ${item.interfaceId}`) : null,
                         h('div', { className: 'qa-hint' }, item.steps.length > 0 ? `${item.steps.length} 个步骤` : '无步骤'),
                       ),
+                      h('td', null, h('select', { className: 'qa-select', style: { minWidth: 150 }, value: item.moduleId ?? '', 'aria-label': `设置 ${item.id} 所属模块`, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { void assignModule(item.id, event.target.value) } }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
                       h('td', null, KIND_LABEL[item.kind] ?? item.kind),
                       h('td', null, item.priority),
                       h('td', null, h(Badge, { status: item.status })),
@@ -1444,6 +1590,7 @@ window.__ModuleLoader__.load({
                   h(Field, { label: '类型' }, h('select', { value: kind, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setKind(e.target.value) }, Object.entries(KIND_LABEL).map(([value, label]) => h('option', { key: value, value }, label)))),
                   h(Field, { label: '优先级' }, h('select', { value: priority, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setPriority(e.target.value) }, ['P0', 'P1', 'P2', 'P3'].map((value) => h('option', { key: value, value }, value)))),
                 ),
+                h(Field, { label: '所属功能模块（可选）' }, h('select', { value: moduleId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setModuleId(e.target.value) }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
                 h(Field, { label: '步骤（每行一步）' }, h('textarea', { value: stepsText, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setStepsText(e.target.value), placeholder: '打开登录页\n输入错误密码\n点击登录\n断言提示“用户名或密码错误”' })),
                 h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setOpenForm(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存草稿')),
               )
@@ -4988,8 +5135,9 @@ window.__ModuleLoader__.load({
       submenus: Record<string, boolean>
     }
 
+    /** 与宿主 DEFAULT_WORKSPACE_MODULES 对齐（ADR-0017 修订）：7 个顶部模块默认全部可见。 */
     const DEFAULT_SETTINGS: WorkspaceSettingsData = {
-      modules: { functional: true, api: true, web: false, app: false, perf: false, db: false, defect: false },
+      modules: { functional: true, api: true, web: true, app: true, perf: true, db: true, defect: true },
       submenus: {},
     }
 
@@ -7168,23 +7316,29 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 顶部菜单顺序固定：测试管理、接口自动化、web自动化测试、App自动化、性能测试、数据库测试、缺陷管理、设置。 */
+    /**
+     * 顶部菜单顺序固定（与参考视频一致）：项目测试管理、接口自动化测试、web自动化测试、
+     * APP自动化测试、性能测试、数据库测试、缺陷管理、设置。
+     * 项目测试管理的二级导航按视频四组归并，额外的已实现页面放在「质量与数据」组尾。
+     */
     const MODULES: WorkbenchModuleDef[] = [
       {
         id: 'testsuite',
         labelKey: 'navTestsuite',
         groups: [
           {
-            title: '项目资料',
+            eyebrow: 'PROJECT',
+            title: '项目知识库',
             items: [
               { id: 'overview', labelKey: 'pageTestsuiteOverview' },
+              { id: 'knowledge', labelKey: 'pageTestsuiteKnowledge' },
               { id: 'docs', labelKey: 'pageTestsuiteDocs' },
-              { id: 'standards', labelKey: 'pageTestsuiteStandards' },
-              { id: 'db-design', labelKey: 'pageTestsuiteDbDesign' },
+              { id: 'experience', labelKey: 'pageTestsuiteExperience' },
             ],
           },
           {
-            title: '需求与用例',
+            eyebrow: 'DESIGN',
+            title: '测试设计',
             items: [
               { id: 'function-modules', labelKey: 'pageTestsuiteFunctionModules' },
               { id: 'business-rules', labelKey: 'pageTestsuiteBusinessRules' },
@@ -7194,17 +7348,23 @@ window.__ModuleLoader__.load({
             ],
           },
           {
+            eyebrow: 'CODE',
             title: '代码分析',
             items: [
               { id: 'source', labelKey: 'pageTestsuiteSource' },
-              { id: 'experience', labelKey: 'pageTestsuiteExperience' },
+              { id: 'business-analysis', labelKey: 'pageTestsuiteBusinessAnalysis' },
+              { id: 'change-impact', labelKey: 'pageTestsuiteChangeImpact' },
+              { id: 'regression', labelKey: 'pageTestsuiteRegression' },
             ],
           },
           {
-            title: '质量与同步',
+            eyebrow: 'QUALITY',
+            title: '质量与数据',
             items: [
               { id: 'coverage', labelKey: 'pageTestsuiteCoverage' },
               { id: 'requirement-coverage', labelKey: 'pageTestsuiteRequirementCoverage' },
+              { id: 'standards', labelKey: 'pageTestsuiteStandards' },
+              { id: 'db-design', labelKey: 'pageTestsuiteDbDesign' },
               { id: 'data', labelKey: 'pageTestsuiteData' },
               { id: 'settings-data', labelKey: 'pageTestsuiteSettingsData' },
             ],
@@ -9519,30 +9679,14 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 源码与版本（只读 Git 信息）+ AI 变更影响分析（v1.8 Wave3）。 */
+    /** 源码与版本：只读 Git 信息；AI 变更影响分析已独立到「变更影响」页（v1.9）。 */
     function SourcePage(): JSX.Element {
       const overview = useLoad<{ branch: string; repo: string; status: string[]; commits: GitCommitItem[] }>(() => call('/qa/api/source/overview'), [])
-      const [hint, setHint] = useState('')
-      const [busy, setBusy] = useState(false)
-      const [error, setError] = useState<string | null>(null)
-      const [analysis, setAnalysis] = useState<{ summary: string; risks: string[]; testSuggestions: string[]; model: string } | null>(null)
-      const analyze = async (): Promise<void> => {
-        setBusy(true)
-        setError(null)
-        try {
-          const data = await call('/qa/api/source/analyze', { method: 'POST', body: JSON.stringify({ hint: hint.trim() || undefined }) })
-          setAnalysis(data as { summary: string; risks: string[]; testSuggestions: string[]; model: string })
-        } catch (err) {
-          setError(err instanceof Error ? err.message : String(err))
-        } finally {
-          setBusy(false)
-        }
-      }
       const commits = overview.data?.commits ?? []
       return h(
         'div',
         { className: 'qa-stack' },
-        h(ErrorBanner, { error: overview.error ?? error }),
+        h(ErrorBanner, { error: overview.error }),
         h(
           'div',
           { className: 'qa-panel' },
@@ -9565,25 +9709,7 @@ window.__ModuleLoader__.load({
               )
             : h('div', { className: 'qa-hint' }, '加载中…'),
         ),
-        h(
-          'div',
-          { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, '变更影响分析（AI）'), h('span', { className: 'qa-hint' }, '基于最近一次提交的 diff 只读分析，不写数据')),
-          h(Field, { label: '补充说明（可选）' }, h('input', { value: hint, placeholder: '例如重点关注订单与支付链路', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setHint(event.target.value) })),
-          h('button', { className: 'qa-btn qa-btn-primary', disabled: busy, onClick: () => { void analyze() } }, busy ? '分析中…' : '分析变更影响'),
-          analysis
-            ? h(
-                'div',
-                { className: 'qa-stack' },
-                h('div', { className: 'qa-hint' }, analysis.summary),
-                h('h4', null, '风险'),
-                h('ul', null, analysis.risks.map((item, index) => h('li', { key: index }, item))),
-                h('h4', null, '建议补充的测试'),
-                h('ul', null, analysis.testSuggestions.map((item, index) => h('li', { key: index }, item))),
-                h('div', { className: 'qa-hint' }, `分析模型：${analysis.model}`),
-              )
-            : null,
-        ),
+        h('div', { className: 'qa-analysis-muted' }, '需要基于提交 diff 做变更影响分析？到「变更影响」页发起 AI 分析。'),
       )
     }
 
@@ -9707,6 +9833,572 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ---------------------------------------------------------------------
+    // 项目测试管理（v1.9 对齐视频）：知识库 / 业务分析 / 变更影响 / 回归清单
+    // ---------------------------------------------------------------------
+
+    interface KnowledgeModuleItem {
+      id: string
+      name: string
+      description: string
+      status: string
+      ruleCount: number
+      caseCount: number
+      updatedAt: string
+    }
+
+    interface AnalysisTpItem {
+      id: string
+      title: string
+      moduleId: string | null
+      category: string
+      priority: string
+      status: string
+      updatedAt: string
+    }
+
+    interface AnalysisRuleItem {
+      id: string
+      moduleId: string | null
+      title: string
+      content: string
+      status: string
+      updatedAt: string
+    }
+
+    interface SourceAnalyzeResult {
+      summary: string
+      risks: string[]
+      testSuggestions: string[]
+      model: string
+    }
+
+    /** 知识库：把需求文档、功能模块、业务规则、测试点与经验沉淀汇总为只读视图。 */
+    function KnowledgePage(): JSX.Element {
+      const overview = useLoad<OverviewData>(() => call('/qa/api/overview'), [])
+      const docs = useLoad<{ items: DocItem[] }>(() => call('/qa/api/docs'), [])
+      const modules = useLoad<{ items: KnowledgeModuleItem[] }>(() => call('/qa/api/function-modules'), [])
+      const experiences = useLoad<{ items: ExperienceItem[] }>(() => call('/qa/api/experiences'), [])
+      const counts = overview.data?.counts
+      const docItems = docs.data?.items ?? []
+      const moduleItems = modules.data?.items ?? []
+      const experienceItems = experiences.data?.items ?? []
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: overview.error ?? docs.error ?? modules.error ?? experiences.error }),
+        h(
+          'div',
+          { className: 'qa-grid' },
+          h(StatCard, { label: '需求文档', value: counts?.docs ?? docItems.length, hint: 'PRD / OpenAPI / 截图说明等来源' }),
+          h(StatCard, { label: '功能模块', value: counts?.functionModules ?? moduleItems.length, hint: '需求拆出的功能模块（MOD-）' }),
+          h(StatCard, { label: '业务规则', value: counts?.businessRules ?? '—', hint: '按模块维护的业务规则（BR-）' }),
+          h(StatCard, { label: '测试点', value: counts?.testpoints ?? '—', hint: '从需求拆出的验证点（TP-）' }),
+          h(StatCard, { label: '经验沉淀', value: experienceItems.length, hint: '可复用的测试经验（EXP-）' }),
+        ),
+        h('div', { className: 'qa-analysis-muted' }, '知识库汇总文档、功能模块、业务规则、测试点与经验沉淀；正文编辑在「项目文档」，模块与规则分别在「功能需求」「业务规则」维护。'),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '模块知识卡片（' + moduleItems.length + '）'), h('span', { className: 'qa-hint' }, '按功能模块汇总规则与用例数量')),
+          moduleItems.length === 0
+            ? h(Empty, { text: '还没有功能模块：先到「功能需求」新建模块，或由 AI 从需求文档生成草稿。' })
+            : h(
+                'div',
+                { className: 'qa-grid' },
+                moduleItems.map((mod) =>
+                  h(
+                    'div',
+                    { key: mod.id, className: 'qa-card' },
+                    h('div', { className: 'qa-row', style: { justifyContent: 'space-between', gap: 8, alignItems: 'center' } }, h('strong', null, mod.name), h(Badge, { status: mod.status })),
+                    h('div', { className: 'qa-hint' }, mod.id + ' · 业务规则 ' + mod.ruleCount + ' · 用例 ' + mod.caseCount),
+                    mod.description ? h('div', { className: 'qa-hint qa-ellipsis', title: mod.description }, mod.description) : null,
+                  ),
+                ),
+              ),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '需求文档（' + docItems.length + '）'), h('span', { className: 'qa-hint' }, '上传与正文编辑在「项目文档」页')),
+          docItems.length === 0
+            ? h(Empty, { text: '还没有需求文档：到「项目文档」粘贴 PRD 文本或上传文件。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '标题'), h('th', null, '格式'), h('th', null, '状态'), h('th', null, '更新时间'))),
+                h(
+                  'tbody',
+                  null,
+                  docItems.map((doc) =>
+                    h(
+                      'tr',
+                      { key: doc.id },
+                      h('td', { className: 'qa-mono' }, doc.id),
+                      h('td', { className: 'qa-ellipsis', title: doc.title }, doc.title),
+                      h('td', null, doc.format),
+                      h('td', null, h(Badge, { status: doc.status })),
+                      h('td', { className: 'qa-hint' }, nowText(doc.updatedAt)),
+                    ),
+                  ),
+                ),
+              ),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '经验沉淀（' + experienceItems.length + '）'), h('span', { className: 'qa-hint' }, '新增与删除在「经验沉淀」页')),
+          experienceItems.length === 0
+            ? h(Empty, { text: '还没有经验沉淀：把踩过的坑与可复用的测试做法记一条。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '标题'), h('th', null, '标签'), h('th', null, '更新时间'))),
+                h(
+                  'tbody',
+                  null,
+                  experienceItems.slice(0, 10).map((item) =>
+                    h(
+                      'tr',
+                      { key: item.id },
+                      h('td', { className: 'qa-mono' }, item.id),
+                      h('td', { className: 'qa-ellipsis', title: item.title }, item.title),
+                      h('td', { className: 'qa-hint' }, item.tags.length > 0 ? item.tags.join(' · ') : '—'),
+                      h('td', { className: 'qa-hint' }, nowText(item.meta.updatedAt)),
+                    ),
+                  ),
+                ),
+              ),
+        ),
+      )
+    }
+
+    /** 业务分析：按功能模块查看测试点/规则/梳理范围，并可对当前源码版本发起 AI 分析（视频演示页）。 */
+    function BusinessAnalysisPage(): JSX.Element {
+      const modules = useLoad<{ items: KnowledgeModuleItem[] }>(() => call('/qa/api/function-modules'), [])
+      const testpoints = useLoad<{ items: AnalysisTpItem[] }>(() => call('/qa/api/testpoints'), [])
+      const rules = useLoad<{ items: AnalysisRuleItem[] }>(() => call('/qa/api/business-rules'), [])
+      const cases = useLoad<{ items: CaseItem[] }>(() => call('/qa/api/cases'), [])
+      const clarifications = useLoad<{ items: ClarificationItem[] }>(() => call('/qa/api/clarifications'), [])
+      const source = useLoad<SourceOverviewItem>(() => call('/qa/api/source/overview'), [])
+      const [selectedId, setSelectedId] = useState('')
+      const [tab, setTab] = useState('testpoints')
+      const [busy, setBusy] = useState(false)
+      const [analysis, setAnalysis] = useState<SourceAnalyzeResult | null>(null)
+      const [error, setError] = useState<string | null>(null)
+      const moduleItems = modules.data?.items ?? []
+      const selected = moduleItems.filter((item) => item.id === selectedId)[0] ?? moduleItems[0] ?? null
+      const activeId = selected ? selected.id : ''
+      const tpItems = (testpoints.data?.items ?? []).filter((item) => item.moduleId === activeId)
+      const ruleItems = (rules.data?.items ?? []).filter((item) => item.moduleId === activeId)
+      const caseCount = (cases.data?.items ?? []).filter((item) => item.moduleId === activeId).length
+      const openClarifications = (clarifications.data?.items ?? []).filter((item) => item.moduleId === activeId && item.status === 'open')
+      const latestCommit = (source.data?.commits ?? [])[0] ?? null
+      const analyze = async (): Promise<void> => {
+        setBusy(true)
+        setError(null)
+        try {
+          const data = await call('/qa/api/source/analyze', { method: 'POST', body: JSON.stringify({ hint: selected ? '重点分析功能模块：' + selected.name : undefined }) })
+          setAnalysis(data as SourceAnalyzeResult)
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: source.error ?? modules.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-grid' },
+          h(StatCard, { label: '功能模块', value: moduleItems.length, hint: '当前项目的功能模块（MOD-）' }),
+          h(StatCard, { label: '测试点', value: testpoints.data?.items.length ?? '—', hint: '已梳理的验证点（TP-）' }),
+          h(StatCard, { label: '业务规则', value: rules.data?.items.length ?? '—', hint: '模块业务规则（BR-）' }),
+          h(StatCard, { label: '待澄清', value: (clarifications.data?.items ?? []).filter((item) => item.status === 'open').length, hint: '未处理的澄清事项' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, '源码版本'),
+            h(
+              'div',
+              { className: 'qa-row', style: { gap: 8, alignItems: 'center' } },
+              h('span', { className: 'qa-hint' }, latestCommit ? source.data?.branch + ' · ' + latestCommit.hash + ' ' + latestCommit.subject : source.data ? '暂无可分析的提交' : '读取中…'),
+              h('button', { className: 'qa-btn qa-btn-primary', disabled: busy, onClick: () => { void analyze() } }, busy ? '分析中…' : 'AI 分析此版本'),
+            ),
+          ),
+          analysis
+            ? h(
+                'div',
+                { className: 'qa-analysis-panel' },
+                h('div', { className: 'qa-analysis-title' }, 'AI 变更影响分析'),
+                h('p', { className: 'qa-analysis-summary' }, analysis.summary),
+                h('div', { className: 'qa-analysis-block' }, h('h5', null, '风险'), h('ul', { className: 'qa-analysis-list' }, analysis.risks.map((item, index) => h('li', { key: index }, item)))),
+                h('div', { className: 'qa-analysis-block' }, h('h5', null, '建议补充的测试'), h('ul', { className: 'qa-analysis-list' }, analysis.testSuggestions.map((item, index) => h('li', { key: index }, item)))),
+                h('div', { className: 'qa-analysis-foot' }, '分析模型：' + analysis.model + ' · 只读分析，不写数据'),
+              )
+            : h('div', { className: 'qa-analysis-muted' }, '选择源码版本后点击「AI 分析此版本」，会基于最近一次提交的 diff 给出变更摘要、风险与建议补充的测试。'),
+        ),
+        h(
+          'div',
+          { style: { display: 'grid', gridTemplateColumns: '260px minmax(0, 1fr)', gap: 16, alignItems: 'start' } },
+          h(
+            'div',
+            { className: 'qa-panel' },
+            h('div', { className: 'qa-panel-head' }, h('h3', null, '功能模块（' + moduleItems.length + '）')),
+            moduleItems.length === 0
+              ? h(Empty, { text: '还没有功能模块：先到「功能需求」新建。' })
+              : h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '6px 8px 10px' } },
+                  moduleItems.map((mod) => {
+                    const active = mod.id === activeId
+                    return h(
+                      'button',
+                      {
+                        key: mod.id,
+                        type: 'button',
+                        onClick: () => setSelectedId(mod.id),
+                        'aria-pressed': active,
+                        style: {
+                          textAlign: 'left',
+                          border: 0,
+                          borderRadius: 8,
+                          padding: '8px 10px',
+                          cursor: 'pointer',
+                          color: 'inherit',
+                          font: 'inherit',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 2,
+                          background: active ? 'var(--dsw-alias-interactive-bg-hover, rgba(6,6,6,0.08))' : 'transparent',
+                        },
+                      },
+                      h('span', { style: { fontSize: 13, fontWeight: active ? 600 : 400 } }, mod.name),
+                      h('span', { className: 'qa-hint', style: { fontSize: 11 } }, mod.id + ' · ' + (testpoints.data?.items ?? []).filter((item) => item.moduleId === mod.id).length + ' 个测试点'),
+                    )
+                  }),
+                ),
+          ),
+          selected
+            ? h(
+                'div',
+                { className: 'qa-panel' },
+                h(
+                  'div',
+                  { className: 'qa-panel-head' },
+                  h('div', null, h('h3', null, selected.name), h('span', { className: 'qa-hint' }, selected.id + ' · 规则 ' + selected.ruleCount + ' · 用例 ' + selected.caseCount + ' · 待澄清 ' + openClarifications.length)),
+                  h(Badge, { status: selected.status }),
+                ),
+                h(
+                  'div',
+                  { className: 'qa-row', style: { gap: 4, padding: '0 0 6px' } },
+                  h('button', { className: 'qa-tab' + (tab === 'testpoints' ? ' qa-tab-active' : ''), onClick: () => setTab('testpoints') }, '测试点（' + tpItems.length + '）'),
+                  h('button', { className: 'qa-tab' + (tab === 'rules' ? ' qa-tab-active' : ''), onClick: () => setTab('rules') }, '规则与证据（' + ruleItems.length + '）'),
+                  h('button', { className: 'qa-tab' + (tab === 'scope' ? ' qa-tab-active' : ''), onClick: () => setTab('scope') }, '梳理范围'),
+                ),
+                tab === 'testpoints'
+                  ? tpItems.length === 0
+                    ? h(Empty, { text: '该模块还没有测试点：到「测试点」新建，或用 AI 生成草稿。' })
+                    : h(
+                        'table',
+                        { className: 'qa-table' },
+                        h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '标题'), h('th', null, '分类'), h('th', null, '优先级'), h('th', null, '状态'))),
+                        h(
+                          'tbody',
+                          null,
+                          tpItems.map((tp) =>
+                            h(
+                              'tr',
+                              { key: tp.id },
+                              h('td', { className: 'qa-mono' }, tp.id),
+                              h('td', { className: 'qa-ellipsis', title: tp.title }, tp.title),
+                              h('td', null, CATEGORY_LABEL[tp.category] ?? tp.category),
+                              h('td', null, tp.priority),
+                              h('td', null, h(Badge, { status: tp.status })),
+                            ),
+                          ),
+                        ),
+                      )
+                  : null,
+                tab === 'rules'
+                  ? ruleItems.length === 0
+                    ? h(Empty, { text: '该模块还没有业务规则：到「业务规则」新建。' })
+                    : h(
+                        'div',
+                        { className: 'qa-stack' },
+                        h(
+                          'table',
+                          { className: 'qa-table' },
+                          h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '规则'), h('th', null, '状态'), h('th', null, '更新时间'))),
+                          h(
+                            'tbody',
+                            null,
+                            ruleItems.map((rule) =>
+                              h(
+                                'tr',
+                                { key: rule.id },
+                                h('td', { className: 'qa-mono' }, rule.id),
+                                h('td', { className: 'qa-ellipsis', title: rule.title }, rule.title),
+                                h('td', null, h(Badge, { status: rule.status })),
+                                h('td', { className: 'qa-hint' }, nowText(rule.updatedAt)),
+                              ),
+                            ),
+                          ),
+                        ),
+                        h(
+                          'div',
+                          { className: 'qa-analysis-panel' },
+                          h('div', { className: 'qa-analysis-title' }, '代码证据'),
+                          h('div', { className: 'qa-analysis-muted' }, '当前版本未接入代码索引，暂以「源码与版本」页的最近提交作为版本线索；接入代码检索后再补充逐条规则的文件/行号证据。'),
+                          latestCommit ? h('div', { className: 'qa-mono', style: { fontSize: 12 } }, latestCommit.hash + ' ' + latestCommit.subject) : null,
+                        ),
+                      )
+                  : null,
+                tab === 'scope'
+                  ? h(
+                      'div',
+                      { className: 'qa-stack' },
+                      h('p', { className: 'qa-analysis-summary' }, selected.description ? selected.description : '该模块还没有填写说明。'),
+                      h(
+                        'dl',
+                        { className: 'qa-kv' },
+                        h(Kv, { label: '模块编号' }, selected.id),
+                        h(Kv, { label: '业务规则' }, String(selected.ruleCount)),
+                        h(Kv, { label: '测试用例' }, String(selected.caseCount) + '（当前模块 ' + caseCount + '）'),
+                        h(Kv, { label: '测试点' }, String(tpItems.length)),
+                        h(Kv, { label: '待澄清' }, String(openClarifications.length)),
+                        h(Kv, { label: '最近更新' }, nowText(selected.updatedAt)),
+                      ),
+                      openClarifications.length > 0
+                        ? h(
+                            'div',
+                            { className: 'qa-analysis-block' },
+                            h('h5', null, '待澄清事项'),
+                            h('ul', { className: 'qa-gap-list' }, openClarifications.map((item) => h('li', { key: item.id }, item.title + (item.detail ? '：' + item.detail : '')))),
+                          )
+                        : h('div', { className: 'qa-analysis-muted' }, '该模块没有待澄清事项。'),
+                    )
+                  : null,
+              )
+            : h('div', { className: 'qa-panel' }, h(Empty, { text: '先在「功能需求」建立功能模块，业务分析会按模块汇总测试点、规则与待澄清。' })),
+        ),
+      )
+    }
+
+    /** 变更影响：Git 版本只读信息 + 宿主 LLM 的变更影响分析（不写数据）。 */
+    function ChangeImpactPage(): JSX.Element {
+      const source = useLoad<SourceOverviewItem>(() => call('/qa/api/source/overview'), [])
+      const modules = useLoad<{ items: KnowledgeModuleItem[] }>(() => call('/qa/api/function-modules'), [])
+      const [hint, setHint] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [analysis, setAnalysis] = useState<SourceAnalyzeResult | null>(null)
+      const [error, setError] = useState<string | null>(null)
+      const analyze = async (): Promise<void> => {
+        setBusy(true)
+        setError(null)
+        try {
+          const data = await call('/qa/api/source/analyze', { method: 'POST', body: JSON.stringify({ hint: hint.trim() ? hint.trim() : undefined }) })
+          setAnalysis(data as SourceAnalyzeResult)
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const commits = source.data?.commits ?? []
+      const moduleItems = modules.data?.items ?? []
+      const analysisText = analysis ? [analysis.summary].concat(analysis.risks, analysis.testSuggestions).join(' ') : ''
+      const affected = analysis ? moduleItems.filter((mod) => analysisText.indexOf(mod.name) >= 0 || analysisText.indexOf(mod.id) >= 0) : []
+      const latest = commits[0] ?? null
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: source.error ?? modules.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '版本信息'), h('button', { className: 'qa-btn', disabled: source.loading, onClick: () => source.reload() }, source.loading ? '刷新中…' : '刷新')),
+          source.data
+            ? h(
+                'div',
+                { className: 'qa-stack' },
+                h(
+                  'dl',
+                  { className: 'qa-kv' },
+                  h(Kv, { label: '仓库' }, source.data.repo),
+                  h(Kv, { label: '分支' }, source.data.branch),
+                  h(Kv, { label: '工作区变更' }, source.data.status.length + ' 个文件'),
+                  h(Kv, { label: '最新提交' }, latest ? latest.hash + ' · ' + latest.date + ' · ' + latest.subject : '暂无提交'),
+                ),
+                commits.length > 0
+                  ? h(
+                      'table',
+                      { className: 'qa-table' },
+                      h('thead', null, h('tr', null, h('th', null, '提交'), h('th', null, '日期'), h('th', null, '作者'), h('th', null, '说明'))),
+                      h('tbody', null, commits.slice(0, 10).map((commit) => h('tr', { key: commit.hash }, h('td', { className: 'qa-mono' }, commit.hash), h('td', null, commit.date), h('td', null, commit.author), h('td', { className: 'qa-ellipsis', title: commit.subject }, commit.subject)))),
+                    )
+                  : null,
+              )
+            : h('div', { className: 'qa-hint' }, '加载中…'),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, 'AI 变更影响分析'), h('span', { className: 'qa-hint' }, '基于最近一次提交的 diff 只读分析，不写数据')),
+          h(
+            'div',
+            { className: 'qa-row', style: { alignItems: 'flex-end', paddingBottom: 10 } },
+            h(Field, { label: '补充说明（可选）' }, h('input', { value: hint, placeholder: '例如重点关注订单与支付链路', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setHint(event.target.value), style: { width: 320 } })),
+            h('button', { className: 'qa-btn qa-btn-primary', disabled: busy, onClick: () => { void analyze() } }, busy ? '分析中…' : '分析变更影响'),
+          ),
+          analysis
+            ? h(
+                'div',
+                { className: 'qa-analysis-panel' },
+                h('p', { className: 'qa-analysis-summary' }, analysis.summary),
+                h('div', { className: 'qa-analysis-block' }, h('h5', null, '风险'), h('ul', { className: 'qa-analysis-list' }, analysis.risks.map((item, index) => h('li', { key: index }, item)))),
+                h('div', { className: 'qa-analysis-block' }, h('h5', null, '建议补充的测试'), h('ul', { className: 'qa-analysis-list' }, analysis.testSuggestions.map((item, index) => h('li', { key: index }, item)))),
+                h('div', { className: 'qa-analysis-foot' }, '分析模型：' + analysis.model + ' · 结果只读，不回写用例'),
+              )
+            : h('div', { className: 'qa-analysis-muted' }, '尚未分析：点击「分析变更影响」后，这里会列出变更摘要、风险与建议补充的测试。LLM 不可用时请检查宿主的模型配置。'),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '可能受影响的模块（' + affected.length + '）'), h('span', { className: 'qa-hint' }, '按分析文本命中的模块名称/编号派生，仅作回归范围参考')),
+          analysis === null
+            ? h(Empty, { text: '完成一次变更分析后，这里会列出分析文本中命中名称或编号的功能模块。' })
+            : affected.length === 0
+              ? h(Empty, { text: '本次分析文本没有命中已有功能模块；可在分析时补充说明，或先补齐功能模块名称。' })
+              : h(
+                  'table',
+                  { className: 'qa-table' },
+                  h('thead', null, h('tr', null, h('th', null, '功能模块'), h('th', null, '编号'), h('th', null, '业务规则'), h('th', null, '测试用例'), h('th', null, '状态'))),
+                  h('tbody', null, affected.map((mod) => h('tr', { key: mod.id }, h('td', null, mod.name), h('td', { className: 'qa-mono' }, mod.id), h('td', null, mod.ruleCount), h('td', null, mod.caseCount), h('td', null, h(Badge, { status: mod.status }))))),
+                ),
+        ),
+      )
+    }
+
+    interface RegressionListEntry {
+      key: string
+      kind: string
+      objectId: string
+      title: string
+      moduleId: string
+      reason: string
+    }
+
+    /** 回归清单：由未关闭缺陷、最近失败运行、无对应用例的测试点/规则派生（只读，不写库）。 */
+    function RegressionPage(): JSX.Element {
+      const testpoints = useLoad<{ items: AnalysisTpItem[] }>(() => call('/qa/api/testpoints'), [])
+      const rules = useLoad<{ items: AnalysisRuleItem[] }>(() => call('/qa/api/business-rules'), [])
+      const runs = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?limit=100'), [])
+      const defects = useLoad<{ items: DefectRecord[] }>(() => call('/qa/api/defects'), [])
+      const modules = useLoad<{ items: KnowledgeModuleItem[] }>(() => call('/qa/api/function-modules'), [])
+      const [kindFilter, setKindFilter] = useState('')
+      const [moduleFilter, setModuleFilter] = useState('')
+      const tpItems = testpoints.data?.items ?? []
+      const ruleItems = rules.data?.items ?? []
+      const runItems = runs.data?.items ?? []
+      const defectItems = defects.data?.items ?? []
+      const moduleItems = modules.data?.items ?? []
+      const caseCountByModule: Record<string, number> = {}
+      moduleItems.forEach((mod) => { caseCountByModule[mod.id] = mod.caseCount })
+      const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000
+      const entries: RegressionListEntry[] = []
+      defectItems.forEach((defect) => {
+        if (defect.status === 'closed') return
+        entries.push({ key: 'defect:' + defect.id, kind: '缺陷', objectId: defect.id, title: defect.title, moduleId: '', reason: '未关闭（' + STATUS_LABEL[defect.status] + '）：' + defect.severity + (defect.runId ? ' · 关联运行 ' + defect.runId : '') })
+      })
+      runItems.forEach((run) => {
+        if (run.status !== 'failed' && run.status !== 'error') return
+        const started = Date.parse(run.startedAt)
+        if (Number.isFinite(started) && started < cutoff) return
+        entries.push({ key: 'run:' + run.id, kind: '运行', objectId: run.id, title: run.request.method + ' ' + run.request.url, moduleId: '', reason: '最近执行 ' + statusMeta(run.status).label + (run.error ? '：' + run.error.slice(0, 80) : '') })
+      })
+      tpItems.forEach((tp) => {
+        if (tp.status !== 'confirmed') return
+        if ((caseCountByModule[tp.moduleId ?? ''] ?? 0) > 0) return
+        entries.push({ key: 'tp:' + tp.id, kind: '测试点', objectId: tp.id, title: tp.title, moduleId: tp.moduleId ?? '', reason: '所在模块还没有测试用例，回归时需人工确认' })
+      })
+      ruleItems.forEach((rule) => {
+        if (rule.status !== 'confirmed') return
+        if ((caseCountByModule[rule.moduleId ?? ''] ?? 0) > 0) return
+        entries.push({ key: 'rule:' + rule.id, kind: '业务规则', objectId: rule.id, title: rule.title, moduleId: rule.moduleId ?? '', reason: '所在模块还没有测试用例，规则未被覆盖' })
+      })
+      const kinds = entries.map((item) => item.kind).filter((value, index, list) => list.indexOf(value) === index)
+      const filtered = entries.filter((item) => (kindFilter ? item.kind === kindFilter : true) && (moduleFilter ? (item.moduleId || 'none') === moduleFilter : true))
+      const moduleName = (id: string): string => {
+        if (!id) return '—'
+        const hit = moduleItems.filter((mod) => mod.id === id)[0]
+        return hit ? hit.name : id
+      }
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: testpoints.error ?? rules.error ?? runs.error ?? defects.error ?? modules.error }),
+        h(
+          'div',
+          { className: 'qa-grid' },
+          h(StatCard, { label: '回归条目', value: entries.length, hint: '按下列派生规则汇总' }),
+          h(StatCard, { label: '未关闭缺陷', value: defectItems.filter((item) => item.status !== 'closed').length, hint: '缺陷管理中的 open / 处理中 / 已修复' }),
+          h(StatCard, { label: '失败运行', value: runItems.filter((item) => (item.status === 'failed' || item.status === 'error') && Date.parse(item.startedAt) >= cutoff).length, hint: '最近 14 天内的失败或异常运行' }),
+          h(StatCard, { label: '未覆盖测试点', value: entries.filter((item) => item.kind === '测试点').length, hint: '已确认但所在模块没有用例' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('div', null, h('h3', null, '回归清单（' + filtered.length + '）'), h('span', { className: 'qa-hint' }, '派生规则：未关闭缺陷 · 最近 14 天失败运行 · 无用例模块下已确认的测试点与业务规则；只读，不写库')),
+            h(
+              'div',
+              { className: 'qa-row', style: { gap: 8, alignItems: 'center' } },
+              h('select', { value: kindFilter, 'aria-label': '按类型筛选', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setKindFilter(event.target.value) }, h('option', { value: '' }, '全部类型'), kinds.map((kind) => h('option', { key: kind, value: kind }, kind))),
+              h(
+                'select',
+                { value: moduleFilter, 'aria-label': '按模块筛选', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setModuleFilter(event.target.value) },
+                h('option', { value: '' }, '全部模块'),
+                h('option', { value: 'none' }, '未关联模块'),
+                moduleItems.map((mod) => h('option', { key: mod.id, value: mod.id }, mod.name)),
+              ),
+              h('button', { className: 'qa-btn', onClick: () => { testpoints.reload(); rules.reload(); runs.reload(); defects.reload(); modules.reload() } }, '刷新'),
+            ),
+          ),
+          filtered.length === 0
+            ? h(Empty, { text: entries.length === 0 ? '当前没有需要回归的条目：缺陷全已关闭、最近 14 天没有失败运行，测试点与规则都有用例覆盖。' : '当前筛选条件下没有条目，试试切换类型或模块。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '类型'), h('th', null, '对象'), h('th', null, '说明'), h('th', null, '功能模块'), h('th', null, '回归依据'))),
+                h(
+                  'tbody',
+                  null,
+                  filtered.map((item) =>
+                    h(
+                      'tr',
+                      { key: item.key },
+                      h('td', null, h('span', { className: 'qa-pill' }, item.kind)),
+                      h('td', { className: 'qa-mono' }, item.objectId),
+                      h('td', { className: 'qa-ellipsis', title: item.title }, item.title),
+                      h('td', null, moduleName(item.moduleId)),
+                      h('td', { className: 'qa-hint' }, item.reason),
+                    ),
+                  ),
+                ),
+              ),
+        ),
+      )
+    }
+
     const PAGE_RENDERERS: Record<string, () => JSX.Element> = {
       'testsuite:overview': OverviewTab,
       'testsuite:docs': DocsTab,
@@ -9720,6 +10412,10 @@ window.__ModuleLoader__.load({
       'testsuite:coverage': CoverageAuditPage,
       'testsuite:requirement-coverage': RequirementCoveragePage,
       'testsuite:source': SourcePage,
+      'testsuite:knowledge': KnowledgePage,
+      'testsuite:business-analysis': BusinessAnalysisPage,
+      'testsuite:change-impact': ChangeImpactPage,
+      'testsuite:regression': RegressionPage,
       'testsuite:experience': ExperiencePage,
       'testsuite:data': KnowledgeDataPage,
       'testsuite:settings-data': SettingsDataPage,
@@ -10082,20 +10778,24 @@ window.__ModuleLoader__.load({
     const dictionaries = {
       zh: {
         navWorkbench: '测试工作台',
-        navTestsuite: '测试管理',
-        navApi: '接口自动化',
+        navTestsuite: '项目测试管理',
+        navApi: '接口自动化测试',
         navWeb: 'web自动化测试',
-        navApp: 'App自动化',
+        navApp: 'APP自动化测试',
         navPerf: '性能测试',
         navDb: '数据库测试',
         navDefect: '缺陷管理',
         pageDefects: '缺陷列表',
         navSettings: '设置',
         pageTestsuiteOverview: '项目概览',
+        pageTestsuiteKnowledge: '知识库',
         pageTestsuiteDocs: '项目文档',
         pageTestsuiteStandards: '公共规范',
         pageTestsuiteSource: '源码与版本',
         pageTestsuiteExperience: '经验沉淀',
+        pageTestsuiteBusinessAnalysis: '业务分析',
+        pageTestsuiteChangeImpact: '变更影响',
+        pageTestsuiteRegression: '回归清单',
         pageTestsuiteRequirementCoverage: '需求覆盖',
         pageTestsuiteDbDesign: '数据库设计',
         pageTestsuiteFunctionModules: '功能需求',
@@ -10151,20 +10851,24 @@ window.__ModuleLoader__.load({
       },
       en: {
         navWorkbench: 'Test Workbench',
-        navTestsuite: 'Test Management',
-        navApi: 'API Automation',
-        navWeb: 'Web Automation',
-        navApp: 'App Automation',
+        navTestsuite: 'Project Test Management',
+        navApi: 'API Automation Testing',
+        navWeb: 'Web Automation Testing',
+        navApp: 'APP Automation Testing',
         navPerf: 'Performance Testing',
         navDb: 'Database Testing',
         navDefect: 'Defect Management',
         pageDefects: 'Defects',
         navSettings: 'Settings',
         pageTestsuiteOverview: 'Project Overview',
+        pageTestsuiteKnowledge: 'Knowledge Base',
         pageTestsuiteDocs: 'Project Docs',
         pageTestsuiteStandards: 'Shared Standards',
         pageTestsuiteSource: 'Source & version',
         pageTestsuiteExperience: 'Experience notes',
+        pageTestsuiteBusinessAnalysis: 'Business Analysis',
+        pageTestsuiteChangeImpact: 'Change Impact',
+        pageTestsuiteRegression: 'Regression Checklist',
         pageTestsuiteRequirementCoverage: 'Requirement coverage',
         pageTestsuiteDbDesign: 'Database Design',
         pageTestsuiteFunctionModules: 'Functional Requirements',
@@ -10225,25 +10929,40 @@ window.__ModuleLoader__.load({
       /** 仅用于脚本冒烟：无副作用地导出运行状态文案/样式映射，便于断言 6 种状态覆盖。 */
       __qaTest: { statusMeta, runStatusLabel },
       apply(ctx: any): void {
-        ensureStyle(document)
-        ctx.effect(() => ctx.locale.register('qa-suite', dictionaries))
-        const t = ctx.locale.bind('qa-suite')
-        ctx.effect(() => {
-          const disposers: Array<() => void> = []
-          // main 插槽允许宿主传入 initialView（SSR 冒烟 / 深链预置）：不影响真实运行时的默认视图。
-          const MainPanel = (slotProps?: { initialView?: WorkbenchInitialView }): JSX.Element =>
-            h(WorkbenchPanel, { t, initialView: slotProps?.initialView })
-          const offMain = ctx.slots.register({ name: 'main', key: 'qa-workbench', locale: 'qa-suite' }, MainPanel)
-          if (typeof offMain === 'function') disposers.push(offMain)
-          const offEntry = ctx.slots.register(
-            { name: 'sidebar.panellist', id: 'qa-workbench', order: -70, locale: 'qa-suite', label: () => t('navWorkbench') },
-            WorkbenchIcon,
-          )
-          if (typeof offEntry === 'function') disposers.push(offEntry)
-          return () => {
-            for (const dispose of disposers) dispose()
-          }
-        })
+        try {
+          ensureStyle(document)
+          ctx.effect(() => ctx.locale.register('qa-suite', dictionaries))
+          const t = ctx.locale.bind('qa-suite')
+          ctx.effect(() => {
+            const disposers: Array<() => void> = []
+            const track = (value: unknown): void => {
+              if (typeof value === 'function') disposers.push(value as () => void)
+            }
+            // main 插槽允许宿主传入 initialView（SSR 冒烟 / 深链预置）：不影响真实运行时的默认视图。
+            const MainPanel = (slotProps?: { initialView?: WorkbenchInitialView }): JSX.Element =>
+              h(WorkbenchPanel, { t, initialView: slotProps?.initialView })
+            // 槽位由父 entry 的 children 表声明（main 由 client-ui-layout 在 root 声明，
+            // sidebar.panellist 同理）。插件条目是 immediately 激活的，不能在 apply 里直接
+            // register：声明尚未建立会抛 "slot is not declared" 并拖垮整条 boot 链。
+            // 官方写法：slots.inject(slotKey, () => disposer) —— 槽位被声明时才注册。
+            track(ctx.slots.inject('main', () =>
+              ctx.slots.register({ name: 'main', key: 'qa-workbench', locale: 'qa-suite' }, MainPanel),
+            ))
+            track(ctx.slots.inject('sidebar.panellist', () =>
+              ctx.slots.register(
+                { name: 'sidebar.panellist', id: 'qa-workbench', order: -70, locale: 'qa-suite', label: () => t('navWorkbench') },
+                WorkbenchIcon,
+              ),
+            ))
+            return () => {
+              for (const dispose of disposers) dispose()
+            }
+          })
+        } catch (error) {
+          // 任何 client factory 抛错都会拖垮整个 app（factory 在 boot path 上执行），
+          // 这里降级本插件并留下诊断信息，而不是让 DSH 整页白屏。
+          console.error('[dsh-qa-suite] client apply failed:', error)
+        }
       },
     }
   },

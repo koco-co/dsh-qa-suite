@@ -52,17 +52,25 @@ if (captured.id !== 'dsh-qa-suite') throw new Error(`unexpected module id: ${cap
 /** 词典：顶部菜单 + 全部子菜单（模块 id/page key 与契约固定）。 */
 const EXPECTED_ZH = {
   navWorkbench: '测试工作台',
-  navTestsuite: '测试管理',
-  navApi: '接口自动化',
+  navTestsuite: '项目测试管理',
+  navApi: '接口自动化测试',
   navWeb: 'web自动化测试',
-  navApp: 'App自动化',
+  navApp: 'APP自动化测试',
   navPerf: '性能测试',
   navDb: '数据库测试',
   navDefect: '缺陷管理',
   navSettings: '设置',
+  pageDefects: '缺陷列表',
   pageTestsuiteOverview: '项目概览',
+  pageTestsuiteKnowledge: '知识库',
   pageTestsuiteDocs: '项目文档',
   pageTestsuiteStandards: '公共规范',
+  pageTestsuiteSource: '源码与版本',
+  pageTestsuiteExperience: '经验沉淀',
+  pageTestsuiteBusinessAnalysis: '业务分析',
+  pageTestsuiteChangeImpact: '变更影响',
+  pageTestsuiteRegression: '回归清单',
+  pageTestsuiteRequirementCoverage: '需求覆盖',
   pageTestsuiteDbDesign: '数据库设计',
   pageTestsuiteFunctionModules: '功能需求',
   pageTestsuiteBusinessRules: '业务规则',
@@ -71,6 +79,7 @@ const EXPECTED_ZH = {
   pageTestsuiteClarifications: '待澄清事项',
   pageTestsuiteCoverage: '覆盖审计',
   pageTestsuiteData: '数据与知识库',
+  pageTestsuiteSettingsData: '项目设置与数据',
   pageApiOverview: '测试概览',
   pageApiInterfaceCoverage: '接口覆盖率',
   pageApiInterfaces: '接口管理',
@@ -185,7 +194,7 @@ for (const [key, value] of Object.entries(dictionaries.zh)) {
   assert(value.length > 0, `zh dictionary ${key} is empty`)
 }
 const terms = Object.values(EXPECTED_ZH)
-for (const banned of ['QA', 'AI 测试平台', '项目测试管理', '接口自动化测试', 'APP自动化测试']) {
+for (const banned of ['QA', 'AI 测试平台']) {
   assert(!terms.some((term) => term.includes(banned)), `banned old term in dictionaries: ${banned}`)
 }
 
@@ -200,41 +209,46 @@ for (const token of ['width="20"', 'height="20"', 'stroke="currentColor"', 'stro
 const renderPanel = () => renderToStaticMarkup(React.createElement(mains[0].component))
 const mainHtml = renderPanel()
 
+// ADR-0017 修订：7 个顶部模块默认全部显示（设置页仍可关），分组按视频 IA：PROJECT / DESIGN / CODE / QUALITY。
 const MUST_INCLUDE = [
-  '测试管理',
-  '接口自动化',
+  '项目测试管理',
+  '接口自动化测试',
+  'web自动化测试',
+  'APP自动化测试',
+  '性能测试',
+  '数据库测试',
+  '缺陷管理',
   '设置',
+  'PROJECT',
+  'DESIGN',
+  'CODE',
+  'QUALITY',
   '项目概览',
-  '项目资料',
-  '需求与用例',
+  '知识库',
+  '项目文档',
+  '经验沉淀',
   '功能需求',
   '业务规则',
   '测试点',
   '测试用例',
   '待澄清事项',
-  '质量与同步',
+  '源码与版本',
+  '业务分析',
+  '变更影响',
+  '回归清单',
   '覆盖审计',
-  '数据与知识库',
-  '项目文档',
+  '需求覆盖',
   '公共规范',
   '数据库设计',
+  '数据与知识库',
+  '项目设置与数据',
 ]
 for (const expected of MUST_INCLUDE) {
   assert(mainHtml.includes(expected), `workbench render is missing ${JSON.stringify(expected)}`)
 }
 
-// 隐藏模块（web/app/perf/db/defect）默认不出现在顶部菜单，也不渲染其子页。
-const MUST_EXCLUDE = [
-  'web自动化测试',
-  'App自动化',
-  '性能测试',
-  '数据库测试',
-  '缺陷管理',
-  '公共流程与状态',
-  '设备管理',
-  '压测场景',
-  '数据库连接',
-]
+// 默认激活页是「项目概览」：其它模块的子页不该被同时渲染（面板常驻但只渲染 active 页）。
+const MUST_EXCLUDE = ['公共流程与状态', '设备管理', '压测场景', '数据库连接', '缺陷列表']
 for (const unexpected of MUST_EXCLUDE) {
   assert(!mainHtml.includes(unexpected), `default workbench render should not include hidden content ${JSON.stringify(unexpected)}`)
 }
@@ -242,9 +256,10 @@ assert(!mainHtml.includes('undefined'), 'workbench render leaked undefined value
 assert(!mainHtml.includes('这个页面还没有实现'), 'default workbench page must be implemented (项目概览)')
 assert(!mainHtml.includes('QA'), 'workbench render must not contain the old QA term')
 
-// 顶部菜单顺序：测试管理 → 接口自动化 → 设置（设置固定最后）。
-const positions = ['测试管理', '接口自动化', '设置'].map((label) => mainHtml.indexOf(label))
-assert(positions[0] >= 0 && positions[0] < positions[1] && positions[1] < positions[2], `top menu order mismatch: ${JSON.stringify(positions)}`)
+// 顶部菜单顺序：项目测试管理 → 接口自动化测试 → web → APP → 性能 → 数据库 → 缺陷 → 设置（设置固定最后）。
+const TOP_ORDER = ['项目测试管理', '接口自动化测试', 'web自动化测试', 'APP自动化测试', '性能测试', '数据库测试', '缺陷管理', '设置']
+const positions = TOP_ORDER.map((label) => mainHtml.indexOf(label))
+assert(positions.every((value, index) => value >= 0 && (index === 0 || value > positions[index - 1])), `top menu order mismatch: ${JSON.stringify(positions)}`)
 
 // 设置页与开关提示必须在产物里（主面板默认不渲染设置页，用构建产物校验）。
 const clientBundle = await readFile(new URL('../dist/client/client.js', import.meta.url), 'utf8')
@@ -268,6 +283,17 @@ for (const expected of [
   '审计日志',
   '按指派人筛选',
   '未指派',
+  '模块知识卡片',
+  '梳理范围',
+  '规则与证据',
+  'AI 分析此版本',
+  '分析变更影响',
+  '可能受影响的模块',
+  '回归条目',
+  '回归依据',
+  '所属模块',
+  '来源文档',
+  '/qa/api/source/analyze',
 ]) {
   assert(clientBundleText.includes(expected), `workbench bundle is missing ${JSON.stringify(expected)}`)
 }
@@ -591,6 +617,10 @@ const pageCases = [
   ['testsuite', 'source', ['源码与版本']],
   ['testsuite', 'experience', ['经验沉淀']],
   ['testsuite', 'requirement-coverage', ['需求覆盖']],
+  ['testsuite', 'knowledge', ['知识库', '模块知识卡片']],
+  ['testsuite', 'business-analysis', ['业务分析', 'AI 分析此版本', '功能模块']],
+  ['testsuite', 'change-impact', ['变更影响', '分析变更影响', '可能受影响的模块']],
+  ['testsuite', 'regression', ['回归清单', '回归条目', '派生规则']],
 ]
 for (const [moduleId, pageId, expectedList] of pageCases) {
   const html = renderInitialView({ moduleId, pageId })

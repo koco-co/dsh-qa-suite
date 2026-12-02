@@ -139,6 +139,8 @@ export const LOCKED_MODULES = ['functional', 'api'] as const
 export const workspaceSettingsSchema = z.object({
   modules: z.record(z.string(), z.boolean()).default({}),
   submenus: z.record(z.string(), z.boolean()).default({}),
+  /** 设置数据结构版本；v2 起 7 个顶部模块默认全部显示（ADR-0017 修订）。 */
+  version: z.number().int().optional(),
 })
 
 export const assertionSchema = z.object({

@@ -565,11 +565,11 @@ const fmList = await api('/qa/api/function-modules')
 const fmItem = fmList.body.items.find((item) => item.id === 'MOD-001')
 expect(fmItem && fmItem.ruleCount === 1 && fmItem.caseCount === 1, `功能模块计数错误：${JSON.stringify(fmItem)}`)
 
+// ADR-0017 修订：与视频一致，7 个顶部模块默认全部显示（functional/api 锁定不可关）。
 const settingsDefault = await api('/qa/api/settings')
+const defaultModules = settingsDefault.body.settings.modules
 expect(
-  settingsDefault.body.settings.modules.functional === true &&
-    settingsDefault.body.settings.modules.api === true &&
-    settingsDefault.body.settings.modules.web === false,
+  ['functional', 'api', 'web', 'app', 'perf', 'db', 'defect'].every((key) => defaultModules[key] === true),
   `默认设置错误：${JSON.stringify(settingsDefault.body.settings)}`,
 )
 const settingsPatch = await api('/qa/api/settings', {

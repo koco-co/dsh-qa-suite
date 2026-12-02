@@ -567,23 +567,41 @@ const DEFECT_TRANSITIONS: Record<string, string[]> = {
   closed: [],
 }
 
+/**
+ * 顶部菜单默认显隐（ADR-0017 修订）：与视频一致，7 个模块默认全部可见。
+ * functional/api 仍是锁定开启（LOCKED_MODULES），其余可由用户在「设置」页隐藏。
+ */
 const DEFAULT_WORKSPACE_MODULES: Record<string, boolean> = {
   functional: true,
   api: true,
-  web: false,
-  app: false,
-  perf: false,
-  db: false,
-  defect: false,
+  web: true,
+  app: true,
+  perf: true,
+  db: true,
+  defect: true,
 }
 
 type SettingsRow = { key: string; value: unknown }
 
+/** 设置数据结构版本：v2 = 7 个顶部模块默认全部显示（ADR-0017 修订）。 */
+const SETTINGS_VERSION = 2
+const NON_LOCKED_MODULES = ['web', 'app', 'perf', 'db', 'defect']
+
 async function getWorkspaceSettings(domain: Domain): Promise<WorkspaceSettings> {
   const row = await domain.table<SettingsRow>('settings').get(WORKSPACE_SETTINGS_KEY)
-  const parsed = workspaceSettingsSchema.safeParse(row?.value ?? {})
+  const raw = (row?.value ?? {}) as Record<string, unknown>
+  const parsed = workspaceSettingsSchema.safeParse(raw)
   const base: WorkspaceSettings = parsed.success ? parsed.data : { modules: {}, submenus: {} }
-  const modules: Record<string, boolean> = { ...DEFAULT_WORKSPACE_MODULES, ...base.modules }
+  const storedVersion = typeof raw.version === 'number' ? raw.version : 0
+  let storedModules = base.modules
+  if (row && storedVersion < SETTINGS_VERSION) {
+    // 旧版本默认只显示 functional/api；升级到 v2 时若 5 个非锁定模块全未开启，
+    // 视为沿用旧默认，一次性全部打开；用户主动改过（有任一开启）则保留原设置。
+    const untouched = NON_LOCKED_MODULES.every((key) => storedModules[key] !== true)
+    if (untouched) storedModules = { ...storedModules, ...Object.fromEntries(NON_LOCKED_MODULES.map((key) => [key, true])) }
+    await saveWorkspaceSettings(domain, { modules: storedModules, submenus: base.submenus })
+  }
+  const modules: Record<string, boolean> = { ...DEFAULT_WORKSPACE_MODULES, ...storedModules }
   for (const locked of LOCKED_MODULES) modules[locked] = true
   return { modules, submenus: base.submenus }
 }
@@ -591,7 +609,7 @@ async function getWorkspaceSettings(domain: Domain): Promise<WorkspaceSettings> 
 async function saveWorkspaceSettings(domain: Domain, settings: WorkspaceSettings): Promise<void> {
   await domain.table<SettingsRow>('settings').put(WORKSPACE_SETTINGS_KEY, {
     key: WORKSPACE_SETTINGS_KEY,
-    value: settings,
+    value: { modules: settings.modules, submenus: settings.submenus, version: SETTINGS_VERSION },
   })
 }
 
