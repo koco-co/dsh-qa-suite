@@ -990,8 +990,28 @@ window.__ModuleLoader__.load({
       defectId: string | null
       /** 人工触发的 AI 失败归因结果。 */
       analysis: RunAnalysis | null
+      /** 节点流 / Web 用例的逐步骤执行结果（kind=scenario|web 时存在）。 */
+      steps?: RunStepResult[]
+      /** Web 运行证据相对路径（截图 / trace）。 */
+      artifacts?: string[]
+      /** 数据驱动执行时本行使用的数据（JSON 文本）。 */
+      dataRow?: string | null
       /** 性能压测汇总（kind=perf 时存在）。 */
       perf?: PerfResultData | null
+    }
+
+    /** 运行记录里的单步骤结果（节点流 / Web 用例）。 */
+    interface RunStepResult {
+      index: number
+      nodeId: string
+      name: string
+      kind: string
+      status: string
+      statusCode: number | null
+      ms: number
+      assertions?: RunAssertion[]
+      extracted?: Record<string, string>
+      error: string | null
     }
 
     /** JSON.stringify 的展示兜底：undefined / 循环引用不抛错。 */
@@ -2301,6 +2321,8 @@ window.__ModuleLoader__.load({
       headers: Record<string, string>
       assertions: ApiAssertion[]
       extracts: ApiExtract[]
+      /** OpenAPI 参数定义：调试时按 in=body 预填请求体模板。 */
+      params?: Array<{ name: string; in: string }>
       updatedAt: string
     }
 
@@ -2706,6 +2728,20 @@ window.__ModuleLoader__.load({
       const [tab, setTab] = useState<'doc' | 'debug' | 'cases'>('doc')
       const cases = useLoad<{ items: Array<{ id: string; title: string; priority: string; status: string; updatedAt: string; interfaceId?: string | null }> }>(() => call('/qa/api/cases'), [props.apiId])
       const linkedCases = (cases.data?.items ?? []).filter((entry) => entry.interfaceId === props.apiId)
+      /** 调试请求覆盖项：请求头 / 请求体 / 变量以文本编辑，执行时覆盖接口定义。 */
+      const [headersText, setHeadersText] = useState('{}')
+      const [bodyText, setBodyText] = useState('')
+      const [variablesText, setVariablesText] = useState('{}')
+      const [requestError, setRequestError] = useState<string | null>(null)
+      useEffect(() => {
+        const current = detail.data?.item
+        if (!current) return
+        setHeadersText(JSON.stringify(current.headers ?? {}, null, 2))
+        const bodyParams = (current.params ?? []).filter((param) => param.in === 'body')
+        setBodyText(bodyParams.length > 0 ? JSON.stringify(Object.fromEntries(bodyParams.map((param) => [param.name, ''])), null, 2) : '')
+        setVariablesText('{}')
+        setRequestError(null)
+      }, [detail.data?.item?.id])
 
       const executeDataDriven = async (): Promise<void> => {
         setDataBusy(true)
@@ -2754,14 +2790,44 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /** 把调试覆盖项解析成对象；空文本视为不覆盖。 */
+      const parseOverrideObject = (text: string, label: string): Record<string, string> | undefined => {
+        const trimmed = text.trim()
+        if (!trimmed) return undefined
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(trimmed)
+        } catch {
+          throw new Error(`${label}不是合法 JSON：${trimmed.slice(0, 80)}`)
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${label}必须是 JSON 对象`)
+        const result: Record<string, string> = {}
+        for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof value !== 'string') throw new Error(`${label}的 ${key} 必须是字符串`)
+          result[key] = value
+        }
+        return result
+      }
       const execute = async (): Promise<void> => {
         setRunning(true)
         setActionError(null)
+        setRequestError(null)
         try {
-          const data = await call('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: props.apiId, environmentId: environmentId || null }) })
+          const headers = parseOverrideObject(headersText, '请求头')
+          const variables = parseOverrideObject(variablesText, '变量')
+          const data = await call('/qa/api/execute', {
+            method: 'POST',
+            body: JSON.stringify({
+              interfaceId: props.apiId,
+              environmentId: environmentId || null,
+              headers,
+              variables,
+              body: bodyText.trim() ? bodyText.trim() : null,
+            }),
+          })
           setExecResult(data.run as RunRecord)
         } catch (err) {
-          setActionError(err instanceof Error ? err.message : String(err))
+          setRequestError(err instanceof Error ? err.message : String(err))
         } finally {
           setRunning(false)
         }
@@ -2877,6 +2943,38 @@ window.__ModuleLoader__.load({
                   h('button', { className: 'qa-btn qa-btn-primary', disabled: running, onClick: execute }, running ? '执行中…' : '执行'),
                 ),
                 h('div', { className: 'qa-hint' }, '接口 path 拼到环境 baseUrl 后，变量以 {{name}} 替换；执行结果写入运行记录。'),
+                h(
+                  Field,
+                  { label: '请求头（JSON，覆盖接口定义）' },
+                  h('textarea', {
+                    value: headersText,
+                    rows: 3,
+                    onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setHeadersText(event.target.value),
+                    placeholder: '{"token":"demo"}',
+                  }),
+                ),
+                h(
+                  Field,
+                  { label: '请求体（JSON / 文本，可空）' },
+                  h('textarea', {
+                    value: bodyText,
+                    rows: 4,
+                    onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setBodyText(event.target.value),
+                    placeholder: '{"product_id":"P-1001","quantity":1}',
+                  }),
+                ),
+                h(
+                  Field,
+                  { label: '变量（JSON，可选）' },
+                  h('textarea', {
+                    value: variablesText,
+                    rows: 2,
+                    onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setVariablesText(event.target.value),
+                    placeholder: '{"username":"demo"}',
+                  }),
+                ),
+                requestError ? h('div', { className: 'qa-error' }, requestError) : null,
+                h('div', { className: 'qa-hint' }, '请求体按原始文本发送（JSON 建议格式化）；请求头 / 变量为空时沿用接口定义与环境变量。'),
                 h('div', { className: 'qa-hint' }, '数据驱动：每行对象的键名作为 {{变量}} 值，逐行执行同一接口，每行各记一条运行记录。'),
                 h(
                   Field,
@@ -4390,6 +4488,11 @@ window.__ModuleLoader__.load({
         setLocalRun(next)
         props.onRunChange?.()
       }
+      const runSteps = run?.steps ?? []
+      /** 节点流 / Web 用例的断言在步骤里，聚合后与单接口运行的断言同表展示。 */
+      const stepAssertions = runSteps.flatMap((step) => (step.assertions ?? []).map((assertion) => ({ ...assertion, message: `[${step.nodeId}] ${assertion.message ?? ''}` })))
+      const allAssertions = (run?.assertions ?? []).length > 0 ? run?.assertions ?? [] : stepAssertions
+      const kindLabel = run?.kind === 'scenario' ? '节点流' : run?.kind === 'web' ? 'Web 用例' : run?.kind === 'perf' ? '性能压测' : '接口调试'
       return h(
         Drawer,
         {
@@ -4411,30 +4514,81 @@ window.__ModuleLoader__.load({
                 h(
                   'dl',
                   { className: 'qa-kv' },
+                  h(Kv, { label: '类型' }, kindLabel),
                   h(Kv, { label: '方法' }, h('span', { className: 'qa-mono' }, run.request.method)),
                   h(Kv, { label: '请求地址' }, h('span', { className: 'qa-mono qa-break' }, run.request.url)),
                   h(Kv, { label: '请求头' }, h('pre', { className: 'qa-code' }, JSON.stringify(run.request.headers ?? {}, null, 2))),
                   h(Kv, { label: '请求体' }, run.request.body ? h('pre', { className: 'qa-code' }, run.request.body) : '无'),
                 ),
               ),
-              h(
-                DrawerSection,
-                { title: '响应信息' },
-                run.response
-                  ? h(
-                      React.Fragment,
-                      null,
+              runSteps.length > 0
+                ? h(
+                    DrawerSection,
+                    { title: `执行步骤（${runSteps.length}）` },
+                    h(
+                      'table',
+                      { className: 'qa-table' },
+                      h('thead', null, h('tr', null, h('th', null, '步骤'), h('th', null, '名称'), h('th', null, '类型'), h('th', null, '状态'), h('th', null, '状态码'), h('th', null, '耗时'), h('th', null, '错误'))),
                       h(
-                        'div',
-                        { className: 'qa-row', style: { gap: 18, alignItems: 'center' } },
-                        h('span', { className: 'qa-hint' }, '状态码 ', h('span', { className: 'qa-mono' }, run.response.status ?? '—')),
-                        h('span', { className: 'qa-hint' }, '耗时 ', h('span', { className: 'qa-mono' }, `${run.response.ms}ms`)),
+                        'tbody',
+                        null,
+                        runSteps.map((step) =>
+                          h(
+                            'tr',
+                            { key: `${step.index}-${step.nodeId}` },
+                            h('td', { className: 'qa-mono' }, step.nodeId),
+                            h('td', null, step.name),
+                            h('td', null, step.kind === 'web' ? 'Web 动作' : step.kind === 'wait' ? '等待' : '接口调用'),
+                            h('td', null, h(Badge, { status: step.status })),
+                            h('td', { className: 'qa-mono' }, step.statusCode === null ? '—' : String(step.statusCode)),
+                            h('td', { className: 'qa-mono' }, `${step.ms}ms`),
+                            h('td', null, step.error ?? '—'),
+                          ),
+                        ),
                       ),
-                      h('pre', { className: 'qa-code' }, run.response.bodyPreview ? run.response.bodyPreview.slice(0, 8000) : '（空响应体）'),
-                    )
-                  : h(Empty, { text: '没有收到响应（请求失败）。' }),
-              ),
-              h(DrawerSection, { title: '断言明细' }, h(AssertionsTable, { items: run.assertions ?? [] })),
+                    ),
+                  )
+                : h(
+                    DrawerSection,
+                    { title: '响应信息' },
+                    run.response
+                      ? h(
+                          React.Fragment,
+                          null,
+                          h(
+                            'div',
+                            { className: 'qa-row', style: { gap: 18, alignItems: 'center' } },
+                            h('span', { className: 'qa-hint' }, '状态码 ', h('span', { className: 'qa-mono' }, run.response.status ?? '—')),
+                            h('span', { className: 'qa-hint' }, '耗时 ', h('span', { className: 'qa-mono' }, `${run.response.ms}ms`)),
+                          ),
+                          h('pre', { className: 'qa-code' }, run.response.bodyPreview ? run.response.bodyPreview.slice(0, 8000) : '（空响应体）'),
+                        )
+                      : h(Empty, { text: run.perf ? '性能压测不记录单次响应，统计见下方。' : '没有收到响应（请求失败）。' }),
+                  ),
+              run.artifacts && run.artifacts.length > 0
+                ? h(
+                    DrawerSection,
+                    { title: '执行证据（截图 / trace）' },
+                    h('div', { className: 'qa-hint' }, `证据文件位于宿主缓存目录 ~/.cache/dsh-qa-suite/artifacts/runs/${run.id}/`),
+                    run.artifacts.map((artifact) => h('div', { key: artifact, className: 'qa-mono' }, artifact)),
+                  )
+                : null,
+              run.perf
+                ? h(
+                    DrawerSection,
+                    { title: '压测统计' },
+                    h(
+                      'dl',
+                      { className: 'qa-kv' },
+                      h(Kv, { label: '请求数' }, String(run.perf.total)),
+                      h(Kv, { label: '成功率' }, `${run.perf.total > 0 ? (((run.perf.total - run.perf.failed) / run.perf.total) * 100).toFixed(1) : '0.0'}%`),
+                      h(Kv, { label: '平均耗时' }, `${run.perf.avgMs}ms`),
+                      h(Kv, { label: 'P95' }, `${run.perf.p95Ms}ms`),
+                      h(Kv, { label: 'RPS' }, String(run.perf.rps)),
+                    ),
+                  )
+                : null,
+              h(DrawerSection, { title: `断言明细${allAssertions.length > 0 ? `（${allAssertions.length}）` : ''}` }, h(AssertionsTable, { items: allAssertions })),
               h(
                 DrawerSection,
                 { title: '提取变量' },
