@@ -91,6 +91,14 @@ APP 自动化、性能测试、数据库测试模块；依赖图谱的交互编�
 - client 构建产物（gz）≤ 1.5 MB；无 React 双实例告警。
 - 文档与代码同步：README / scope / roadmap / ADR 无过期项。
 
+### 5.4 v1.9 验收记录（2026-12-03）
+
+- 版本 `1.9.0`，health 同步；`pnpm typecheck` / `pnpm build` / host smoke / client smoke（724 断言）全绿。
+- 在真实 DSH Web 宿主（`dsh qa-audit` 隔离 profile，与桌面端同 DSH_HOME 同一存储域）逐页截图核验：7 模块顶层导航、项目测试管理 19 个子页、接口自动化 12 个子页、Web/APP/性能/数据库/缺陷/设置全部可打开，无页面报错、无空白裸占位、无假数字（KPI 均被 `/qa/api/*` 真实数据佐证）。
+- 闭环 A/B/C 均以真实 GUI 操作 + 截图存证（`artifacts/ui-audit/`，不入库）：需求 DOC-002 → 模块 MOD-002 → 测试点 TP-002 → 用例 CASE-036；接口 API-020 调试 → 节点流 SCN-003 执行 → 运行报告；失败运行 AI 归因 → BUG-002 → 处理中 → 已解决 → 回归通过 → 关闭 → 重新打开能力。
+- Web 脚本由真实 Chrome 执行产出截图/trace；性能压测由内置 HTTP 引擎真实出数（请求数/TPS/分位/SLA）；数据库 SQLite 只读查询可用。
+- 明确推迟项（APP 真机投屏/Appium、JMeter/Locust/Prometheus、MySQL/PG、视觉探索、PDF 解析、多租户/协同等）逐条登记在 `roadmap.md`，页面以「规划中」说明页承接。
+
 ## 6. 里程碑（按 10–20h/周估算）
 
 | 里程碑 | 预计 | 交付 |

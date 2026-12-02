@@ -16,7 +16,7 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（v1.0.0：单入口测试工作台 + 功能测试 + 依赖图谱 + 失败归因/缺陷闭环 + 运行中心 + Web 证据 + 安全收尾）
+## 当前状态（v1.9.0：视频级对齐 + 7 模块真实可用 + 统一设计系统 + AI 会话联动）
 
 - 宿主侧打开 `qa_suite` 存储域（`storageDomain` v8，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
@@ -156,3 +156,15 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - 安全与审计：环境变量批量导入、密钥轮换（只写 DSH 凭据）、审计日志列表（设置与数据页）。
 - 缺陷台账：新增「指派给」字段、按指派人筛选与列表列展示。
 - 工具：`pnpm demo:db` 生成 SQLite 示例库（v1.4）；全部测试通过（host smoke 含 v1.8c、client smoke 644 断言）。
+
+## v1.9.0（2026-12-03，视频级对齐与设计系统统一）
+
+- 顶部模块改视频原文案并 7 个默认全显：项目测试管理 / 接口自动化测试 / web自动化测试 / APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理（设置页仍可关；settings v2 迁移，ADR-0043）。
+- 项目测试管理四组 IA（项目知识库/测试设计/代码分析/质量与数据），新增知识库 / 业务分析 / 变更影响 / 回归清单四页；测试点与用例补齐功能模块、来源文档归属。
+- 统一设计系统：CSS 全量改用 DSH 主题 token（`--dsw-alias-*`）+ 原生几何（30/32px 控件、12px 圆角、分段 topnav、13px 表格、抽屉/模态/空态/加载态），新增 QaButton / QaSeg / QaModal / QaLoading / PlannedPage / CsvImportButton 等组件。
+- 接口自动化视频级对齐：测试概览 4 步流程卡 + 近 7/14/30 天范围、接口管理统计与视频式表格（详情 / 生成用例 / 运行全部用例）、导入接口文档模态（粘贴 / 本地文件 / 在线地址）、接口详情抽屉「文档 / 调试 / 用例(N)」三 tab；接口调试支持请求头/请求体/变量与路径参数填充。
+- AI 按钮联动：生成用例、分析版本按钮自动新开「测试模式」会话并附内置上下文、自动发送，AI 生成草稿回链 interfaceId/scenarioId（ADR-0044）。
+- Web / 性能 / 设备管理 / 数据库连接页面按视频重写；压测报告补 P50/P90/P95/P99/TPS/SLA 判定与逐秒吞吐；设备管理 3 KPI + 设备卡片 + adb 检查；数据库连接需「测试连接」通过才可保存（MySQL/PG 标 v2）。
+- Web 套件执行计划（定时与立即执行）、CSV 数据驱动导入、缺陷关闭后可重新打开、设置页子菜单搜索。
+- 未实现页面（APP 7 页 / 性能 3 页 / 数据库 公共 SQL / Web 探索测试）统一为 PlannedPage 说明页：规划中徽标 + 推迟原因 + 当前可用替代 + roadmap 指向，不再出现裸占位文案。
+- 质量：`pnpm typecheck` / `pnpm build` / host smoke（含 Web 套件计划用例）/ client smoke 724 断言全绿；真实宿主 GUI 走通闭环 A（需求→测试点→用例）、B（接口调试→节点流→执行→报告）、C（AI 归因→一键建缺陷→状态流转→回归→关闭）；版本 1.9.0。
