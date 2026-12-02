@@ -60,7 +60,7 @@ package.json         # name, exports {".": dist/host, "./client": dist/client, "
 cordis.patch.yml     # 向 DSH 组合树插入 qa-suite 插件
 src/shared/entities.ts   # 实体 + zod 输入契约 + 编号规则（host/client 单一来源）
 src/host/index.ts        # host 入口：name / inject / apply(ctx)、存储域、/qa/api 路由、preset 注册
-src/host/tools.ts        # qa.* 工具注册（17 个；薄 HTTP 客户端，复用 /qa/api 校验与编号）
+src/host/tools.ts        # qa.* 工具注册（19 个；薄 HTTP 客户端，复用 /qa/api 校验与编号）
 src/host/preset-agent.ts # 「测试模式」preset 子插件：systemPrompt 区段（测试工作流）
 src/host/domain.ts       # qa_suite 存储域定义（表 ↔ 实体，版本 6 → 兼容 v1–v5；表名强制小写 snake）
 src/host/openapi.ts      # OpenAPI 3 JSON/YAML 解析（接口草稿 + params/responseFields）
@@ -96,7 +96,7 @@ examples/target/         # 演示靶场（零依赖 Node http）
    用 `ctx.subprocess.spawn(node dist/runner/web.cjs <job.json>)`，runner 写回 `result.json`
    与截图/trace，host 复制为可回看的证据文件（`/qa/api/artifacts`）。
 6. **AI 层**：`ctx.llm.stream()` 做测试点/用例生成、失败归因；界面按钮调用 host 端点；
-   另为「测试模式」会话提供 18 个 `qa.*` 工具（文档/测试点/用例/接口/环境/节点流的查询、草稿创建与执行，
+   另为「测试模式」会话提供 19 个 `qa.*` 工具（文档/测试点/用例/接口/环境/节点流的查询、草稿创建与执行，
    `qa_set_status`；M2 增加 `qa_list_interfaces`、`qa_create_interfaces`、`qa_run_interface`；
    M4 增加 `qa_list_function_modules`、`qa_list_business_rules`、`qa_create_business_rules`、
    `qa_analyze_run`、`qa_list_defects`、`qa_create_defect`、`qa_update_defect_status`，

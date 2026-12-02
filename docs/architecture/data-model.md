@@ -437,7 +437,10 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
   模型/凭证缺失 503，调用异常 502。
 - 落库：逐条分配 `CASE-###`，写 `interfaceId`、`kind='api'`、`status='draft'`、`review='pending'`、
   `createdBy='ai'`，`testPointId/moduleId=null`；不自动确认、不自动执行（「生成并运行」保持 v1.2 候选）。
-- 工具：`qa_generate_cases_for_interface`（工具总数 17→18）；页面出现「生成用例」抽屉，
-  结果只读展示批次，关闭后刷新列表；测试用例页对 `interfaceId` 非空行显示「来源接口 API-###」。
-- 按场景生成（`scenarioId`）字段已预留，入口与契约在 v1.1 后续补；早期模型提案中的
+- 单接口：「接口自动化 → 接口管理」行「生成用例」，`POST /qa/api/interfaces/:id/generate-cases`，
+  工具 `qa_generate_cases_for_interface`；`TestCase.interfaceId` 回链，用例页显示「来源接口 API-###」。
+- 按场景：「接口自动化 → 用例编排 → 测试用例」页「按场景生成用例」，`POST /qa/api/scenarios/:id/generate-cases`，
+  工具 `qa_generate_cases_for_scenario`；证据为节点流步骤（含各接口 method/path/断言/提取），
+  `TestCase.scenarioId` 回链；输出契约同 `generatedCasesSchema`，同样只写草稿、不自动执行。
+- 工具总数 17→19；两个抽屉共用 `GenerateCasesDrawer`（target=interface|scenario）。早期模型提案中的
   `type/bindings/TestStep` 仍未落地。

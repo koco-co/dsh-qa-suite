@@ -18,7 +18,7 @@
 ### 已实现（v1.1.0-dev）
 | 功能 | 版本 | 说明 | 来源 |
 |---|---|---|---|
-| 接口 AI 生成用例（单接口） | v1.1 | `POST /qa/api/interfaces/:id/generate-cases` 用当前默认模型按接口定义生成用例草稿（ADR-0023）：输出 JSON 契约校验、回链 `interfaceId`、只写 draft 待人工确认；页面「接口管理 → 生成用例」抽屉；工具 `qa_generate_cases_for_interface`。「按场景生成」与「生成并运行」留待后续 | m00781 |
+| AI 生成用例（单接口 / 节点流） | v1.1 | 两个入口（ADR-0023）：接口管理行「生成用例」与测试用例页「按场景生成用例」，`POST /qa/api/interfaces/:id/generate-cases`、`POST /qa/api/scenarios/:id/generate-cases`；输出 JSON 契约校验、回链 `interfaceId`/`scenarioId`、只写 draft 待人工确认；工具 `qa_generate_cases_for_interface`/`qa_generate_cases_for_scenario`；「生成并运行」留待后续（需要可执行用例模型） | m00781 |
 
 ### 信息架构与页面
 | 功能 | 目标版本 | 推迟原因 | 来源 |

@@ -242,7 +242,7 @@ const notFound = await api('/qa/api/docs/NOPE')
 expect(notFound.status === 404, '未知文档应 404')
 
 // qa.* tools：工具注册 + 经 HTTP 调回 /qa/api 的闭环
-expect(registeredTools.size === 18, `应有 18 个 qa.* 工具，实际 ${registeredTools.size}`)
+expect(registeredTools.size === 19, `应有 19 个 qa.* 工具，实际 ${registeredTools.size}`)
 const listed = await registeredTools.get('qa_list_documents').execute({ limit: 10 }, undefined)
 expect(Array.isArray(listed.items) && listed.items.length === 1, 'qa_list_documents 应返回 1 篇文档')
 const read = await registeredTools.get('qa_read_document').execute({ docId: doc.body.item.id }, undefined)
@@ -413,6 +413,19 @@ expect(
   `节点流逐节点结果错误：${JSON.stringify(scenarioRun.body.run.steps)}`,
 )
 expect(scenarioRun.body.run.extracted.domain === 'qa_suite', `节点流变量传递错误：${JSON.stringify(scenarioRun.body.run.extracted)}`)
+
+const scenarioGenerate = await api('/qa/api/scenarios/SCN-001/generate-cases', {
+  method: 'POST',
+  body: JSON.stringify({ count: 2, focus: '覆盖主流程与失败中断' }),
+})
+expect(
+  scenarioGenerate.status === 201 &&
+    scenarioGenerate.body.created.length === 2 &&
+    scenarioGenerate.body.created.every(
+      (item) => item.scenarioId === 'SCN-001' && item.interfaceId === null && item.status === 'draft' && item.testPointId === null,
+    ),
+  `按场景生成用例失败：${JSON.stringify(scenarioGenerate.body)}`,
+)
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const pollRun = async (runId) => {
@@ -591,6 +604,12 @@ const defectClosed = await api('/qa/api/defects/BUG-001', {
 })
 expect(defectResolved.body.item.status === 'resolved' && defectClosed.body.item.status === 'closed', '缺陷关闭失败')
 
+const toolGenerateScenario = await registeredTools.get('qa_generate_cases_for_scenario').execute({ scenarioId: 'SCN-001', count: 1 }, undefined)
+expect(
+  toolGenerateScenario.created.length === 1 && toolGenerateScenario.created[0].scenarioId === 'SCN-001',
+  `qa_generate_cases_for_scenario 失败：${JSON.stringify(toolGenerateScenario)}`,
+)
+
 const toolGenerate = await registeredTools.get('qa_generate_cases_for_interface').execute({ interfaceId: 'API-006', count: 1, focus: '冒烟：工具生成' }, undefined)
 expect(
   toolGenerate.created.length === 1 && toolGenerate.created[0].interfaceId === 'API-006' && toolGenerate.created[0].status === 'draft',
@@ -747,7 +766,7 @@ expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试
 const health2 = await api('/qa/api/health')
 expect(
   health2.body.version === '1.1.0-dev.0' &&
-    health2.body.tools.count === 18 &&
+    health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
     health2.body.storage.tables.runs >= 2 &&
@@ -769,7 +788,7 @@ console.log(`- routes: ${['bootstrap', 'health', 'overview', 'docs', 'testpoints
 console.log(`- ids: ${doc.body.item.id}, ${tp.body.item.id}, ${cs.body.item.id}`)
 console.log(`- overview: docs=${overview.body.counts.docs} tp=${overview.body.counts.testpoints} cases=${overview.body.counts.cases}`)
 console.log(`- tools: ${registeredTools.size} 个 qa.* 工具；preset test-mode ${preset ? 'ok' : 'missing'}`)
-console.log(`- v1.1: 生成用例=${generatedIds.join(',')} 工具生成=${toolGenerate.created[0].id}`)
+console.log(`- v1.1: 生成用例=${generatedIds.join(',')} 场景生成=${scenarioGenerate.body.created.map((item) => item.id).join(',')} 工具生成=${toolGenerate.created[0].id}`)
 console.log(`- m4: 功能模块=${fm.body.item.id} 规则=${br.body.item.id} 用例=${funcCase.body.item.id} settings.web=${settingsPatch.body.settings.modules.web}`)
 console.log(`- deps: 接口=${dep.stats.registeredInterfaces} 关联=${dep.stats.linkedInterfaces} 映射=${dep.stats.mappingCount} 待验证=${dep.stats.pendingCount}`)
 console.log(`- m3: scenario=${scenario.body.item.id} steps=${scenarioRun.body.run.steps.length} status=${scenarioRun.body.run.status} 变量=${scenarioRun.body.run.extracted.domain}`)

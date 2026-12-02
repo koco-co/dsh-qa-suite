@@ -1852,8 +1852,9 @@ window.__ModuleLoader__.load({
         detailId ? h(InterfaceDrawer, { apiId: detailId, onClose: () => setDetailId(null), onChanged: () => list.reload() }) : null,
         generateId
           ? h(GenerateCasesDrawer, {
-              apiId: generateId,
-              apiName: filtered.find((entry) => entry.id === generateId)?.name ?? generateId,
+              target: 'interface',
+              targetId: generateId,
+              targetName: filtered.find((entry) => entry.id === generateId)?.name ?? generateId,
               onClose: () => {
                 setGenerateId(null)
                 list.reload()
@@ -2080,8 +2081,8 @@ window.__ModuleLoader__.load({
       updatedAt: string
     }
 
-    /** 接口「生成用例」抽屉：用 AI 根据接口定义生成用例草稿（只写 draft，ADR-0023）。 */
-    function GenerateCasesDrawer(props: { apiId: string; apiName: string; onClose: () => void }): JSX.Element {
+    /** 「生成用例」抽屉：用 AI 根据接口定义或节点流步骤生成用例草稿（只写 draft，ADR-0023）。 */
+    function GenerateCasesDrawer(props: { target: 'interface' | 'scenario'; targetId: string; targetName: string; onClose: () => void }): JSX.Element {
       const [count, setCount] = useState('3')
       const [focus, setFocus] = useState('')
       const [busy, setBusy] = useState(false)
@@ -2096,7 +2097,11 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setError(null)
         try {
-          const data = await call(`/qa/api/interfaces/${encodeURIComponent(props.apiId)}/generate-cases`, {
+          const endpoint =
+            props.target === 'interface'
+              ? `/qa/api/interfaces/${encodeURIComponent(props.targetId)}/generate-cases`
+              : `/qa/api/scenarios/${encodeURIComponent(props.targetId)}/generate-cases`
+          const data = await call(endpoint, {
             method: 'POST',
             body: JSON.stringify({ count: Number(count), focus: focus.trim() || undefined }),
           })
@@ -2113,13 +2118,20 @@ window.__ModuleLoader__.load({
       }
       return h(
         Drawer,
-        { title: '生成用例', subtitle: `${props.apiId} · ${props.apiName}`, wide: true, onClose: props.onClose },
+        { title: '生成用例', subtitle: `${props.targetId} · ${props.targetName}`, wide: true, onClose: props.onClose },
         h(ErrorBanner, { error }),
         result === null
           ? h(
               'form',
               { className: 'qa-form', onSubmit: submit },
-              h('div', { className: 'qa-hint' }, 'AI 会先分析接口的方法、路径、参数与响应字段，再给出覆盖正常 / 边界 / 异常场景的用例步骤。生成结果只保存为草稿，需要人工确认。'),
+              h(
+                'div',
+                { className: 'qa-hint' },
+                props.target === 'interface'
+                  ? 'AI 会先分析接口的方法、路径、参数与响应字段，再给出覆盖正常 / 边界 / 异常场景的用例步骤。'
+                  : 'AI 会先分析节点流的步骤、接口与断言，再给出覆盖主流程 / 失败中断 / 边界条件的端到端步骤。',
+              ),
+              h('div', { className: 'qa-hint' }, '生成结果只保存为草稿，需要人工确认。'),
               h(
                 Field,
                 { label: '生成数量' },
@@ -3510,6 +3522,8 @@ window.__ModuleLoader__.load({
       const [editor, setEditor] = useState<{ mode: 'create' } | { mode: 'edit'; id: string } | null>(null)
       const [executeTarget, setExecuteTarget] = useState<ScenarioRecord | null>(null)
       const [resultTarget, setResultTarget] = useState<ScenarioRecord | null>(null)
+      const [generateTargetId, setGenerateTargetId] = useState<string>('')
+      const [generateOpen, setGenerateOpen] = useState(false)
       const [error, setError] = useState<string | null>(null)
       /** 后台执行：本页会话内启动的 run 即时列表；服务端 active 运行在下方合并展示。 */
       const [bgRuns, setBgRuns] = useState<Record<string, ScenarioRunRecord>>({})
@@ -3581,11 +3595,42 @@ window.__ModuleLoader__.load({
         'div',
         { className: 'qa-stack' },
         h(ErrorBanner, { error: list.error ?? runs.error ?? envs.error ?? interfaces.error ?? error ?? null }),
+        generateOpen && generateTargetId
+          ? h(GenerateCasesDrawer, {
+              target: 'scenario',
+              targetId: generateTargetId,
+              targetName: items.find((item) => item.id === generateTargetId)?.name ?? generateTargetId,
+              onClose: () => {
+                setGenerateOpen(false)
+                runs.reload()
+              },
+            })
+          : null,
         h(
           'div',
           { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
           h('span', { className: 'qa-hint' }, '选执行环境运行节点流，失败节点会展开断言明细。'),
-          h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setEditor({ mode: 'create' }) }, '新建节点流'),
+          h(
+            'div',
+            { className: 'qa-row', style: { gap: 8 } },
+            h(
+              'select',
+              {
+                className: 'qa-select',
+                value: generateTargetId,
+                onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setGenerateTargetId(event.target.value),
+                'aria-label': '选择节点流',
+              },
+              h('option', { value: '' }, '选择节点流…'),
+              items.map((item) => h('option', { key: item.id, value: item.id }, `${item.id} ${item.name}`)),
+            ),
+            h(
+              'button',
+              { className: 'qa-btn', disabled: !generateTargetId, onClick: () => setGenerateOpen(true) },
+              '按场景生成用例',
+            ),
+            h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setEditor({ mode: 'create' }) }, '新建节点流'),
+          ),
         ),
         h(
           'div',

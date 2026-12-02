@@ -41,7 +41,7 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
   自动化用例页支持新建/编辑（TS 源码）/选环境执行，测试报告页按 web 运行展示步骤与证据
   （截图经 `/qa/api/artifacts/<RUN>/screenshots/final.png?token=…` 回看，`trace.zip` 可下载）；
   测试概览、测试套件、公共流程与状态、覆盖率分析仍为占位，APP/性能/数据库为骨架与空态，缺陷管理按视频留白。
-- 测试模式 preset（`ctx.agentPresets.register`，id `test-mode`）与 18 个 `qa.*` 工具：
+- 测试模式 preset（`ctx.agentPresets.register`，id `test-mode`）与 19 个 `qa.*` 工具：
   文档/测试点/用例的查询与草稿创建、`qa_set_status`，以及 M2 的 `qa_list_interfaces` /
   `qa_create_interfaces` / `qa_run_interface`，M4 的 `qa_list_function_modules` /
   `qa_list_business_rules` / `qa_create_business_rules`，以及失败归因与缺陷闭环的

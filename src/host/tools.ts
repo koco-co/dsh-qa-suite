@@ -477,7 +477,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
             ok: { type: 'boolean' },
             created: { type: 'array', items: { type: 'object', additionalProperties: true } },
             model: { type: 'string' },
-            notes: { type: ['string', 'null'] },
+            notes: { type: 'string' },
           },
           required: ['ok', 'created', 'model'],
           additionalProperties: true,
@@ -489,6 +489,45 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         const interfaceId = readString(args.interfaceId, 'interfaceId')
         const count = typeof args.count === 'number' ? args.count : undefined
         const body = await request(`/qa/api/interfaces/${encodeURIComponent(interfaceId)}/generate-cases`, {
+          method: 'POST',
+          body: JSON.stringify({ count, focus: readOptionalString(args.focus) }),
+        })
+        return body
+      },
+    },
+    {
+      name: 'qa_generate_cases_for_scenario',
+      description:
+        '根据节点流（业务流程）步骤用 AI 生成端到端测试用例草稿（只写 draft，不自动确认；可在「接口自动化 → 用例编排 → 测试用例 → 按场景生成用例」查看）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          scenarioId: { type: 'string', description: '节点流编号，例如 SCN-001' },
+          count: { type: 'number', description: '期望生成数量 1–10，默认 3' },
+          focus: { type: 'string', description: '关注点或约束' },
+        },
+        required: ['scenarioId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            ok: { type: 'boolean' },
+            created: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            model: { type: 'string' },
+            notes: { type: 'string' },
+          },
+          required: ['ok', 'created', 'model'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const scenarioId = readString(args.scenarioId, 'scenarioId')
+        const count = typeof args.count === 'number' ? args.count : undefined
+        const body = await request(`/qa/api/scenarios/${encodeURIComponent(scenarioId)}/generate-cases`, {
           method: 'POST',
           body: JSON.stringify({ count, focus: readOptionalString(args.focus) }),
         })
@@ -713,6 +752,7 @@ export const QA_TOOL_NAMES = [
   'qa_create_interfaces',
   'qa_run_interface',
   'qa_generate_cases_for_interface',
+  'qa_generate_cases_for_scenario',
   'qa_list_function_modules',
   'qa_list_business_rules',
   'qa_create_business_rules',

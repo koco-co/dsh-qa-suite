@@ -680,6 +680,108 @@ export function apply(ctx: {
     return { created, model: `${selection.provider}/${selection.model}`, notes: parsed.data.notes ?? null }
   }
 
+  /** 根据节点流步骤用当前默认模型生成端到端用例草稿（只写 draft，回链 scenarioId，ADR-0023）。 */
+  const generateCasesForScenario = async (
+    scenario: Scenario,
+    input: { count?: number; focus?: string },
+  ): Promise<{ created: TestCase[]; model: string; notes: string | null }> => {
+    if (!ctx.llm || !ctx.agentDefaultModel) {
+      throw new HttpError(503, '当前宿主未提供 llm/agentDefaultModel 服务，无法生成测试用例')
+    }
+    if (!domain) throw new HttpError(503, '测试资产存储尚未就绪，请稍后重试')
+    const interfaceTable = domain.table<Interface>('interfaces')
+    const caseTable = domain.table<TestCase>('cases')
+    const selection = ctx.agentDefaultModel.currentSelection()
+    if (!selection?.provider || !selection?.model) {
+      throw new HttpError(503, '未配置默认模型，请先在 DSH 设置中选择模型后再试')
+    }
+    const count = input.count ?? 3
+    const evidenceSteps: Array<Record<string, unknown>> = []
+    for (const step of scenario.steps) {
+      const iface = step.interfaceId ? await Promise.resolve(interfaceTable.get(step.interfaceId)) : null
+      evidenceSteps.push({
+        nodeId: step.nodeId,
+        name: step.name,
+        kind: step.kind,
+        waitMs: step.waitMs ?? null,
+        interface: iface
+          ? { id: iface.id, name: iface.name, method: iface.method, path: iface.path, module: iface.module || null, assertions: iface.assertions }
+          : null,
+        assertions: step.assertions ?? [],
+        extracts: step.extracts ?? [],
+      })
+    }
+    const definition = { id: scenario.id, name: scenario.name, description: scenario.description || null, steps: evidenceSteps }
+    const system =
+      '你是一名资深软件测试工程师，负责根据业务流程（节点流）生成端到端测试用例草稿。只输出一个 JSON 对象，不要 Markdown 代码围栏、不要额外解释；不要编造流程里不存在的接口、参数或字段。'
+    const prompt = [
+      `请为下面这个业务流程设计 ${count} 条端到端测试用例，覆盖主流程、失败中断与边界条件。`,
+      `要求：`,
+      `1. 每条用例 title 用中文、以「验证」或「流程」开头，说明流程目标与预期；`,
+      `2. priority 取 P0/P1/P2/P3；kind 取 api；`,
+      `3. steps 为可执行步骤数组（按节点顺序，每条一句话，含请求与预期结果），2-10 步；`,
+      `4. 中文输出；用例之间不要重复同一流程；`,
+      `5. 只输出 JSON：{"cases":[{"title":"...","priority":"P1","kind":"api","steps":["..."],"summary":"..."}],"notes":"可选说明"}`,
+      input.focus ? `额外关注点：${input.focus}` : '',
+      ``,
+      `业务流程定义：`,
+      JSON.stringify(definition, null, 2),
+    ]
+      .filter((line) => line !== '')
+      .join('\n')
+
+    let text = ''
+    let finish: LlmStreamChunkLike['reason'] | null = null
+    try {
+      const stream = ctx.llm.stream({
+        provider: selection.provider,
+        model: selection.model,
+        system,
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+        temperature: 0.3,
+      })
+      for await (const chunk of stream) {
+        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+        if (chunk.type === 'finish') finish = chunk.reason ?? null
+      }
+    } catch (error) {
+      throw new HttpError(502, `模型调用失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (!finish || (finish.kind !== 'stop' && finish.kind !== 'tool-calls')) {
+      throw new HttpError(502, `模型调用失败：${finish?.failure?.message ?? finish?.kind ?? '未收到完成事件'}`)
+    }
+    const raw = extractJsonObject(text)
+    const parsed = generatedCasesSchema.safeParse(raw)
+    if (!parsed.success) {
+      throw new HttpError(502, `模型输出无法解析为用例 JSON：${parsed.error.issues[0]?.message ?? '格式不符'}`)
+    }
+    const created: TestCase[] = []
+    for (const item of parsed.data.cases.slice(0, count)) {
+      const at = nowIso()
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'case')
+      const testCase: TestCase = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        testPointId: null,
+        moduleId: null,
+        interfaceId: null,
+        scenarioId: scenario.id,
+        title: item.title,
+        kind: 'api',
+        priority: item.priority ?? 'P2',
+        steps: item.steps,
+        status: 'draft',
+        review: 'pending',
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'ai',
+      }
+      await caseTable.put(id, testCase)
+      created.push(testCase)
+    }
+    return { created, model: `${selection.provider}/${selection.model}`, notes: parsed.data.notes ?? null }
+  }
+
   if (ctx.tools) {
     try {
       disposeTools = registerQaTools(ctx.tools, { token, getOrigin: origin })
@@ -1449,6 +1551,18 @@ export function apply(ctx: {
       }
       await scenarios.put(id, item)
       send(res, 200, { ok: true, item })
+      return
+    }
+
+    const generateScenarioMatch = /^\/qa\/api\/scenarios\/([^/]+)\/generate-cases$/.exec(path)
+    if (method === 'POST' && generateScenarioMatch) {
+      const id = decodeURIComponent(generateScenarioMatch[1] as string)
+      const scenario = await scenarios.get(id)
+      if (!scenario) throw new HttpError(404, `节点流不存在：${id}`)
+      const input = generateCasesRequest.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const result = await generateCasesForScenario(scenario, input.data)
+      send(res, 201, { ok: true, ...result })
       return
     }
 
