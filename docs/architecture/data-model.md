@@ -527,6 +527,13 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - `Run.analysis` 增 `cause: 'case' | 'env' | 'product'`（默认 `product`）：AI 失败归因先做三因归类（用例问题 / 环境问题 / 产品缺陷），再给摘要/根因/证据/建议；归因提示词要求 cause 只能取三值之一。
 - 运行报告（Markdown/HTML）、运行详情归因面板均展示「归类」及对应徽标；旧运行记录无 cause 时按产品缺陷展示。
 
+## 24. 增补（2026-12-03，v1.3 项目设置与数据：备份 / 恢复）
+
+- 新增 `GET /qa/api/backup`：导出存储域全部 18 张表为 JSON 信封 `{ ok, exportedAt, formatVersion: 1, tables: { 表名: { id: 记录 } } }`。
+- 新增 `POST /qa/api/backup/restore`：body `{ backup: { tables }, confirm }`；`confirm` 必须为 `RESTORE`（否则 400）；`tables` 缺失/非对象 422；含未知表 422；逐表清空后写回备份记录（记录必须为对象，否则 422），最后执行默认项目兜底；返回 `{ ok, restoredAt, counts }`。
+- 语义：恢复是**整体替换**（清空当前全部测试资产后写入备份内容），不合并；恢复前应先导出当前备份。备份不含 DSH 凭据明文（环境密钥以 credentials 引用保存，备份里 `value` 为空串，恢复后密钥需重新配置）。
+- 前端：测试管理 → 项目设置与数据（`testsuite:settings-data`）：各表记录数与备份时间、导出备份 JSON、粘贴 JSON + 输入 RESTORE 恢复并提示各表恢复条数。
+
 ## 25. 增补（2026-12-03，v1.3 知识库文档导入）
 
 - `Doc.format` 增 `docx`：新增 `POST /qa/api/docs/import`，body `{ fileName?, base64 }`（base64 上限约 6MB）。
