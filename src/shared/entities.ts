@@ -50,6 +50,7 @@ export const projectSchema = z.object({
     web: z.number().int().nonnegative().default(0),
     db: z.number().int().nonnegative().default(0),
     flow: z.number().int().nonnegative().default(0),
+    perf: z.number().int().nonnegative().default(0),
     fixture: z.number().int().nonnegative().default(0),
     suite: z.number().int().nonnegative().default(0),
     plan: z.number().int().nonnegative().default(0),
@@ -303,10 +304,59 @@ export const defectSchema = z.object({
   ...meta,
 })
 
+/** 性能测试场景（v1.6）：本机 HTTP 压测配置。 */
+export const perfScenarioSchema = z.object({
+  id: z.string().regex(/^PERF-\d{3,}$/),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).default(''),
+  method: HTTP_METHOD.default('GET'),
+  url: z.string().trim().min(1).max(2_000),
+  headers: z.record(z.string(), z.string()).default({}),
+  body: z.string().max(200_000).nullable().default(null),
+  vus: z.number().int().min(1).max(50).default(5),
+  durationSec: z.number().int().min(1).max(120).default(10),
+  meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
+})
+export const perfScenarioCreate = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).optional(),
+  method: HTTP_METHOD.optional(),
+  url: z.string().trim().min(1).max(2_000),
+  headers: z.record(z.string(), z.string()).optional(),
+  body: z.string().max(200_000).nullable().optional(),
+  vus: z.number().int().min(1).max(50).optional(),
+  durationSec: z.number().int().min(1).max(120).optional(),
+})
+export const perfScenarioPatch = z.object({
+  description: z.string().max(500).optional(),
+  method: HTTP_METHOD.optional(),
+  url: z.string().trim().min(1).max(2_000).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  body: z.string().max(200_000).nullable().optional(),
+  vus: z.number().int().min(1).max(50).optional(),
+  durationSec: z.number().int().min(1).max(120).optional(),
+})
+export type PerfScenario = z.infer<typeof perfScenarioSchema>
+
+/** 单次压测汇总（写入 Run.perf）。 */
+export const perfResultSchema = z.object({
+  vus: z.number().int().nonnegative(),
+  durationSec: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  success: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  avgMs: z.number().nonnegative(),
+  p95Ms: z.number().nonnegative(),
+  rps: z.number().nonnegative(),
+  errorRate: z.number().nonnegative(),
+  errors: z.record(z.string(), z.number().int().nonnegative()).default({}),
+})
+export type PerfResult = z.infer<typeof perfResultSchema>
+
 export const runSchema = z.object({
   id: z.string().regex(/^RUN-\d{3,}$/),
   projectId: z.string(),
-  kind: z.enum(['debug', 'interface', 'scenario', 'web']),
+  kind: z.enum(['debug', 'interface', 'scenario', 'web', 'perf']),
   interfaceId: z.string().nullable(),
   environmentId: z.string().nullable(),
   dataRow: z
@@ -342,6 +392,7 @@ export const runSchema = z.object({
   steps: z.array(runStepSchema).max(60).default([]),
   /** Web 执行证据相对路径（截图 / trace.zip），由 /qa/api/artifacts 提供。 */
   artifacts: z.array(z.string().max(500)).max(50).default([]),
+  perf: perfResultSchema.nullable().optional(),
   /** 一键建缺陷后回填的缺陷编号。 */
   defectId: z.string().regex(/^BUG-\d{3,}$/).nullable().default(null),
   /** AI 失败归因结果（人工触发，仅引用执行证据）。 */
@@ -804,6 +855,8 @@ export type RunStep = z.infer<typeof runStepSchema>
 export type ExecuteRequest = z.infer<typeof executeRequest>
 export type DataDrivenRequest = z.infer<typeof dataDrivenRequest>
 export type WebFlow = z.infer<typeof webFlowSchema>
+
+
 export type DbConnection = z.infer<typeof dbConnectionSchema>
 export type DbConnectionCreate = z.infer<typeof dbConnectionCreate>
 export type DbQueryRequest = z.infer<typeof dbQueryRequest>
@@ -840,6 +893,7 @@ export type Overview = {
     openClarifications: number
     dbConnections: number
     webFlows: number
+    perfScenarios: number
   }
   recentDocs: Doc[]
   /** 测试设计进度（确认数 / 总数），依据当前资产状态即时计算。 */
@@ -865,7 +919,7 @@ export const ID_WIDTH = 3
 export function formatId(
   prefix:
     | 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN'
-    | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW',
+    | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF',
   n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }

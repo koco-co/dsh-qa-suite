@@ -1109,7 +1109,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.5.0-dev.0' &&
+  health2.body.version === '1.6.0-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
@@ -1323,6 +1323,35 @@ await api('/qa/api/weflows/FLOW-001', { method: 'DELETE' })
 const flowAfter = await api('/qa/api/weflows')
 expect(flowAfter.body.items.length === 0, '公共流程删除失败')
 console.log(`- v1.5: 公共流程=FLOW-001 更新/删除=ok`)
+
+// v1.6：性能测试场景（本机 HTTP 压测）
+const perfCreated = await api('/qa/api/perf/scenarios', {
+  method: 'POST',
+  body: JSON.stringify({ name: '健康检查基线', url: 'http://127.0.0.1:4173/health', vus: 2, durationSec: 1, description: 'smoke' }),
+})
+expect(perfCreated.status === 201 && perfCreated.body.item.id === 'PERF-001', `压测场景创建失败：${JSON.stringify(perfCreated.body).slice(0, 200)}`)
+const perfList = await api('/qa/api/perf/scenarios')
+expect(perfList.body.items.length === 1 && perfList.body.items[0].name === '健康检查基线', '压测场景列表异常')
+const perfRun = await api('/qa/api/perf/scenarios/PERF-001/run', { method: 'POST', body: JSON.stringify({}) })
+expect(perfRun.status === 200, `压测执行失败：${JSON.stringify(perfRun.body).slice(0, 300)}`)
+expect(perfRun.body.run.kind === 'perf' && perfRun.body.run.perf.total > 0, '压测结果缺少统计')
+expect(perfRun.body.result.rps > 0 && perfRun.body.run.status === 'passed', `压测统计异常：${JSON.stringify(perfRun.body.result)}`)
+const perfBad = await api('/qa/api/perf/scenarios', {
+  method: 'POST',
+  body: JSON.stringify({ name: '非回环', url: 'https://example.com', vus: 1, durationSec: 1 }),
+})
+expect(perfBad.status === 422, `非回环压测地址应被拒绝，实际 ${perfBad.status}`)
+const perfPatched = await api('/qa/api/perf/scenarios/PERF-001', { method: 'PATCH', body: JSON.stringify({ vus: 3 }) })
+expect(perfPatched.status === 200 && perfPatched.body.item.vus === 3, '压测场景更新失败')
+await api('/qa/api/perf/scenarios/PERF-001', { method: 'DELETE' })
+expect((await api('/qa/api/perf/scenarios')).body.items.length === 0, '压测场景删除失败')
+console.log(`- v1.6: 压测场景=PERF-001 执行=${perfRun.body.run.id} 总请求=${perfRun.body.result.total} RPS=${perfRun.body.result.rps} 非回环拒绝=yes`)
+
+const ledger = await api('/qa/api/defects/export')
+expect(ledger.status === 200 && ledger.body.count >= 1, '缺陷台账导出失败')
+expect(ledger.body.content.includes('| BUG-001 |'), '缺陷台账缺少 BUG-001 行')
+expect(ledger.body.content.includes('## 明细'), '缺陷台账缺少明细段')
+console.log(`- v1.6: 缺陷台账导出=${ledger.body.count} 条`)
 
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })

@@ -383,6 +383,20 @@ for (const expected of ['公共流程与状态', '新建公共流程', '还没�
   assert(webFlowHtml.includes(expected), `web:flow render is missing ${JSON.stringify(expected)}`)
 }
 
+// v1.6：性能测试模块（概览/压测场景/压测记录）。
+for (const expected of ['新建压测场景', '压测场景列表', '开始压测', '压测结果', '压测记录', '最近压测活动', '导出台账（Markdown）']) {
+  assert(clientBundleText.includes(expected), `perf UI is missing ${JSON.stringify(expected)}`)
+}
+for (const [pageId, expected] of [['overview', '最近压测活动'], ['scenarios', '新建压测场景'], ['records', '压测记录']]) {
+  const html = renderToStaticMarkup(
+    React.createElement(mains[0].component, {
+      initialView: { moduleId: 'perf', pageId, settings: { modules: { perf: true }, submenus: {} } },
+    }),
+  )
+  assert(html.includes(expected), `perf:${pageId} render is missing ${JSON.stringify(expected)}`)
+  assert(!html.includes('这个页面还没有实现'), `perf:${pageId} 不应再是占位页`)
+}
+
 // Web 模块默认关闭，默认 SSR 视图到不了；用 initialView 显式启用 web 并渲染子页。
 const renderView = (pageId) =>
   renderToStaticMarkup(

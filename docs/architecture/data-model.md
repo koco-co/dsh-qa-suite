@@ -561,3 +561,15 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - 新增实体 `WebFlow`（编号 `FLOW-###`，域表 `webflows`）：`{ id, name, description, content（≤200k）, meta }`；用于登记登录、准备数据、清理现场等可复用步骤片段。
 - 路由：`GET|POST /qa/api/weflows`、`GET|PATCH|DELETE /qa/api/weflows/:id`；counter 新增 `flow`。
 - 范围：v1.5 只做资产登记、编辑、复制（复制到剪贴板后粘贴进自动化用例脚本）；不引入脚本级引用/注入/变量作用域，避免与 Playwright 执行模型耦合（见 roadmap）。
+
+## 29. 增补（2026-12-03，v1.6 性能测试）
+
+- 新增实体 `PerfScenario`（编号 `PERF-###`，域表 `perfscenarios`）：`{ id, name, description, method, url, headers, body, vus(1–50), durationSec(1–120), meta }`。
+- 运行：`POST /qa/api/perf/scenarios/:id/run` 用内置并发 HTTP 客户端（`src/host/perf.ts`，`assertUrlAllowed` 仅回环）压测，单次最多 20000 请求、请求超时 5s；汇总写入 `Run.perf`（vus/durationSec/total/success/failed/avgMs/p95Ms/rps/errorRate/errors），`Run.kind='perf'`。
+- 统计口径：RPS = 总请求 / 实际耗时；P95 = 排序后 95% 分位延迟；errorRate = 失败数 / 总请求。
+- 路由：`GET|POST /qa/api/perf/scenarios`、`GET|PATCH|DELETE /qa/api/perf/scenarios/:id`、`POST /qa/api/perf/scenarios/:id/run`；counter 新增 `perf`。
+- 推迟：JMeter/Locust 接入、Prometheus/PromQL、分布式压测、域名白名单、压测计划与数据集（见 roadmap）。
+
+## 30. 增补（2026-12-03，v1.6.0 缺陷台账导出）
+
+- `GET /qa/api/defects/export`：导出全部缺陷为 Markdown 台账（摘要表 + 明细：严重级/状态/关联运行/描述/预期/实际/复现步骤），返回 `{ ok, filename, contentType, count, content }`；缺陷页「导出台账（Markdown）」按钮直接下载。只读、无新实体。

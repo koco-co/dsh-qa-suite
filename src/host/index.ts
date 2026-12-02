@@ -34,6 +34,8 @@ import {
   dbQueryRequest,
   webFlowCreate,
   webFlowPatch,
+  perfScenarioCreate,
+  perfScenarioPatch,
   type Assertion,
   type ExtractRule,
   formatId,
@@ -66,6 +68,7 @@ import {
   type Defect,
   type DbConnection,
   type WebFlow,
+  type PerfScenario,
   type Doc,
   type Environment,
   type Fixture,
@@ -89,7 +92,8 @@ import {
   webScriptPatch,
 } from '../shared/entities.js'
 import { domainSpec } from './domain.js'
-import { executeApi } from './executor.js'
+import { assertUrlAllowed, executeApi } from './executor.js'
+import { runPerf } from './perf.js'
 import { buildDependencyGraph } from './dependency.js'
 import { MissingVariablesError, joinUrl, substituteVars } from './http-util.js'
 import { parseOpenApi } from './openapi.js'
@@ -200,12 +204,12 @@ type DomainFacility = {
 
 type CounterKind =
   | 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
-  | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow'
+  | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow' | 'perf'
 
 const PREFIX: Record<
   CounterKind,
   'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'
-  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW'
+  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF'
 > = {
   doc: 'DOC',
   tp: 'TP',
@@ -224,6 +228,7 @@ const PREFIX: Record<
   clar: 'CLAR',
   db: 'DB',
   flow: 'FLOW',
+  perf: 'PERF',
 }
 
 const nowIso = () => new Date().toISOString()
@@ -478,7 +483,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     name: '演示项目',
     counters: {
       doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0,
+      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0,
     },
     createdAt: at,
     updatedAt: at,
@@ -1333,13 +1338,14 @@ export function apply(ctx: {
               clarifications: domain.table<Clarification>('clarifications').size,
               dbConnections: domain.table<DbConnection>('dbconnections').size,
               webFlows: domain.table<WebFlow>('webflows').size,
+              perfScenarios: domain.table<PerfScenario>('perfscenarios').size,
               smoke: domain.table<unknown>('smoke').size,
             },
           }
       send(res, 200, {
         ok: true,
         name,
-        version: '1.5.0-dev.0',
+        version: '1.6.0-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1540,6 +1546,7 @@ export function apply(ctx: {
           'GET|POST /qa/api/clarifications',
           'PATCH /qa/api/clarifications/:id',
           'GET|POST /qa/api/defects',
+          'GET /qa/api/defects/export',
           'PATCH /qa/api/defects/:id',
           'GET|POST /qa/api/webscripts',
           'GET|PATCH /qa/api/webscripts/:id',
@@ -1552,6 +1559,9 @@ export function apply(ctx: {
           'POST /qa/api/db/query',
           'GET|POST /qa/api/weflows',
           'GET|PATCH|DELETE /qa/api/weflows/:id',
+          'GET|POST /qa/api/perf/scenarios',
+          'GET|PATCH|DELETE /qa/api/perf/scenarios/:id',
+          'POST /qa/api/perf/scenarios/:id/run',
           'POST /qa/api/smoke',
         ],
       })
@@ -1586,6 +1596,7 @@ export function apply(ctx: {
           webScripts: (await collect(webscripts)).length,
           dbConnections: (await collect(tableOf<DbConnection>('dbconnections'))).length,
           webFlows: (await collect(tableOf<WebFlow>('webflows'))).length,
+          perfScenarios: (await collect(tableOf<PerfScenario>('perfscenarios'))).length,
           fixtures: (await collect(fixtures)).length,
           suites: (await collect(suites)).length,
           plans: (await collect(plans)).length,
@@ -1641,7 +1652,7 @@ export function apply(ctx: {
         name: input.data.name,
         counters: {
           doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0,
+          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0,
         },
         createdAt: at,
         updatedAt: at,
@@ -2651,6 +2662,149 @@ export function apply(ctx: {
       }
     }
 
+    /* ---------------- 性能测试场景（v1.6）：本机 HTTP 压测 ---------------- */
+
+    const perfScenarios = async (): Promise<PerfScenario[]> => {
+      const rows: PerfScenario[] = []
+      for await (const [, scenario] of tableOf<PerfScenario>('perfscenarios').entries()) rows.push(scenario)
+      return rows.sort((a, b) => a.id.localeCompare(b.id))
+    }
+
+    if (method === 'GET' && path === '/qa/api/perf/scenarios') {
+      send(res, 200, { ok: true, items: await perfScenarios() })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/perf/scenarios') {
+      const input = perfScenarioCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      try {
+        assertUrlAllowed(input.data.url)
+      } catch (error) {
+        throw new HttpError(422, error instanceof Error ? error.message : '压测地址不合法')
+      }
+      const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'perf')
+      const at = nowIso()
+      const scenario: PerfScenario = {
+        id,
+        name: input.data.name,
+        description: input.data.description ?? '',
+        method: input.data.method ?? 'GET',
+        url: input.data.url,
+        headers: input.data.headers ?? {},
+        body: input.data.body ?? null,
+        vus: input.data.vus ?? 5,
+        durationSec: input.data.durationSec ?? 10,
+        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+      }
+      await tableOf<PerfScenario>('perfscenarios').put(id, scenario)
+      send(res, 201, { ok: true, item: scenario })
+      return
+    }
+
+    {
+      const perfMatch = /^\/qa\/api\/perf\/scenarios\/([^/]+)$/.exec(path)
+      if (perfMatch) {
+        const scenarioId = decodeURIComponent(perfMatch[1])
+        const table = tableOf<PerfScenario>('perfscenarios')
+        const existing = (await table.get(scenarioId)) ?? null
+        if (!existing) throw new HttpError(404, `压测场景不存在：${scenarioId}`)
+        if (method === 'GET') {
+          send(res, 200, { ok: true, item: existing })
+          return
+        }
+        if (method === 'PATCH') {
+          const input = perfScenarioPatch.safeParse(await readJson(req))
+          if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+          if (input.data.url !== undefined) {
+            try {
+              assertUrlAllowed(input.data.url)
+            } catch (error) {
+              throw new HttpError(422, error instanceof Error ? error.message : '压测地址不合法')
+            }
+          }
+          const updated: PerfScenario = {
+            ...existing,
+            ...(input.data.description !== undefined ? { description: input.data.description } : {}),
+            ...(input.data.method !== undefined ? { method: input.data.method } : {}),
+            ...(input.data.url !== undefined ? { url: input.data.url } : {}),
+            ...(input.data.headers !== undefined ? { headers: input.data.headers } : {}),
+            ...(input.data.body !== undefined ? { body: input.data.body } : {}),
+            ...(input.data.vus !== undefined ? { vus: input.data.vus } : {}),
+            ...(input.data.durationSec !== undefined ? { durationSec: input.data.durationSec } : {}),
+            meta: { ...existing.meta, updatedAt: nowIso() },
+          }
+          await table.put(scenarioId, updated)
+          send(res, 200, { ok: true, item: updated })
+          return
+        }
+        if (method === 'DELETE') {
+          await table.delete?.(scenarioId)
+          send(res, 200, { ok: true })
+          return
+        }
+        throw new HttpError(404, '未知的压测场景路由')
+      }
+    }
+
+    {
+      const runMatch = /^\/qa\/api\/perf\/scenarios\/([^/]+)\/run$/.exec(path)
+      if (runMatch && method === 'POST') {
+        const scenarioId = decodeURIComponent(runMatch[1])
+        const scenario = (await tableOf<PerfScenario>('perfscenarios').get(scenarioId)) ?? null
+        if (!scenario) throw new HttpError(404, `压测场景不存在：${scenarioId}`)
+        const startedAt = nowIso()
+        let outcome
+        try {
+          outcome = await runPerf({
+            method: scenario.method,
+            url: scenario.url,
+            headers: scenario.headers,
+            body: scenario.body,
+            vus: scenario.vus,
+            durationSec: scenario.durationSec,
+          })
+        } catch (error) {
+          throw new HttpError(422, error instanceof Error ? error.message : '压测执行失败')
+        }
+        const finishedAt = nowIso()
+        const runId = await nextEntityId(store, DEFAULT_PROJECT_ID, 'run')
+        const status: Run['status'] = outcome.perf.total === 0 ? 'error' : outcome.perf.failed === 0 ? 'passed' : 'failed'
+        const run: Run = {
+          id: runId,
+          projectId: DEFAULT_PROJECT_ID,
+          kind: 'perf',
+          interfaceId: null,
+          environmentId: null,
+          dataRow: null,
+          request: {
+            method: scenario.method,
+            url: scenario.url,
+            headers: scenario.headers,
+            body: scenario.body,
+          },
+          response: null,
+          assertions: [],
+          extracted: {},
+          steps: [],
+          artifacts: [],
+          defectId: null,
+          analysis: null,
+          perf: outcome.perf,
+          status,
+          error: outcome.perf.total === 0 ? '压测未发出任何请求' : null,
+          startedAt,
+          finishedAt,
+          createdAt: startedAt,
+          updatedAt: finishedAt,
+          createdBy: 'human',
+        }
+        await tableOf<Run>('runs').put(runId, run)
+        send(res, 200, { ok: true, run, result: outcome.perf })
+        return
+      }
+    }
+
     if (method === 'GET' && path === '/qa/api/reports/summary') {
       const days = Math.min(Math.max(Number(url.searchParams.get('days') ?? 7) || 7, 1), 90)
       const requested = (url.searchParams.get('format') ?? 'md').toLowerCase()
@@ -3096,6 +3250,47 @@ export function apply(ctx: {
       const item: Clarification = { ...current, ...input.data, updatedAt: nowIso() }
       await clarifications.put(id, item)
       send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/defects/export') {
+      const all: Defect[] = []
+      for await (const [, item] of tableOf<Defect>('defects').entries()) all.push(item)
+      const sorted = all.sort((a, b) => a.id.localeCompare(b.id))
+      const label: Record<string, string> = { blocker: '阻断', critical: '严重', normal: '一般', minor: '轻微' }
+      const lines = [
+        '# 缺陷台账',
+        '',
+        `- 导出时间：${nowIso()}`,
+        `- 缺陷总数：${sorted.length}（未关闭 ${sorted.filter((item) => item.status !== 'closed').length}）`,
+        '',
+        '| 编号 | 标题 | 严重级 | 状态 | 关联运行 | 更新时间 |',
+        '| --- | --- | --- | --- | --- | --- |',
+        ...sorted.map((item) =>
+          `| ${item.id} | ${item.title.replace(/\|/g, '\\|')} | ${label[item.severity] ?? item.severity} | ${item.status} | ${item.runId ?? '-'} | ${item.updatedAt} |`,
+        ),
+        '',
+        '## 明细',
+        '',
+        ...sorted.flatMap((item) => [
+          `### ${item.id} ${item.title}`,
+          '',
+          `- 严重级：${label[item.severity] ?? item.severity}；状态：${item.status}`,
+          `- 关联运行：${item.runId ?? '-'}`,
+          ...(item.description ? [`- 描述：${item.description}`] : []),
+          ...(item.expected ? [`- 预期：${item.expected}`] : []),
+          ...(item.actual ? [`- 实际：${item.actual}`] : []),
+          ...(item.steps.length > 0 ? ['- 复现步骤：', ...item.steps.map((step, index) => `  ${index + 1}. ${step}`)] : []),
+          '',
+        ]),
+      ]
+      send(res, 200, {
+        ok: true,
+        filename: `defects-${new Date().toISOString().slice(0, 10)}.md`,
+        contentType: 'text/markdown; charset=utf-8',
+        count: sorted.length,
+        content: lines.join('\n'),
+      })
       return
     }
 

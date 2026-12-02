@@ -666,6 +666,8 @@ window.__ModuleLoader__.load({
       defectId: string | null
       /** 人工触发的 AI 失败归因结果。 */
       analysis: RunAnalysis | null
+      /** 性能压测汇总（kind=perf 时存在）。 */
+      perf?: PerfResultData | null
     }
 
     /** JSON.stringify 的展示兜底：undefined / 循环引用不抛错。 */
@@ -2904,6 +2906,19 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const exportLedger = async (): Promise<void> => {
+        setBusy(true)
+        setError(null)
+        try {
+          const exported = (await call('/qa/api/defects/export')) as { filename: string; content: string; contentType: string }
+          downloadFile(exported.filename, exported.content, exported.contentType || 'text/markdown; charset=utf-8')
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
       const create = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault()
         setBusy(true)
@@ -3025,6 +3040,7 @@ window.__ModuleLoader__.load({
                   h('option', { key: value, value }, DEFECT_SEVERITY_LABEL[value]),
                 ),
               ),
+              h('button', { className: 'qa-btn', onClick: exportLedger, disabled: busy || counts.total === 0 }, busy ? '导出中…' : '导出台账（Markdown）'),
               h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setCreating((value) => !value) }, creating ? '收起表单' : '新建缺陷'),
             ),
           ),
@@ -8145,6 +8161,204 @@ window.__ModuleLoader__.load({
 
     /* ---------- Web 自动化（v1.2.2）：测试概览 / 环境配置 / 覆盖率分析 ---------- */
 
+    /* ---------------- v1.6：性能测试（本机 HTTP 压测） ---------------- */
+
+    interface PerfScenarioItem {
+      id: string
+      name: string
+      description: string
+      method: string
+      url: string
+      headers: Record<string, string>
+      body: string | null
+      vus: number
+      durationSec: number
+      meta: { createdAt: string; updatedAt: string }
+    }
+
+    interface PerfResultData {
+      vus: number
+      durationSec: number
+      total: number
+      success: number
+      failed: number
+      avgMs: number
+      p95Ms: number
+      rps: number
+      errorRate: number
+      errors: Record<string, number>
+    }
+
+    function PerfRunBadge(props: { status: string }): JSX.Element {
+      return h(Badge, { status: props.status })
+    }
+
+    function PerfResultPanel(props: { result: PerfResultData; runId?: string }): JSX.Element {
+      const { result } = props
+      return h(
+        'div',
+        { className: 'qa-panel qa-stack' },
+        h('div', { className: 'qa-panel-head' },
+          h('strong', null, '压测结果'),
+          props.runId ? h('span', { className: 'qa-hint' }, `运行 ${props.runId}`) : null,
+        ),
+        h('div', { className: 'qa-kpis' },
+          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '总请求'), h('div', { className: 'qa-num' }, String(result.total))),
+          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '成功 / 失败'), h('div', { className: 'qa-num' }, `${result.success} / ${result.failed}`)),
+          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '平均 RPS'), h('div', { className: 'qa-num' }, result.rps.toFixed(2))),
+          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, 'P95 延迟'), h('div', { className: 'qa-num' }, `${result.p95Ms.toFixed(0)} ms`)),
+          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '错误率'), h('div', { className: 'qa-num' }, `${(result.errorRate * 100).toFixed(1)}%`)),
+          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '平均延迟'), h('div', { className: 'qa-num' }, `${result.avgMs.toFixed(0)} ms`)),
+        ),
+        Object.keys(result.errors).length > 0
+          ? h('div', { className: 'qa-hint' }, `错误分布：${Object.entries(result.errors).map(([key, value]) => `${key} × ${value}`).join('；')}`)
+          : h('div', { className: 'qa-hint' }, '全部请求成功。'),
+      )
+    }
+
+    function PerfScenariosPage(): JSX.Element {
+      const list = useLoad<{ items: PerfScenarioItem[] }>(() => call('/qa/api/perf/scenarios'), [])
+      const [name, setName] = useState('')
+      const [url, setUrl] = useState('http://127.0.0.1:4173/health')
+      const [vus, setVus] = useState('5')
+      const [durationSec, setDurationSec] = useState('10')
+      const [description, setDescription] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const [runningId, setRunningId] = useState<string | null>(null)
+      const [result, setResult] = useState<{ scenarioId: string; runId: string; data: PerfResultData } | null>(null)
+      const items = list.data?.items ?? []
+
+      const submit = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          await call('/qa/api/perf/scenarios', {
+            method: 'POST',
+            body: JSON.stringify({ name, url, vus: Number(vus), durationSec: Number(durationSec), description }),
+          })
+          setName('')
+          setDescription('')
+          list.reload()
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const start = async (scenario: PerfScenarioItem): Promise<void> => {
+        setRunningId(scenario.id)
+        setError(null)
+        try {
+          const response = (await call(`/qa/api/perf/scenarios/${scenario.id}/run`, { method: 'POST', body: JSON.stringify({}) })) as { run: { id: string }; result: PerfResultData }
+          setResult({ scenarioId: scenario.id, runId: response.run.id, data: response.result })
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setRunningId(null)
+        }
+      }
+
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h('div', { className: 'qa-panel qa-stack' },
+          h('div', { className: 'qa-panel-head' }, h('strong', null, '新建压测场景')),
+          h('p', { className: 'qa-hint' }, 'v1.6 使用内置并发 HTTP 客户端对回环地址做压测（1–50 并发，1–120 秒）；域名白名单与分布式压测推迟。'),
+          h('form', { className: 'qa-form', onSubmit: submit },
+            h('label', null, '场景名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：健康检查基线压测', required: true })),
+            h('label', null, '目标 URL', h('input', { value: url, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setUrl(event.target.value), required: true })),
+            h('label', null, '并发', h('input', { type: 'number', min: 1, max: 50, value: vus, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setVus(event.target.value) })),
+            h('label', null, '时长（秒）', h('input', { type: 'number', min: 1, max: 120, value: durationSec, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDurationSec(event.target.value) })),
+            h('label', null, '说明', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '可选' })),
+            h('div', { className: 'qa-form-actions' }, h('button', { type: 'submit', disabled: busy }, busy ? '保存中…' : '保存场景')),
+          ),
+          error ? h('p', { className: 'qa-error' }, error) : null,
+        ),
+        h('div', { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('strong', null, '压测场景列表'), h('span', { className: 'qa-hint' }, `${items.length} 个场景`)),
+          items.length === 0
+            ? h(Empty, { text: '还没有压测场景，先在上方创建一个。' })
+            : h('table', { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '目标'), h('th', null, '并发'), h('th', null, '时长'), h('th', null, '操作'))),
+                h('tbody', null, items.map((scenario) => h('tr', { key: scenario.id },
+                  h('td', null, scenario.id),
+                  h('td', null, scenario.name),
+                  h('td', null, `${scenario.method} ${scenario.url}`),
+                  h('td', null, String(scenario.vus)),
+                  h('td', null, `${scenario.durationSec}s`),
+                  h('td', null, h('button', { type: 'button', className: 'qa-btn', disabled: runningId !== null, onClick: () => start(scenario) }, runningId === scenario.id ? '压测中…' : '开始压测')),
+                ))),
+              ),
+        ),
+        result ? h(PerfResultPanel, { result: result.data, runId: result.runId }) : null,
+      )
+    }
+
+    function PerfRecordsPage(): JSX.Element {
+      const list = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?limit=100'), [])
+      const runs = (list.data?.items ?? []).filter((run) => run.kind === 'perf')
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h('div', { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('strong', null, '压测记录'), h('span', { className: 'qa-hint' }, `${runs.length} 条`)),
+          runs.length === 0
+            ? h(Empty, { text: '还没有压测记录。到压测场景页运行一次压测。' })
+            : h('table', { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '运行'), h('th', null, '目标'), h('th', null, '状态'), h('th', null, '并发'), h('th', null, '总请求'), h('th', null, 'RPS'), h('th', null, 'P95'), h('th', null, '错误率'), h('th', null, '开始时间'))),
+                h('tbody', null, runs.map((run) => h('tr', { key: run.id },
+                  h('td', null, run.id),
+                  h('td', null, `${run.request.method} ${run.request.url}`),
+                  h('td', null, h(PerfRunBadge, { status: run.status })),
+                  h('td', null, String(run.perf?.vus ?? '-')),
+                  h('td', null, String(run.perf?.total ?? '-')),
+                  h('td', null, run.perf ? run.perf.rps.toFixed(2) : '-'),
+                  h('td', null, run.perf ? `${run.perf.p95Ms.toFixed(0)} ms` : '-'),
+                  h('td', null, run.perf ? `${(run.perf.errorRate * 100).toFixed(1)}%` : '-'),
+                  h('td', null, nowText(run.startedAt)),
+                ))),
+              ),
+        ),
+      )
+    }
+
+    function PerfOverviewPage(): JSX.Element {
+      const scenarios = useLoad<{ items: PerfScenarioItem[] }>(() => call('/qa/api/perf/scenarios'), [])
+      const runs = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?limit=100'), [])
+      const perfRuns = (runs.data?.items ?? []).filter((run) => run.kind === 'perf')
+      const passed = perfRuns.filter((run) => run.status === 'passed').length
+      const last = perfRuns[0]
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h('div', { className: 'qa-kpis' },
+          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '压测场景'), h('div', { className: 'qa-num' }, String(scenarios.data?.items.length ?? 0))),
+          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '压测执行'), h('div', { className: 'qa-num' }, String(perfRuns.length))),
+          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '通过'), h('div', { className: 'qa-num' }, String(passed))),
+          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '最近一次 RPS'), h('div', { className: 'qa-num' }, last?.perf ? last.perf.rps.toFixed(2) : '—')),
+        ),
+        h('div', { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('strong', null, '最近压测活动')),
+          perfRuns.length === 0
+            ? h(Empty, { text: '跑一次压测后，这里会显示最近的活动。' })
+            : h('table', { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '运行'), h('th', null, '场景 URL'), h('th', null, '状态'), h('th', null, 'RPS'), h('th', null, 'P95'), h('th', null, '开始时间'))),
+                h('tbody', null, perfRuns.slice(0, 5).map((run) => h('tr', { key: run.id },
+                  h('td', null, run.id),
+                  h('td', null, run.request.url),
+                  h('td', null, h(PerfRunBadge, { status: run.status })),
+                  h('td', null, run.perf ? run.perf.rps.toFixed(2) : '-'),
+                  h('td', null, run.perf ? `${run.perf.p95Ms.toFixed(0)} ms` : '-'),
+                  h('td', null, nowText(run.startedAt)),
+                ))),
+              ),
+        ),
+      )
+    }
+
     function WebOverviewPage(): JSX.Element {
       const scripts = useLoad<{ items: WebScript[] }>(() => call('/qa/api/webscripts'), [])
       const runs = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?kind=web&limit=50'), [])
@@ -8550,6 +8764,10 @@ window.__ModuleLoader__.load({
       'web:flow': WebFlowsPage,
       'web:report': WebReportPage,
       'defect:defects': DefectPage,
+      'perf:overview': PerfOverviewPage,
+      'perf:scenarios': PerfScenariosPage,
+      'perf:records': PerfRecordsPage,
+      'perf:environments': EnvironmentsTab,
       'db:connections': DbConnectionsPage,
       'db:schema': DbSchemaPage,
       'db:sql-query': DbQueryPage,
