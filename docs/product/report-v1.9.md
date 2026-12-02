@@ -15,7 +15,7 @@
 
 ## 2. 关键结论
 
-- **工作台已经真正挂在 DSH 里，而不是一个 iframe 页面**：修复了插件 client 的槽位注册契约（`slots.inject` 等父 entry 声明槽位、apply 整体 try/catch、样式移入 factory），并修正了 bundle 顶层 lexical 声明污染 combo 脚本的问题；在真实 DSH Web 宿主（CLI profile `qa-audit`，共享 `~/.dsh` 存储）与桌面 Electron 宿主均验证过。
+- **工作台已经真正挂在 DSH 里，而不是一个 iframe 页面**：修复了插件 client 的槽位注册契约（`slots.inject` 等父 entry 声明槽位、apply 整体 try/catch、样式移入 factory），并修正了 bundle 顶层 lexical 声明污染 combo 脚本的问题；在真实 DSH Web 宿主（CLI profile `qa-audit`，共享 `~/.dsh` 存储）完成全量验证；桌面 Electron 宿主因启动期缓存 boot injections，需重启应用后加载本次修复（见 §7 限制与「下一步」）。
 - **视频里的 7 个顶部模块、项目测试管理四组 IA、接口自动化 12 页全部可用**；新增知识库/业务分析/变更影响/回归清单四页，逐字采用视频模块中文案（项目测试管理 / 接口自动化测试 / web自动化测试 / APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理）。
 - **AI 不再是只读聊天抽屉**：页面按钮可自动新开「测试模式」会话、带内置上下文自动发送、结果以草稿回写工作台（真实实测：接口 API-014 → 生成 14 条用例并回链 `interfaceId`，接口抽屉「用例（14）」可见）。
 - **不伪造外部能力**：APP 真机投屏/Appium、性能 JMeter/Locust/Prometheus、MySQL/PostgreSQL、视觉探索等无本地依赖或超范围的页面统一改为「规划中」说明页（写清推迟原因 + 当前可用替代），并在 roadmap 逐条登记。
@@ -95,7 +95,7 @@
 - `pnpm build`：host/client/runner 全部产物生成。
 - host smoke：全绿（v1.1–v1.8 全部断言 + 8 组路由 + 19 个 qa.* 工具 + 测试模式 preset + v1.9 Web 套件计划立即执行断言）。
 - client smoke：724 断言（含 SSR 页面矩阵：7 模块顶部顺序、19 个测试管理子页、接口/Web/APP/性能/DB/缺陷/设置页面关键文案、无「这个页面还没有实现」、无 undefined）。
-- 真实宿主：`dsh qa-audit --port 7801 --no-open`（独立 profile、同 DSH_HOME 同一存储域）逐页 Playwright 驱动真实 Chrome 截图；Electron 桌面宿主另行修复并验证插件加载。
+- 真实宿主：`dsh qa-audit --port 7801 --no-open`（独立 profile、同 DSH_HOME 同一存储域）逐页 Playwright 驱动真实 Chrome 截图，64 页（含 drawer）截图、0 console error、无裸占位；Electron 桌面宿主当前进程启动于修复之前，需按「下一步」重启后生效。
 
 ### 5.2 GUI 闭环（DoD 场景，全部真实操作 + 截图）
 
@@ -139,7 +139,15 @@
 - 本轮提交（一次一件事）：`fix` 槽位与 bundle 契约、`feat` IA 对齐与四新页、`feat` AI 会话联动、`fix` 调试覆盖与运行详情、`fix` 路径参数替换、`feat` 规划中说明页、`feat` Web/性能/设备/数据库页面视频化 + CSV 导入 + Web 套件计划、`docs` v1.9.0 文档与报告。
 - 未提交产物：`dist/`、`artifacts/`、`*.sqlite`、`examples/target/demo.sqlite` 均按仓库规则 gitignored。
 
-## 9. 下一步建议
+## 9. 桌面端生效步骤（必须做一次）
+
+Electron 桌面宿主的主进程在启动时缓存插件 boot injections，改 client 后无法热更新（CLI Web 宿主刷新页面即可）。因此在 DSH 桌面应用里看到新版工作台，需要：
+
+1. 用应用菜单「重启应用与 Host」（或退出 DSH 后重新打开）。重启会关闭当前窗口，会话记录保留在左侧列表。
+2. 重新打开会话后，点击侧栏「测试工作台」入口。
+3. 预期：控制台不再出现 `dsh-qa-suite: failed: Error: slot "main" is not declared`，工作台正常渲染 7 个顶部模块（`/qa/api/health` 版本应为 `1.9.0`）。
+
+## 10. 下一步建议
 
 1. 若要继续向视频 100% 逼近：优先做 APP 真机链路（adb + scrcpy + Appium）与性能外部引擎，其余页面细节按使用反馈迭代。
 2. 把 client 单文件按页面拆分为多文件组件目录，降低后续改动风险。
