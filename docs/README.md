@@ -8,8 +8,8 @@
 |---|---|---|
 | [product/scope-v1.md](product/scope-v1.md) | v1 范围、页面清单、验收标准（DoD） | 已确认（2026-12-02） |
 | [product/roadmap.md](product/roadmap.md) | v1 / v1.1 / v2 与全部推迟项 | 持续维护 |
-| [architecture/overview.md](architecture/overview.md) | 插件架构、数据流、执行引擎、AI 集成 | 已确认（Round 3，2026-12-02） |
-| [architecture/data-model.md](architecture/data-model.md) | 实体、字段、状态机、存储映射 | 已确认（2026-12-02 评审） |
+| [architecture/overview.md](architecture/overview.md) | 插件架构、数据流、执行引擎、AI 集成 | 已确认（Round 3，2026-12-02；M4 增补 ADR-0017） |
+| [architecture/data-model.md](architecture/data-model.md) | 实体、字段、状态机、存储映射 | 已确认（2026-12-02 评审；M4 增补 §9） |
 | [DETAIL.md](DETAIL.md) | 插件包详情页（DSH 注册表 `meta.detail` 引用） | 持续维护 |
 | [adr/README.md](adr/README.md) | 架构决策记录（ADR 索引 + 模板） | 持续维护 |
 | [reference/README.md](reference/README.md) | 外部调研与参考资料索引 | 参考，不具约束力 |

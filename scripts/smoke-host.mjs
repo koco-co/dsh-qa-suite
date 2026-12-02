@@ -134,7 +134,7 @@ const notFound = await api('/qa/api/docs/NOPE')
 expect(notFound.status === 404, '未知文档应 404')
 
 // qa.* tools：工具注册 + 经 HTTP 调回 /qa/api 的闭环
-expect(registeredTools.size === 10, `应有 10 个 qa.* 工具，实际 ${registeredTools.size}`)
+expect(registeredTools.size === 13, `应有 13 个 qa.* 工具，实际 ${registeredTools.size}`)
 const listed = await registeredTools.get('qa_list_documents').execute({ limit: 10 }, undefined)
 expect(Array.isArray(listed.items) && listed.items.length === 1, 'qa_list_documents 应返回 1 篇文档')
 const read = await registeredTools.get('qa_read_document').execute({ docId: doc.body.item.id }, undefined)
@@ -257,14 +257,65 @@ const badScenario = await api('/qa/api/scenarios', {
 })
 expect(badScenario.status === 422, `缺少 interfaceId 应 422，实际 ${badScenario.status}`)
 
+const fm = await api('/qa/api/function-modules', {
+  method: 'POST',
+  body: JSON.stringify({ name: '账号认证', description: '注册/登录/找回密码' }),
+})
+expect(fm.status === 201 && fm.body.item.id === 'MOD-001', `功能模块创建失败：${JSON.stringify(fm.body)}`)
+const fmConfirm = await api('/qa/api/function-modules/MOD-001', {
+  method: 'PATCH',
+  body: JSON.stringify({ status: 'confirmed' }),
+})
+expect(fmConfirm.status === 200 && fmConfirm.body.item.status === 'confirmed', '功能模块确认失败')
+const br = await api('/qa/api/business-rules', {
+  method: 'POST',
+  body: JSON.stringify({ moduleId: 'MOD-001', title: '密码错误 5 次锁定 15 分钟', content: '错误次数按账号累计' }),
+})
+expect(br.status === 201 && br.body.item.id === 'BR-001' && br.body.item.moduleId === 'MOD-001', `业务规则创建失败：${JSON.stringify(br.body)}`)
+const brList = await api('/qa/api/business-rules?moduleId=MOD-001')
+expect(brList.body.items.length === 1, `业务规则过滤错误：${JSON.stringify(brList.body)}`)
+const funcCase = await api('/qa/api/cases', {
+  method: 'POST',
+  body: JSON.stringify({ title: '错误密码 5 次后锁定', moduleId: 'MOD-001', priority: 'P0', steps: ['输入错误密码', '断言锁定提示'] }),
+})
+expect(funcCase.status === 201 && funcCase.body.item.moduleId === 'MOD-001' && funcCase.body.item.review === 'pending', '功能用例创建失败')
+const funcCasePass = await api(`/qa/api/cases/${funcCase.body.item.id}`, {
+  method: 'PATCH',
+  body: JSON.stringify({ review: 'passed' }),
+})
+expect(funcCasePass.body.item.review === 'passed', '用例评审状态更新失败')
+const fmList = await api('/qa/api/function-modules')
+const fmItem = fmList.body.items.find((item) => item.id === 'MOD-001')
+expect(fmItem && fmItem.ruleCount === 1 && fmItem.caseCount === 1, `功能模块计数错误：${JSON.stringify(fmItem)}`)
+
+const settingsDefault = await api('/qa/api/settings')
+expect(
+  settingsDefault.body.settings.modules.functional === true &&
+    settingsDefault.body.settings.modules.api === true &&
+    settingsDefault.body.settings.modules.web === false,
+  `默认设置错误：${JSON.stringify(settingsDefault.body.settings)}`,
+)
+const settingsPatch = await api('/qa/api/settings', {
+  method: 'PATCH',
+  body: JSON.stringify({ modules: { web: true, functional: false }, submenus: { 'functional:overview': false } }),
+})
+expect(
+  settingsPatch.body.settings.modules.functional === true &&
+    settingsPatch.body.settings.modules.web === true &&
+    settingsPatch.body.settings.submenus['functional:overview'] === false,
+  `设置更新错误：${JSON.stringify(settingsPatch.body.settings)}`,
+)
+
 const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.tools.count === 10 &&
+  health2.body.tools.count === 13 &&
     health2.body.preset.state === 'ok' &&
-    health2.body.storage.tables.scenarios === 1,
-  `health 工具/preset 状态错误：${JSON.stringify({ tools: health2.body.tools, preset: health2.body.preset })}`,
+    health2.body.storage.tables.scenarios === 1 &&
+    health2.body.storage.tables.functionModules === 1 &&
+    health2.body.storage.tables.businessRules === 1,
+  `health 工具/preset 状态错误：${JSON.stringify({ tools: health2.body.tools, preset: health2.body.preset, tables: health2.body.storage.tables })}`,
 )
 
 server.close()
@@ -275,5 +326,6 @@ console.log(`- routes: ${['bootstrap', 'health', 'overview', 'docs', 'testpoints
 console.log(`- ids: ${doc.body.item.id}, ${tp.body.item.id}, ${cs.body.item.id}`)
 console.log(`- overview: docs=${overview.body.counts.docs} tp=${overview.body.counts.testpoints} cases=${overview.body.counts.cases}`)
 console.log(`- tools: ${registeredTools.size} 个 qa.* 工具；preset test-mode ${preset ? 'ok' : 'missing'}`)
+console.log(`- m4: 功能模块=${fm.body.item.id} 规则=${br.body.item.id} 用例=${funcCase.body.item.id} settings.web=${settingsPatch.body.settings.modules.web}`)
 console.log(`- m3: scenario=${scenario.body.item.id} steps=${scenarioRun.body.run.steps.length} status=${scenarioRun.body.run.status} 变量=${scenarioRun.body.run.extracted.domain}`)
 console.log(`- m2: import=${imported.body.imported} 环境=${env.body.item.id} runs=${runsList.body.items.length} 非回环被拒=${blocked.body.result.error ? 'yes' : 'no'} 5断言=${jp.body.result.assertions.length}/提取=${Object.keys(jp.body.run.extracted).join(',')}`)

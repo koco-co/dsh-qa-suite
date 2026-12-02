@@ -12,12 +12,16 @@
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
+  businessRuleCreate,
+  businessRulePatch,
   docCreate,
   docPatch,
   environmentCreate,
   environmentPatch,
   executeRequest,
   formatId,
+  functionModuleCreate,
+  functionModulePatch,
   interfaceCreate,
   interfaceImport,
   interfacePatch,
@@ -26,12 +30,18 @@ import {
   scenarioCreate,
   scenarioExecuteRequest,
   scenarioPatch,
+  LOCKED_MODULES,
+  workspaceSettingsPatch,
+  workspaceSettingsSchema,
+  WORKSPACE_SETTINGS_KEY,
   testCaseCreate,
   testCasePatch,
   testPointCreate,
   testPointPatch,
+  type BusinessRule,
   type Doc,
   type Environment,
+  type FunctionModule,
   type Interface,
   type Overview,
   type Project,
@@ -41,6 +51,7 @@ import {
   type ScenarioStepInput,
   type TestCase,
   type TestPoint,
+  type WorkspaceSettings,
 } from '../shared/entities.js'
 import { domainSpec } from './domain.js'
 import { executeApi } from './executor.js'
@@ -68,12 +79,14 @@ type DomainFacility = {
   open(spec: unknown): Promise<Domain>
 }
 
-type CounterKind = 'doc' | 'tp' | 'case' | 'api' | 'env' | 'scenario' | 'run'
+type CounterKind = 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
 
-const PREFIX: Record<CounterKind, 'DOC' | 'TP' | 'CASE' | 'API' | 'ENV' | 'SCN' | 'RUN'> = {
+const PREFIX: Record<CounterKind, 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN'> = {
   doc: 'DOC',
   tp: 'TP',
   case: 'CASE',
+  mod: 'MOD',
+  br: 'BR',
   api: 'API',
   env: 'ENV',
   scenario: 'SCN',
@@ -99,7 +112,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     id: DEFAULT_PROJECT_ID,
     key: 'DEMO',
     name: '演示项目',
-    counters: { doc: 0, tp: 0, case: 0, api: 0, env: 0, scenario: 0, run: 0 },
+    counters: { doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0, scenario: 0, run: 0 },
     createdAt: at,
     updatedAt: at,
     createdBy: 'human',
@@ -118,6 +131,34 @@ async function nextEntityId(domain: Domain, projectId: string, kind: CounterKind
   }
   await projects.put(project.id, updated)
   return formatId(PREFIX[kind], value)
+}
+
+const DEFAULT_WORKSPACE_MODULES: Record<string, boolean> = {
+  functional: true,
+  api: true,
+  web: false,
+  app: false,
+  perf: false,
+  db: false,
+  defect: false,
+}
+
+type SettingsRow = { key: string; value: unknown }
+
+async function getWorkspaceSettings(domain: Domain): Promise<WorkspaceSettings> {
+  const row = await domain.table<SettingsRow>('settings').get(WORKSPACE_SETTINGS_KEY)
+  const parsed = workspaceSettingsSchema.safeParse(row?.value ?? {})
+  const base: WorkspaceSettings = parsed.success ? parsed.data : { modules: {}, submenus: {} }
+  const modules: Record<string, boolean> = { ...DEFAULT_WORKSPACE_MODULES, ...base.modules }
+  for (const locked of LOCKED_MODULES) modules[locked] = true
+  return { modules, submenus: base.submenus }
+}
+
+async function saveWorkspaceSettings(domain: Domain, settings: WorkspaceSettings): Promise<void> {
+  await domain.table<SettingsRow>('settings').put(WORKSPACE_SETTINGS_KEY, {
+    key: WORKSPACE_SETTINGS_KEY,
+    value: settings,
+  })
 }
 
 class HttpError extends Error {
@@ -308,6 +349,8 @@ export function apply(ctx: {
               docs: domain.table<Doc>('docs').size,
               testpoints: domain.table<TestPoint>('testpoints').size,
               cases: domain.table<TestCase>('cases').size,
+              functionModules: domain.table<FunctionModule>('functionModules').size,
+              businessRules: domain.table<BusinessRule>('businessRules').size,
               interfaces: domain.table<Interface>('interfaces').size,
               environments: domain.table<Environment>('environments').size,
               scenarios: domain.table<Scenario>('scenarios').size,
@@ -318,7 +361,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '0.3.0-m3',
+        version: '0.4.0-m4',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -342,6 +385,8 @@ export function apply(ctx: {
     const docs = domain.table<Doc>('docs')
     const testpoints = domain.table<TestPoint>('testpoints')
     const cases = domain.table<TestCase>('cases')
+    const functionModules = domain.table<FunctionModule>('functionModules')
+    const businessRules = domain.table<BusinessRule>('businessRules')
     const interfaces = domain.table<Interface>('interfaces')
     const environments = domain.table<Environment>('environments')
     const scenarios = domain.table<Scenario>('scenarios')
@@ -368,6 +413,11 @@ export function apply(ctx: {
           'PATCH /qa/api/testpoints/:id',
           'GET|POST /qa/api/cases',
           'PATCH /qa/api/cases/:id',
+          'GET|POST /qa/api/function-modules',
+          'PATCH /qa/api/function-modules/:id',
+          'GET|POST /qa/api/business-rules',
+          'PATCH /qa/api/business-rules/:id',
+          'GET|PATCH /qa/api/settings',
           'GET|POST /qa/api/interfaces',
           'POST /qa/api/interfaces/import',
           'GET|PATCH /qa/api/interfaces/:id',
@@ -397,6 +447,8 @@ export function apply(ctx: {
           docs: allDocs.length,
           testpoints: (await collect(testpoints)).length,
           cases: (await collect(cases)).length,
+          functionModules: (await collect(functionModules)).length,
+          businessRules: (await collect(businessRules)).length,
           interfaces: (await collect(interfaces)).length,
           environments: (await collect(environments)).length,
           scenarios: (await collect(scenarios)).length,
@@ -423,13 +475,122 @@ export function apply(ctx: {
         id,
         key: input.data.key,
         name: input.data.name,
-        counters: { doc: 0, tp: 0, case: 0, api: 0, env: 0, scenario: 0, run: 0 },
+        counters: { doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0, scenario: 0, run: 0 },
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
       }
       await projects.put(id, project)
       send(res, 201, { ok: true, item: project })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/settings') {
+      const settings = await getWorkspaceSettings(domain)
+      send(res, 200, { ok: true, settings })
+      return
+    }
+
+    if (method === 'PATCH' && path === '/qa/api/settings') {
+      const input = workspaceSettingsPatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const current = await getWorkspaceSettings(domain)
+      const modules: Record<string, boolean> = { ...current.modules, ...(input.data.modules ?? {}) }
+      for (const locked of LOCKED_MODULES) modules[locked] = true
+      const settings: WorkspaceSettings = {
+        modules,
+        submenus: { ...current.submenus, ...(input.data.submenus ?? {}) },
+      }
+      await saveWorkspaceSettings(domain, settings)
+      send(res, 200, { ok: true, settings })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/function-modules') {
+      const allRules = await collect(businessRules)
+      const allCases = await collect(cases)
+      const items = (await collect(functionModules))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .map((module) => ({
+          ...module,
+          ruleCount: allRules.filter((rule) => rule.moduleId === module.id).length,
+          caseCount: allCases.filter((item) => item.moduleId === module.id).length,
+        }))
+      send(res, 200, { ok: true, items })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/function-modules') {
+      const input = functionModuleCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const at = nowIso()
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'mod')
+      const item: FunctionModule = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        name: input.data.name,
+        description: input.data.description ?? '',
+        status: 'draft',
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await functionModules.put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    if (method === 'PATCH' && idMatch('/qa/api/function-modules')) {
+      const id = idMatch('/qa/api/function-modules') as string
+      const existing = await functionModules.get(id)
+      if (!existing) throw new HttpError(404, `功能模块不存在：${id}`)
+      const input = functionModulePatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const item: FunctionModule = { ...existing, ...input.data, updatedAt: nowIso() }
+      await functionModules.put(id, item)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/business-rules') {
+      const moduleId = url.searchParams.get('moduleId')
+      const items = (await collect(businessRules))
+        .filter((rule) => !moduleId || rule.moduleId === moduleId)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      send(res, 200, { ok: true, items })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/business-rules') {
+      const input = businessRuleCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const at = nowIso()
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'br')
+      const item: BusinessRule = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        moduleId: input.data.moduleId ?? null,
+        title: input.data.title,
+        content: input.data.content ?? '',
+        status: input.data.status ?? 'draft',
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await businessRules.put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    if (method === 'PATCH' && idMatch('/qa/api/business-rules')) {
+      const id = idMatch('/qa/api/business-rules') as string
+      const existing = await businessRules.get(id)
+      if (!existing) throw new HttpError(404, `业务规则不存在：${id}`)
+      const input = businessRulePatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const item: BusinessRule = { ...existing, ...input.data, updatedAt: nowIso() }
+      await businessRules.put(id, item)
+      send(res, 200, { ok: true, item })
       return
     }
 
@@ -534,11 +695,13 @@ export function apply(ctx: {
         id,
         projectId: DEFAULT_PROJECT_ID,
         testPointId: input.data.testPointId ?? null,
+        moduleId: input.data.moduleId ?? null,
         title: input.data.title,
         kind: input.data.kind ?? 'manual',
         priority: input.data.priority ?? 'P2',
         steps: input.data.steps ?? [],
         status: 'draft',
+        review: 'pending',
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',

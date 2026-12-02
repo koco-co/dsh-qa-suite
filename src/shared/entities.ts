@@ -39,6 +39,8 @@ export const projectSchema = z.object({
     doc: z.number().int().nonnegative(),
     tp: z.number().int().nonnegative(),
     case: z.number().int().nonnegative(),
+    mod: z.number().int().nonnegative().default(0),
+    br: z.number().int().nonnegative().default(0),
     api: z.number().int().nonnegative().default(0),
     env: z.number().int().nonnegative().default(0),
     scenario: z.number().int().nonnegative().default(0),
@@ -70,16 +72,54 @@ export const testPointSchema = z.object({
   ...meta,
 })
 
+export const CASE_REVIEW = z.enum(['pending', 'passed', 'rejected'])
+
 export const testCaseSchema = z.object({
   id: z.string().regex(/^CASE-\d{3,}$/),
   projectId: z.string(),
   testPointId: z.string().nullable(),
+  /** 功能测试模块（MOD-###）；接口/Web 用例为 null。 */
+  moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().default(null),
   title: z.string().min(1).max(200),
   kind: CASE_KIND,
   priority: CASE_PRIORITY,
   steps: z.array(z.string().max(500)).max(100),
   status: CASE_STATUS,
+  /** 评审结论：待评审 / 评审通过 / 评审不通过。 */
+  review: CASE_REVIEW.default('pending'),
   ...meta,
+})
+
+/** 功能测试·功能需求（功能模块）。 */
+export const FUNCTION_MODULE_STATUS = z.enum(['draft', 'confirmed'])
+
+export const functionModuleSchema = z.object({
+  id: z.string().regex(/^MOD-\d{3,}$/),
+  projectId: z.string(),
+  name: z.string().min(1).max(120),
+  description: z.string().max(4000).default(''),
+  status: FUNCTION_MODULE_STATUS.default('draft'),
+  ...meta,
+})
+
+/** 功能测试·业务规则。 */
+export const businessRuleSchema = z.object({
+  id: z.string().regex(/^BR-\d{3,}$/),
+  projectId: z.string(),
+  moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().default(null),
+  title: z.string().min(1).max(200),
+  content: z.string().max(4000).default(''),
+  status: z.enum(['draft', 'confirmed']).default('draft'),
+  ...meta,
+})
+
+/** 工作台设置：顶部模块与左侧子菜单显隐（功能测试/接口测试锁定开启）。 */
+export const WORKSPACE_SETTINGS_KEY = 'workspace'
+export const LOCKED_MODULES = ['functional', 'api'] as const
+
+export const workspaceSettingsSchema = z.object({
+  modules: z.record(z.string(), z.boolean()).default({}),
+  submenus: z.record(z.string(), z.boolean()).default({}),
 })
 
 export const assertionSchema = z.object({
@@ -261,6 +301,7 @@ export const testCaseCreate = z.object({
   priority: CASE_PRIORITY.optional(),
   steps: z.array(z.string().max(500)).max(100).optional(),
   testPointId: z.string().nullable().optional(),
+  moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().optional(),
 })
 
 export const interfaceCreate = z.object({
@@ -369,12 +410,47 @@ export const testCasePatch = z.object({
   priority: CASE_PRIORITY.optional(),
   steps: z.array(z.string().max(500)).max(100).optional(),
   status: CASE_STATUS.optional(),
+  moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().optional(),
+  review: CASE_REVIEW.optional(),
+})
+
+export const functionModuleCreate = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(4000).optional(),
+})
+
+export const functionModulePatch = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().max(4000).optional(),
+  status: FUNCTION_MODULE_STATUS.optional(),
+})
+
+export const businessRuleCreate = z.object({
+  moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().optional(),
+  title: z.string().trim().min(1).max(200),
+  content: z.string().max(4000).optional(),
+  status: z.enum(['draft', 'confirmed']).optional(),
+})
+
+export const businessRulePatch = z.object({
+  moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  content: z.string().max(4000).optional(),
+  status: z.enum(['draft', 'confirmed']).optional(),
+})
+
+export const workspaceSettingsPatch = z.object({
+  modules: z.record(z.string(), z.boolean()).optional(),
+  submenus: z.record(z.string(), z.boolean()).optional(),
 })
 
 export type Project = z.infer<typeof projectSchema>
 export type Doc = z.infer<typeof docSchema>
 export type TestPoint = z.infer<typeof testPointSchema>
 export type TestCase = z.infer<typeof testCaseSchema>
+export type FunctionModule = z.infer<typeof functionModuleSchema>
+export type BusinessRule = z.infer<typeof businessRuleSchema>
+export type WorkspaceSettings = z.infer<typeof workspaceSettingsSchema>
 export type Assertion = z.infer<typeof assertionSchema>
 export type ExtractRule = z.infer<typeof extractRuleSchema>
 export type Interface = z.infer<typeof interfaceSchema>
@@ -393,6 +469,8 @@ export type Overview = {
     docs: number
     testpoints: number
     cases: number
+    functionModules: number
+    businessRules: number
     projects: number
     interfaces: number
     environments: number
@@ -404,7 +482,8 @@ export type Overview = {
 
 export const ID_WIDTH = 3
 
-export function formatId(prefix: 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG', n: number): string {
+export function formatId(
+  prefix: 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG', n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }
 

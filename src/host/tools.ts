@@ -259,6 +259,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
               type: 'object',
               properties: {
                 title: { type: 'string', description: '用例标题' },
+                moduleId: { type: 'string', description: '功能模块编号（MOD-001），功能测试用例填写' },
                 kind: { type: 'string', enum: ['manual', 'api', 'web'] },
                 priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
                 steps: { type: 'array', items: { type: 'string' }, description: '操作与断言步骤' },
@@ -289,6 +290,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
             method: 'POST',
             body: JSON.stringify({
               testPointId: testPointId ?? null,
+              moduleId: readOptionalString(item.moduleId) ?? null,
               title: readString(item.title, 'title'),
               kind: readOptionalString(item.kind),
               priority: readOptionalString(item.priority),
@@ -454,6 +456,98 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         return { ok: true, run: body.run, result: body.result }
       },
     },
+    {
+      name: 'qa_list_function_modules',
+      description: '列出功能测试的功能模块（MOD-编号/名称/状态/业务规则数/用例数），生成业务规则与用例前先查看。',
+      parameters: {
+        type: 'object',
+        properties: { limit: { type: 'number', description: '返回条数，1–100，默认 50' } },
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const body = (await request('/qa/api/function-modules')) as { items?: unknown[] }
+        const items = Array.isArray(body.items) ? body.items.slice(0, readLimit(args.limit, 50)) : []
+        return { ok: true, items }
+      },
+    },
+    {
+      name: 'qa_list_business_rules',
+      description: '列出业务规则（BR-编号/所属模块/规则/状态），用于去重与文档驱动的用例设计。',
+      parameters: {
+        type: 'object',
+        properties: {
+          moduleId: { type: 'string', description: '只返回某功能模块的规则，例如 MOD-001' },
+          limit: { type: 'number', description: '返回条数，1–100，默认 50' },
+        },
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const moduleId = readOptionalString(args.moduleId)
+        const body = (await request(`/qa/api/business-rules${listQuery({ moduleId })}`)) as {
+          items?: unknown[]
+        }
+        const items = Array.isArray(body.items) ? body.items.slice(0, readLimit(args.limit, 50)) : []
+        return { ok: true, items }
+      },
+    },
+    {
+      name: 'qa_create_business_rules',
+      description: '批量创建业务规则（草稿态，等待人工确认）。先 qa_list_function_modules 选模块；规则编号由系统分配。',
+      parameters: {
+        type: 'object',
+        properties: {
+          moduleId: { type: 'string', description: '所属功能模块编号，例如 MOD-001' },
+          rules: {
+            type: 'array',
+            description: '1–20 条业务规则',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: '规则标题/一句话规则' },
+                content: { type: 'string', description: '规则细节、边界与异常说明' },
+              },
+              required: ['title'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['rules'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const moduleId = readOptionalString(args.moduleId) ?? null
+        const rules = readArray(args.rules, 'rules').slice(0, 20)
+        const created: unknown[] = []
+        for (const raw of rules) {
+          const item = asRecord(raw)
+          const body = await request('/qa/api/business-rules', {
+            method: 'POST',
+            body: JSON.stringify({
+              moduleId,
+              title: readString(item.title, 'title'),
+              content: readOptionalString(item.content) ?? '',
+            }),
+          })
+          created.push(body.item)
+        }
+        return { ok: true, count: created.length, items: created }
+      },
+    },
   ]
 }
 
@@ -469,6 +563,9 @@ export const QA_TOOL_NAMES = [
   'qa_list_interfaces',
   'qa_create_interfaces',
   'qa_run_interface',
+  'qa_list_function_modules',
+  'qa_list_business_rules',
+  'qa_create_business_rules',
 ] as const
 
 /** 在宿主 ctx 上注册全部 qa.* 工具；返回集合销毁函数。 */

@@ -24,7 +24,9 @@
 | Project | `PROJ-` | 项目根实体，含计数器与默认环境 | ✅ |
 | RequirementDoc | — | 需求文档（粘贴的 Markdown/纯文本），解析出业务规则 | ✅ |
 | TestPoint | `TP-` | 测试点，可由文档 AI 生成或人工新增 | ✅ |
-| TestCase | `CASE-` | 测试用例（步骤 + 期望），可绑定接口用例或 Web 脚本 | ✅ |
+| TestCase | `CASE-` | 测试用例（步骤 + 期望），可绑定功能模块/测试点/接口场景 | ✅ |
+| FunctionModule | `MOD-` | 功能测试的功能需求（功能模块），下挂业务规则与用例 | ✅（M4） |
+| BusinessRule | `BR-` | 功能测试的业务规则，按功能模块归类 | ✅（M4） |
 | Interface | `API-` | 接口定义（OpenAPI 导入或手工新增） | ✅ |
 | Environment | — | 测试环境：base_url、变量、密钥引用 | ✅ |
 | Scenario | — | 接口用例节点流（前置 → 主接口 → 后置，串行） | ✅ |
@@ -95,6 +97,14 @@
 | `expected` | string | 期望结果（人读） |
 | `assertions` | Assertion[]? | 接口用例的结构化断言 |
 
+### 3.4.2 实现说明（M4）
+
+实际落库字段（`src/shared/entities.ts` 的 `testCaseSchema`）：`id CASE-###`、`projectId`、
+`testPointId: string | null`、`moduleId: MOD-### | null`（功能测试用例）、`title`、
+`kind: 'manual' | 'api' | 'web'`、`priority: P0–P3`、`steps: string[]`、
+`status: 'draft' | 'confirmed' | 'deprecated'`、`review: 'pending' | 'passed' | 'rejected'`
+（M4 新增，默认 `pending`）。早期草案里的 `type`/`bindings` 字段未落地。
+
 ### 3.5 Interface
 
 | 字段 | 类型 | 说明 |
@@ -153,6 +163,27 @@ assertions[], extracts[] }`。`request` 必须给 `interfaceId`，断言/提取�
 | `envSnapshot` | object | 冻结的环境（密钥仍为引用） |
 | `stats` | `{ total: number; passed: number; failed: number; durationMs: number }` | 汇总 |
 
+### 3.8.1 FunctionModule（功能需求，M4）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | string | `MOD-001` |
+| `name` | string | 功能模块名（如「账号认证（注册/登录/找回密码）」） |
+| `description` | string | 业务目标与说明 |
+| `status` | `'draft' \| 'confirmed'` | 草稿 / 已确认（AI 产出先 draft） |
+
+列表 DTO 附带 `ruleCount`、`caseCount`（按 `BusinessRule.moduleId` / `TestCase.moduleId` 统计）。
+
+### 3.8.2 BusinessRule（业务规则，M4）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | string | `BR-001` |
+| `moduleId` | string \| null | 所属功能模块 `MOD-###` |
+| `title` | string | 一句话规则 |
+| `content` | string | 规则细节、边界与异常说明 |
+| `status` | `'draft' \| 'confirmed'` | 草稿 / 已确认 |
+
 ### 3.9 RunResult
 
 | 字段 | 类型 | 说明 |
@@ -210,21 +241,25 @@ Defect: open ──▶ in_progress ──▶ resolved ──▶ closed
 
 ## 5. 存储映射
 
-域 `qa_suite` 的 `tables` 与实体一一对应（M0 仅建 `projects` / `smoke`，M1 起补齐）：
+域 `qa_suite` 的 `tables` 与实体一一对应（M0 仅建 `projects` / `smoke`，M1 起补齐）。
+域版本历史：v2（M1 基础表）→ v3（M2 接口/环境/运行）→ v4（M3 节点流 + Run.steps）→
+v5（M4 功能模块/业务规则/用例评审字段），`compatibleVersions` 覆盖旧数据。
 
 | 域表名 | 实体 | 备注 |
 |---|---|---|
 | `projects` | Project | M0 已建 |
 | `docs` | RequirementDoc | M1 |
 | `testpoints` | TestPoint | M1 |
-| `cases` | TestCase | M1 |
+| `cases` | TestCase | M1；M4 增 `moduleId/review` |
+| `functionModules` | FunctionModule | M4（域 v5） |
+| `businessRules` | BusinessRule | M4（域 v5） |
 | `interfaces` | Interface | M2 |
 | `environments` | Environment | M2 |
 | `scenarios` | Scenario | M3（节点流地基） |
 | `runs` | Run | M2；M3 起 `steps[]` 记录节点流逐节点结果 |
 | `results` | RunResult | M2 |
 | `defects` | Defect | M3 |
-| `settings` | Setting | M1 |
+| `settings` | Setting | M1；M4 起 key `workspace` 存工作台显隐配置 |
 | `webscripts` | WebScript | M4 |
 | `smoke` | — | M0 调试用，M1 移除 |
 
@@ -260,3 +295,16 @@ Defect: open ──▶ in_progress ──▶ resolved ──▶ closed
 实现进度：M1 `projects/docs/testpoints/cases/settings`、M2 `interfaces/environments/runs` 已按本模型实现；
 M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点流执行器/API/页面（列表、编排、执行进度、历史）已落地；
 `RunResult/Defect/WebScript` 在 M3–M4 落地。
+
+## 9. 增补（2026-12-02，ADR-0017 / 功能测试模块）
+
+- 新增 `FunctionModule`（`MOD-###`）与 `BusinessRule`（`BR-###`）实体，`Project.counters` 增
+  `mod`、`br` 计数；`TestCase` 增 `moduleId` 与 `review`；`Overview.counts` 增
+  `functionModules`、`businessRules`。
+- 工作台设置（非资产）：`settings` 表 key `workspace`，值
+  `{ modules: Record<moduleId, boolean>, submenus: Record<"<module>:<page>", boolean> }`；
+  默认 `modules.functional/api=true`（服务端强制，不可关闭），其余 false；`submenus` 缺省 true。
+- API：`GET/POST /qa/api/function-modules`、`PATCH /qa/api/function-modules/:id`、
+  `GET/POST /qa/api/business-rules`、`PATCH /qa/api/business-rules/:id`、
+  `GET/PATCH /qa/api/settings`；权限与其他 `/qa/api/*` 相同（loopback + `X-QA-Token`）。
+- 编号：`MOD_`、`BR_` 计数在 `Project.counters`，与既有计数器一致，单进程内自增。

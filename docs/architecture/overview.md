@@ -94,8 +94,9 @@ examples/target/         # 演示靶场（零依赖 Node http）
    用 `ctx.subprocess.spawn(node dist/runner/main.js)`，runner 读取任务 JSON、逐行 NDJSON
    事件，host 汇总为 SSE 与结果存储。
 6. **AI 层**：`ctx.llm.stream()` 做测试点/用例生成、失败归因；界面按钮调用 host 端点；
-   另为「测试模式」会话提供 10 个 `qa.*` 工具（文档/测试点/用例的查询与草稿创建、
-   `qa_set_status`；M2 增加 `qa_list_interfaces`、`qa_create_interfaces`、`qa_run_interface`，
+   另为「测试模式」会话提供 13 个 `qa.*` 工具（文档/测试点/用例的查询与草稿创建、
+   `qa_set_status`；M2 增加 `qa_list_interfaces`、`qa_create_interfaces`、`qa_run_interface`；
+   M4 增加 `qa_list_function_modules`、`qa_list_business_rules`、`qa_create_business_rules`，
    均带 output schema）。工具注册在宿主全局作用域（v1 所有会话可见；
    scope 化留待 preset 隔离修订）；工具内部调 `/qa/api/*`（loopback + 令牌），不二次打开
    storageDomain。`test-mode` preset 由 host 通过 `ctx.agentPresets.register` 注册，
@@ -104,12 +105,18 @@ examples/target/         # 演示靶场（零依赖 Node http）
 
 ## 5. client 结构
 
-- 按 ADR-0015 复刻演示视频的信息架构：注册 7 个平级 `sidebar.panellist` 入口（id
-  `project-testing` / `api-testing` / `web-testing` / `app-testing` / `performance-testing` /
-  `database-testing` / `defect-management`，标题逐字用视频里的模块名），每个入口对应一个
-  keyed `main` 面板，id 必须一致；入口 order 为 −70…−64，保证排在 DSH 内置入口之后。
-- 每个模块页 = 顶部标题 + 模块内二级导航（英文 eyebrow + 中文分组，如 `WORKSPACE 测试工作台`）
-  + 右侧内容区；模块内切换用 `useState`，无 URL 路由；只渲染当前 active 页面（面板常驻）。
+- 按 ADR-0017：只注册 1 个 `sidebar.panellist` 入口「测试工作台」（id `qa-workbench`，order −70）
+  和 1 个 keyed `main` 面板（key `qa-workbench`）。
+- 面板内部 = 顶部模块菜单（测试管理 / 接口自动化 / web自动化测试 / App自动化 / 性能测试 /
+  数据库测试 / 缺陷管理 / 设置，名称逐字用视频里的模块名）+ 模块标题区 + 左侧子菜单（分组，
+  随模块动态变化）+ 右侧内容区；切换用 `useState`，无 URL 路由；只渲染当前 active 页面（面板常驻）。
+- 显隐配置：`GET/PATCH /qa/api/settings` 读写 `settings.modules`（顶部菜单）与
+  `settings.submenus`（`<module>:<page>`）；测试管理（functional）与接口自动化（api）服务端
+  强制开启；其余默认关闭。设置页集中提供两组开关。
+- 功能测试页（测试管理模块）：项目概览 / 项目文档 / 功能需求（MOD-### 列表，含业务规则、
+  用例计数）/ 业务规则（BR-###）/ 测试点 / 测试用例（CASE-### + moduleId/优先级/状态/评审）；
+  公共规范、数据库设计、待澄清事项、覆盖审计、数据与知识库为占位页。
+- 接口管理列表按视频截图用卡片行：名称 + 请求方法/路径 + 文档来源 + 更新时间 + 查看详情/调试。
 - 已接真实数据：项目概览、知识库、测试点、测试用例、接口管理、测试环境、测试报告、
   接口测试概览（真实 KPI + 最近运行）、节点流「测试用例」页（接口模块 COMPOSE 分组：
   节点流列表 / 520px 编排抽屉（request/wait 步骤增删改排序）/ 选环境执行 / 逐节点执行进度与断言 /
@@ -141,13 +148,20 @@ examples/target/         # 演示靶场（零依赖 Node http）
 
 ## 7. 数据与安全
 
-- 实体：Project、RequirementDoc、TestPoint、TestCase、Interface、Environment、Scenario、
-  Run、RunResult、Defect、Setting；编号 TP-/CASE-/API-/RUN-/BUG-（细则见数据契约文档）。
+- 实体：Project、RequirementDoc、TestPoint、TestCase、FunctionModule、BusinessRule、Interface、
+  Environment、Scenario、Run、RunResult、Defect、Setting；编号 TP-/CASE-/MOD-/BR-/API-/RUN-/BUG-
+  （细则见数据契约文档）。
 - 密钥：只存 credentials 引用（DSH credentials 服务），渲染时掩码；日志与报告中不出现明文。
 - 路由：仅 127.0.0.1；client 启动时从 host 获取短期令牌，所有非 GET 请求校验令牌。
 - 被测地址：默认 localhost/白名单；执行前做 URL 校验，禁止内网扫描行为。
 
 ## 8. Round 3 结论（2026-12-02 已确认）
+
+> 2026-12-02 增补（ADR-0017）：工作台改为单入口「测试工作台」+ 顶部模块导航 + 设置页显隐配置；
+> 域升 v5 增加 `functionModules` / `businessRules` 表与 `TestCase.moduleId/review`；
+> host 新增 `/qa/api/settings`、`/qa/api/function-modules`、`/qa/api/business-rules`；
+> qa.* 工具增至 13 个；`health` 版本 `0.4.0-m4`。
+
 
 - 数据契约：实体/字段/状态机/存储映射见 [data-model.md](data-model.md) 草案，评审后定稿。
 - AI 写入门控：一律 draft，人工确认后生效；AI 不得覆盖已确认资产（ADR-0011 已接受）。

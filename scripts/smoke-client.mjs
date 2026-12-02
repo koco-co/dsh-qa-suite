@@ -2,10 +2,11 @@
  * Client render smoke test (no browser, no DOM).
  *
  * Loads the built `dist/client/client.js` module through a fake ModuleLoader,
- * applies it to a fake client context, captures the 7 module entries and their
- * page components, then renders them with React's server renderer. This catches
- * module-evaluation, slot-registration and render-path mistakes without needing
- * the authenticated DSH web GUI.
+ * applies it to a fake client context, then asserts the single-workbench IA:
+ * exactly one sidebar entry (测试工作台) + one main panel, top module menu,
+ * default-visible modules, complete zh/en dictionaries, and the reused pages
+ * rendered with React's server renderer. This catches module-evaluation,
+ * slot-registration and render-path mistakes without the authenticated DSH web GUI.
  *
  * Run: pnpm build && node scripts/smoke-client.mjs
  */
@@ -38,20 +39,75 @@ const requireShim = (id) => {
   throw new Error(`unexpected require(${JSON.stringify(id)}) in client factory`)
 }
 
-const exports = captured.factory(requireShim)
+const client = captured.factory(requireShim)
+
+const assert = (condition, message) => {
+  if (!condition) throw new Error(message)
+}
 
 if (captured.id !== 'dsh-qa-suite') throw new Error(`unexpected module id: ${captured.id}`)
 
-/** 视频 §1 规定的 7 个平级入口（顺序与 order 一一对应）。 */
-const EXPECTED_MODULES = [
-  { id: 'project-testing', label: '项目测试管理', order: -70 },
-  { id: 'api-testing', label: '接口自动化测试', order: -69 },
-  { id: 'web-testing', label: 'web自动化测试', order: -68 },
-  { id: 'app-testing', label: 'APP自动化测试', order: -67 },
-  { id: 'performance-testing', label: '性能测试', order: -66 },
-  { id: 'database-testing', label: '数据库测试', order: -65 },
-  { id: 'defect-management', label: '缺陷管理', order: -64 },
-]
+/** 词典：顶部菜单 + 全部子菜单（模块 id/page key 与契约固定）。 */
+const EXPECTED_ZH = {
+  navWorkbench: '测试工作台',
+  navTestsuite: '测试管理',
+  navApi: '接口自动化',
+  navWeb: 'web自动化测试',
+  navApp: 'App自动化',
+  navPerf: '性能测试',
+  navDb: '数据库测试',
+  navDefect: '缺陷管理',
+  navSettings: '设置',
+  pageTestsuiteOverview: '项目概览',
+  pageTestsuiteDocs: '项目文档',
+  pageTestsuiteStandards: '公共规范',
+  pageTestsuiteDbDesign: '数据库设计',
+  pageTestsuiteFunctionModules: '功能需求',
+  pageTestsuiteBusinessRules: '业务规则',
+  pageTestsuiteTestpoints: '测试点',
+  pageTestsuiteCases: '测试用例',
+  pageTestsuiteClarifications: '待澄清事项',
+  pageTestsuiteCoverage: '覆盖审计',
+  pageTestsuiteData: '数据与知识库',
+  pageApiOverview: '测试概览',
+  pageApiInterfaceCoverage: '接口覆盖率',
+  pageApiInterfaces: '接口管理',
+  pageApiDependencyGraph: '依赖图谱',
+  pageApiStandards: '测试规范',
+  pageApiCases: '测试用例',
+  pageApiBusinessFlows: '业务流程',
+  pageApiFixtures: '测试夹具',
+  pageApiEnvironments: '测试环境',
+  pageApiSuites: '测试套件',
+  pageApiPlans: '执行计划',
+  pageApiReports: '测试报告',
+  pageWebOverview: '测试概览',
+  pageWebCases: '自动化用例',
+  pageWebSuites: '测试套件',
+  pageWebFlows: '公共流程与状态',
+  pageWebCoverage: '覆盖率分析',
+  pageWebReports: '测试报告',
+  pageAppDevices: '设备管理',
+  pageAppDeviceWorkbench: '设备工作台',
+  pageAppEnvSimulator: '环境与模拟',
+  pageAppCases: '自动化用例',
+  pageAppFlows: '公共流程',
+  pageAppSerialSuites: '串行套件',
+  pageAppRegressions: '批量回归',
+  pageAppReports: '测试报告',
+  pageAppCoverage: '功能覆盖',
+  pagePerfOverview: '测试概览',
+  pagePerfEnvironments: '压测环境',
+  pagePerfCollectors: '服务器数据采集',
+  pagePerfDatasets: '压测数据集',
+  pagePerfScenarios: '压测场景',
+  pagePerfPlans: '压测计划',
+  pagePerfRecords: '压测记录',
+  pageDbConnections: '数据库连接',
+  pageDbSchema: '表结构与映射',
+  pageDbSqlQuery: 'SQL 查询',
+  pageDbSharedSql: '公共 SQL',
+}
 
 let dictionaries
 const registeredSlots = []
@@ -84,166 +140,133 @@ const ctx = {
   },
 }
 
-for (const key of exports.inject) if (!ctx[key]) throw new Error(`missing injected service: ${key}`)
+for (const key of client.inject) if (!ctx[key]) throw new Error(`missing injected service: ${key}`)
 
-exports.apply(ctx)
+client.apply(ctx)
 
+// 只注册 2 个 slot：main:qa-workbench + sidebar:qa-workbench。
 const byName = (name) => registeredSlots.filter((slot) => slot.meta.name === name)
 const mains = byName('main')
 const sidebars = byName('sidebar.panellist')
 
-if (registeredSlots.length !== EXPECTED_MODULES.length * 2) {
-  throw new Error(`expected 14 slot registrations, got ${JSON.stringify(registeredSlots.map((slot) => slot.meta))}`)
+assert(
+  registeredSlots.length === 2,
+  `expected 2 slot registrations, got ${registeredSlots.length}: ${JSON.stringify(registeredSlots.map((slot) => slot.meta))}`,
+)
+assert(mains.length === 1, `expected 1 main registration, got ${mains.length}`)
+assert(sidebars.length === 1, `expected 1 sidebar registration, got ${sidebars.length}`)
+assert(mains[0].meta.key === 'qa-workbench', `main key mismatch: ${mains[0].meta.key}`)
+assert(typeof mains[0].component === 'function', 'main:qa-workbench must have a component')
+
+const entry = sidebars[0]
+assert(entry.meta.id === 'qa-workbench', `sidebar id mismatch: ${entry.meta.id}`)
+assert(entry.meta.order === -70, `sidebar order: expected -70, got ${entry.meta.order}`)
+assert(typeof entry.meta.label === 'function', 'sidebar label must be a thunk')
+const entryLabel = entry.meta.label()
+assert(entryLabel === '测试工作台', `sidebar label: expected 测试工作台, got ${JSON.stringify(entryLabel)}`)
+assert(typeof entry.component === 'function', 'sidebar entry must have an icon component')
+
+// 词典：zh/en 键集合一致、zh 文案逐字符合契约、英文直译非空。
+assert(dictionaries && dictionaries.zh && dictionaries.en, 'locale dictionaries missing zh/en')
+const zhKeys = Object.keys(dictionaries.zh).sort()
+const enKeys = Object.keys(dictionaries.en).sort()
+assert(JSON.stringify(zhKeys) === JSON.stringify(enKeys), `zh/en dictionary keys mismatch: zh=${zhKeys.length} en=${enKeys.length}`)
+for (const [key, value] of Object.entries(EXPECTED_ZH)) {
+  assert(dictionaries.zh[key] === value, `zh dictionary missing ${key}=${JSON.stringify(value)} (got ${JSON.stringify(dictionaries.zh[key])})`)
+  assert(typeof dictionaries.en[key] === 'string' && dictionaries.en[key].length > 0, `en dictionary missing ${key}`)
+}
+for (const [key, value] of Object.entries(dictionaries.zh)) {
+  assert(value.length > 0, `zh dictionary ${key} is empty`)
+}
+const terms = Object.values(EXPECTED_ZH)
+for (const banned of ['QA', 'AI 测试平台', '项目测试管理', '接口自动化测试', 'APP自动化测试']) {
+  assert(!terms.some((term) => term.includes(banned)), `banned old term in dictionaries: ${banned}`)
 }
 
-// 7 个 sidebar 入口：id / order / label 与视频完全一致。
-if (sidebars.length !== EXPECTED_MODULES.length) {
-  throw new Error(`expected 7 sidebar registrations, got ${sidebars.length}`)
-}
-const sidebarKeys = sidebars.map((slot) => slot.meta.id)
-for (let i = 0; i < EXPECTED_MODULES.length; i += 1) {
-  const expected = EXPECTED_MODULES[i]
-  const meta = sidebars[i].meta
-  if (meta.id !== expected.id) throw new Error(`sidebar[${i}] id: expected ${expected.id}, got ${meta.id}`)
-  if (meta.order !== expected.order) throw new Error(`sidebar[${i}] order: expected ${expected.order}, got ${meta.order}`)
-  if (typeof meta.label !== 'function') throw new Error(`sidebar[${i}] label must be a thunk`)
-  const label = meta.label()
-  if (label !== expected.label) throw new Error(`sidebar[${i}] label: expected ${JSON.stringify(expected.label)}, got ${JSON.stringify(label)}`)
-  if (typeof sidebars[i].component !== 'function') throw new Error(`sidebar[${i}] must have an icon component`)
-}
-if (new Set(sidebarKeys).size !== EXPECTED_MODULES.length) throw new Error('sidebar ids must be unique')
-
-// 7 个 main key 与 sidebar id 一一对应。
-if (mains.length !== EXPECTED_MODULES.length) {
-  throw new Error(`expected 7 main registrations, got ${mains.length}`)
-}
-const mainKeys = mains.map((slot) => slot.meta.key)
-if (JSON.stringify(mainKeys) !== JSON.stringify(EXPECTED_MODULES.map((module) => module.id))) {
-  throw new Error(`main keys mismatch: ${JSON.stringify(mainKeys)}`)
-}
-for (const slot of mains) if (typeof slot.component !== 'function') throw new Error(`main:${slot.meta.key} must have a component`)
-
-// locale 字典：zh/en 都齐全，且 7 个入口 label 走字典。
-if (!dictionaries || !dictionaries.zh || !dictionaries.en) throw new Error('locale dictionaries missing zh/en')
-for (const module of EXPECTED_MODULES) {
-  const key = `nav${module.id.split('-').map((part) => part[0].toUpperCase() + part.slice(1)).join('')}`
-  if (dictionaries.zh[key] !== module.label) throw new Error(`zh dictionary missing ${key}`)
-  if (!dictionaries.en[key]) throw new Error(`en dictionary missing ${key}`)
+// 唯一 sidebar 图标：20x20 描边 SVG。
+const iconMarkup = renderToStaticMarkup(React.createElement(entry.component))
+assert(iconMarkup.startsWith('<svg'), `workbench icon is not an svg: ${iconMarkup}`)
+for (const token of ['width="20"', 'height="20"', 'stroke="currentColor"', 'stroke-width="1.7"', 'fill="none"']) {
+  assert(iconMarkup.includes(token), `workbench icon is missing ${token}`)
 }
 
-// 7 个图标：20x20 描边 SVG（stroke currentColor、strokeWidth 1.7、fill none），形状各不相同。
-const iconMarkups = sidebars.map((slot) => renderToStaticMarkup(React.createElement(slot.component)))
-for (const [index, svg] of iconMarkups.entries()) {
-  const id = EXPECTED_MODULES[index].id
-  if (!svg.startsWith('<svg')) throw new Error(`icon ${id} is not an svg`)
-  for (const token of ['width="20"', 'height="20"', 'stroke="currentColor"', 'stroke-width="1.7"', 'fill="none"']) {
-    if (!svg.includes(token)) throw new Error(`icon ${id} is missing ${token}`)
-  }
-}
-if (new Set(iconMarkups).size !== iconMarkups.length) throw new Error('module icons must not be duplicated')
+// 默认（无 settings mock）：settings 走默认值 —— 仅 testsuite/api 两个模块 + 设置可见。
+const renderPanel = () => renderToStaticMarkup(React.createElement(mains[0].component))
+const mainHtml = renderPanel()
 
-const panelOf = (id) => mains.find((slot) => slot.meta.key === id).component
-const renderPanel = (id) => renderToStaticMarkup(React.createElement(panelOf(id)))
-
-// 项目测试管理：模块标题 + 三段分组 + 底部设置 + 复用现有页组件。
-const projectHtml = renderPanel('project-testing')
-for (const expected of [
-  '项目测试管理',
-  '项目知识库',
-  '测试设计',
-  '代码分析',
-  '项目设置与数据',
-  '知识库',
-  '项目文档',
-  '经验沉淀',
+const MUST_INCLUDE = [
+  '测试管理',
+  '接口自动化',
+  '设置',
+  '项目概览',
+  '项目资料',
+  '需求与用例',
   '功能需求',
+  '业务规则',
   '测试点',
   '测试用例',
-  '源码与版本',
-  '业务分析',
-  '变更影响',
-  '回归清单',
-  '项目概览',
-]) {
-  if (!projectHtml.includes(expected)) throw new Error(`project-testing render is missing ${JSON.stringify(expected)}`)
+  '待澄清事项',
+  '质量与同步',
+  '覆盖审计',
+  '数据与知识库',
+  '项目文档',
+  '公共规范',
+  '数据库设计',
+]
+for (const expected of MUST_INCLUDE) {
+  assert(mainHtml.includes(expected), `workbench render is missing ${JSON.stringify(expected)}`)
 }
 
-// 接口自动化测试：分组 eyebrow 逐字照抄 + 真实数据卡片 + 回放图表 + 最近测试活动。
-const apiHtml = renderPanel('api-testing')
-for (const expected of [
-  '接口自动化测试',
-  'WORKSPACE',
-  '测试工作台',
-  '测试概览',
-  '接口覆盖率',
-  'CATALOG',
-  '接口资产',
-  '接口管理',
-  '依赖图谱',
-  '测试规范',
-  'COMPOSE',
-  '用例编排',
-  '业务流程',
-  '测试夹具',
-  'EXECUTE',
-  '执行分析',
-  '测试环境',
-  '测试套件',
-  '执行计划',
-  '测试报告',
-  '接口数量',
-  '执行次数',
-  '执行通过率',
-  '测试环境数',
-  '回放执行趋势',
-  '回放结果分布',
-  '最近测试活动',
-]) {
-  if (!apiHtml.includes(expected)) throw new Error(`api-testing render is missing ${JSON.stringify(expected)}`)
+// 隐藏模块（web/app/perf/db/defect）默认不出现在顶部菜单，也不渲染其子页。
+const MUST_EXCLUDE = [
+  'web自动化测试',
+  'App自动化',
+  '性能测试',
+  '数据库测试',
+  '缺陷管理',
+  '公共流程与状态',
+  '设备管理',
+  '压测场景',
+  '数据库连接',
+]
+for (const unexpected of MUST_EXCLUDE) {
+  assert(!mainHtml.includes(unexpected), `default workbench render should not include hidden content ${JSON.stringify(unexpected)}`)
 }
-if (apiHtml.includes('undefined')) throw new Error('api-testing render leaked undefined values')
+assert(!mainHtml.includes('undefined'), 'workbench render leaked undefined values')
+assert(!mainHtml.includes('这个页面还没有实现'), 'default workbench page must be implemented (项目概览)')
+assert(!mainHtml.includes('QA'), 'workbench render must not contain the old QA term')
 
-// web 自动化测试：小写 web + 空态 KPI 外壳（不造假数字）。
-const webHtml = renderPanel('web-testing')
-for (const expected of ['web自动化测试', 'WORKSPACE', '工作台', '探索测试', '环境配置', 'LIBRARY', '测试资产', '自动化用例', '测试套件', '公共流程与状态', 'ANALYSIS', '分析与配置', '覆盖率分析', '回放通过率']) {
-  if (!webHtml.includes(expected)) throw new Error(`web-testing render is missing ${JSON.stringify(expected)}`)
-}
+// 顶部菜单顺序：测试管理 → 接口自动化 → 设置（设置固定最后）。
+const positions = ['测试管理', '接口自动化', '设置'].map((label) => mainHtml.indexOf(label))
+assert(positions[0] >= 0 && positions[0] < positions[1] && positions[1] < positions[2], `top menu order mismatch: ${JSON.stringify(positions)}`)
 
-// APP 自动化测试：设备管理空态 KPI。
-const appHtml = renderPanel('app-testing')
-for (const expected of ['APP自动化测试', '设备与环境', '设备管理', '设备工作台', '环境与模拟', '测试资产', '自动化用例', '公共流程', '串行套件', '回归与报告', '批量回归', '测试报告', '功能覆盖', '可用设备', '任务占用', '待授权']) {
-  if (!appHtml.includes(expected)) throw new Error(`app-testing render is missing ${JSON.stringify(expected)}`)
-}
-
-// 性能测试：概览空态 KPI。
-const perfHtml = renderPanel('performance-testing')
-for (const expected of ['性能测试', '测试概览', '测试配置', '压测环境', '服务器数据采集', '压测数据集', '压测场景', '压测计划', '执行与分析', '压测记录']) {
-  if (!perfHtml.includes(expected)) throw new Error(`performance-testing render is missing ${JSON.stringify(expected)}`)
-}
-
-// 数据库测试：导航四项 + 占位空态。
-const dbHtml = renderPanel('database-testing')
-for (const expected of ['数据库测试', '数据库连接', '表结构与映射', 'SQL 查询', '公共 SQL', '这个页面还没有实现，后续版本补齐。']) {
-  if (!dbHtml.includes(expected)) throw new Error(`database-testing render is missing ${JSON.stringify(expected)}`)
-}
-
-// 缺陷管理：整页空白面板，不含占位文案。
-const defectHtml = renderPanel('defect-management')
-if (!defectHtml.includes('aria-label="缺陷管理"')) throw new Error(`defect panel is missing aria-label: ${defectHtml}`)
-const defectText = defectHtml.replace(/<[^>]*>/g, '').trim()
-if (defectText !== '') throw new Error(`defect panel must be blank, got text: ${JSON.stringify(defectText)}`)
-
-// 「测试用例」页（api-cases）不是模块默认 landing，服务端渲染到不了；
-// 改为断言构建产物里确实带节点流页面的关键文案，防止组件没接进 renderer / 被 tree-shake。
-// esbuild 默认把非 ASCII 转成 \uXXXX，先还原再匹配。
+// 设置页与开关提示必须在产物里（主面板默认不渲染设置页，用构建产物校验）。
 const clientBundle = await readFile(new URL('../dist/client/client.js', import.meta.url), 'utf8')
 const clientBundleText = clientBundle.replace(/\\u([0-9a-fA-F]{4})/g, (_all, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
-for (const expected of ['新建节点流', '还没有节点流，新建一个从两个接口开始。', '执行结果', '提取变量', '历史执行']) {
-  if (!clientBundleText.includes(expected)) throw new Error(`api-cases node flow page is missing ${JSON.stringify(expected)}`)
+for (const expected of [
+  '顶部菜单',
+  '左侧子菜单',
+  '默认开启，不可关闭',
+  '开关修改后立即保存',
+  '/qa/api/settings',
+  '/qa/api/function-modules',
+  '/qa/api/business-rules',
+  '新建功能模块',
+  '新建业务规则',
+  '新建用例',
+]) {
+  assert(clientBundleText.includes(expected), `workbench bundle is missing ${JSON.stringify(expected)}`)
 }
+
+// 「测试用例」页（api:cases 节点流）不是默认激活子页，SSR 到不了；
+// 改为断言构建产物确实带节点流页面关键文案（esbuild 会把非 ASCII 转成 \\uXXXX）。
+for (const expected of ['新建节点流', '还没有节点流，新建一个从两个接口开始。', '执行结果', '提取变量', '历史执行']) {
+  assert(clientBundleText.includes(expected), `api-cases node flow page is missing ${JSON.stringify(expected)}`)
+}
+assert(!clientBundleText.includes('qa-defect-blank-undefined'), 'bundle leaked undefined class names')
 
 console.log('client smoke ok')
 console.log(`module id: ${captured.id}`)
 console.log(`slots (${registeredSlots.length}): ${registeredSlots.map((slot) => (slot.meta.name === 'main' ? `main:${slot.meta.key}` : `sidebar:${slot.meta.id}`)).join(', ')}`)
 console.log(`sidebar entries: ${sidebars.map((slot) => `${slot.meta.id}@${slot.meta.order}=${slot.meta.label()}`).join(' | ')}`)
-console.log(`rendered bytes: project=${projectHtml.length} api=${apiHtml.length} web=${webHtml.length} app=${appHtml.length} perf=${perfHtml.length} db=${dbHtml.length} defect=${defectHtml.length}`)
+console.log(`rendered bytes: main=${mainHtml.length} icon=${iconMarkup.length}`)
