@@ -395,6 +395,14 @@ export const generatedCasesSchema = z.object({
   notes: z.string().trim().max(2000).optional(),
 })
 
+/** 「生成并运行」：生成用例后立刻用节点流执行（需要环境；接口场景会先落一条草稿节点流）。 */
+export const generateAndRunRequest = generateCasesRequest.extend({
+  environmentId: z.string().regex(/^ENV-\d{3,}$/),
+  variables: z.record(z.string(), z.string()).optional(),
+  timeoutMs: z.number().int().min(1000).max(60000).optional(),
+})
+export type GenerateAndRunRequest = z.infer<typeof generateAndRunRequest>
+
 export const testCaseCreate = z.object({
   title: z.string().trim().min(1).max(200),
   kind: CASE_KIND.optional(),

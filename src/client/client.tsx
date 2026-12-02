@@ -2085,30 +2085,44 @@ window.__ModuleLoader__.load({
     function GenerateCasesDrawer(props: { target: 'interface' | 'scenario'; targetId: string; targetName: string; onClose: () => void }): JSX.Element {
       const [count, setCount] = useState('3')
       const [focus, setFocus] = useState('')
+      const [envId, setEnvId] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
+      const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
       const [result, setResult] = useState<{
         created: Array<{ id: string; title: string; priority: string; steps: string[] }>
         model: string
         notes: string | null
+        run: { id: string; status: string; error?: string | null; steps?: Array<{ name: string; status: string; ms: number; error?: string | null }> } | null
+        scenario: { id: string; name: string } | null
       } | null>(null)
-      const submit = async (event: React.FormEvent): Promise<void> => {
-        event.preventDefault()
+      const submit = async (execute: boolean): Promise<void> => {
         setBusy(true)
         setError(null)
         try {
-          const endpoint =
+          const base =
             props.target === 'interface'
-              ? `/qa/api/interfaces/${encodeURIComponent(props.targetId)}/generate-cases`
-              : `/qa/api/scenarios/${encodeURIComponent(props.targetId)}/generate-cases`
-          const data = await call(endpoint, {
+              ? `/qa/api/interfaces/${encodeURIComponent(props.targetId)}`
+              : `/qa/api/scenarios/${encodeURIComponent(props.targetId)}`
+          if (execute && !envId) {
+            setError('生成并运行需要先选择执行环境')
+            setBusy(false)
+            return
+          }
+          const data = await call(`${base}/${execute ? 'generate-and-run' : 'generate-cases'}`, {
             method: 'POST',
-            body: JSON.stringify({ count: Number(count), focus: focus.trim() || undefined }),
+            body: JSON.stringify({
+              count: Number(count),
+              focus: focus.trim() || undefined,
+              environmentId: execute ? envId : undefined,
+            }),
           })
           setResult({
             created: (data.created ?? []) as Array<{ id: string; title: string; priority: string; steps: string[] }>,
             model: String(data.model ?? ''),
             notes: (data.notes as string | null) ?? null,
+            run: (data.run as { id: string; status: string } | undefined) ?? null,
+            scenario: (data.scenario as { id: string; name: string } | undefined) ?? null,
           })
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err))
@@ -2123,7 +2137,7 @@ window.__ModuleLoader__.load({
         result === null
           ? h(
               'form',
-              { className: 'qa-form', onSubmit: submit },
+              { className: 'qa-form', onSubmit: (event: React.FormEvent) => event.preventDefault() },
               h(
                 'div',
                 { className: 'qa-hint' },
@@ -2143,10 +2157,22 @@ window.__ModuleLoader__.load({
               ),
               h(Field, { label: '关注点（可选）' }, h('input', { value: focus, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setFocus(event.target.value), placeholder: '例如：优先覆盖异常与边界' })),
               h(
+                Field,
+                { label: '执行环境（生成并运行必填）' },
+                h(
+                  'select',
+                  { className: 'qa-select', value: envId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvId(event.target.value) },
+                  h('option', { value: '' }, '不运行 / 请选择环境…'),
+                  (envs.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} ${item.name}`)),
+                ),
+              ),
+              h('div', { className: 'qa-hint' }, '「生成并运行」会先建一条草稿节点流再立即执行（接口场景为单节点；节点流场景直接执行原流程），执行记录可在测试报告查看。'),
+              h(
                 'div',
                 { className: 'qa-form-actions' },
                 h('button', { type: 'button', className: 'qa-btn', onClick: props.onClose }, '取消'),
-                h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '生成中…' : '生成用例'),
+                h('button', { type: 'button', className: 'qa-btn', disabled: busy, onClick: () => void submit(false) }, busy ? '生成中…' : '只生成'),
+                h('button', { type: 'button', className: 'qa-btn qa-btn-primary', disabled: busy, onClick: () => void submit(true) }, busy ? '执行中…' : '生成并运行'),
               ),
             )
           : h(
@@ -2154,6 +2180,43 @@ window.__ModuleLoader__.load({
               null,
               h('div', { className: 'qa-hint' }, `已生成 ${result.created.length} 条用例草稿（模型 ${result.model}）。在「测试用例」页确认后才会生效。`),
               result.notes ? h('div', { className: 'qa-hint' }, result.notes) : null,
+              result.run
+                ? h(
+                    'div',
+                    { className: 'qa-panel' },
+                    h(
+                      'div',
+                      { className: 'qa-panel-head' },
+                      h('h3', null, `已生成并运行 ${result.run.id}`),
+                      h(Badge, { status: result.run.status }),
+                    ),
+                    result.scenario ? h('div', { className: 'qa-hint' }, `已创建草稿节点流 ${result.scenario.id}「${result.scenario.name}」，可到「用例编排 → 测试用例」继续编排。`) : null,
+                    result.run.error ? h('div', { className: 'qa-hint' }, `失败原因：${result.run.error}`) : null,
+                    result.run.steps && result.run.steps.length > 0
+                      ? h(
+                          'table',
+                          { className: 'qa-table' },
+                          h('thead', null, h('tr', null, h('th', null, '节点'), h('th', null, '状态'), h('th', null, '耗时'))),
+                          h(
+                            'tbody',
+                            null,
+                            result.run.steps.map((step) =>
+                              h(
+                                'tr',
+                                { key: step.name },
+                                h('td', null, step.name),
+                                h('td', null, h(Badge, { status: step.status })),
+                                h('td', { className: 'qa-mono' }, `${step.ms} ms`),
+                              ),
+                            ),
+                          ),
+                        )
+                      : null,
+                    result.run.status !== 'passed' && !result.run.error
+                      ? h('div', { className: 'qa-hint' }, '运行未通过：可到「测试报告」查看断言明细，并对失败节点做 AI 归因或一键建缺陷。')
+                      : null,
+                  )
+                : null,
               h(
                 'div',
                 { className: 'qa-panel' },

@@ -442,5 +442,11 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - 按场景：「接口自动化 → 用例编排 → 测试用例」页「按场景生成用例」，`POST /qa/api/scenarios/:id/generate-cases`，
   工具 `qa_generate_cases_for_scenario`；证据为节点流步骤（含各接口 method/path/断言/提取），
   `TestCase.scenarioId` 回链；输出契约同 `generatedCasesSchema`，同样只写草稿、不自动执行。
-- 工具总数 17→19；两个抽屉共用 `GenerateCasesDrawer`（target=interface|scenario）。早期模型提案中的
+- 「生成并运行」（v1.1.1-dev.0）：接口入口 `POST /qa/api/interfaces/:id/generate-and-run`、
+  场景入口 `POST /qa/api/scenarios/:id/generate-and-run`；请求体在 `generateCasesRequest` 基础上加
+  `environmentId`（必填）、`variables?`、`timeoutMs?`（1–60s）。接口入口先落一条**单节点草稿节点流**
+  （`N1` request，接口断言/提取复制为节点断言/提取，`createdBy='ai'`），再同步执行；场景入口直接执行原节点流。
+  两者都返回 `{ created, model, notes, run?, scenario?, result }`，Run 仍走统一脱敏与 RUN- 编号。
+- 工具总数 17→19；两个抽屉共用 `GenerateCasesDrawer`（target=interface|scenario），可只生成或生成并运行
+  （两工具均支持可选 `environmentId`，提供时走后端 generate-and-run）。早期模型提案中的
   `type/bindings/TestStep` 仍未落地。

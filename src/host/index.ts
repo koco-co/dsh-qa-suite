@@ -25,6 +25,7 @@ import {
   functionModuleCreate,
   functionModulePatch,
   generateCasesRequest,
+  generateAndRunRequest,
   generatedCasesSchema,
   interfaceCreate,
   interfaceImport,
@@ -782,6 +783,54 @@ export function apply(ctx: {
     return { created, model: `${selection.provider}/${selection.model}`, notes: parsed.data.notes ?? null }
   }
 
+  /** 同步执行一条节点流并落 Run 记录（场景执行与「生成并运行」共用，统一脱敏）。 */
+  const executeScenarioAndRecord = async (
+    scenario: Scenario,
+    env: Environment,
+    input: { variables?: Record<string, string>; timeoutMs?: number },
+  ): Promise<{ run: Run; result: Awaited<ReturnType<typeof executeScenario>> }> => {
+    if (!domain) throw new HttpError(503, '测试资产存储尚未就绪，请稍后重试')
+    const interfaceTable = domain.table<Interface>('interfaces')
+    const runTable = domain.table<Run>('runs')
+    const envSecrets = env.variables.filter((item) => item.secret).map((item) => item.value)
+    const startedAt = nowIso()
+    const outcome = await executeScenario({
+      scenario,
+      environment: env,
+      lookupInterface: (key) => Promise.resolve(interfaceTable.get(key)).then((v) => v ?? null),
+      variables: input.variables,
+      timeoutMs: input.timeoutMs,
+    })
+    const finishedAt = nowIso()
+    const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+    const run: Run = {
+      id: runId,
+      projectId: DEFAULT_PROJECT_ID,
+      kind: 'scenario',
+      interfaceId: null,
+      environmentId: env.id,
+      request: { method: 'GET', url: `scenario://${scenario.id}`, headers: {}, body: null },
+      response: null,
+      assertions: [],
+      extracted: Object.fromEntries(
+        Object.entries(outcome.extracted).map(([key, value]) => [key, redactText(value, envSecrets) ?? value]),
+      ),
+      steps: redactRunSteps(outcome.steps, envSecrets),
+      artifacts: [],
+      defectId: null,
+      analysis: null,
+      status: outcome.status,
+      error: redactText(outcome.error, envSecrets),
+      startedAt,
+      finishedAt,
+      createdAt: startedAt,
+      updatedAt: finishedAt,
+      createdBy: 'human',
+    }
+    await runTable.put(runId, run)
+    return { run, result: outcome }
+  }
+
   if (ctx.tools) {
     try {
       disposeTools = registerQaTools(ctx.tools, { token, getOrigin: origin })
@@ -861,7 +910,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.1.0-dev.0',
+        version: '1.1.1-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1438,6 +1487,60 @@ export function apply(ctx: {
       return
     }
 
+    if (method === 'POST' && /^\/qa\/api\/interfaces\/([^/]+)\/generate-and-run$/.test(path)) {
+      const match = /^\/qa\/api\/interfaces\/([^/]+)\/generate-and-run$/.exec(path) as RegExpExecArray
+      const interfaceId = decodeURIComponent(match[1])
+      const iface = await interfaces.get(interfaceId)
+      if (!iface) throw new HttpError(404, `接口不存在：${interfaceId}`)
+      const input = generateAndRunRequest.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const rawEnv = await environments.get(input.data.environmentId)
+      if (!rawEnv) throw new HttpError(404, `环境不存在：${input.data.environmentId}`)
+      if (!domain) throw new HttpError(503, '测试资产存储尚未就绪，请稍后重试')
+      const env = await resolveEnvironment(rawEnv)
+      const generated = await generateCasesForInterface(iface, {
+        count: input.data.count,
+        focus: input.data.focus,
+      })
+      const scenarioTable = domain.table<Scenario>('scenarios')
+      const scenarioId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'scenario')
+      const at = nowIso()
+      const scenario: Scenario = {
+        id: scenarioId,
+        projectId: DEFAULT_PROJECT_ID,
+        name: `接口场景：${iface.name}`,
+        description: `由「生成并运行」根据接口 ${iface.id} 自动创建，可继续编排为多步业务流程。`,
+        steps: [
+          {
+            nodeId: 'N1',
+            name: `调用 ${iface.method} ${iface.path}`,
+            kind: 'request',
+            interfaceId: iface.id,
+            waitMs: 0,
+            assertions: iface.assertions,
+            extracts: iface.extracts,
+          },
+        ],
+        status: 'draft',
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'ai',
+      }
+      await scenarioTable.put(scenarioId, scenario)
+      const { run, result } = await executeScenarioAndRecord(scenario, env, {
+        variables: input.data.variables,
+        timeoutMs: input.data.timeoutMs,
+      })
+      send(res, 201, {
+        ok: true,
+        ...generated,
+        scenario,
+        run,
+        result,
+      })
+      return
+    }
+
     if (method === 'GET' && path === '/qa/api/dependencies') {
       const all = await collect(interfaces)
       const graph = buildDependencyGraph(all, nowIso())
@@ -1566,6 +1669,28 @@ export function apply(ctx: {
       return
     }
 
+    if (method === 'POST' && /^\/qa\/api\/scenarios\/([^/]+)\/generate-and-run$/.test(path)) {
+      const match = /^\/qa\/api\/scenarios\/([^/]+)\/generate-and-run$/.exec(path) as RegExpExecArray
+      const scenarioId = decodeURIComponent(match[1])
+      const scenario = await scenarios.get(scenarioId)
+      if (!scenario) throw new HttpError(404, `节点流不存在：${scenarioId}`)
+      const input = generateAndRunRequest.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const rawEnv = await environments.get(input.data.environmentId)
+      if (!rawEnv) throw new HttpError(404, `环境不存在：${input.data.environmentId}`)
+      const env = await resolveEnvironment(rawEnv)
+      const generated = await generateCasesForScenario(scenario, {
+        count: input.data.count,
+        focus: input.data.focus,
+      })
+      const { run, result } = await executeScenarioAndRecord(scenario, env, {
+        variables: input.data.variables,
+        timeoutMs: input.data.timeoutMs,
+      })
+      send(res, 201, { ok: true, ...generated, run, result })
+      return
+    }
+
     const scenarioMatch = /^\/qa\/api\/scenarios\/([^/]+)(\/execute)?$/.exec(path)
     if (method === 'GET' && scenarioMatch && !scenarioMatch[2]) {
       const id = decodeURIComponent(scenarioMatch[1])
@@ -1683,42 +1808,11 @@ export function apply(ctx: {
         return
       }
 
-      const startedAt = nowIso()
-      const outcome = await executeScenario({
-        scenario,
-        environment: env,
-        lookupInterface: (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null),
+      const { run, result } = await executeScenarioAndRecord(scenario, env, {
         variables: input.data.variables,
         timeoutMs: input.data.timeoutMs,
       })
-      const finishedAt = nowIso()
-      const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
-      const run: Run = {
-        id: runId,
-        projectId: DEFAULT_PROJECT_ID,
-        kind: 'scenario',
-        interfaceId: null,
-        environmentId: env.id,
-        request: { method: 'GET', url: `scenario://${scenario.id}`, headers: {}, body: null },
-        response: null,
-        assertions: [],
-        extracted: Object.fromEntries(
-          Object.entries(outcome.extracted).map(([key, value]) => [key, redactText(value, envSecrets) ?? value]),
-        ),
-        steps: redactRunSteps(outcome.steps, envSecrets),
-        artifacts: [],
-        defectId: null,
-        analysis: null,
-        status: outcome.status,
-        error: redactText(outcome.error, envSecrets),
-        startedAt,
-        finishedAt,
-        createdAt: startedAt,
-        updatedAt: finishedAt,
-        createdBy: 'human',
-      }
-      await runs.put(runId, run)
-      send(res, 200, { ok: true, run, result: outcome })
+      send(res, 200, { ok: true, run, result })
       return
     }
 

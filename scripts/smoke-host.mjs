@@ -427,6 +427,29 @@ expect(
   `按场景生成用例失败：${JSON.stringify(scenarioGenerate.body)}`,
 )
 
+const interfaceRun = await api('/qa/api/interfaces/API-001/generate-and-run', {
+  method: 'POST',
+  body: JSON.stringify({ count: 1, environmentId: 'ENV-001' }),
+})
+expect(
+  interfaceRun.status === 201 &&
+    interfaceRun.body.created.length === 1 &&
+    interfaceRun.body.scenario?.status === 'draft' &&
+    interfaceRun.body.scenario?.steps?.[0]?.interfaceId === 'API-001' &&
+    interfaceRun.body.run?.status === 'passed' &&
+    interfaceRun.body.run?.kind === 'scenario',
+  `接口生成并运行失败：${JSON.stringify(interfaceRun.body)}`,
+)
+
+const scenarioGenerateRun = await api('/qa/api/scenarios/SCN-001/generate-and-run', {
+  method: 'POST',
+  body: JSON.stringify({ count: 1, environmentId: 'ENV-001', focus: '主流程冒烟' }),
+})
+expect(
+  scenarioGenerateRun.status === 201 && scenarioGenerateRun.body.run?.status === 'passed' && scenarioGenerateRun.body.created.length === 1,
+  `场景生成并运行失败：${JSON.stringify(scenarioGenerateRun.body)}`,
+)
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const pollRun = async (runId) => {
   for (let i = 0; i < 50; i += 1) {
@@ -457,8 +480,9 @@ const slowScenario = await api('/qa/api/scenarios', {
     ],
   }),
 })
-expect(slowScenario.status === 200 && slowScenario.body.item.id === 'SCN-002', `可取消节点流创建失败：${JSON.stringify(slowScenario.body)}`)
-const cancelTarget = await api('/qa/api/scenarios/SCN-002/execute?async=1', {
+expect(slowScenario.status === 200 && /^SCN-\d{3,}$/.test(slowScenario.body.item.id), `可取消节点流创建失败：${JSON.stringify(slowScenario.body)}`)
+const slowScenarioId = slowScenario.body.item.id
+const cancelTarget = await api(`/qa/api/scenarios/${slowScenarioId}/execute?async=1`, {
   method: 'POST',
   body: JSON.stringify({ environmentId: 'ENV-001' }),
 })
@@ -477,9 +501,9 @@ expect(
 )
 const scenarioList = await api('/qa/api/scenarios?limit=10')
 expect(
-  scenarioList.body.items.length === 2 &&
+  scenarioList.body.items.length >= 3 &&
     scenarioList.body.items.some((item) => item.id === 'SCN-001') &&
-    scenarioList.body.items.some((item) => item.id === 'SCN-002'),
+    scenarioList.body.items.some((item) => item.id === slowScenarioId),
   `节点流列表错误：${JSON.stringify(scenarioList.body)}`,
 )
 const badScenario = await api('/qa/api/scenarios', {
@@ -608,6 +632,14 @@ const toolGenerateScenario = await registeredTools.get('qa_generate_cases_for_sc
 expect(
   toolGenerateScenario.created.length === 1 && toolGenerateScenario.created[0].scenarioId === 'SCN-001',
   `qa_generate_cases_for_scenario 失败：${JSON.stringify(toolGenerateScenario)}`,
+)
+
+const toolGenerateRun = await registeredTools
+  .get('qa_generate_cases_for_interface')
+  .execute({ interfaceId: 'API-001', count: 1, environmentId: 'ENV-001' }, undefined)
+expect(
+  toolGenerateRun.created.length === 1 && toolGenerateRun.run?.status === 'passed',
+  `工具生成并运行失败：${JSON.stringify(toolGenerateRun)}`,
 )
 
 const toolGenerate = await registeredTools.get('qa_generate_cases_for_interface').execute({ interfaceId: 'API-006', count: 1, focus: '冒烟：工具生成' }, undefined)
@@ -765,12 +797,12 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.1.0-dev.0' &&
+  health2.body.version === '1.1.1-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
     health2.body.storage.tables.runs >= 2 &&
-    health2.body.storage.tables.scenarios === 3 &&
+    health2.body.storage.tables.scenarios >= 3 &&
     health2.body.storage.tables.environments === 2 &&
     health2.body.storage.tables.functionModules === 1 &&
     health2.body.storage.tables.businessRules === 1 &&
@@ -788,7 +820,7 @@ console.log(`- routes: ${['bootstrap', 'health', 'overview', 'docs', 'testpoints
 console.log(`- ids: ${doc.body.item.id}, ${tp.body.item.id}, ${cs.body.item.id}`)
 console.log(`- overview: docs=${overview.body.counts.docs} tp=${overview.body.counts.testpoints} cases=${overview.body.counts.cases}`)
 console.log(`- tools: ${registeredTools.size} 个 qa.* 工具；preset test-mode ${preset ? 'ok' : 'missing'}`)
-console.log(`- v1.1: 生成用例=${generatedIds.join(',')} 场景生成=${scenarioGenerate.body.created.map((item) => item.id).join(',')} 工具生成=${toolGenerate.created[0].id}`)
+console.log(`- v1.1: 生成用例=${generatedIds.join(',')} 场景生成=${scenarioGenerate.body.created.map((item) => item.id).join(',')} 生成并运行=${interfaceRun.body.run.id}/${scenarioGenerateRun.body.run.id} 工具生成=${toolGenerate.created[0].id}`)
 console.log(`- m4: 功能模块=${fm.body.item.id} 规则=${br.body.item.id} 用例=${funcCase.body.item.id} settings.web=${settingsPatch.body.settings.modules.web}`)
 console.log(`- deps: 接口=${dep.stats.registeredInterfaces} 关联=${dep.stats.linkedInterfaces} 映射=${dep.stats.mappingCount} 待验证=${dep.stats.pendingCount}`)
 console.log(`- m3: scenario=${scenario.body.item.id} steps=${scenarioRun.body.run.steps.length} status=${scenarioRun.body.run.status} 变量=${scenarioRun.body.run.extracted.domain}`)

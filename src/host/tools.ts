@@ -466,6 +466,10 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
           interfaceId: { type: 'string', description: '接口编号，例如 API-001' },
           count: { type: 'number', description: '期望生成数量 1–10，默认 3' },
           focus: { type: 'string', description: '关注点或约束，例如「优先覆盖异常与边界」' },
+          environmentId: {
+            type: 'string',
+            description: '可选：填环境编号时改为「生成并运行」（先建一条草稿节点流并立即执行），需提供环境',
+          },
         },
         required: ['interfaceId'],
         additionalProperties: false,
@@ -478,6 +482,8 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
             created: { type: 'array', items: { type: 'object', additionalProperties: true } },
             model: { type: 'string' },
             notes: { type: 'string' },
+            run: { type: 'object', additionalProperties: true },
+            scenario: { type: 'object', additionalProperties: true },
           },
           required: ['ok', 'created', 'model'],
           additionalProperties: true,
@@ -488,9 +494,15 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         const args = asRecord(rawArgs)
         const interfaceId = readString(args.interfaceId, 'interfaceId')
         const count = typeof args.count === 'number' ? args.count : undefined
-        const body = await request(`/qa/api/interfaces/${encodeURIComponent(interfaceId)}/generate-cases`, {
+        const environmentId = readOptionalString(args.environmentId)
+        const suffix = environmentId ? 'generate-and-run' : 'generate-cases'
+        const body = await request(`/qa/api/interfaces/${encodeURIComponent(interfaceId)}/${suffix}`, {
           method: 'POST',
-          body: JSON.stringify({ count, focus: readOptionalString(args.focus) }),
+          body: JSON.stringify({
+            count,
+            focus: readOptionalString(args.focus),
+            environmentId: environmentId ?? undefined,
+          }),
         })
         return body
       },
@@ -505,6 +517,10 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
           scenarioId: { type: 'string', description: '节点流编号，例如 SCN-001' },
           count: { type: 'number', description: '期望生成数量 1–10，默认 3' },
           focus: { type: 'string', description: '关注点或约束' },
+          environmentId: {
+            type: 'string',
+            description: '可选：填环境编号时改为「生成并运行」（生成后立即执行该节点流），需提供环境',
+          },
         },
         required: ['scenarioId'],
         additionalProperties: false,
@@ -527,9 +543,15 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         const args = asRecord(rawArgs)
         const scenarioId = readString(args.scenarioId, 'scenarioId')
         const count = typeof args.count === 'number' ? args.count : undefined
-        const body = await request(`/qa/api/scenarios/${encodeURIComponent(scenarioId)}/generate-cases`, {
+        const environmentId = readOptionalString(args.environmentId)
+        const suffix = environmentId ? 'generate-and-run' : 'generate-cases'
+        const body = await request(`/qa/api/scenarios/${encodeURIComponent(scenarioId)}/${suffix}`, {
           method: 'POST',
-          body: JSON.stringify({ count, focus: readOptionalString(args.focus) }),
+          body: JSON.stringify({
+            count,
+            focus: readOptionalString(args.focus),
+            environmentId: environmentId ?? undefined,
+          }),
         })
         return body
       },
