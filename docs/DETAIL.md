@@ -16,7 +16,7 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（v1.10.0：UI 全面对齐 DSH 原生 + 7 模块真实可用 + AI 会话联动）
+## 当前状态（v1.10.1：UI 全面对齐 DSH 原生 + 7 模块真实可用 + 新手可用性收口）
 
 - 宿主侧打开 `qa_suite` 存储域（`storageDomain` v8，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
@@ -176,3 +176,12 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - 页面结构：移除模块顶部重复大标题带，只保留内容区 h1 20/500 + 一句话副标题；60 个子页全部补副标题；设置页去重并收窄到 960。
 - 新手视角修复：7 处禁用按钮补原因 title；Empty 组件支持图标/标题/说明/CTA 并铺到关键空态；导出报告状态与时间本地化；缺陷关闭后可重新打开、关联运行可点；DB 表/视图改原生列表行、示例数据可横向滚动；APP 自动化用例页、执行计划/Web 用例抽屉、SQL 查询统一原生表单。
 - 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（host smoke + client smoke 724 断言）全绿；全页一致性扫描 60 页 0 问题；真实宿主逐页截图 0 console error；版本 1.10.0。
+
+## v1.10.1（2026-12-03，新手可用性收口）
+
+- ADR-0047 固化可用性硬性规则：只读页必须有下一步入口、空态必须有 CTA、规划页必须给可点替代、禁用必须有可见原因、设置保存必须有反馈、实现噪音路径脱敏。
+- 页内导航桥 `workbenchNavigator` + `QaNavButton`/`QaQuickLinks`：项目概览「需要跟进」4 个直达按钮；8 个只读/分析页补下一步入口；12 个规划页给出可点击替代；点击保持面板常驻。
+- 设置：版本号展示、子菜单搜索过滤 + 无结果 Empty + 「清空搜索」、开关保存后 1.6s「已保存」；内容标题统一 h1。
+- 可解释性：测试用例流程说明、测试报告三步引导、KPI 中文 hint、经验沉淀表单说明/删除确认/本地时间、AI 抽屉禁用原因与提示。
+- 可读性：依赖图谱默认参数流向 + 视图说明，全局拓扑节点 220×64、字号提升、方法图例、token 化颜色；仓库路径只显示末两级（title 全路径）；AI 助手浮钮降级为白底次要按钮避免遮挡表格操作。
+- 质量：`pnpm typecheck` / `pnpm build` / `pnpm test` 全绿（client smoke 724 断言）；`pnpm test:web` 通过；一致性扫描 60 页 0 问题；真实宿主 61 页截图 0 console error；版本 1.10.1。

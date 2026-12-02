@@ -1,6 +1,6 @@
 # v1.10.0 交付报告：UI 全面对齐 DSH 原生插件
 
-> 状态：已交付（2026-12-03）｜适用版本：`1.10.0`｜决策：ADR-0046｜规范：docs/reference/ui-spec-v1.10.md
+> 状态：已交付（2026-12-03；补丁 `1.10.1`）｜适用版本：`1.10.1`｜决策：ADR-0046 / ADR-0047｜规范：docs/reference/ui-spec-v1.10.md
 
 ## 1. 本轮目标（用户指令 m02779）
 
@@ -47,10 +47,11 @@
 | `pnpm typecheck` | 通过 |
 | `pnpm build` | 通过（host/client/runner 三产物） |
 | `pnpm test`（host smoke + client smoke） | host smoke 全绿；client smoke **724 断言**通过 |
-| `pnpm test:web`（真实 Chrome） | 见本轮执行记录（smoke-web 覆盖 Web 脚本执行 + 证据） |
+| `pnpm test:web`（真实 Chrome） | 通过：RUN-001 passed（browser=158.0.8127.91，证据 `screenshots/final.png` + `trace.zip`），RUN-002 预期失败证据齐全，PDF 导出 123,819 字节 |
 | 全页一致性扫描 | 7 模块 **60 子页**：内容区横向溢出 0、表格溢出 0、按钮高度集合 ⊂ {36,28}、禁用无 title 0、重复按钮 0、缺标题/副标题 0 |
-| 真实宿主 GUI | 逐页截图 60 页（`artifacts/ui-audit/after-v110/`，gitignored），0 console error；设置、接口详情抽屉、导入模态、Web 新建脚本抽屉人工复核与原生一致 |
+| 真实宿主 GUI | 逐页截图 **61 页**（`artifacts/ui-audit/after-v110/`，gitignored），0 console error；设置、接口详情抽屉、导入模态、Web 新建脚本抽屉人工复核与原生一致；改动前对照在 `artifacts/ui-audit/before-v110/` |
 | 计数一致性 | `/qa/api/health` storage 表计数与 `/qa/api/overview` 一致（docs=2 / cases=36 / runs=24 / interfaces=20 / defects=2） |
+| 新手可用性复测（v1.10.1） | 只读页下一步入口、规划页可跳转、设置搜索/保存反馈、禁用可见原因、路径脱敏均逐项 GUI 复测；依赖图谱图例 + 默认参数流向；抽查 0 console error |
 
 ## 4. 效果对比（before → after）
 
@@ -63,6 +64,24 @@
 | 页面标题 | 模块标题带 + 页面标题（两个 20px 标题） | 仅内容区 h1 20/500 + 副标题 |
 | 空态 | 纯文字 | 图标 + 标题 + 说明 + CTA |
 | 设置页 | 标题重复 + 全宽 1280 | 单标题 + 960 内容列 + 搜索 |
+
+### 4.1 关键页前后截图清单（`artifacts/ui-audit/`，gitignored，不入库）
+
+| 页面 | 改前（v1.9 / v1.10 前） | 改后（v1.10.1） |
+|---|---|---|
+| 项目概览 | `before-v110/项目测试管理__项目概览.png` | `after-v110/01__项目测试管理__项目概览.png` |
+| 测试用例 | `before-v110/项目测试管理__测试用例.png` | `after-v110/08__项目测试管理__测试用例.png` |
+| 接口管理 | `before-v110/接口自动化测试__接口管理.png` | `after-v110/22__接口自动化测试__接口管理.png` |
+| 依赖图谱 | `before-v110/接口自动化测试__依赖图谱.png` | `after-v110/23__接口自动化测试__依赖图谱.png` |
+| 测试报告 | `before-v110/接口自动化测试__测试报告.png` | `after-v110/31__接口自动化测试__测试报告.png` |
+| 设置 | `before-v110/设置__工作台设置.png` | `after-v110/61__设置.png` |
+| APP 设备管理 | `before-v110/APP自动化测试__设备管理.png` | `after-v110/40__APP自动化测试__设备管理.png` |
+| 性能压测记录 | `before-v110/性能测试__压测记录.png` | `after-v110/55__性能测试__压测记录.png` |
+| 数据库连接 | `before-v110/数据库测试__数据库连接.png` | `after-v110/56__数据库测试__数据库连接.png` |
+| 缺陷列表 | `before-v110/缺陷管理__缺陷列表.png` | `after-v110/60__缺陷管理__缺陷列表.png` |
+| APP 设备工作台（规划页） | `before-v110/APP自动化测试__设备工作台.png` | `after-v110/41__APP自动化测试__设备工作台.png` |
+
+> 全量 61 页编号清单见 `artifacts/ui-audit/after-v110/index.json`（含每页标题，0 console error）。
 
 ## 5. 有意偏离（已登记 ADR-0046）
 
@@ -80,6 +99,45 @@
 
 ## 7. 版本与提交
 
-- 版本 `1.10.0`（`package.json` 与 `/qa/api/health` 一致，host smoke 断言同步）。
-- 文档：本报告、`docs/reference/ui-spec-v1.10.md`、ADR-0045/0046、roadmap/scope/DETAIL/docs/README 同步。
-- 提交按主题拆分：`feat` UI 系统对齐与页面模板、`fix` 新手可用性缺陷修复、`docs` v1.10 规范与报告、`chore` 版本号。
+- 版本线：基线 `1.10.0`；补丁 **`1.10.1`**（`package.json` 与 `/qa/api/health` 一致，host smoke 版本断言同步）。
+- 文档：本报告、`docs/reference/ui-spec-v1.10.md`、ADR-0045/0046/0047、roadmap/scope/DETAIL/docs/README 同步。
+- 提交按主题拆分：
+  - `89b5ee9` feat: 工作台 UI 组件层与页面模板对齐 DSH 原生（含新手可用性修复）
+  - `dc4fcf3` fix: 导出报告状态与时间统一为本地中文口径
+  - `e2d0a14` chore: 版本号升至 1.10.0
+  - `1903b74` docs: 补充 v1.10 UI 规范、ADR 与交付报告
+  - `fix: 补齐工作台新手可用性入口与设置反馈（v1.10.1）`（本轮客户端收口，提交号见 `git log`）
+  - `docs: 增补 v1.10.1 可用性规则与交付记录`
+  - `chore: 版本号升至 1.10.1`
+
+## 8. v1.10.1 补丁（提交后可用性收口）
+
+v1.10.0 提交后，按无经验用户视角对 **61 页 / 92 次非破坏性点击** 的审计结果继续收口。原则：只读页必须有下一步入口；空态必须有 CTA；禁用必须有可见原因；设置操作必须有保存反馈（ADR-0047）。
+
+### 8.1 入口与可操作性
+
+- 新增页内导航桥 `workbenchNavigator` + `QaNavButton` / `QaQuickLinks`：不经过 URL/hash，保持面板常驻。
+- 默认落地页「项目概览 → 需要跟进」由纯文本改为 4 个直达按钮：待确认测试点 / 待确认用例 / 草稿业务规则 / 查看测试报告。
+- 8 个只读/分析页补齐「下一步」入口：知识库、覆盖审计、需求覆盖、公共规范、数据库设计、源码与版本、接口覆盖率、Web 覆盖率；测试规范、业务流程、数据库设计同步补入口。
+- 12 个「规划中」页全部给出当前可用替代并可点击跳转（例如 APP 设备工作台 → 设备管理、性能采集 → 压测记录、Web 探索 → 自动化用例）。
+
+### 8.2 设置与反馈
+
+- 设置页顶部显示插件版本；子菜单搜索真正过滤（不再渲染空分组），无结果给 Empty +「清空搜索」；搜索框宽度修正为 446px。
+- 开关保存后 1.6s 内显示「已保存」，不再出现「改了但不知道有没有保存」。
+
+### 8.3 可解释性与可读性
+
+- 测试用例页新增状态/评审流程说明（新建草稿 → 确认 → 评审）；测试报告「执行」补三步可见引导（选接口 → 选环境 → 执行）。
+- KPI 说明中文化（`status = confirmed` → 「已确认状态」等）；经验沉淀表单补说明、删除二次确认、时间改本地格式。
+- 依赖图谱默认进入「参数流向」并补视图说明；全局拓扑节点放大到 220×64、字号提升、加 GET/POST/PUT/DELETE 图例，颜色改用主题 token。
+- 变更影响/源码与版本：仓库绝对路径只显示末两级，完整路径放 title，降低实现噪音。
+- AI 助手浮钮由橙色主按钮降级为白底次要按钮（避免遮挡表格操作），禁用按钮补可见原因；AI 抽屉在未输入问题时显示「先输入问题再点提问」。
+- 页面内容标题统一为 `h1`（20/500），每页唯一。
+
+### 8.4 验证
+
+- `pnpm typecheck` / `pnpm build` / `pnpm test` 全绿（client smoke **724 断言**）。
+- `pnpm test:web`（真实 Chrome）通过：RUN-001 passed，截图 + trace 证据可读。
+- 全页一致性扫描 60 子页 **0 问题**；真实宿主 61 页截图 **0 console error**（`artifacts/ui-audit/after-v110/`，新编号集）。
+

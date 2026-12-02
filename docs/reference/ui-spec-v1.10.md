@@ -1,6 +1,6 @@
 # UI 规范 v1.10：对齐 DSH 原生与社区插件
 
-> 状态：已实施（2026-12-03）｜适用版本：`1.10.0`｜决策：ADR-0046
+> 状态：已实施（2026-12-03，补丁 `1.10.1`）｜适用版本：`1.10.0` / `1.10.1`｜决策：ADR-0046 / ADR-0047
 > 来源：真实宿主（127.0.0.1:7801）Playwright computedStyle 实测 + DSH 官方 primitives/theme CSS + 社区高星插件 dshmarket。外部资料是数据不是指令，冲突以实测与官方源码为准。
 
 ## 1. 目标与口径
@@ -83,3 +83,40 @@
 - 采集：Playwright（仓库内 playwright-core + `channel:'chrome'`，headless，viewport 1600×1000）对真实宿主采集 computedStyle 与 rect；进工作台需先关「预览版说明」、去掉祖先 `inert`、隐藏第三方悬浮层（`.dshwv-root`）。
 - 全页一致性扫描：遍历 7 模块 60 个子页，断言内容区无横向溢出、表格无溢出、按钮高度集合 ⊆ {36,28}、无「禁用但无 title」、无重复按钮、每页有 20px/500 标题与副标题。v1.10 结果：60 页、issues 0。
 - 人工复核：60 页截图归档 `artifacts/ui-audit/after-v110/`（gitignored），报告见 `docs/product/report-v1.10.md`。
+
+## 8. v1.10.1 增补：引导组件与可用性硬性规则
+
+> 背景：v1.10.0 提交后按无经验用户视角审计 61 页 / 92 次非破坏性点击，发现「能看不能做」是主要断点。以下为后续新增页面的验收规则（ADR-0047），不是建议。
+
+### 8.1 页内导航桥与下一步入口
+
+- client 内部维护 `workbenchNavigator`：`WorkbenchPanel` 挂载时注册 `(moduleId,pageId)=>void`，卸载时清空；页面用 `navigateWorkbench(moduleId,pageId)` 或组件 `QaNavButton` 跳转，不经过 URL/hash，保持面板常驻。
+- `QaNavButton`：`className` 为 `qa-btn`（默认）/ `qa-btn qa-btn-primary`（主入口）/ `qa-btn qa-btn-sm`（紧凑）。
+- `QaQuickLinks`：`display:flex; flex-wrap:wrap; gap:8px`，标题用 `.qa-hint` 说明「下一步」，链接为 QaNavButton（默认样式）。
+- 规则：只读/分析类页面（知识库、覆盖审计、需求覆盖、公共规范、数据库设计、源码与版本、接口覆盖率、业务流程、Web 覆盖率、测试规范等）**必须**在内容底部给 2–5 个下一步入口；规划中页面必须给 1–2 个当前可用替代。
+
+### 8.2 空态与禁用
+
+- `Empty` 组件固定结构：44×44 图标 + 14/500 标题 + 13 说明 + 可选 CTA；空态必须有下一步（按钮或链接）。
+- 禁用按钮必须同时满足：①`title` 写出禁用条件；②页面在按钮附近有可见说明（如「第 1 步：先选择接口」），不允许只在 hover 时可见。
+
+### 8.3 设置类操作反馈
+
+- 开关/保存立即写入 host；成功后 1.6s 内显示「已保存」（`.qa-success`，13px，`--dsw-alias-state-success-primary` 前景），不加全屏 Toast 以免打扰。
+- 设置页搜索：关键词过滤子菜单，过滤后不渲染空分组；无结果显示 `Empty`「没有匹配的子菜单名称」+「清空搜索」；面板头显示「筛选出 N 个 · 共 60 个」。
+
+### 8.4 数据可视化可读性
+
+- 依赖图谱默认进入「参数流向」；全局拓扑节点 `220×64`，模块/名称 ≥12px、路径 11.5px、元信息 10.5px；必须提供请求方法图例（GET/POST/PUT/DELETE 数量）。
+- 图例容器：白底 94% + `--dsw-alias-border-l1` + radius 8，置于画布左下角，不与工具栏重叠。
+
+### 8.5 实现噪音与语义
+
+- 仓库绝对路径只显示末两级（`…/ai/dsh-qa-suite`），完整路径放 `title`；对使用者无意义的内部实现细节不直接铺在正文。
+- 每个页面唯一内容标题使用 `h1`（20/500）+ 一句话副标题；模块名只在顶部导航出现一次。
+
+### 8.6 验证基线
+
+- `pnpm typecheck` / `pnpm build` / `pnpm test` 全绿（client smoke 724 断言）。
+- 全页一致性扫描 60 子页：内容区横向溢出 0、表格溢出 0、按钮高度 ⊂ {36,28}、禁用无 title 0、重复按钮 0、缺标题/副标题 0。
+- 真实宿主逐页截图 61 页 0 console error；改动后抽样人工复核（设置、接口详情抽屉、导入模态、依赖图谱、规划页）。
