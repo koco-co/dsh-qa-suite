@@ -62,6 +62,12 @@ import {
   runAnalysisSchema,
   scenarioCreate,
   scenarioExecuteRequest,
+  sourceAnalyzeRequest,
+  sourceAnalysisSchema,
+  experienceCreate,
+  experiencePatch,
+  environmentImportRequest,
+  rotateSecretRequest,
   scenarioPatch,
   LOCKED_MODULES,
   workspaceSettingsPatch,
@@ -75,6 +81,8 @@ import {
   type Clarification,
   type Defect,
   type DependencyMappingRecord,
+  type ExperienceRecord,
+  type AuditLogRecord,
   type DbConnection,
   type WebFlow,
   type PerfScenario,
@@ -108,6 +116,7 @@ import { stringify as toYaml } from 'yaml'
 import { runPerf } from './perf.js'
 import { buildDependencyGraph } from './dependency.js'
 import { parseNewmanReport } from './newman.js'
+import { readGitDiff, readGitOverview } from './source.js'
 import { MissingVariablesError, joinUrl, substituteVars } from './http-util.js'
 import { parseOpenApi } from './openapi.js'
 import { isPostmanCollection, parsePostmanCollection } from './postman.js'
@@ -217,12 +226,12 @@ type DomainFacility = {
 
 type CounterKind =
   | 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
-  | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow' | 'perf' | 'device' | 'app'
+  | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow' | 'perf' | 'device' | 'app' | 'exp'
 
 const PREFIX: Record<
   CounterKind,
   'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'
-  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP'
+  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP'
 > = {
   doc: 'DOC',
   tp: 'TP',
@@ -244,6 +253,7 @@ const PREFIX: Record<
   perf: 'PERF',
   device: 'DEV',
   app: 'APP',
+  exp: 'EXP',
 }
 
 const nowIso = () => new Date().toISOString()
@@ -514,7 +524,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     name: '演示项目',
     counters: {
       doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0,
+      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0,
     },
     createdAt: at,
     updatedAt: at,
@@ -1171,6 +1181,18 @@ export function apply(ctx: {
     return { run, result: outcome }
   }
 
+  /** 写一条审计日志（只读展示用；写失败不影响主流程）。 */
+  const writeAudit = async (action: string, target: string, detail = ''): Promise<void> => {
+    if (!domain) return
+    try {
+      const at = nowIso()
+      const id = `AUD-${Date.now()}-${randomBytes(3).toString('hex')}`
+      await domain.table<AuditLogRecord>('auditlogs').put(id, { id, at, action, target, detail })
+    } catch {
+      // 审计是旁路，失败不阻断业务动作。
+    }
+  }
+
   const tableOf = <T>(tableName: string): KvTable<T> => {
     if (!domain) throw new HttpError(503, '测试资产存储尚未就绪')
     return domain.table<T>(tableName)
@@ -1379,7 +1401,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.8.0-dev.0',
+        version: '1.8.1-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1540,6 +1562,14 @@ export function apply(ctx: {
           'GET /qa/api/bootstrap',
           'GET /qa/api/overview',
           'POST /qa/api/ai/chat',
+          'GET /qa/api/source/overview',
+          'POST /qa/api/source/analyze',
+          'GET|POST /qa/api/experiences',
+          'GET|PATCH|DELETE /qa/api/experiences/:id',
+          'GET /qa/api/coverage/requirements',
+          'GET /qa/api/audit',
+          'POST /qa/api/environments/import',
+          'POST /qa/api/environments/:id/rotate-secret',
           'GET|POST /qa/api/projects',
           'GET|POST /qa/api/docs',
           'POST /qa/api/docs/import',
@@ -1611,6 +1641,238 @@ export function apply(ctx: {
           'POST /qa/api/smoke',
         ],
       })
+      return
+    }
+
+    /* ---------------- v1.8 Wave3：源码与版本、经验沉淀、覆盖率口径、审计、密钥轮换 ---------------- */
+
+    if (method === 'GET' && path === '/qa/api/source/overview') {
+      try {
+        const overview = readGitOverview(process.cwd())
+        send(res, 200, { ok: true, ...overview })
+      } catch (error) {
+        throw new HttpError(503, error instanceof Error ? error.message : String(error))
+      }
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/source/analyze') {
+      if (!ctx.llm || !ctx.agentDefaultModel) throw new HttpError(503, '当前宿主未提供 llm/agentDefaultModel 服务，无法分析变更影响')
+      const selection = ctx.agentDefaultModel.currentSelection()
+      if (!selection) throw new HttpError(503, '未配置默认模型，请在宿主设置中选择模型后再试')
+      const input = sourceAnalyzeRequest.safeParse(await readJson(req).catch(() => ({})))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      let diff: { stat: string; diff: string }
+      try {
+        diff = readGitDiff(process.cwd())
+      } catch (error) {
+        throw new HttpError(503, error instanceof Error ? error.message : String(error))
+      }
+      const system =
+        '你是资深测试负责人。根据给出的 Git 提交摘要与代码 diff，评估本次变更对测试的影响。' +
+        '只输出一个 JSON 对象：{"summary":"一句话变更影响结论","risks":["风险，必须引用 diff 中的文件/函数"],"testSuggestions":["建议补的测试，指向具体接口/页面行为"]}。' +
+        '风险最多 8 条、建议最多 8 条；不要编造 diff 里没有的文件；中文回答。'
+      const prompt = [
+        '提交摘要：',
+        diff.stat,
+        '',
+        '变更 diff（可能截断）：',
+        diff.diff,
+        '',
+        input.data.hint ? `补充说明：${input.data.hint}` : '',
+      ].join('\n')
+      let text = ''
+      let finish: LlmStreamChunkLike['reason'] | null = null
+      try {
+        const stream = ctx.llm.stream({
+          provider: selection.provider,
+          model: selection.model,
+          system,
+          messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+          temperature: 0.2,
+        })
+        for await (const chunk of stream) {
+          if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+          if (chunk.type === 'finish') finish = chunk.reason ?? null
+        }
+      } catch (error) {
+        throw new HttpError(502, `模型调用失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (!finish || (finish.kind !== 'stop' && finish.kind !== 'tool-calls')) {
+        throw new HttpError(502, `模型调用失败：${finish?.failure?.message ?? finish?.kind ?? '未收到完成事件'}`)
+      }
+      const parsed = sourceAnalysisSchema.safeParse(extractJsonObject(text))
+      if (!parsed.success) throw new HttpError(502, `模型输出无法解析为变更分析 JSON：${parsed.error.issues[0]?.message ?? '格式不符'}`)
+      send(res, 200, { ok: true, ...parsed.data, model: `${selection.provider}/${selection.model}` })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/experiences') {
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 50) || 50, 1), 100)
+      const items = (await collect(tableOf<ExperienceRecord>('experiences'))).sort((a, b) => b.meta.updatedAt.localeCompare(a.meta.updatedAt)).slice(0, limit)
+      send(res, 200, { ok: true, items })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/experiences') {
+      const input = experienceCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'exp')
+      const at = nowIso()
+      const item: ExperienceRecord = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        title: input.data.title,
+        content: input.data.content ?? '',
+        tags: input.data.tags ?? [],
+        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+      }
+      await tableOf<ExperienceRecord>('experiences').put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    if (idMatch('/qa/api/experiences') && method === 'GET') {
+      const id = idMatch('/qa/api/experiences') as string
+      const item = await tableOf<ExperienceRecord>('experiences').get(id)
+      if (!item) throw new HttpError(404, `经验记录不存在：${id}`)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (idMatch('/qa/api/experiences') && method === 'PATCH') {
+      const id = idMatch('/qa/api/experiences') as string
+      const input = experiencePatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const existing = await tableOf<ExperienceRecord>('experiences').get(id)
+      if (!existing) throw new HttpError(404, `经验记录不存在：${id}`)
+      const updated: ExperienceRecord = { ...existing, ...input.data, meta: { ...existing.meta, updatedAt: nowIso() } }
+      await tableOf<ExperienceRecord>('experiences').put(id, updated)
+      send(res, 200, { ok: true, item: updated })
+      return
+    }
+
+    if (idMatch('/qa/api/experiences') && method === 'DELETE') {
+      const id = idMatch('/qa/api/experiences') as string
+      const existing = await tableOf<ExperienceRecord>('experiences').get(id)
+      if (!existing) throw new HttpError(404, `经验记录不存在：${id}`)
+      await tableOf<ExperienceRecord>('experiences').delete?.(id)
+      send(res, 200, { ok: true })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/coverage/requirements') {
+      const docs = await collect(tableOf<Doc>('docs'))
+      const tps = await collect(tableOf<TestPoint>('testpoints'))
+      const cases = await collect(tableOf<TestCase>('cases'))
+      const modules = await collect(tableOf<FunctionModule>('functionmodules'))
+      const rules = await collect(tableOf<BusinessRule>('businessrules'))
+      const tpByModule = new Map<string, TestPoint[]>()
+      for (const tp of tps) {
+        if (!tp.moduleId) continue
+        const list = tpByModule.get(tp.moduleId) ?? []
+        list.push(tp)
+        tpByModule.set(tp.moduleId, list)
+      }
+      const caseByTp = new Map<string, TestCase[]>()
+      for (const cs of cases) {
+        const key = cs.testPointId ?? (cs.moduleId ? `module:${cs.moduleId}` : '')
+        if (!key) continue
+        const list = caseByTp.get(key) ?? []
+        list.push(cs)
+        caseByTp.set(key, list)
+      }
+      const moduleRows = modules.map((mod) => {
+        const modRules = rules.filter((rule) => rule.moduleId === mod.id)
+        const modTps = tpByModule.get(mod.id) ?? []
+        const coveredTps = modTps.filter((tp) => (caseByTp.get(tp.id) ?? []).length > 0)
+        const modCases = cases.filter((cs) => cs.moduleId === mod.id)
+        return {
+          moduleId: mod.id,
+          name: mod.name,
+          rules: modRules.length,
+          testPoints: modTps.length,
+          coveredTestPoints: coveredTps.length,
+          cases: modCases.length,
+          confirmedCases: modCases.filter((cs) => cs.status === 'confirmed').length,
+        }
+      })
+      const totalTps = tps.length
+      const coveredTps = tps.filter((tp) => (caseByTp.get(tp.id) ?? []).length > 0).length
+      const totalRules = rules.length
+      const coveredRules = rules.filter((rule) => (tpByModule.get(rule.moduleId ?? '') ?? []).length > 0).length
+      send(res, 200, {
+        ok: true,
+        summary: {
+          docs: docs.length,
+          docsWithTestPoints: docs.filter((doc) => tps.some((tp) => tp.docId === doc.id)).length,
+          rules: totalRules,
+          coveredRules,
+          testPoints: totalTps,
+          coveredTestPoints: coveredTps,
+          cases: cases.length,
+        },
+        modules: moduleRows,
+      })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/audit') {
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 50) || 50, 1), 100)
+      const items = (await collect(tableOf<AuditLogRecord>('auditlogs'))).sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit)
+      send(res, 200, { ok: true, items, count: items.length })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/environments/import') {
+      const input = environmentImportRequest.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const credentials = ctx.credentials
+      if (!credentials) throw new HttpError(503, '当前宿主未提供凭据服务，无法保存密钥环境变量')
+      const env = await tableOf<Environment>('environments').get(input.data.environmentId)
+      if (!env) throw new HttpError(404, `环境不存在：${input.data.environmentId}`)
+      const variables = [...env.variables]
+      for (const item of input.data.variables) {
+        if (item.secret) {
+          await credentials.set(credentialName(env.id, item.key), item.value)
+          const existing = variables.find((v) => v.key === item.key)
+          if (existing) {
+            existing.secret = true
+            existing.value = ''
+          } else {
+            variables.push({ key: item.key, value: '', secret: true })
+          }
+        } else {
+          const existing = variables.find((v) => v.key === item.key)
+          if (existing) {
+            existing.value = item.value
+            existing.secret = false
+          } else {
+            variables.push({ key: item.key, value: item.value, secret: false })
+          }
+        }
+      }
+      const updated: Environment = { ...env, variables, updatedAt: nowIso() }
+      await tableOf<Environment>('environments').put(env.id, updated)
+      await writeAudit('env.import', env.id, `导入变量 ${input.data.variables.length} 个`)
+      send(res, 200, { ok: true, item: await describeEnvironment(updated) })
+      return
+    }
+
+    const rotateMatch = /^\/qa\/api\/environments\/([^/]+)\/rotate-secret$/.exec(path)
+    if (method === 'POST' && rotateMatch) {
+      const id = decodeURIComponent(rotateMatch[1] as string)
+      const credentials = ctx.credentials
+      if (!credentials) throw new HttpError(503, '当前宿主未提供凭据服务，无法轮换密钥')
+      const input = rotateSecretRequest.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const env = await tableOf<Environment>('environments').get(id)
+      if (!env) throw new HttpError(404, `环境不存在：${id}`)
+      const variable = env.variables.find((item) => item.key === input.data.key)
+      if (!variable || !variable.secret) throw new HttpError(422, `环境变量 ${input.data.key} 不是密钥变量`)
+      await credentials.set(credentialName(env.id, variable.key), input.data.value)
+      await writeAudit('env.rotate_secret', env.id, `轮换密钥变量 ${variable.key}`)
+      send(res, 200, { ok: true, key: variable.key })
       return
     }
 
@@ -1757,7 +2019,7 @@ export function apply(ctx: {
         name: input.data.name,
         counters: {
           doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0,
+          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0,
         },
         createdAt: at,
         updatedAt: at,
@@ -1997,6 +2259,7 @@ export function apply(ctx: {
         id,
         projectId: DEFAULT_PROJECT_ID,
         docId: input.data.docId ?? null,
+        moduleId: input.data.moduleId ?? null,
         title: input.data.title,
         category: input.data.category ?? 'functional',
         priority: input.data.priority ?? 'P2',
@@ -3757,10 +4020,12 @@ export function apply(ctx: {
 
     if (method === 'GET' && path === '/qa/api/defects') {
       const status = url.searchParams.get('status')
+      const assignee = url.searchParams.get('assignee')?.trim() ?? ''
       const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 50) || 50, 1), 100)
       const all = await collect(defects)
       const items = all
         .filter((item) => !status || item.status === status)
+        .filter((item) => !assignee || item.assignee === assignee)
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .slice(0, limit)
       send(res, 200, {
@@ -3796,6 +4061,7 @@ export function apply(ctx: {
         expected: input.data.expected ?? derived?.expected ?? '',
         actual: input.data.actual ?? derived?.actual ?? '',
         steps: input.data.steps ?? derived?.steps ?? [],
+        assignee: input.data.assignee?.trim() ?? '',
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',

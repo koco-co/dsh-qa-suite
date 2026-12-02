@@ -602,3 +602,14 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - **批量状态流转**：`PATCH /qa/api/testpoints/bulk`、`PATCH /qa/api/cases/bulk`，body `{ids[1..200], status: draft|confirmed|deprecated}`，返回 `{updated, requested}`；客户端测试点/用例表勾选后「批量确认」。
 - **newman 报告导入**：`src/host/newman.ts` 解析 newman JSON 报告（`run.executions` → 方法/URL/状态码/耗时/断言名），`POST /qa/api/newman/import` body `{fileName?, content≤5MB}`，逐条落 `kind='debug'` 的 RUN（不重放请求、不访问网络，上限 500 条）；非 newman 报告 422。`newmanRuns` 无环境关联（environmentId null）。
 - **节点流数据驱动**：`POST /qa/api/scenarios/:id/execute` body 增 `dataRows[1..50]{name?, variables}`；每行以「环境变量 + 行变量」执行一次节点流并各落一条 RUN（Run.dataRow 标记），返回 `{ok, summary:{total,passed,failed}, rows[{index,name,runId,status,statusCode,ms,assertions,extracted,error}]}`；数据行模式下客户端禁用「后台执行」。
+
+
+## 35. 增补（2026-12-03，v1.8.1 Wave3：源码与版本 / 经验沉淀 / 需求覆盖 / 审计 / 密钥轮换 / 缺陷指派）
+
+- **源码与版本**：只读读取本机 Git 仓库（branch/status/最近 15 提交）与 HEAD diff（stat + 截断 diff），`GET /qa/api/source/overview`、`POST /qa/api/source/analyze`（默认模型，只输出 `{summary,risks,testSuggestions}` JSON，最多 8 条风险/建议；非 git 目录 503）。仓库只读，不写代码、不改分支（ADR-0040）。
+- **经验沉淀**：`EXP-###`（title≤120 / content≤50k / tags≤10），`GET|POST /qa/api/experiences`、`GET|PATCH|DELETE /qa/api/experiences/:id`；域 v14 新增 `experiences` 表；页面「项目测试管理 → 代码分析 → 经验沉淀」。
+- **需求覆盖口径**：`GET /qa/api/coverage/requirements` 返回 `summary{docs,docsWithTestPoints,rules,coveredRules,testPoints,coveredTestPoints,cases}` 与按功能模块的 `modules[{moduleId,name,rules,testPoints,coveredTestPoints,cases,confirmedCases}]`（只读派生，不落表）；页面「质量与同步 → 需求覆盖」。
+- **审计日志**：`auditlogs` 表（域 v14），记录环境变量批量导入/密钥轮换（`env.import` / `env.rotate_secret`），`GET /qa/api/audit?limit=` 倒序；写入失败静默、不影响主流程。
+- **环境变量批量导入与密钥轮换**：`POST /qa/api/environments/import` `{environmentId, variables[1..100]{key,value,secret?}}`；secret 变量写 DSH 凭据（`QA_SUITE_<ENV>_<KEY>`）、存储域只存掩码；`POST /qa/api/environments/:id/rotate-secret` `{key,value}` 仅允许 secret 变量（422「环境变量 X 不是密钥变量」）。
+- **缺陷指派**：`Defect.assignee≤40`（默认空）；`GET /qa/api/defects` 支持 `assignee` 精确过滤；创建/补丁可带 assignee；页面缺陷列表增「指派」列与「按指派人筛选」、新建表单「指派给」、详情显示指派。
+- 版本：`1.8.1-dev.0`；health 版本同步；测试：host smoke 新增 v1.8c 段（源码/经验/需求覆盖/审计/环境导入轮换/缺陷指派），client smoke 644 断言。

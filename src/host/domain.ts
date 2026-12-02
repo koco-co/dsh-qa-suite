@@ -20,6 +20,8 @@ import {
   deviceSchema,
   appScriptSchema,
   dependencyMappingSchema,
+  experienceSchema,
+  auditLogSchema,
   functionModuleSchema,
   interfaceSchema,
   planSchema,
@@ -45,8 +47,8 @@ export const settingSchema = z.object({
 
 export const domainSpec = {
   name: 'qa_suite',
-  version: 13,
-  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+  version: 14,
+  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
   layout: 'per-record' as const,
   tables: {
     projects: { valueSchema: projectSchema },
@@ -71,7 +73,9 @@ export const domainSpec = {
     plans: { valueSchema: planSchema },
     clarifications: { valueSchema: clarificationSchema },
     settings: { valueSchema: settingSchema },
-    dependencymaps: { valueSchema: dependencyMappingSchema },
+    experiences: { valueSchema: experienceSchema },
+  auditlogs: { valueSchema: auditLogSchema },
+  dependencymaps: { valueSchema: dependencyMappingSchema },
   smoke: { valueSchema: smokeSchema },
   },
 }

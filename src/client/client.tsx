@@ -662,6 +662,7 @@ window.__ModuleLoader__.load({
       expected: string
       actual: string
       steps: string[]
+      assignee: string
       createdAt: string
       updatedAt: string
     }
@@ -2464,6 +2465,28 @@ window.__ModuleLoader__.load({
       updatedAt: string
     }
 
+    interface GitCommitItem {
+      hash: string
+      date: string
+      author: string
+      subject: string
+    }
+
+    interface SourceOverviewItem {
+      repo: string
+      branch: string
+      status: string[]
+      commits: GitCommitItem[]
+    }
+
+    interface ExperienceItem {
+      id: string
+      title: string
+      content: string
+      tags: string[]
+      meta: { createdAt: string; updatedAt: string; createdBy?: string }
+    }
+
     /** 「生成用例」抽屉：用 AI 根据接口定义或节点流步骤生成用例草稿（只写 draft，ADR-0023）。 */
     function GenerateCasesDrawer(props: { target: 'interface' | 'scenario'; targetId: string; targetName: string; onClose: () => void }): JSX.Element {
       const [count, setCount] = useState('3')
@@ -2704,6 +2727,50 @@ window.__ModuleLoader__.load({
       const [varsText, setVarsText] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
+      const [manageEnvId, setManageEnvId] = useState('')
+      const [importText, setImportText] = useState('')
+      const [rotateKey, setRotateKey] = useState('')
+      const [rotateValue, setRotateValue] = useState('')
+      const [manageMessage, setManageMessage] = useState<string | null>(null)
+      const [manageBusy, setManageBusy] = useState(false)
+
+      const importVariables = async (): Promise<void> => {
+        setManageBusy(true)
+        setManageMessage(null)
+        try {
+          const variables = JSON.parse(importText) as Array<{ key: string; value: string; secret?: boolean }>
+          await call('/qa/api/environments/import', {
+            method: 'POST',
+            body: JSON.stringify({ environmentId: manageEnvId, variables }),
+          })
+          setManageMessage(`已导入 ${variables.length} 个变量到 ${manageEnvId}（密钥只存 DSH 凭据）。`)
+          setImportText('')
+          list.reload()
+        } catch (err) {
+          setManageMessage(err instanceof Error ? err.message : String(err))
+        } finally {
+          setManageBusy(false)
+        }
+      }
+
+      const rotateSecret = async (): Promise<void> => {
+        setManageBusy(true)
+        setManageMessage(null)
+        try {
+          await call(`/qa/api/environments/${encodeURIComponent(manageEnvId)}/rotate-secret`, {
+            method: 'POST',
+            body: JSON.stringify({ key: rotateKey.trim(), value: rotateValue }),
+          })
+          setManageMessage(`已轮换 ${manageEnvId} 的密钥变量 ${rotateKey.trim()}。`)
+          setRotateKey('')
+          setRotateValue('')
+          list.reload()
+        } catch (err) {
+          setManageMessage(err instanceof Error ? err.message : String(err))
+        } finally {
+          setManageBusy(false)
+        }
+      }
 
       const submit = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault()
@@ -2791,6 +2858,42 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setOpenForm(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
               )
             : null,
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '批量导入变量 / 轮换密钥'), h('span', { className: 'qa-hint' }, '密钥只写 DSH 凭据，存储域仅保存掩码')),
+          h(
+            'div',
+            { className: 'qa-form' },
+            h(
+              Field,
+              { label: '目标环境' },
+              h(
+                'select',
+                { className: 'qa-select', value: manageEnvId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setManageEnvId(e.target.value) },
+                h('option', { value: '' }, '请选择环境'),
+                items.map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)),
+              ),
+            ),
+            h(
+              Field,
+              { label: '变量 JSON（数组，每项 {key,value,secret?}）' },
+              h('textarea', {
+                rows: 3,
+                value: importText,
+                onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setImportText(e.target.value),
+                placeholder: '[{"key":"username","value":"demo"},{"key":"token","value":"abc","secret":true}]',
+              }),
+            ),
+            h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', disabled: manageBusy || !manageEnvId || !importText.trim(), onClick: () => { void importVariables() } }, manageBusy ? '处理中…' : '批量导入')),
+            h('div', { className: 'qa-row', style: { gap: 8 } },
+              h(Field, { label: '轮换密钥变量名' }, h('input', { value: rotateKey, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setRotateKey(e.target.value), placeholder: '例如 token' })),
+              h(Field, { label: '新密钥值' }, h('input', { value: rotateValue, type: 'password', onChange: (e: React.ChangeEvent<HTMLInputElement>) => setRotateValue(e.target.value), placeholder: '仅提交，不落库' })),
+              h('button', { type: 'button', className: 'qa-btn', disabled: manageBusy || !manageEnvId || !rotateKey.trim() || !rotateValue, onClick: () => { void rotateSecret() } }, '轮换密钥'),
+            ),
+            manageMessage ? h('div', { className: 'qa-hint' }, manageMessage) : null,
+          ),
         ),
       )
     }
@@ -3091,6 +3194,7 @@ window.__ModuleLoader__.load({
     function DefectPage(): JSX.Element {
       const [statusFilter, setStatusFilter] = useState('')
       const [severityFilter, setSeverityFilter] = useState('')
+      const [assigneeFilter, setAssigneeFilter] = useState('')
       const [query, setQuery] = useState('')
       const [selectedId, setSelectedId] = useState<string | null>(null)
       const [creating, setCreating] = useState(false)
@@ -3100,12 +3204,18 @@ window.__ModuleLoader__.load({
       const [expected, setExpected] = useState('')
       const [actual, setActual] = useState('')
       const [steps, setSteps] = useState('')
+      const [assignee, setAssignee] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
 
       const list = useLoad<{ items: DefectRecord[]; counts: { total: number; open: number } }>(
-        () => call(`/qa/api/defects?limit=100${statusFilter ? `&status=${encodeURIComponent(statusFilter)}` : ''}`),
-        [statusFilter],
+        () =>
+          call(
+            `/qa/api/defects?limit=100${statusFilter ? `&status=${encodeURIComponent(statusFilter)}` : ''}${
+              assigneeFilter.trim() ? `&assignee=${encodeURIComponent(assigneeFilter.trim())}` : ''
+            }`,
+          ),
+        [statusFilter, assigneeFilter],
       )
       const items = list.data?.items ?? []
       const counts = list.data?.counts ?? { total: items.length, open: 0 }
@@ -3164,10 +3274,12 @@ window.__ModuleLoader__.load({
                 .split('\n')
                 .map((line) => line.trim())
                 .filter(Boolean),
+              assignee: assignee.trim(),
             }),
           })
           setCreating(false)
           setTitle('')
+          setAssignee('')
           setDescription('')
           setExpected('')
           setActual('')
@@ -3242,6 +3354,14 @@ window.__ModuleLoader__.load({
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
                 style: { width: 220 },
               }),
+              h('input', {
+                className: 'qa-input',
+                value: assigneeFilter,
+                placeholder: '按指派人筛选…',
+                'aria-label': '按指派人筛选',
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => setAssigneeFilter(event.target.value),
+                style: { width: 160 },
+              }),
               h(
                 'select',
                 {
@@ -3286,6 +3406,7 @@ window.__ModuleLoader__.load({
                     Object.keys(DEFECT_SEVERITY_LABEL).map((value) => h('option', { key: value, value }, DEFECT_SEVERITY_LABEL[value])),
                   ),
                 ),
+                h(Field, { label: '指派给' }, h('input', { value: assignee, placeholder: '可留空', maxLength: 40, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setAssignee(event.target.value) })),
                 h(Field, { label: '描述' }, h('textarea', { value: description, rows: 2, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(event.target.value) })),
                 h(Field, { label: '预期' }, h('input', { value: expected, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setExpected(event.target.value) })),
                 h(Field, { label: '实际' }, h('input', { value: actual, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setActual(event.target.value) })),
@@ -3313,6 +3434,7 @@ window.__ModuleLoader__.load({
                     h('th', null, '标题'),
                     h('th', null, '严重级'),
                     h('th', null, '状态'),
+                    h('th', null, '指派'),
                     h('th', null, '关联运行'),
                     h('th', null, '更新时间'),
                     h('th', null, '操作'),
@@ -3329,6 +3451,7 @@ window.__ModuleLoader__.load({
                       h('td', null, item.title),
                       h('td', null, h(DefectSeverityBadge, { severity: item.severity })),
                       h('td', null, h(DefectStatusBadge, { status: item.status })),
+                      h('td', null, item.assignee || '未指派'),
                       h('td', { className: 'qa-mono' }, item.runId ?? '—'),
                       h('td', { className: 'qa-hint' }, nowText(item.updatedAt)),
                       h(
@@ -3398,7 +3521,7 @@ window.__ModuleLoader__.load({
             ? h('dd', null, h('ol', { className: 'qa-defect-steps' }, defect.steps.map((step, index) => h('li', { key: index }, step))))
             : null,
         ),
-        h('div', { className: 'qa-defect-meta' }, `创建于 ${nowText(defect.createdAt)} · 更新于 ${nowText(defect.updatedAt)}`),
+        h('div', { className: 'qa-defect-meta' }, `${defect.assignee ? `指派给 ${defect.assignee} · ` : ''}创建于 ${nowText(defect.createdAt)} · 更新于 ${nowText(defect.updatedAt)}`),
         h(
           'div',
           { className: 'qa-form-actions' },
@@ -7071,9 +7194,17 @@ window.__ModuleLoader__.load({
             ],
           },
           {
+            title: '代码分析',
+            items: [
+              { id: 'source', labelKey: 'pageTestsuiteSource' },
+              { id: 'experience', labelKey: 'pageTestsuiteExperience' },
+            ],
+          },
+          {
             title: '质量与同步',
             items: [
               { id: 'coverage', labelKey: 'pageTestsuiteCoverage' },
+              { id: 'requirement-coverage', labelKey: 'pageTestsuiteRequirementCoverage' },
               { id: 'data', labelKey: 'pageTestsuiteData' },
               { id: 'settings-data', labelKey: 'pageTestsuiteSettingsData' },
             ],
@@ -8149,6 +8280,7 @@ window.__ModuleLoader__.load({
 
     function SettingsDataPage(): JSX.Element {
       const backup = useLoad<BackupPayload>(() => call('/qa/api/backup'), [])
+      const audit = useLoad<{ items: Array<{ id: string; at: string; action: string; target: string; detail: string }> }>(() => call('/qa/api/audit?limit=20'), [])
       const [message, setMessage] = useState<string | null>(null)
       const [localError, setLocalError] = useState<string | null>(null)
       const [busy, setBusy] = useState(false)
@@ -8271,6 +8403,37 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'qa-btn qa-btn-danger', onClick: () => { void restore() }, disabled }, busy ? '恢复中…' : '恢复备份'),
           ),
           message ? h('div', { className: 'qa-hint' }, message) : null,
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, '审计日志'),
+            h('span', { className: 'qa-hint' }, '记录环境变量导入、密钥轮换等敏感操作（最近 20 条）'),
+          ),
+          audit.data?.items?.length
+            ? h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '时间'), h('th', null, '操作'), h('th', null, '对象'), h('th', null, '说明'))),
+                h(
+                  'tbody',
+                  null,
+                  audit.data.items.map((item) =>
+                    h(
+                      'tr',
+                      { key: item.id },
+                      h('td', { className: 'qa-hint' }, nowText(item.at)),
+                      h('td', { className: 'qa-mono' }, item.action),
+                      h('td', { className: 'qa-mono' }, item.target),
+                      h('td', null, item.detail || '—'),
+                    ),
+                  ),
+                ),
+              )
+            : h(Empty, { text: '暂无审计记录：导入环境变量或轮换密钥后会出现在这里。' }),
         ),
       )
     }
@@ -9356,6 +9519,194 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** 源码与版本（只读 Git 信息）+ AI 变更影响分析（v1.8 Wave3）。 */
+    function SourcePage(): JSX.Element {
+      const overview = useLoad<{ branch: string; repo: string; status: string[]; commits: GitCommitItem[] }>(() => call('/qa/api/source/overview'), [])
+      const [hint, setHint] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const [analysis, setAnalysis] = useState<{ summary: string; risks: string[]; testSuggestions: string[]; model: string } | null>(null)
+      const analyze = async (): Promise<void> => {
+        setBusy(true)
+        setError(null)
+        try {
+          const data = await call('/qa/api/source/analyze', { method: 'POST', body: JSON.stringify({ hint: hint.trim() || undefined }) })
+          setAnalysis(data as { summary: string; risks: string[]; testSuggestions: string[]; model: string })
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const commits = overview.data?.commits ?? []
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: overview.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '源码与版本'), h('span', { className: 'qa-hint' }, '只读读取本插件仓库的 Git 信息（不解析外部被测仓库）')),
+          overview.data
+            ? h(
+                'div',
+                { className: 'qa-stack' },
+                h('div', { className: 'qa-hint' }, `仓库：${overview.data.repo}`),
+                h('div', { className: 'qa-hint' }, `分支：${overview.data.branch}`),
+                h('div', { className: 'qa-hint' }, `工作区变更：${overview.data.status.length} 个文件`),
+                overview.data.status.length > 0 ? h('pre', { className: 'qa-mono qa-doc-editor' }, overview.data.status.slice(0, 12).join('\n')) : null,
+                h('h4', null, '最近提交'),
+                h(
+                  'table',
+                  { className: 'qa-table' },
+                  h('thead', null, h('tr', null, h('th', null, '提交'), h('th', null, '日期'), h('th', null, '作者'), h('th', null, '说明'))),
+                  h('tbody', null, commits.map((commit) => h('tr', { key: commit.hash }, h('td', { className: 'qa-mono' }, commit.hash), h('td', null, commit.date), h('td', null, commit.author), h('td', null, commit.subject)))),
+                ),
+              )
+            : h('div', { className: 'qa-hint' }, '加载中…'),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '变更影响分析（AI）'), h('span', { className: 'qa-hint' }, '基于最近一次提交的 diff 只读分析，不写数据')),
+          h(Field, { label: '补充说明（可选）' }, h('input', { value: hint, placeholder: '例如重点关注订单与支付链路', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setHint(event.target.value) })),
+          h('button', { className: 'qa-btn qa-btn-primary', disabled: busy, onClick: () => { void analyze() } }, busy ? '分析中…' : '分析变更影响'),
+          analysis
+            ? h(
+                'div',
+                { className: 'qa-stack' },
+                h('div', { className: 'qa-hint' }, analysis.summary),
+                h('h4', null, '风险'),
+                h('ul', null, analysis.risks.map((item, index) => h('li', { key: index }, item))),
+                h('h4', null, '建议补充的测试'),
+                h('ul', null, analysis.testSuggestions.map((item, index) => h('li', { key: index }, item))),
+                h('div', { className: 'qa-hint' }, `分析模型：${analysis.model}`),
+              )
+            : null,
+        ),
+      )
+    }
+
+    /** 经验沉淀（EXP-###，项目知识库）。 */
+    function ExperiencePage(): JSX.Element {
+      const list = useLoad<{ items: ExperienceItem[] }>(() => call('/qa/api/experiences'), [])
+      const [title, setTitle] = useState('')
+      const [content, setContent] = useState('')
+      const [tags, setTags] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const submit = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          await call('/qa/api/experiences', { method: 'POST', body: JSON.stringify({ title, content, tags: tags.split(/[,，\s]+/).filter(Boolean) }) })
+          setTitle('')
+          setContent('')
+          setTags('')
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const remove = async (id: string): Promise<void> => {
+        try {
+          await call(`/qa/api/experiences/${id}`, { method: 'DELETE' })
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      }
+      const items = list.data?.items ?? []
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: list.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, `经验沉淀（${items.length}）`), h('span', { className: 'qa-hint' }, '把可复用的测试经验沉淀成条目，供 AI 会话与团队回看')),
+          h(
+            'form',
+            { className: 'qa-form', onSubmit: submit },
+            h(Field, { label: '标题' }, h('input', { value: title, required: true, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setTitle(event.target.value) })),
+            h(Field, { label: '标签（逗号分隔）' }, h('input', { value: tags, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setTags(event.target.value) })),
+            h(Field, { label: '内容' }, h('textarea', { rows: 4, value: content, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setContent(event.target.value) })),
+            h('button', { className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '记一条经验'),
+          ),
+          items.length === 0
+            ? h(Empty, { text: '还没有经验沉淀。' })
+            : h(
+                'div',
+                { className: 'qa-stack' },
+                items.map((item) =>
+                  h(
+                    'div',
+                    { key: item.id, className: 'qa-panel' },
+                    h('div', { className: 'qa-row', style: { justifyContent: 'space-between' } }, h('strong', null, `${item.id} ${item.title}`), h('button', { className: 'qa-btn', onClick: () => { void remove(item.id) } }, '删除')),
+                    item.tags.length > 0 ? h('div', { className: 'qa-hint' }, item.tags.join(' · ')) : null,
+                    item.content ? h('pre', { className: 'qa-doc-editor' }, item.content) : null,
+                    h('div', { className: 'qa-hint' }, `更新于 ${item.meta.updatedAt}`),
+                  ),
+                ),
+              ),
+        ),
+      )
+    }
+
+    /** 需求覆盖（只读派生）：文档/规则/测试点/用例的覆盖口径。 */
+    function RequirementCoveragePage(): JSX.Element {
+      const data = useLoad<{
+        summary: { docs: number; docsWithTestPoints: number; rules: number; coveredRules: number; testPoints: number; coveredTestPoints: number; cases: number }
+        modules: Array<{ moduleId: string; name: string; rules: number; testPoints: number; coveredTestPoints: number; cases: number; confirmedCases: number }>
+      }>(() => call('/qa/api/coverage/requirements'), [])
+      const summary = data.data?.summary
+      const percent = (current: number, total: number): string => (total > 0 ? `${Math.round((current / total) * 100)}%` : '—')
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: data.error }),
+        summary
+          ? h(
+              'div',
+              { className: 'qa-grid' },
+              h(StatCard, { label: '文档覆盖', value: `${summary.docsWithTestPoints}/${summary.docs}`, hint: '已有测试点的需求文档' }),
+              h(StatCard, { label: '规则覆盖', value: `${summary.coveredRules}/${summary.rules}`, hint: '已有测试点的业务规则' }),
+              h(StatCard, { label: '测试点覆盖', value: `${summary.coveredTestPoints}/${summary.testPoints}`, hint: '已有测试用例的测试点' }),
+              h(StatCard, { label: '用例总数', value: summary.cases, hint: '含草稿与已就绪' }),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '模块覆盖明细'), h('span', { className: 'qa-hint' }, '按功能模块查看规则/测试点/用例覆盖')),
+          h(
+            'table',
+            { className: 'qa-table' },
+            h('thead', null, h('tr', null, h('th', null, '功能模块'), h('th', null, '业务规则'), h('th', null, '测试点'), h('th', null, '已覆盖测试点'), h('th', null, '测试点覆盖率'), h('th', null, '用例数'))),
+            h(
+              'tbody',
+              null,
+              (data.data?.modules ?? []).map((mod) =>
+                h(
+                  'tr',
+                  { key: mod.moduleId },
+                  h('td', null, `${mod.moduleId} ${mod.name}`),
+                  h('td', null, mod.rules),
+                  h('td', null, mod.testPoints),
+                  h('td', null, mod.coveredTestPoints),
+                  h('td', null, percent(mod.coveredTestPoints, mod.testPoints)),
+                  h('td', null, `${mod.cases}（已就绪 ${mod.confirmedCases}）`),
+                ),
+              ),
+            ),
+          ),
+        ),
+      )
+    }
+
     const PAGE_RENDERERS: Record<string, () => JSX.Element> = {
       'testsuite:overview': OverviewTab,
       'testsuite:docs': DocsTab,
@@ -9367,6 +9718,9 @@ window.__ModuleLoader__.load({
       'testsuite:db-design': DbDesignPage,
       'testsuite:clarifications': ClarificationsPage,
       'testsuite:coverage': CoverageAuditPage,
+      'testsuite:requirement-coverage': RequirementCoveragePage,
+      'testsuite:source': SourcePage,
+      'testsuite:experience': ExperiencePage,
       'testsuite:data': KnowledgeDataPage,
       'testsuite:settings-data': SettingsDataPage,
       'api:overview': ApiOverviewPage,
@@ -9740,6 +10094,9 @@ window.__ModuleLoader__.load({
         pageTestsuiteOverview: '项目概览',
         pageTestsuiteDocs: '项目文档',
         pageTestsuiteStandards: '公共规范',
+        pageTestsuiteSource: '源码与版本',
+        pageTestsuiteExperience: '经验沉淀',
+        pageTestsuiteRequirementCoverage: '需求覆盖',
         pageTestsuiteDbDesign: '数据库设计',
         pageTestsuiteFunctionModules: '功能需求',
         pageTestsuiteBusinessRules: '业务规则',
@@ -9806,6 +10163,9 @@ window.__ModuleLoader__.load({
         pageTestsuiteOverview: 'Project Overview',
         pageTestsuiteDocs: 'Project Docs',
         pageTestsuiteStandards: 'Shared Standards',
+        pageTestsuiteSource: 'Source & version',
+        pageTestsuiteExperience: 'Experience notes',
+        pageTestsuiteRequirementCoverage: 'Requirement coverage',
         pageTestsuiteDbDesign: 'Database Design',
         pageTestsuiteFunctionModules: 'Functional Requirements',
         pageTestsuiteBusinessRules: 'Business Rules',

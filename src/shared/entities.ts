@@ -56,6 +56,7 @@ export const projectSchema = z.object({
     fixture: z.number().int().nonnegative().default(0),
     suite: z.number().int().nonnegative().default(0),
     plan: z.number().int().nonnegative().default(0),
+    exp: z.number().int().nonnegative().default(0),
     clar: z.number().int().nonnegative().default(0),
   }),
   ...meta,
@@ -76,6 +77,8 @@ export const testPointSchema = z.object({
   id: z.string().regex(/^TP-\d{3,}$/),
   projectId: z.string(),
   docId: z.string().nullable(),
+  /** 关联功能模块（v1.8 覆盖率口径用）。 */
+  moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().default(null),
   title: z.string().min(1).max(200),
   category: TP_CATEGORY,
   priority: TP_PRIORITY,
@@ -303,6 +306,7 @@ export const defectSchema = z.object({
   expected: z.string().max(2000).default(''),
   actual: z.string().max(2000).default(''),
   steps: z.array(z.string().max(500)).max(30).default([]),
+  assignee: z.string().max(40).default(''),
   ...meta,
 })
 
@@ -486,9 +490,11 @@ export const testPointCreate = z.object({
   priority: TP_PRIORITY.optional(),
   description: z.string().max(4000).optional(),
   docId: z.string().nullable().optional(),
+  moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().optional(),
 })
 
 export const testPointPatch = z.object({
+  moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().optional(),
   title: z.string().trim().min(1).max(200).optional(),
   category: TP_CATEGORY.optional(),
   priority: TP_PRIORITY.optional(),
@@ -734,6 +740,63 @@ export const bulkStatusRequest = z.object({
 })
 
 /** newman 运行报告导入。 */
+/** 经验沉淀（EXP-###）：项目知识库里的可复用测试经验。 */
+export const experienceSchema = z.object({
+  id: z.string().regex(/^EXP-\d{3,}$/),
+  projectId: z.string(),
+  title: z.string().trim().min(1).max(120),
+  content: z.string().max(50_000).default(''),
+  tags: z.array(z.string().max(24)).max(10).default([]),
+  meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
+})
+export const experienceCreate = z.object({
+  title: z.string().trim().min(1).max(120),
+  content: z.string().max(50_000).optional(),
+  tags: z.array(z.string().max(24)).max(10).optional(),
+})
+export const experiencePatch = experienceCreate.partial()
+
+/** 审计日志（只读展示）：密钥轮换/批量导入/备份恢复/删除等敏感动作。 */
+export const auditLogSchema = z.object({
+  id: z.string(),
+  at: z.string(),
+  action: z.string().max(40),
+  target: z.string().max(120),
+  detail: z.string().max(300).default(''),
+})
+export const auditLogList = z.object({ items: z.array(auditLogSchema), count: z.number().int().nonnegative() })
+
+/** 源码变更影响分析（AI，只读结果不落表）。 */
+export const sourceAnalysisSchema = z.object({
+  summary: z.string().min(1).max(2000),
+  risks: z.array(z.string().min(1).max(300)).min(1).max(10),
+  testSuggestions: z.array(z.string().min(1).max(300)).min(1).max(10),
+})
+export const sourceAnalyzeRequest = z.object({
+  hint: z.string().max(500).optional(),
+})
+
+/** 环境变量批量导入（可含密钥，走 credentials）。 */
+export const environmentImportRequest = z.object({
+  environmentId: z.string().regex(/^ENV-\d{3,}$/),
+  variables: z
+    .array(
+      z.object({
+        key: z.string().trim().min(1).max(80),
+        value: z.string().max(2000),
+        secret: z.boolean().optional(),
+      }),
+    )
+    .min(1)
+    .max(100),
+})
+
+/** 密钥轮换。 */
+export const rotateSecretRequest = z.object({
+  key: z.string().trim().min(1).max(80),
+  value: z.string().min(1).max(2000),
+})
+
 export const newmanImportRequest = z.object({
   fileName: z.string().max(200).optional(),
   content: z.string().min(2).max(5_000_000),
@@ -746,6 +809,7 @@ export const defectCreate = z.object({
   actual: z.string().max(2000).optional(),
   steps: z.array(z.string().max(500)).max(30).optional(),
   runId: z.string().regex(/^RUN-\d{3,}$/).nullable().optional(),
+  assignee: z.string().max(40).optional(),
 })
 
 export const defectPatch = z.object({
@@ -756,6 +820,7 @@ export const defectPatch = z.object({
   actual: z.string().max(2000).optional(),
   steps: z.array(z.string().max(500)).max(30).optional(),
   status: DEFECT_STATUS.optional(),
+  assignee: z.string().max(40).optional(),
 })
 
 
@@ -961,6 +1026,10 @@ export type DependencyMappingRecord = z.infer<typeof dependencyMappingSchema>
 export type DependencyMappingCreate = z.infer<typeof dependencyMappingCreate>
 export type BulkStatusRequest = z.infer<typeof bulkStatusRequest>
 export type NewmanImportRequest = z.infer<typeof newmanImportRequest>
+export type ExperienceRecord = z.infer<typeof experienceSchema>
+export type ExperienceCreate = z.infer<typeof experienceCreate>
+export type AuditLogRecord = z.infer<typeof auditLogSchema>
+export type SourceAnalysis = z.infer<typeof sourceAnalysisSchema>
 export type Fixture = z.infer<typeof fixtureSchema>
 export type Suite = z.infer<typeof suiteSchema>
 export type Plan = z.infer<typeof planSchema>
@@ -1022,7 +1091,8 @@ export const ID_WIDTH = 3
 export function formatId(
   prefix:
     | 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN'
-    | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP',
+    | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW'
+    | 'PERF' | 'DEV' | 'APP' | 'EXP',
   n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }

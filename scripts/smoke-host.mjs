@@ -1126,7 +1126,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.8.0-dev.0' &&
+  health2.body.version === '1.8.1-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
@@ -1477,6 +1477,45 @@ expect(assetsYaml.body.filename.endsWith('.yaml'), '资产 YAML 文件名错误'
 const assetsJson = await api('/qa/api/assets/export?format=json')
 expect(assetsJson.status === 200 && JSON.parse(assetsJson.body.content).projects.length >= 1, '资产 JSON 导出失败')
 console.log(`- v1.7: 资产导出=YAML/JSON ok`)
+
+/* v1.8 Wave3：源码与版本、经验沉淀、覆盖率口径、审计、环境变量导入/轮换、缺陷指派 */
+
+const sourceOverview = await api('/qa/api/source/overview')
+expect(sourceOverview.status === 200 && typeof sourceOverview.body.branch === 'string', `源码概览失败：${sourceOverview.status} ${JSON.stringify(sourceOverview.body)}`)
+expect(Array.isArray(sourceOverview.body.commits) && sourceOverview.body.commits.length >= 1, '源码提交列表为空')
+
+const expCreate = await api('/qa/api/experiences', { method: 'POST', body: JSON.stringify({ title: '登录用例设计经验', content: '先覆盖正常路径，再补边界与异常。', tags: ['登录', '用例设计'] }) })
+expect(expCreate.status === 201 && expCreate.body.item.id === 'EXP-001', '经验沉淀创建失败')
+const expList = await api('/qa/api/experiences')
+expect(expList.status === 200 && expList.body.items.length === 1, '经验沉淀列表错误')
+const expPatch = await api('/qa/api/experiences/EXP-001', { method: 'PATCH', body: JSON.stringify({ title: '登录用例设计经验（修订）' }) })
+expect(expPatch.status === 200 && expPatch.body.item.title.includes('修订'), '经验沉淀更新失败')
+const expGet = await api('/qa/api/experiences/EXP-001')
+expect(expGet.status === 200 && expGet.body.item.tags.length === 2, '经验沉淀详情错误')
+const expMissing = await api('/qa/api/experiences/EXP-999', { method: 'PATCH', body: JSON.stringify({ title: 'x' }) })
+expect(expMissing.status === 404, '不存在的经验记录未返回 404')
+
+const reqCoverage = await api('/qa/api/coverage/requirements')
+expect(reqCoverage.status === 200 && reqCoverage.body.summary && Array.isArray(reqCoverage.body.modules), `需求覆盖口径接口错误：${reqCoverage.status} ${JSON.stringify(reqCoverage.body)}`)
+
+const envImport = await api('/qa/api/environments/import', { method: 'POST', body: JSON.stringify({ environmentId: 'ENV-001', variables: [{ key: 'importedVar', value: 'v1' }] }) })
+expect(envImport.status === 200 && envImport.body.item.variables.some((v) => v.key === 'importedVar'), '环境变量批量导入失败')
+const envRotate = await api('/qa/api/environments/ENV-002/rotate-secret', { method: 'POST', body: JSON.stringify({ key: 'secretToken', value: 'rotated-secret' }) })
+expect(envRotate.status === 200, `环境密钥轮换失败：${envRotate.status} ${JSON.stringify(envRotate.body)}`)
+
+const auditList = await api('/qa/api/audit?limit=50')
+expect(auditList.status === 200 && Array.isArray(auditList.body.items) && auditList.body.items.length >= 2, `审计日志接口错误：${auditList.status} ${JSON.stringify(auditList.body)}`)
+
+const expDelete = await api('/qa/api/experiences/EXP-001', { method: 'DELETE' })
+expect(expDelete.status === 200, '经验沉淀删除失败')
+
+const bugAssigned = await api('/qa/api/defects', { method: 'POST', body: JSON.stringify({ title: '指派筛选用例', severity: 'minor', assignee: '张三' }) })
+expect(bugAssigned.status === 201 && bugAssigned.body.item.assignee === '张三', '缺陷指派字段创建失败')
+const bugByAssignee = await api('/qa/api/defects?assignee=%E5%BC%A0%E4%B8%89')
+expect(bugByAssignee.status === 200 && bugByAssignee.body.items.length === 1, '按指派筛选缺陷失败')
+const bugByNone = await api('/qa/api/defects?assignee=%E6%9D%8E%E5%9B%9B')
+expect(bugByNone.status === 200 && bugByNone.body.items.length === 0, '按指派筛选缺陷未生效')
+console.log(`- v1.8c: 源码提交=${sourceOverview.body.commits.length} 经验=EXP-001 需求覆盖=ok 审计=${auditList.body.items.length} 环境导入/轮换=ok 缺陷指派=ok`)
 
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })
