@@ -307,6 +307,10 @@ export const runSchema = z.object({
   kind: z.enum(['debug', 'interface', 'scenario', 'web']),
   interfaceId: z.string().nullable(),
   environmentId: z.string().nullable(),
+  dataRow: z
+    .object({ name: z.string().max(120), index: z.number().int().min(1) })
+    .nullable()
+    .optional(),
   request: z.object({
     method: HTTP_METHOD,
     url: z.string().max(2000),
@@ -484,6 +488,22 @@ export const executeRequest = z.object({
   body: z.string().max(200_000).nullable().optional(),
   assertions: z.array(assertionSchema).max(20).optional(),
   extracts: z.array(extractRuleSchema).max(20).optional(),
+  timeoutMs: z.number().int().min(1000).max(60_000).optional(),
+})
+
+/** 数据驱动执行（v1.3）：同一接口按多组数据逐行执行。 */
+export const dataDrivenRequest = z.object({
+  interfaceId: z.string().regex(/^API-\d{3,}$/),
+  environmentId: z.string().regex(/^ENV-\d{3,}$/),
+  dataRows: z
+    .array(
+      z.object({
+        name: z.string().trim().max(120).optional(),
+        variables: z.record(z.string(), z.string()).default({}),
+      }),
+    )
+    .min(1)
+    .max(50),
   timeoutMs: z.number().int().min(1000).max(60_000).optional(),
 })
 
@@ -738,6 +758,7 @@ export type DefectSeverity = z.infer<typeof DEFECT_SEVERITY>
 export type DefectStatus = z.infer<typeof DEFECT_STATUS>
 export type RunStep = z.infer<typeof runStepSchema>
 export type ExecuteRequest = z.infer<typeof executeRequest>
+export type DataDrivenRequest = z.infer<typeof dataDrivenRequest>
 export type Scenario = z.infer<typeof scenarioSchema>
 export type ScenarioStep = z.infer<typeof scenarioStepSchema>
 export type ScenarioStepInput = z.infer<typeof scenarioStepInput>

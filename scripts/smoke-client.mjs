@@ -338,6 +338,11 @@ for (const expected of [
 }
 assert(!clientBundleText.includes('qa-defect-blank-undefined'), 'bundle leaked undefined class names')
 
+// v1.3：接口数据驱动执行入口。
+for (const expected of ['数据驱动执行', '数据行（JSON 数组）', '数据驱动：每行对象的键名作为 {{变量}} 值']) {
+  assert(clientBundleText.includes(expected), `data-driven UI is missing ${JSON.stringify(expected)}`)
+}
+
 // v1.3：知识库上传文档（txt/md/json/yaml/docx）。
 for (const expected of ['上传文档', '导入中…', '已导入', '.docx']) {
   assert(clientBundleText.includes(expected), `docs import UI is missing ${JSON.stringify(expected)}`)

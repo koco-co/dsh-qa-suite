@@ -1228,6 +1228,29 @@ const badDocx = await api('/qa/api/docs/import', {
 expect(badDocx.status === 422 && String(badDocx.body.error ?? '').includes('DOCX'), `非法 docx 应 422：${JSON.stringify(badDocx.body)}`)
 console.log(`- v1.3: 文档导入 txt=${txtImport.body.item.id} docx=${docxImport.body.item.id}`)
 
+// v1.3：数据驱动执行（同一接口多行数据）
+const dataDriven = await api('/qa/api/execute/data-driven', {
+  method: 'POST',
+  body: JSON.stringify({
+    interfaceId: 'API-001',
+    environmentId: 'ENV-001',
+    dataRows: [{ name: '健康检查第一行', variables: {} }, { name: '健康检查第二行', variables: {} }],
+  }),
+})
+expect(
+  dataDriven.status === 200 && dataDriven.body.summary.total === 2 && dataDriven.body.summary.passed === 2,
+  `数据驱动执行失败：${JSON.stringify(dataDriven.body).slice(0, 300)}`,
+)
+expect(dataDriven.body.rows[0].name === '健康检查第一行' && dataDriven.body.rows[1].index === 2, '数据驱动逐行标记错误')
+const dataDrivenRun = await api(`/qa/api/runs/${dataDriven.body.rows[0].runId}`)
+expect(dataDrivenRun.body.item.dataRow?.index === 1, '数据驱动运行未记录 dataRow')
+const dataDrivenEmpty = await api('/qa/api/execute/data-driven', {
+  method: 'POST',
+  body: JSON.stringify({ interfaceId: 'API-001', environmentId: 'ENV-001', dataRows: [] }),
+})
+expect(dataDrivenEmpty.status === 422, `空数据行应 422，实际 ${dataDrivenEmpty.status}`)
+console.log(`- v1.3: 数据驱动=${dataDriven.body.summary.passed}/${dataDriven.body.summary.total} 运行=${dataDriven.body.rows[0].runId}`)
+
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })
 expect(disposed === false, 'effect 未执行不应触发 dispose')

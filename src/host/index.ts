@@ -29,6 +29,9 @@ import {
   environmentCreate,
   environmentPatch,
   executeRequest,
+  dataDrivenRequest,
+  type Assertion,
+  type ExtractRule,
   formatId,
   functionModuleCreate,
   functionModulePatch,
@@ -1368,6 +1371,7 @@ export function apply(ctx: {
     if (req.headers['x-qa-token'] !== token) throw new HttpError(401, '缺少或无效的本机令牌')
     await ready
     if (!domain) throw new HttpError(503, `存储域不可用：${openError?.message ?? '未知错误'}`)
+    const store = domain
 
     const projects = domain.table<Project>('projects')
     const docs = domain.table<Doc>('docs')
@@ -1391,6 +1395,90 @@ export function apply(ctx: {
       if (!path.startsWith(`${base}/`)) return null
       const rest = path.slice(base.length + 1)
       return rest.length > 0 && !rest.includes('/') ? decodeURIComponent(rest) : null
+    }
+
+    /** 执行一次接口并落 Run（调试 / 数据驱动共用）。 */
+    const runInterfaceAttempt = async (options: {
+      iface: Interface | null
+      env: Environment | null
+      variables?: Record<string, string>
+      method?: string
+      url?: string
+      headers?: Record<string, string>
+      body?: string | null
+      assertions?: Assertion[]
+      extracts?: ExtractRule[]
+      timeoutMs?: number
+      dataRow?: { name: string; index: number } | null
+    }): Promise<{ run: Run; outcome: Awaited<ReturnType<typeof executeApi>> }> => {
+      const data = options
+      const iface = data.iface
+      const env = data.env
+      let urlText = data.url
+      if (!urlText) {
+        if (!iface) throw new HttpError(422, '缺少 url：未选择接口时必须给完整 URL')
+        if (!env) throw new HttpError(422, '缺少 url：未选择环境时无法拼接接口路径，请直接给完整 URL')
+        urlText = joinUrl(env.baseUrl, iface.path)
+      }
+      const variables: Record<string, string> = {}
+      for (const item of env?.variables ?? []) variables[item.key] = item.value
+      Object.assign(variables, data.variables ?? {})
+      urlText = substitute(urlText, variables)
+      const headers: Record<string, string> = { ...(iface?.headers ?? {}), ...(data.headers ?? {}) }
+      for (const key of Object.keys(headers)) headers[key] = substitute(headers[key], variables)
+      const body = data.body === undefined ? null : data.body === null ? null : substitute(data.body, variables)
+      const method = (data.method ?? iface?.method ?? 'GET').toUpperCase()
+      const assertions = data.assertions ?? iface?.assertions ?? []
+      const extracts = data.extracts ?? iface?.extracts ?? []
+      const startedAt = nowIso()
+      const outcome = await executeApi({
+        method,
+        url: urlText,
+        headers,
+        body,
+        assertions,
+        extracts,
+        timeoutMs: data.timeoutMs,
+      })
+      const finishedAt = nowIso()
+      const runId = await nextEntityId(store, DEFAULT_PROJECT_ID, 'run')
+      const runStatus: Run['status'] = outcome.ok ? 'passed' : outcome.error && outcome.status === null ? 'error' : 'failed'
+      const secrets = (env?.variables ?? []).filter((item) => item.secret).map((item) => item.value)
+      const run: Run = {
+        id: runId,
+        projectId: DEFAULT_PROJECT_ID,
+        kind: 'debug',
+        interfaceId: data.iface?.id ?? null,
+        environmentId: data.env?.id ?? null,
+        dataRow: data.dataRow ?? null,
+        request: {
+          method: method as Run['request']['method'],
+          url: redactText(urlText, secrets) ?? urlText,
+          headers: redactHeaders(headers, secrets),
+          body: redactText(body, secrets),
+        },
+        response:
+          outcome.status === null
+            ? null
+            : { status: outcome.status, ms: outcome.ms, bodyPreview: redactText(outcome.bodyPreview, secrets) ?? '' },
+        assertions: outcome.assertions,
+        extracted: Object.fromEntries(
+          Object.entries(outcome.extracted).map(([key, value]) => [key, redactText(value, secrets) ?? value]),
+        ),
+        steps: [],
+        artifacts: [],
+        defectId: null,
+        analysis: null,
+        status: runStatus,
+        error: redactText(outcome.error, secrets),
+        startedAt,
+        finishedAt,
+        createdAt: startedAt,
+        updatedAt: finishedAt,
+        createdBy: 'human',
+      }
+      await runs.put(runId, run)
+      return { run, outcome }
     }
 
     if (method === 'GET' && path === '/qa/api') {
@@ -1420,6 +1508,7 @@ export function apply(ctx: {
           'GET|POST /qa/api/environments',
           'PATCH /qa/api/environments/:id',
           'POST /qa/api/execute',
+          'POST /qa/api/execute/data-driven',
           'GET|POST /qa/api/scenarios',
           'GET|PATCH /qa/api/scenarios/:id',
           'POST /qa/api/scenarios/:id/execute',
@@ -2332,78 +2421,66 @@ export function apply(ctx: {
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       const data = input.data
 
-      const iface = data.interfaceId ? await interfaces.get(data.interfaceId) : null
+      const iface = data.interfaceId ? ((await interfaces.get(data.interfaceId)) ?? null) : null
       if (data.interfaceId && !iface) throw new HttpError(404, `接口不存在：${data.interfaceId}`)
-      const rawEnv = data.environmentId ? await environments.get(data.environmentId) : null
+      const rawEnv = data.environmentId ? ((await environments.get(data.environmentId)) ?? null) : null
       if (data.environmentId && !rawEnv) throw new HttpError(404, `环境不存在：${data.environmentId}`)
       const env = rawEnv ? await resolveEnvironment(rawEnv) : null
 
-      let urlText = data.url
-      if (!urlText) {
-        if (!iface) throw new HttpError(422, '缺少 url：未选择接口时必须给完整 URL')
-        if (!env) throw new HttpError(422, '缺少 url：未选择环境时无法拼接接口路径，请直接给完整 URL')
-        urlText = joinUrl(env.baseUrl, iface.path)
-      }
-
-      const variables: Record<string, string> = {}
-      for (const item of env?.variables ?? []) variables[item.key] = item.value
-      Object.assign(variables, data.variables ?? {})
-      urlText = substitute(urlText, variables)
-      const headers: Record<string, string> = { ...(iface?.headers ?? {}), ...(data.headers ?? {}) }
-      for (const key of Object.keys(headers)) headers[key] = substitute(headers[key], variables)
-      const body = data.body === undefined ? null : data.body === null ? null : substitute(data.body, variables)
-      const method = (data.method ?? iface?.method ?? 'GET').toUpperCase()
-      const assertions = data.assertions ?? iface?.assertions ?? []
-      const extracts = data.extracts ?? iface?.extracts ?? []
-
-      const startedAt = nowIso()
-      const outcome = await executeApi({
-        method,
-        url: urlText,
-        headers,
-        body,
-        assertions,
-        extracts,
+      const { run, outcome } = await runInterfaceAttempt({
+        iface,
+        env,
+        variables: data.variables,
+        method: data.method,
+        url: data.url,
+        headers: data.headers,
+        body: data.body,
+        assertions: data.assertions,
+        extracts: data.extracts,
         timeoutMs: data.timeoutMs,
       })
-      const finishedAt = nowIso()
-      const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
-      const runStatus: Run['status'] = outcome.ok ? 'passed' : outcome.error && outcome.status === null ? 'error' : 'failed'
-      const secrets = (env?.variables ?? []).filter((item) => item.secret).map((item) => item.value)
-      const run: Run = {
-        id: runId,
-        projectId: DEFAULT_PROJECT_ID,
-        kind: 'debug',
-        interfaceId: data.interfaceId ?? null,
-        environmentId: data.environmentId ?? null,
-        request: {
-          method: method as Run['request']['method'],
-          url: redactText(urlText, secrets) ?? urlText,
-          headers: redactHeaders(headers, secrets),
-          body: redactText(body, secrets),
-        },
-        response:
-          outcome.status === null
-            ? null
-            : { status: outcome.status, ms: outcome.ms, bodyPreview: redactText(outcome.bodyPreview, secrets) ?? '' },
-        assertions: outcome.assertions,
-        extracted: Object.fromEntries(
-          Object.entries(outcome.extracted).map(([key, value]) => [key, redactText(value, secrets) ?? value]),
-        ),
-        steps: [],
-        artifacts: [],
-        defectId: null,
-        analysis: null,
-        status: runStatus,
-        error: redactText(outcome.error, secrets),
-        startedAt,
-        finishedAt,
-        createdAt: startedAt,
-        updatedAt: finishedAt,
-        createdBy: 'human',
-      }
-      await runs.put(runId, run)
       send(res, 200, { ok: true, run, result: outcome })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/execute/data-driven') {
+      const input = dataDrivenRequest.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const data = input.data
+      const iface = (await interfaces.get(data.interfaceId)) ?? null
+      if (!iface) throw new HttpError(404, `接口不存在：${data.interfaceId}`)
+      const rawEnv = (await environments.get(data.environmentId)) ?? null
+      if (!rawEnv) throw new HttpError(404, `环境不存在：${data.environmentId}`)
+      const env = await resolveEnvironment(rawEnv)
+      const rows: Array<Record<string, unknown>> = []
+      for (let index = 0; index < data.dataRows.length; index += 1) {
+        const row = data.dataRows[index]
+        const attempt = await runInterfaceAttempt({
+          iface,
+          env,
+          variables: row.variables,
+          timeoutMs: data.timeoutMs,
+          dataRow: { name: row.name ?? `第 ${index + 1} 行`, index: index + 1 },
+        })
+        const run = attempt.run
+        rows.push({
+          index: index + 1,
+          name: run.dataRow?.name ?? `第 ${index + 1} 行`,
+          runId: run.id,
+          status: run.status,
+          statusCode: run.response?.status ?? null,
+          ms: attempt.outcome.ms,
+          assertions: run.assertions,
+          extracted: run.extracted,
+          error: run.error,
+        })
+      }
+      const passed = rows.filter((row) => row.status === 'passed').length
+      send(res, 200, {
+        ok: true,
+        summary: { total: rows.length, passed, failed: rows.length - passed },
+        rows,
+      })
       return
     }
 

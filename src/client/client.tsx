@@ -2034,6 +2034,43 @@ window.__ModuleLoader__.load({
       const [confirming, setConfirming] = useState(false)
       const [actionError, setActionError] = useState<string | null>(null)
       const [execResult, setExecResult] = useState<RunRecord | null>(null)
+      const [dataRowsText, setDataRowsText] = useState('')
+      const [dataBusy, setDataBusy] = useState(false)
+      const [dataResult, setDataResult] = useState<{
+        summary: { total: number; passed: number; failed: number }
+        rows: Array<{ index: number; name: string; runId: string; status: string; statusCode: number | null; ms: number; error: string | null }>
+      } | null>(null)
+
+      const executeDataDriven = async (): Promise<void> => {
+        setDataBusy(true)
+        setActionError(null)
+        setDataResult(null)
+        try {
+          const parsed = JSON.parse(dataRowsText) as unknown
+          if (!Array.isArray(parsed)) throw new Error('数据行必须是 JSON 数组，例如 [{"username":"demo"}]')
+          const dataRows = parsed.map((row, index) => {
+            if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error(`第 ${index + 1} 行不是对象`)
+            const variables: Record<string, string> = {}
+            for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
+              if (typeof value !== 'string') throw new Error(`第 ${index + 1} 行的变量 ${key} 必须是字符串`)
+              variables[key] = value
+            }
+            return { variables }
+          })
+          if (dataRows.length === 0) throw new Error('至少需要一行数据')
+          const data = await call('/qa/api/execute/data-driven', {
+            method: 'POST',
+            body: JSON.stringify({ interfaceId: props.apiId, environmentId, dataRows }),
+          })
+          setDataResult(data as typeof dataResult)
+          props.onChanged()
+        } catch (err) {
+          setActionError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setDataBusy(false)
+        }
+      }
+
       const item = detail.data?.item
       const isDraft = item?.status === 'draft'
 
@@ -2149,6 +2186,49 @@ window.__ModuleLoader__.load({
                   h('button', { className: 'qa-btn qa-btn-primary', disabled: running, onClick: execute }, running ? '执行中…' : '执行'),
                 ),
                 h('div', { className: 'qa-hint' }, '接口 path 拼到环境 baseUrl 后，变量以 {{name}} 替换；执行结果写入运行记录。'),
+                h('div', { className: 'qa-hint' }, '数据驱动：每行对象的键名作为 {{变量}} 值，逐行执行同一接口，每行各记一条运行记录。'),
+                h(
+                  Field,
+                  { label: '数据行（JSON 数组）' },
+                  h('textarea', {
+                    value: dataRowsText,
+                    onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDataRowsText(event.target.value),
+                    placeholder: '[{"username":"demo","password":"demo123"},{"username":"bad","password":"x"}]',
+                  }),
+                ),
+                h(
+                  'button',
+                  { type: 'button', className: 'qa-btn', disabled: dataBusy || environmentId === '', onClick: () => { void executeDataDriven() } },
+                  dataBusy ? '执行中…' : '数据驱动执行',
+                ),
+                dataResult
+                  ? h(
+                      'div',
+                      { className: 'qa-exec-box' },
+                      h('div', { className: 'qa-hint' }, `共 ${dataResult.summary.total} 行，通过 ${dataResult.summary.passed}，失败 ${dataResult.summary.failed}`),
+                      h(
+                        'table',
+                        { className: 'qa-table' },
+                        h('thead', null, h('tr', null, h('th', null, '行'), h('th', null, '数据'), h('th', null, '状态'), h('th', null, '状态码'), h('th', null, '耗时'), h('th', null, '运行'))),
+                        h(
+                          'tbody',
+                          null,
+                          dataResult.rows.map((row) =>
+                            h(
+                              'tr',
+                              { key: row.runId },
+                              h('td', null, String(row.index)),
+                              h('td', null, row.name),
+                              h('td', null, h(Badge, { status: row.status })),
+                              h('td', { className: 'qa-mono' }, row.statusCode === null ? '—' : String(row.statusCode)),
+                              h('td', { className: 'qa-mono' }, `${row.ms}ms`),
+                              h('td', { className: 'qa-mono' }, row.runId),
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  : null,
                 execResult
                   ? h(
                       'div',
