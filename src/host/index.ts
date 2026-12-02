@@ -10,11 +10,14 @@
  * 约束：不引入原生模块；不依赖 DSH 内部包；执行器只在 host 内跑 fetch。
  */
 
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readFile, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
+  newmanImportRequest,
+  dependencyMappingCreate,
+  bulkStatusRequest,
   businessRuleCreate,
   businessRulePatch,
   clarificationCreate,
@@ -71,6 +74,7 @@ import {
   type BusinessRule,
   type Clarification,
   type Defect,
+  type DependencyMappingRecord,
   type DbConnection,
   type WebFlow,
   type PerfScenario,
@@ -103,6 +107,7 @@ import { assertUrlAllowed, executeApi } from './executor.js'
 import { stringify as toYaml } from 'yaml'
 import { runPerf } from './perf.js'
 import { buildDependencyGraph } from './dependency.js'
+import { parseNewmanReport } from './newman.js'
 import { MissingVariablesError, joinUrl, substituteVars } from './http-util.js'
 import { parseOpenApi } from './openapi.js'
 import { isPostmanCollection, parsePostmanCollection } from './postman.js'
@@ -1120,7 +1125,7 @@ export function apply(ctx: {
   const executeScenarioAndRecord = async (
     scenario: Scenario,
     env: Environment,
-    input: { variables?: Record<string, string>; timeoutMs?: number },
+    input: { variables?: Record<string, string>; timeoutMs?: number; dataRow?: { name: string; index: number } },
   ): Promise<{ run: Run; result: Awaited<ReturnType<typeof executeScenario>> }> => {
     if (!domain) throw new HttpError(503, '测试资产存储尚未就绪，请稍后重试')
     const interfaceTable = domain.table<Interface>('interfaces')
@@ -1143,6 +1148,7 @@ export function apply(ctx: {
       kind: 'scenario',
       interfaceId: null,
       environmentId: env.id,
+      dataRow: input.dataRow ?? null,
       request: { method: 'GET', url: `scenario://${scenario.id}`, headers: {}, body: null },
       response: null,
       assertions: [],
@@ -1551,6 +1557,11 @@ export function apply(ctx: {
           'POST /qa/api/interfaces/import',
           'GET|PATCH /qa/api/interfaces/:id',
           'GET /qa/api/dependencies',
+          'POST /qa/api/dependencies/mappings',
+          'DELETE /qa/api/dependencies/mappings/:id',
+          'PATCH /qa/api/testpoints/bulk',
+          'PATCH /qa/api/cases/bulk',
+          'POST /qa/api/newman/import',
           'GET|POST /qa/api/environments',
           'PATCH /qa/api/environments/:id',
           'POST /qa/api/execute',
@@ -2000,6 +2011,29 @@ export function apply(ctx: {
       return
     }
 
+    if (method === 'PATCH' && (path === '/qa/api/testpoints/bulk' || path === '/qa/api/cases/bulk')) {
+      const input = bulkStatusRequest.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      let updated = 0
+      if (path.includes('testpoints')) {
+        for (const id of input.data.ids) {
+          const existing = await testpoints.get(id)
+          if (!existing) continue
+          await testpoints.put(id, { ...existing, status: input.data.status, updatedAt: nowIso() })
+          updated += 1
+        }
+      } else {
+        for (const id of input.data.ids) {
+          const existing = await cases.get(id)
+          if (!existing) continue
+          await cases.put(id, { ...existing, status: input.data.status, updatedAt: nowIso() })
+          updated += 1
+        }
+      }
+      send(res, 200, { ok: true, updated, requested: input.data.ids.length })
+      return
+    }
+
     if (method === 'PATCH' && idMatch('/qa/api/testpoints')) {
       const id = idMatch('/qa/api/testpoints') as string
       const existing = await testpoints.get(id)
@@ -2260,8 +2294,111 @@ export function apply(ctx: {
 
     if (method === 'GET' && path === '/qa/api/dependencies') {
       const all = await collect(interfaces)
-      const graph = buildDependencyGraph(all, nowIso())
+      const manual = await collect(tableOf<DependencyMappingRecord>('dependencymaps'))
+      const graph = buildDependencyGraph(all, nowIso(), manual)
       send(res, 200, { ok: true, ...graph })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/dependencies/mappings') {
+      const input = dependencyMappingCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const data = input.data
+      const source = await interfaces.get(data.sourceInterfaceId)
+      if (!source) throw new HttpError(404, `接口不存在：${data.sourceInterfaceId}`)
+      const target = await interfaces.get(data.targetInterfaceId)
+      if (!target) throw new HttpError(404, `接口不存在：${data.targetInterfaceId}`)
+      const table = tableOf<DependencyMappingRecord>('dependencymaps')
+      const exists = (await collect(table)).some(
+        (item) =>
+          item.targetInterfaceId === data.targetInterfaceId &&
+          item.targetParam === data.targetParam &&
+          item.sourceInterfaceId === data.sourceInterfaceId,
+      )
+      if (exists) throw new HttpError(409, '该映射已存在')
+      const at = nowIso()
+      const record: DependencyMappingRecord = {
+        id: `MAP-${randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase()}`,
+        sourceInterfaceId: data.sourceInterfaceId,
+        sourceField: data.sourceField,
+        targetInterfaceId: data.targetInterfaceId,
+        targetParam: data.targetParam,
+        targetIn: data.targetIn ?? 'body',
+        note: data.note ?? '',
+        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+      }
+      await table.put(record.id, record)
+      send(res, 201, { ok: true, item: record })
+      return
+    }
+
+    {
+      const mappingMatch = /^\/qa\/api\/dependencies\/mappings\/(MAP-[A-Z0-9]{4,16})$/.exec(path)
+      if (mappingMatch && method === 'DELETE') {
+        const id = mappingMatch[1]
+        const table = tableOf<DependencyMappingRecord>('dependencymaps')
+        const existing = await table.get(id)
+        if (!existing) throw new HttpError(404, `映射不存在：${id}`)
+        await table.delete?.(id)
+        send(res, 200, { ok: true })
+        return
+      }
+    }
+
+    /* ---------- v1.8：批量状态流转与 newman 报告导入 ---------- */
+
+    if (method === 'POST' && path === '/qa/api/newman/import') {
+      const input = newmanImportRequest.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      let parsed
+      try {
+        parsed = parseNewmanReport(input.data.content)
+      } catch (error) {
+        throw new HttpError(422, error instanceof Error ? error.message : 'newman 报告解析失败')
+      }
+      const runTable = tableOf<Run>('runs')
+      const imported: string[] = []
+      for (const item of parsed.runs) {
+        const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+        const at = nowIso()
+        const run: Run = {
+          id,
+          projectId: DEFAULT_PROJECT_ID,
+          kind: 'debug',
+          interfaceId: null,
+          environmentId: null,
+          dataRow: null,
+          request: {
+            method: ((['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const).includes(item.method as never)
+              ? item.method
+              : 'GET') as Run['request']['method'],
+            url: item.url,
+            headers: {},
+            body: null,
+          },
+          response: {
+            status: item.statusCode,
+            ms: item.responseTime ?? 0,
+            bodyPreview: '',
+          },
+          assertions: item.assertions,
+          extracted: {},
+          steps: [],
+          artifacts: [],
+          defectId: null,
+          analysis: null,
+          status: item.status,
+          error: item.error,
+          startedAt: at,
+          finishedAt: at,
+          createdAt: at,
+          updatedAt: at,
+          createdBy: 'human',
+        }
+        await runTable.put(id, run)
+        imported.push(id)
+      }
+      send(res, 200, { ok: true, imported: imported.length, skipped: parsed.skipped, runs: imported })
       return
     }
 
@@ -2536,6 +2673,31 @@ export function apply(ctx: {
         return
       }
 
+      if (input.data.dataRows && input.data.dataRows.length > 0) {
+        const rows: Array<Record<string, unknown>> = []
+        for (let index = 0; index < input.data.dataRows.length; index += 1) {
+          const row = input.data.dataRows[index]
+          const executed = await executeScenarioAndRecord(scenario, env, {
+            variables: { ...(input.data.variables ?? {}), ...row.variables },
+            timeoutMs: input.data.timeoutMs,
+            dataRow: { name: row.name ?? `第 ${index + 1} 行`, index: index + 1 },
+          })
+          rows.push({
+            index: index + 1,
+            name: executed.run.dataRow?.name ?? `第 ${index + 1} 行`,
+            runId: executed.run.id,
+            status: executed.run.status,
+            error: executed.run.error,
+          })
+        }
+        const passed = rows.filter((row) => row.status === 'passed').length
+        send(res, 200, {
+          ok: true,
+          summary: { total: rows.length, passed, failed: rows.length - passed },
+          rows,
+        })
+        return
+      }
       const { run, result } = await executeScenarioAndRecord(scenario, env, {
         variables: input.data.variables,
         timeoutMs: input.data.timeoutMs,

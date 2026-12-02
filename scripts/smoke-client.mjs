@@ -266,7 +266,7 @@ for (const expected of [
 
 // 「测试用例」页（api:cases 节点流）不是默认激活子页，SSR 到不了；
 // 改为断言构建产物确实带节点流页面关键文案（esbuild 会把非 ASCII 转成 \\uXXXX）。
-for (const expected of ['新建节点流', '还没有节点流，新建一个从两个接口开始。', '执行结果', '提取变量', '历史执行']) {
+for (const expected of ['新建节点流', '还没有节点流，新建一个从两个接口开始。', '执行结果', '提取变量', '历史执行', '数据行（JSON 数组，可选）', '批量确认']) {
   assert(clientBundleText.includes(expected), `api-cases node flow page is missing ${JSON.stringify(expected)}`)
 }
 
@@ -297,6 +297,12 @@ for (const expected of [
   '待验证',
   '/qa/api/dependencies',
   '还没有接口依赖关系。先在接口管理导入 OpenAPI 文档，再来查看参数流向。',
+  '手工映射',
+  '新增映射',
+  '已确认',
+  '导入 newman 报告',
+  '数据行（JSON 数组，可选）',
+  '数据行模式下不可后台执行',
   '加载中…',
 ]) {
   assert(clientBundleText.includes(expected), `dependency graph page is missing ${JSON.stringify(expected)}`)

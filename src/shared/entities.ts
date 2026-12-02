@@ -699,6 +699,44 @@ export const scenarioExecuteRequest = z.object({
   environmentId: z.string().regex(/^ENV-\d{3,}$/),
   variables: z.record(z.string(), z.string()).optional(),
   timeoutMs: z.number().int().min(1000).max(60_000).optional(),
+  /** 数据驱动：每个数据行执行一次节点流，variables 合并后覆盖环境变量。 */
+  dataRows: z
+    .array(z.object({ name: z.string().max(60).optional(), variables: z.record(z.string(), z.string()) }))
+    .min(1)
+    .max(50)
+    .optional(),
+})
+
+/** 图表手工映射（v1.8）：补充/修正字段名推断。 */
+export const dependencyMappingSchema = z.object({
+  id: z.string().regex(/^MAP-[A-Z0-9]{4,16}$/),
+  sourceInterfaceId: z.string().regex(/^API-\d{3,}$/),
+  sourceField: z.string().min(1).max(160),
+  targetInterfaceId: z.string().regex(/^API-\d{3,}$/),
+  targetParam: z.string().min(1).max(160),
+  targetIn: PARAM_IN,
+  note: z.string().max(300).default(''),
+  meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
+})
+export const dependencyMappingCreate = z.object({
+  sourceInterfaceId: z.string().regex(/^API-\d{3,}$/),
+  sourceField: z.string().trim().min(1).max(160),
+  targetInterfaceId: z.string().regex(/^API-\d{3,}$/),
+  targetParam: z.string().trim().min(1).max(160),
+  targetIn: PARAM_IN.optional(),
+  note: z.string().max(300).optional(),
+})
+
+/** 批量状态流转（测试点/用例）。 */
+export const bulkStatusRequest = z.object({
+  ids: z.array(z.string().min(3).max(40)).min(1).max(200),
+  status: z.enum(['draft', 'confirmed', 'deprecated']),
+})
+
+/** newman 运行报告导入。 */
+export const newmanImportRequest = z.object({
+  fileName: z.string().max(200).optional(),
+  content: z.string().min(2).max(5_000_000),
 })
 export const defectCreate = z.object({
   title: z.string().trim().min(1).max(200).optional(),
@@ -919,6 +957,10 @@ export type Scenario = z.infer<typeof scenarioSchema>
 export type ScenarioStep = z.infer<typeof scenarioStepSchema>
 export type ScenarioStepInput = z.infer<typeof scenarioStepInput>
 export type ScenarioExecuteRequest = z.infer<typeof scenarioExecuteRequest>
+export type DependencyMappingRecord = z.infer<typeof dependencyMappingSchema>
+export type DependencyMappingCreate = z.infer<typeof dependencyMappingCreate>
+export type BulkStatusRequest = z.infer<typeof bulkStatusRequest>
+export type NewmanImportRequest = z.infer<typeof newmanImportRequest>
 export type Fixture = z.infer<typeof fixtureSchema>
 export type Suite = z.infer<typeof suiteSchema>
 export type Plan = z.infer<typeof planSchema>

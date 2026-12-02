@@ -32,8 +32,9 @@ export interface DependencyMapping {
   targetParam: string
   targetIn: 'path' | 'query' | 'header' | 'body'
   basis: string
-  /** 推断：尚未被执行证据验证。 */
-  status: 'inferred'
+  /** inferred：字段名推断、尚未验证；manual：手工补充/修正。 */
+  status: 'inferred' | 'manual'
+  note?: string
 }
 
 export interface DependencyGraph {
@@ -41,7 +42,9 @@ export interface DependencyGraph {
     registeredInterfaces: number
     linkedInterfaces: number
     mappingCount: number
+    /** 待验证：推断且没有手工/执行证据确认。 */
     pendingCount: number
+    /** 已确认：手工映射（v1.8 起，手工即视为人工确认）。 */
     verifiedCount: number
   }
   nodes: DependencyNode[]
@@ -55,7 +58,19 @@ const leafName = (field: string): string => {
   return leaf.toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
-export function buildDependencyGraph(interfaces: Interface[], generatedAt: string): DependencyGraph {
+export function buildDependencyGraph(
+  interfaces: Interface[],
+  generatedAt: string,
+  manualMappings: Array<{
+    id: string
+    sourceInterfaceId: string
+    sourceField: string
+    targetInterfaceId: string
+    targetParam: string
+    targetIn: 'path' | 'query' | 'header' | 'body'
+    note?: string
+  }> = [],
+): DependencyGraph {
   const sorted = [...interfaces].sort((a, b) => a.id.localeCompare(b.id))
   const outgoing = new Map<string, { field: string; leaf: string }[]>()
   for (const api of sorted) {
@@ -103,15 +118,37 @@ export function buildDependencyGraph(interfaces: Interface[], generatedAt: strin
     }
   }
 
+  // 手工映射覆盖同目标参数上的推断项。
+  const manualKeys = new Set(manualMappings.map((item) => `${item.targetInterfaceId}:${item.targetIn}:${item.targetParam}`))
+  const filtered = mappings.filter((item) => !manualKeys.has(`${item.targetInterfaceId}:${item.targetIn}:${item.targetParam}`))
+  for (const manual of manualMappings) {
+    filtered.push({
+      id: manual.id,
+      sourceInterfaceId: manual.sourceInterfaceId,
+      sourceField: manual.sourceField,
+      targetInterfaceId: manual.targetInterfaceId,
+      targetParam: manual.targetParam,
+      targetIn: manual.targetIn,
+      basis: `手工映射：${manual.sourceField} → ${manual.targetIn} 参数 ${manual.targetParam}`,
+      status: 'manual',
+      note: manual.note,
+    })
+  }
+  mappings.length = 0
+  mappings.push(...filtered)
   mappings.sort(
     (a, b) =>
       a.targetInterfaceId.localeCompare(b.targetInterfaceId) ||
       a.targetParam.localeCompare(b.targetParam) ||
       a.sourceInterfaceId.localeCompare(b.sourceInterfaceId),
   )
-  mappings.forEach((mapping, index) => {
-    mapping.id = `MAP-${String(index + 1).padStart(3, '0')}`
-  })
+  // 推断映射按排序重新编号；手工映射保留落库时的稳定 id，避免页面按 id 删除时失效。
+  let inferredIndex = 0
+  for (const mapping of mappings) {
+    if (mapping.status !== 'inferred') continue
+    inferredIndex += 1
+    mapping.id = `MAP-${String(inferredIndex).padStart(3, '0')}`
+  }
 
   const linked = new Set<string>()
   for (const mapping of mappings) {
@@ -136,8 +173,8 @@ export function buildDependencyGraph(interfaces: Interface[], generatedAt: strin
       registeredInterfaces: nodes.length,
       linkedInterfaces: linked.size,
       mappingCount: mappings.length,
-      pendingCount: mappings.length,
-      verifiedCount: 0,
+      pendingCount: mappings.filter((item) => item.status === 'inferred').length,
+      verifiedCount: mappings.filter((item) => item.status === 'manual').length,
     },
     nodes,
     mappings,

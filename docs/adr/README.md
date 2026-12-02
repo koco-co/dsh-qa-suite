@@ -40,6 +40,13 @@
 | ADR-0021 | 运行中心：节点流/Web 支持 `?async=1` 后台执行，运行先落 `queued` 再由 host 后台推进 `running`→终态；`GET /runs/:id` 轮询进度、`GET /runs?status=&kind=` 筛选历史、`POST /runs/:id/cancel` 用 AbortController（接口/节点流）与 runner 子进程 signal（Web）取消并写 `canceled`；接口调试保持同步执行。并发队列与 SSE 实时进度推迟 v1.1 | F6 要求后台执行/进度刷新/取消且重启后可见；单次后台+轮询是满足验收的最小实现，避免在 v1 引入 jobs 队列的调度/持久化复杂度；接口调试需要即时结果，保持同步 | Accepted（M3 实现） | 2026-12-03 |
 | ADR-0022 | 安全收尾 F10：环境 `secret` 变量明文只存 DSH credentials（引用 `QA_SUITE_<ENV>_<KEY>`），API 返回掩码、执行时 resolve、缺失 422；运行记录对敏感头与已展开密钥值统一脱敏为 `***`；后台执行并发上限 3（超出 429）；被测地址仅回环。 | F10 要求密钥不明文显示/不入日志；凭据是 DSH 唯一安全存储；脱敏放在 Run 落库前保证回看/报告/日志一致；并发上限防止宿主被本地脚本拖垮，队列/SSE 推迟 v1.1 | Accepted（M4 实现） | 2026-12-03 |
 | ADR-0023 | AI 生成用例（单接口/节点流）：`POST /qa/api/interfaces/:id/generate-cases` 与 `POST /qa/api/scenarios/:id/generate-cases` 用当前默认模型按接口定义/流程步骤生成用例草稿（输出 JSON `cases[]` 契约、`extractJsonObject` 校验）；只落 `draft`（`review='pending'`、`createdBy='ai'`、回链 `interfaceId`/`scenarioId`），不自动确认；「生成并运行」额外创建/复用节点流并同步执行、落 RUN 记录，但用例本身仍需人工确认。 | v1.1 复刻视频「生成用例」流程；AI 产出必须经人工确认（ADR-0011 门控）；生成结果需可追溯到接口定义，避免编造字段 | Accepted（v1.1 实现） | 2026-12-03 |
+| ADR-0024 | 运行报告导出：单条运行支持 Markdown/JSON/HTML 三种格式，host 生成内容、client 以 Blob 下载；报告含请求/响应/断言/步骤/归因/缺陷号，敏感值来自脱敏后的 Run（ADR-0022）。PDF 在 ADR-0038 用系统 Chrome 渲染 | 视频/验收需要可带走的运行报告；三种文本格式零依赖、便于评审与归档，PDF 属增强项另行处理 | Accepted（v1.1.3 实现） | 2026-12-03 |
+| ADR-0025 | 运行汇总报告：`GET /qa/api/reports/summary?days=&format=md|json|html` 按近 N 天聚合运行数与通过率、失败明细，供回归汇报；只读派生、不落表 | 单条报告不足以回答「这一轮回归怎么样」；汇总只在内存里按已有 RUN 计算，避免新增统计表与不一致风险 | Accepted（v1.1.4 实现） | 2026-12-03 |
+| ADR-0036 | APP 自动化 v1 只做设备登记 + adb 探测 + APP 脚本资产（APP-###），不执行真机脚本：真机执行/投屏/视觉检查需要 Android SDK/Appium/截图链路，列为 v2 | 本机审计无 adb/SDK/模拟器（env-audit）；先交付可演示的资产与探测页，执行能力依赖外部环境，强行实现只会留下假功能 | Accepted（v1.7.0 实现） | 2026-12-03 |
+| ADR-0037 | 资产 YAML/JSON 导出：`GET /qa/api/assets/export?format=yaml|json` 导出 16 张资产表（项目/文档/功能模块/规则/测试点/用例/接口/环境/节点流/夹具/套件/计划/Web 脚本/性能场景/设备/APP 脚本），不含运行记录、缺陷、设置与凭据 | 资产可迁移、可进 Git 评审是本地工具的基本诉求；运行/缺陷是历史数据不属「资产」，凭据绝不导出 | Accepted（v1.7.0 实现） | 2026-12-03 |
+| ADR-0038 | 内嵌 AI 助手只读（POST /qa/api/ai/chat，宿主默认模型，不写数据）；运行报告 PDF 由 host 动态加载 playwright-core、用系统 Chrome（channel:'chrome'）无头渲染 A4；无 llm/无 Chrome 时 503/502 并保留 HTML/Markdown 降级路径 | 内嵌对话要复用用户已配置模型、零额外密钥；PDF 复用已验证的 Chrome 链路，避免原生依赖；AI 只读防止绕过草稿门控（ADR-0011） | Accepted（v1.8.0 实现） | 2026-12-03 |
+| ADR-0039 | 依赖图谱手工映射：`POST/DELETE /qa/api/dependencies/mappings` 落 `dependencymaps` 表（域 v13）；同一「目标接口+参数名+参数位置」手工映射覆盖推断映射；手工映射状态为 manual（人工确认），推断映射仍为 inferred（待验证）；`verifiedCount` 只统计 manual | 字段名推断不可能全对；人工补充必须稳定可删除、且不能被下一次推断覆盖；把「人工登记」直接视为确认、不做执行证据验证（执行证据 v1.1 推迟） | Accepted（v1.8.0 Wave2 实现） | 2026-12-03 |
+
 ## 模板（新增大决策时复制）
 
 ```markdown

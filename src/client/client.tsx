@@ -1208,6 +1208,18 @@ window.__ModuleLoader__.load({
 
     function TestPointsTab(): JSX.Element {
       const list = useLoad<{ items: TpItem[] }>(() => call('/qa/api/testpoints'), [])
+      const [picked, setPicked] = useState<Record<string, boolean>>({})
+      const bulkUpdate = async (status: 'confirmed' | 'deprecated'): Promise<void> => {
+        const ids = Object.keys(picked).filter((id) => picked[id])
+        if (ids.length === 0) return
+        try {
+          await call('/qa/api/testpoints/bulk', { method: 'PATCH', body: JSON.stringify({ ids, status }) })
+          setPicked({})
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      }
       const [openForm, setOpenForm] = useState(false)
       const [title, setTitle] = useState('')
       const [category, setCategory] = useState('functional')
@@ -1250,12 +1262,22 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, `测试点（${items.length}）`), h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建测试点')),
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, `测试点（${items.length}）`),
+            h(
+              'div',
+              { className: 'qa-row', style: { gap: 6 } },
+              Object.values(picked).some(Boolean) ? h('button', { className: 'qa-btn', onClick: () => { void bulkUpdate('confirmed') } }, `批量确认（${Object.values(picked).filter(Boolean).length}）`) : null,
+              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建测试点'),
+            ),
+          ),
           items.length > 0
             ? h(
                 'table',
                 { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '标题'), h('th', null, '分类'), h('th', null, '优先级'), h('th', null, '状态'), h('th', null, '操作'))),
+                h('thead', null, h('tr', null, h('th', null, ''), h('th', null, '编号'), h('th', null, '标题'), h('th', null, '分类'), h('th', null, '优先级'), h('th', null, '状态'), h('th', null, '操作'))),
                 h(
                   'tbody',
                   null,
@@ -1263,6 +1285,7 @@ window.__ModuleLoader__.load({
                     h(
                       'tr',
                       { key: tp.id },
+                      h('td', null, h('input', { type: 'checkbox', checked: picked[tp.id] === true, 'aria-label': `选择测试点 ${tp.id}`, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setPicked((prev) => ({ ...prev, [tp.id]: event.target.checked })) })),
                       h('td', { className: 'qa-mono' }, tp.id),
                       h('td', null, tp.title, tp.description ? h('div', { className: 'qa-hint' }, tp.description.slice(0, 60)) : null),
                       h('td', null, CATEGORY_LABEL[tp.category] ?? tp.category),
@@ -1309,6 +1332,7 @@ window.__ModuleLoader__.load({
 
     function CasesTab(): JSX.Element {
       const list = useLoad<{ items: CaseItem[] }>(() => call('/qa/api/cases'), [])
+      const [picked, setPicked] = useState<Record<string, boolean>>({})
       const [openForm, setOpenForm] = useState(false)
       const [title, setTitle] = useState('')
       const [kind, setKind] = useState('manual')
@@ -1347,6 +1371,18 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const bulkUpdate = async (status: 'confirmed' | 'deprecated'): Promise<void> => {
+        const ids = Object.keys(picked).filter((id) => picked[id])
+        if (ids.length === 0) return
+        try {
+          await call('/qa/api/cases/bulk', { method: 'PATCH', body: JSON.stringify({ ids, status }) })
+          setPicked({})
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      }
+
       const items = list.data?.items ?? []
       return h(
         'div',
@@ -1355,12 +1391,22 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, `测试用例（${items.length}）`), h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建用例')),
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, `测试用例（${items.length}）`),
+            h(
+              'div',
+              { className: 'qa-row', style: { gap: 6 } },
+              Object.values(picked).some(Boolean) ? h('button', { className: 'qa-btn', onClick: () => { void bulkUpdate('confirmed') } }, `批量确认（${Object.values(picked).filter(Boolean).length}）`) : null,
+              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建用例'),
+            ),
+          ),
           items.length > 0
             ? h(
                 'table',
                 { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '标题'), h('th', null, '类型'), h('th', null, '优先级'), h('th', null, '状态'), h('th', null, '操作'))),
+                h('thead', null, h('tr', null, h('th', null, ''), h('th', null, '编号'), h('th', null, '标题'), h('th', null, '类型'), h('th', null, '优先级'), h('th', null, '状态'), h('th', null, '操作'))),
                 h(
                   'tbody',
                   null,
@@ -1368,6 +1414,7 @@ window.__ModuleLoader__.load({
                     h(
                       'tr',
                       { key: item.id },
+                      h('td', null, h('input', { type: 'checkbox', checked: picked[item.id] === true, 'aria-label': `选择用例 ${item.id}`, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setPicked((prev) => ({ ...prev, [item.id]: event.target.checked })) })),
                       h('td', { className: 'qa-mono' }, item.id),
                       h(
                         'td',
@@ -2771,6 +2818,24 @@ window.__ModuleLoader__.load({
       const [exportFormat, setExportFormat] = useState<'md' | 'json' | 'html'>('md')
       const [exportBusy, setExportBusy] = useState(false)
       const [exportError, setExportError] = useState<string | null>(null)
+      const [newmanBusy, setNewmanBusy] = useState(false)
+      const [newmanMessage, setNewmanMessage] = useState<string | null>(null)
+      const newmanRef = React.useRef<HTMLInputElement | null>(null)
+      const importNewman = async (file: File): Promise<void> => {
+        setNewmanBusy(true)
+        setNewmanMessage(null)
+        try {
+          const text = await file.text()
+          const data = await call('/qa/api/newman/import', { method: 'POST', body: JSON.stringify({ fileName: file.name, content: text }) })
+          setNewmanMessage(`已导入 ${data.imported} 条运行记录${data.skipped ? `，跳过 ${data.skipped} 条` : ''}`)
+          list.reload()
+        } catch (err) {
+          setExportError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setNewmanBusy(false)
+          if (newmanRef.current) newmanRef.current.value = ''
+        }
+      }
       /** 近 7 天运行汇总报告：host 生成内容，client 直接下载。 */
       const exportSummary = async (): Promise<void> => {
         setExportBusy(true)
@@ -2906,9 +2971,21 @@ window.__ModuleLoader__.load({
                 h('option', { value: 'html' }, 'HTML'),
               ),
               h('button', { className: 'qa-btn', disabled: exportBusy, onClick: exportSummary }, exportBusy ? '生成中…' : '导出汇总报告'),
+              h('input', {
+                ref: newmanRef,
+                type: 'file',
+                accept: '.json,application/json',
+                style: { display: 'none' },
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                  const file = event.target.files?.[0]
+                  if (file) void importNewman(file)
+                },
+              }),
+              h('button', { className: 'qa-btn', disabled: newmanBusy, onClick: () => newmanRef.current?.click() }, newmanBusy ? '导入中…' : '导入 newman 报告'),
             ),
           ),
           h(ErrorBanner, { error: exportError }),
+          newmanMessage ? h('div', { className: 'qa-hint' }, newmanMessage) : null,
           items.length > 0
             ? h(
                 'table',
@@ -3969,6 +4046,25 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
       const [outcome, setOutcome] = useState<ScenarioRunRecord | null>(null)
+      const [dataRowsText, setDataRowsText] = useState('')
+      const [rowOutcome, setRowOutcome] = useState<{ summary: { total: number; passed: number; failed: number }; rows: Array<Record<string, any>> } | null>(null)
+      const parseDataRows = (): Array<{ name?: string; variables: Record<string, string> }> | null => {
+        if (!dataRowsText.trim()) return null
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(dataRowsText)
+        } catch {
+          throw new Error('数据行不是合法 JSON')
+        }
+        if (!Array.isArray(parsed) || parsed.length === 0) throw new Error('数据行必须是至少一行的 JSON 数组')
+        return parsed.map((row, index) => {
+          const record = row as Record<string, unknown>
+          if (!record || typeof record.variables !== 'object' || record.variables === null) {
+            throw new Error(`第 ${index + 1} 行缺少 variables 对象`)
+          }
+          return { name: typeof record.name === 'string' ? record.name : undefined, variables: record.variables as Record<string, string> }
+        })
+      }
       const envList = envs.data?.items ?? []
       const envName = (id: string | null): string => {
         if (!id) return '—'
@@ -3979,10 +4075,21 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setError(null)
         try {
+          const dataRows = parseDataRows()
+          if (dataRows && background) {
+            setError('数据驱动执行暂不支持后台模式，请取消勾选「后台执行」')
+            return
+          }
           const data = await call(`/qa/api/scenarios/${props.scenario.id}/execute${background ? '?async=1' : ''}`, {
             method: 'POST',
-            body: JSON.stringify({ environmentId }),
+            body: JSON.stringify({ environmentId, ...(dataRows ? { dataRows } : {}) }),
           })
+          if (data.summary && Array.isArray(data.rows)) {
+            setRowOutcome(data as { summary: { total: number; passed: number; failed: number }; rows: Array<Record<string, any>> })
+            setOutcome(null)
+            props.onChanged()
+            return
+          }
           if (background) {
             // 202 立即返回 queued 运行：插入页面后台执行列表，轮询交给页面统一处理。
             props.onAsyncStarted(data.run as ScenarioRunRecord)
@@ -4036,16 +4143,57 @@ window.__ModuleLoader__.load({
             h('input', {
               type: 'checkbox',
               checked: background,
+              disabled: dataRowsText.trim().length > 0,
               onChange: (event: React.ChangeEvent<HTMLInputElement>) => setBackground(event.target.checked),
             }),
             '后台执行（可离开此页）',
           ),
+          h(
+            Field,
+            { label: '数据行（JSON 数组，可选）' },
+            h('textarea', {
+              rows: 4,
+              value: dataRowsText,
+              placeholder: '例如：[{"name":"普通用户","variables":{"username":"demo","password":"demo123"}}]',
+              onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+                setDataRowsText(event.target.value)
+                if (event.target.value.trim()) setBackground(false)
+              },
+            }),
+          ),
+          h('div', { className: 'qa-hint' }, '填写数据行后逐行执行节点流（同一环境，变量在每行内覆盖）；数据行模式下不可后台执行。'),
           h('div', { className: 'qa-hint' }, `${props.scenario.steps.length} 个步骤按顺序执行，遇到失败停止；变量以 {{name}} 替换。`),
           background
             ? h('div', { className: 'qa-hint' }, '勾选后立即返回页面，运行在后台排队/执行；可在节点流页「后台执行」中查看状态或取消。')
             : h('div', { className: 'qa-hint' }, '不勾选为同步执行：需要停留在此抽屉等待结果。'),
         ),
         outcome ? h(DrawerSection, { title: '执行结果' }, h(ScenarioResultView, { data: runToResultData(outcome), envName: envName(outcome.environmentId) })) : null,
+        rowOutcome
+          ? h(
+              DrawerSection,
+              { title: `数据行执行结果（${rowOutcome.summary.passed}/${rowOutcome.summary.total} 通过）` },
+              h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '序号'), h('th', null, '数据名'), h('th', null, '运行'), h('th', null, '状态'), h('th', null, '耗时'))),
+                h(
+                  'tbody',
+                  null,
+                  rowOutcome.rows.map((row) =>
+                    h(
+                      'tr',
+                      { key: String(row.runId) },
+                      h('td', null, String(row.index)),
+                      h('td', null, String(row.name ?? '—')),
+                      h('td', { className: 'qa-mono' }, String(row.runId)),
+                      h('td', null, h(Badge, { status: String(row.status) })),
+                      h('td', null, `${Number(row.ms ?? 0)}ms`),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : null,
       )
     }
 
@@ -6113,7 +6261,8 @@ window.__ModuleLoader__.load({
       targetParam: string
       targetIn: string
       basis: string
-      status: 'inferred'
+      status: 'inferred' | 'manual'
+      note?: string
     }
 
     interface DependencyGraphData {
@@ -6522,6 +6671,7 @@ window.__ModuleLoader__.load({
     function DependencyMappingTable(props: {
       mappings: DependencyMapping[]
       nodeById: Map<string, DependencyNode>
+      onDelete?: (id: string) => void
     }): JSX.Element {
       if (props.mappings.length === 0) return h(Empty, { text: '没有匹配的参数映射。' })
       const nodeCell = (id: string): JSX.Element => {
@@ -6553,6 +6703,7 @@ window.__ModuleLoader__.load({
               h('th', null, '参数位置'),
               h('th', null, '状态'),
               h('th', null, '依据'),
+              h('th', null, '操作'),
             ),
           ),
           h(
@@ -6567,8 +6718,21 @@ window.__ModuleLoader__.load({
                 h('td', null, nodeCell(mapping.targetInterfaceId)),
                 h('td', null, h('span', { className: 'qa-mono' }, mapping.targetParam)),
                 h('td', null, h(DependencyParamIn, { value: mapping.targetIn })),
-                h('td', null, h('span', { className: 'qa-badge qa-badge-draft' }, '待验证')),
-                h('td', { className: 'qa-deps-basis' }, mapping.basis),
+                h(
+                  'td',
+                  null,
+                  mapping.status === 'manual'
+                    ? h('span', { className: 'qa-badge qa-badge-confirmed' }, '已确认')
+                    : h('span', { className: 'qa-badge qa-badge-draft' }, '待验证'),
+                ),
+                h('td', { className: 'qa-deps-basis' }, mapping.basis, mapping.note ? h('div', { className: 'qa-hint' }, mapping.note) : null),
+                h(
+                  'td',
+                  null,
+                  mapping.status === 'manual' && props.onDelete
+                    ? h('button', { className: 'qa-btn', onClick: () => props.onDelete?.(mapping.id) }, '删除')
+                    : h('span', { className: 'qa-hint' }, '—'),
+                ),
               ),
             ),
           ),
@@ -6583,6 +6747,50 @@ window.__ModuleLoader__.load({
       const [inFilter, setInFilter] = useState('')
       const [selectedId, setSelectedId] = useState<string | null>(null)
       const [tab, setTab] = useState<DependencyTab>('topology')
+      const [mapSource, setMapSource] = useState('')
+      const [mapField, setMapField] = useState('')
+      const [mapTarget, setMapTarget] = useState('')
+      const [mapParam, setMapParam] = useState('')
+      const [mapIn, setMapIn] = useState('body')
+      const [mapBusy, setMapBusy] = useState(false)
+      const [mapMessage, setMapMessage] = useState<string | null>(null)
+      const createMapping = async (): Promise<void> => {
+        if (!mapSource || !mapTarget || !mapField.trim() || !mapParam.trim()) {
+          setMapMessage('请完整选择源/目标接口并填写字段与参数名')
+          return
+        }
+        setMapBusy(true)
+        setMapMessage(null)
+        try {
+          await call('/qa/api/dependencies/mappings', {
+            method: 'POST',
+            body: JSON.stringify({
+              sourceInterfaceId: mapSource,
+              sourceField: mapField.trim(),
+              targetInterfaceId: mapTarget,
+              targetParam: mapParam.trim(),
+              targetIn: mapIn,
+              note: '',
+            }),
+          })
+          setMapField('')
+          setMapParam('')
+          setMapMessage('手工映射已保存（已确认）。')
+          graph.reload()
+        } catch (err) {
+          setMapMessage(err instanceof Error ? err.message : String(err))
+        } finally {
+          setMapBusy(false)
+        }
+      }
+      const deleteMapping = async (id: string): Promise<void> => {
+        try {
+          await call(`/qa/api/dependencies/${'mappings'}/${id}`, { method: 'DELETE' })
+          graph.reload()
+        } catch (err) {
+          setMapMessage(err instanceof Error ? err.message : String(err))
+        }
+      }
 
       const data = graph.data
       const nodes = data?.nodes ?? []
@@ -6714,6 +6922,7 @@ window.__ModuleLoader__.load({
             },
             h('option', { value: '' }, '全部状态'),
             h('option', { value: 'inferred' }, '待验证'),
+            h('option', { value: 'manual' }, '已确认'),
           ),
           h(
             'select',
@@ -6730,6 +6939,42 @@ window.__ModuleLoader__.load({
             h('option', { value: 'body' }, 'body'),
           ),
           hasFilter ? h('button', { type: 'button', className: 'qa-btn', onClick: resetFilters }, '清空筛选') : null,
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '手工映射'), h('span', { className: 'qa-hint' }, '字段名推断不准时手工补充；手工映射视为人工确认（已确认），可删除')),
+          h(
+            'div',
+            { className: 'qa-row', style: { alignItems: 'flex-end', flexWrap: 'wrap' } },
+            h(
+              Field,
+              { label: '源接口' },
+              h('select', { value: mapSource, 'aria-label': '源接口', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setMapSource(event.target.value) },
+                h('option', { value: '' }, '选择源接口…'),
+                nodes.map((node) => h('option', { key: node.id, value: node.id }, `${node.id} ${node.method} ${node.path}`)),
+              ),
+            ),
+            h(Field, { label: '源字段' }, h('input', { value: mapField, placeholder: '例如 data.token 或 items[].product_id', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setMapField(event.target.value) })),
+            h(
+              Field,
+              { label: '目标接口' },
+              h('select', { value: mapTarget, 'aria-label': '目标接口', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setMapTarget(event.target.value) },
+                h('option', { value: '' }, '选择目标接口…'),
+                nodes.map((node) => h('option', { key: node.id, value: node.id }, `${node.id} ${node.method} ${node.path}`)),
+              ),
+            ),
+            h(Field, { label: '目标参数' }, h('input', { value: mapParam, placeholder: '例如 product_id', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setMapParam(event.target.value) })),
+            h(
+              Field,
+              { label: '参数位置' },
+              h('select', { value: mapIn, 'aria-label': '参数位置', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setMapIn(event.target.value) },
+                ['path', 'query', 'header', 'body'].map((value) => h('option', { key: value, value }, value)),
+              ),
+            ),
+            h('button', { className: 'qa-btn qa-btn-primary', disabled: mapBusy, onClick: () => { void createMapping() } }, mapBusy ? '保存中…' : '新增映射'),
+          ),
+          mapMessage ? h('div', { className: 'qa-hint' }, mapMessage) : null,
         ),
         h(
           'div',
@@ -6771,7 +7016,7 @@ window.__ModuleLoader__.load({
                 })
               : tab === 'flow'
                 ? h(DependencyFlow, { mappings: relatedMappings, nodeById })
-                : h(DependencyMappingTable, { mappings: relatedMappings, nodeById }),
+                : h(DependencyMappingTable, { mappings: relatedMappings, nodeById, onDelete: (id) => { void deleteMapping(id) } }),
           ),
         ),
       )

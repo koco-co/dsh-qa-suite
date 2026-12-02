@@ -1389,6 +1389,88 @@ await api('/qa/api/devices/DEV-001', { method: 'DELETE' })
 expect((await api('/qa/api/devices')).body.items.length === 0, '设备删除失败')
 console.log(`- v1.7: 设备=DEV-001 adb可用=no 脚本=APP-001 更新/删除=ok`)
 
+/* ---------- v1.8：依赖手工映射 / 批量状态 / newman 导入 / 节点流数据驱动 ---------- */
+const manualMap = await api('/qa/api/dependencies/mappings', {
+  method: 'POST',
+  body: JSON.stringify({
+    sourceInterfaceId: 'API-009',
+    sourceField: 'data.items[].product_id',
+    targetInterfaceId: 'API-010',
+    targetParam: 'product_id',
+    targetIn: 'path',
+    note: '冒烟手工映射',
+  }),
+})
+expect(manualMap.status === 201 && /^MAP-[A-Z0-9]{4,16}$/.test(manualMap.body.item.id), `手工映射创建失败：${JSON.stringify(manualMap.body)}`)
+const depsManual = await api('/qa/api/dependencies')
+expect(depsManual.body.stats.verifiedCount === 1, `手工映射计数错误：${JSON.stringify(depsManual.body.stats)}`)
+expect(
+  depsManual.body.mappings.some((item) => item.id === manualMap.body.item.id && item.status === 'manual'),
+  '图谱中缺少手工映射',
+)
+const delMap = await api(`/qa/api/dependencies/mappings/${manualMap.body.item.id}`, { method: 'DELETE' })
+expect(delMap.status === 200, '删除手工映射失败')
+const depsAfterDelete = await api('/qa/api/dependencies')
+expect(depsAfterDelete.body.stats.verifiedCount === 0, '删除手工映射后计数未恢复')
+
+const bulkTp = await api('/qa/api/testpoints/bulk', {
+  method: 'PATCH',
+  body: JSON.stringify({ ids: [tp.body.item.id], status: 'confirmed' }),
+})
+expect(bulkTp.status === 200 && bulkTp.body.updated === 1, `批量确认测试点失败：${JSON.stringify(bulkTp.body)}`)
+const bulkCase = await api('/qa/api/cases/bulk', {
+  method: 'PATCH',
+  body: JSON.stringify({ ids: [cs.body.item.id], status: 'published' }),
+})
+expect(bulkCase.status === 422, `非法批量状态应 422：${bulkCase.status}`)
+const bulkCase2 = await api('/qa/api/cases/bulk', {
+  method: 'PATCH',
+  body: JSON.stringify({ ids: [cs.body.item.id], status: 'confirmed' }),
+})
+expect(bulkCase2.status === 200 && bulkCase2.body.updated === 1, '批量确认用例失败')
+
+const newmanReport = {
+  run: {
+    executions: [
+      {
+        item: { name: '登录成功', request: { method: 'POST', url: { raw: 'http://127.0.0.1:4173/api/auth/login' } } },
+        response: { code: 200, responseTime: 42 },
+        assertions: [{ assertion: '状态码为 200' }],
+      },
+      {
+        item: { name: '订单不存在', request: { method: 'POST', url: { raw: 'http://127.0.0.1:4173/api/orders' } } },
+        response: { code: 404, responseTime: 30 },
+        assertions: [{ assertion: '状态码为 200' }],
+      },
+    ],
+  },
+}
+const newman = await api('/qa/api/newman/import', { method: 'POST', body: JSON.stringify({ fileName: 'newman.json', content: JSON.stringify(newmanReport) }) })
+expect(newman.status === 200 && newman.body.imported === 2 && newman.body.skipped === 0, `newman 导入失败：${JSON.stringify(newman.body)}`)
+const newmanBad = await api('/qa/api/newman/import', { method: 'POST', body: JSON.stringify({ content: 'not json' }) })
+expect(newmanBad.status === 422, `newman 非法内容应 422：${newmanBad.status}`)
+const newmanRuns = await api('/qa/api/runs?limit=50')
+expect(
+  newmanRuns.body.items.filter((item) => item.kind === 'debug' && item.request?.url?.includes('/api/auth/login') && item.status === 'passed').length >= 1,
+  'newman 导入的运行未出现在运行中心',
+)
+
+const dataDrivenScenario = await api('/qa/api/scenarios/SCN-001/execute', {
+  method: 'POST',
+  body: JSON.stringify({
+    environmentId: 'ENV-001',
+    dataRows: [
+      { name: '第一行', variables: {} },
+      { name: '第二行', variables: {} },
+    ],
+  }),
+})
+expect(
+  dataDrivenScenario.status === 200 && dataDrivenScenario.body.summary?.total === 2 && dataDrivenScenario.body.rows?.[0]?.runId,
+  `节点流数据驱动失败：${JSON.stringify(dataDrivenScenario.body).slice(0, 300)}`,
+)
+console.log(`- v1.8b: 手工映射=ok 批量=TP/CASE newman=${newman.body.imported} 节点流数据行=${dataDrivenScenario.body.summary?.passed}/${dataDrivenScenario.body.summary?.total}`)
+
 const assetsYaml = await api('/qa/api/assets/export?format=yaml')
 expect(assetsYaml.status === 200 && assetsYaml.body.content.includes('projects:') && assetsYaml.body.content.includes('interfaces:'), '资产 YAML 导出失败')
 expect(assetsYaml.body.filename.endsWith('.yaml'), '资产 YAML 文件名错误')
