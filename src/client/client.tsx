@@ -145,6 +145,12 @@ const CSS_TEXT = `
 .qa-defect-meta { font-size:11px; color:#9ca3af; }
 .qa-defect-row-badge { appearance:none; margin-left:6px; padding:1px 7px; border:1px solid #fecaca; border-radius:999px; background:#fef2f2; color:#b91c1c; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:10px; line-height:1.6; cursor:pointer; }
 .qa-defect-row-badge:hover { background:#fee2e2; }
+.qa-sev { font-size:11px; padding:1px 8px; border-radius:999px; border:1px solid transparent; white-space:nowrap; }
+.qa-sev-blocker { background:#fef2f2; color:#b91c1c; border-color:#fecaca; }
+.qa-sev-critical { background:#fff7ed; color:#c2410c; border-color:#fed7aa; }
+.qa-sev-normal { background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe; }
+.qa-sev-minor { background:#f3f4f6; color:#4b5563; border-color:#e5e7eb; }
+.qa-btn-sm { padding:3px 9px; font-size:11px; border-radius:6px; }
 /* 测试概览：回放趋势 / 结果分布 */
 .qa-chart-grid { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(260px,1fr); gap:12px; }
 .qa-chart-body { padding:14px 16px 12px; display:flex; flex-direction:column; gap:10px; }
@@ -2087,6 +2093,12 @@ window.__ModuleLoader__.load({
       const [focus, setFocus] = useState('')
       const [envId, setEnvId] = useState('')
       const [busy, setBusy] = useState(false)
+      const [runAction, setRunAction] = useState<{ busy: string; error: string | null; analysis: string | null; defectId: string | null }>({
+        busy: '',
+        error: null,
+        analysis: null,
+        defectId: null,
+      })
       const [error, setError] = useState<string | null>(null)
       const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
       const [result, setResult] = useState<{
@@ -2130,6 +2142,32 @@ window.__ModuleLoader__.load({
           setBusy(false)
         }
       }
+      const analyzeRun = async (runId: string): Promise<void> => {
+        setRunAction({ busy: runId, error: null, analysis: null, defectId: null })
+        try {
+          const data = await call(`/qa/api/runs/${encodeURIComponent(runId)}/analyze`, { method: 'POST' })
+          const analysis = (data.analysis ?? data.run?.analysis) as { summary?: string; rootCause?: string } | undefined
+          setRunAction({
+            busy: '',
+            error: null,
+            analysis: analysis ? `${analysis.summary ?? ''}${analysis.rootCause ? `\n根因：${analysis.rootCause}` : ''}`.trim() : null,
+            defectId: null,
+          })
+        } catch (err) {
+          setRunAction({ busy: '', error: err instanceof Error ? err.message : String(err), analysis: null, defectId: null })
+        }
+      }
+
+      const createDefect = async (runId: string): Promise<void> => {
+        setRunAction({ busy: runId, error: null, analysis: null, defectId: null })
+        try {
+          const data = await call('/qa/api/defects', { method: 'POST', body: JSON.stringify({ runId }) })
+          setRunAction({ busy: '', error: null, analysis: null, defectId: String(data.item?.id ?? '') })
+        } catch (err) {
+          setRunAction({ busy: '', error: err instanceof Error ? err.message : String(err), analysis: null, defectId: null })
+        }
+      }
+
       return h(
         Drawer,
         { title: '生成用例', subtitle: `${props.targetId} · ${props.targetName}`, wide: true, onClose: props.onClose },
@@ -2212,8 +2250,38 @@ window.__ModuleLoader__.load({
                           ),
                         )
                       : null,
-                    result.run.status !== 'passed' && !result.run.error
-                      ? h('div', { className: 'qa-hint' }, '运行未通过：可到「测试报告」查看断言明细，并对失败节点做 AI 归因或一键建缺陷。')
+                    result.run.status !== 'passed'
+                      ? h(
+                          'div',
+                          { className: 'qa-stack', style: { gap: 6 } },
+                          h(
+                            'div',
+                            { className: 'qa-row', style: { gap: 8 } },
+                            h(
+                              'button',
+                              {
+                                className: 'qa-btn qa-btn-sm',
+                                disabled: runAction.busy !== '',
+                                onClick: () => void analyzeRun(result.run?.id as string),
+                              },
+                              runAction.busy === result.run?.id ? '分析中…' : runAction.analysis ? '重新归因' : 'AI 失败归因',
+                            ),
+                            h(
+                              'button',
+                              {
+                                className: 'qa-btn qa-btn-sm',
+                                disabled: runAction.busy !== '',
+                                onClick: () => void createDefect(result.run?.id as string),
+                              },
+                              '一键建缺陷',
+                            ),
+                          ),
+                          runAction.error ? h('div', { className: 'qa-hint' }, runAction.error) : null,
+                          runAction.analysis ? h('div', { className: 'qa-analysis-summary' }, runAction.analysis) : null,
+                          runAction.defectId
+                            ? h('div', { className: 'qa-hint' }, `已创建缺陷 ${runAction.defectId}，可到「缺陷管理」查看并按状态流转。`)
+                            : null,
+                        )
                       : null,
                   )
                 : null,
@@ -2557,6 +2625,306 @@ window.__ModuleLoader__.load({
         'span',
         { className: `qa-defect-status ${DEFECT_STATUS_CLASS[status] ?? 'qa-defect-status-open'}` },
         DEFECT_STATUS_LABEL[status] ?? status,
+      )
+    }
+
+    const DEFECT_SEVERITY_LABEL: Record<string, string> = {
+      blocker: '阻断',
+      critical: '严重',
+      normal: '一般',
+      minor: '轻微',
+    }
+
+    const DEFECT_SEVERITY_CLASS: Record<string, string> = {
+      blocker: 'qa-sev-blocker',
+      critical: 'qa-sev-critical',
+      normal: 'qa-sev-normal',
+      minor: 'qa-sev-minor',
+    }
+
+    function DefectSeverityBadge({ severity }: { severity: string }): JSX.Element {
+      return h(
+        'span',
+        { className: `qa-sev ${DEFECT_SEVERITY_CLASS[severity] ?? 'qa-sev-normal'}` },
+        DEFECT_SEVERITY_LABEL[severity] ?? severity,
+      )
+    }
+
+    /** 缺陷管理工作台：指标 + 筛选 + 列表 + 详情抽屉 + 合法状态流转（数据来自 /qa/api/defects）。 */
+    function DefectPage(): JSX.Element {
+      const [statusFilter, setStatusFilter] = useState('')
+      const [severityFilter, setSeverityFilter] = useState('')
+      const [query, setQuery] = useState('')
+      const [selectedId, setSelectedId] = useState<string | null>(null)
+      const [creating, setCreating] = useState(false)
+      const [title, setTitle] = useState('')
+      const [severity, setSeverity] = useState('normal')
+      const [description, setDescription] = useState('')
+      const [expected, setExpected] = useState('')
+      const [actual, setActual] = useState('')
+      const [steps, setSteps] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+
+      const list = useLoad<{ items: DefectRecord[]; counts: { total: number; open: number } }>(
+        () => call(`/qa/api/defects?limit=100${statusFilter ? `&status=${encodeURIComponent(statusFilter)}` : ''}`),
+        [statusFilter],
+      )
+      const items = list.data?.items ?? []
+      const counts = list.data?.counts ?? { total: items.length, open: 0 }
+      const filtered = items.filter((item) => {
+        if (severityFilter && item.severity !== severityFilter) return false
+        if (!query.trim()) return true
+        const text = `${item.id} ${item.title} ${item.description}`.toLowerCase()
+        return text.includes(query.trim().toLowerCase())
+      })
+      const byStatus = (status: DefectStatus): number => items.filter((item) => item.status === status).length
+      const selected = selectedId ? items.find((item) => item.id === selectedId) ?? null : null
+
+      const patchStatus = async (id: string, status: DefectStatus): Promise<void> => {
+        setBusy(true)
+        setError(null)
+        try {
+          await call(`/qa/api/defects/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status }),
+          })
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const create = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          await call('/qa/api/defects', {
+            method: 'POST',
+            body: JSON.stringify({
+              title: title.trim(),
+              severity,
+              description: description.trim(),
+              expected: expected.trim(),
+              actual: actual.trim(),
+              steps: steps
+                .split('\n')
+                .map((line) => line.trim())
+                .filter(Boolean),
+            }),
+          })
+          setCreating(false)
+          setTitle('')
+          setDescription('')
+          setExpected('')
+          setActual('')
+          setSteps('')
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: list.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-grid', style: { gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' } },
+          h(StatCard, { label: '缺陷总数', value: counts.total, hint: '全部缺陷记录' }),
+          h(StatCard, { label: '待处理', value: byStatus('open'), hint: '等待分派或开始处理' }),
+          h(StatCard, { label: '处理中', value: byStatus('in_progress'), hint: '正在排查或修复' }),
+          h(StatCard, { label: '已关闭', value: byStatus('closed'), hint: '验证通过后关闭' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, '缺陷列表'),
+            h(
+              'div',
+              { className: 'qa-row', style: { gap: 8 } },
+              h('input', {
+                className: 'qa-input',
+                value: query,
+                placeholder: '搜索缺陷编号或标题…',
+                'aria-label': '搜索缺陷',
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
+                style: { width: 220 },
+              }),
+              h(
+                'select',
+                {
+                  className: 'qa-select',
+                  value: statusFilter,
+                  'aria-label': '状态筛选',
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setStatusFilter(event.target.value),
+                },
+                h('option', { value: '' }, '全部状态'),
+                (Object.keys(DEFECT_STATUS_LABEL) as DefectStatus[]).map((status) =>
+                  h('option', { key: status, value: status }, DEFECT_STATUS_LABEL[status]),
+                ),
+              ),
+              h(
+                'select',
+                {
+                  className: 'qa-select',
+                  value: severityFilter,
+                  'aria-label': '严重级筛选',
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setSeverityFilter(event.target.value),
+                },
+                h('option', { value: '' }, '全部严重级'),
+                Object.keys(DEFECT_SEVERITY_LABEL).map((value) =>
+                  h('option', { key: value, value }, DEFECT_SEVERITY_LABEL[value]),
+                ),
+              ),
+              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setCreating((value) => !value) }, creating ? '收起表单' : '新建缺陷'),
+            ),
+          ),
+          creating
+            ? h(
+                'form',
+                { className: 'qa-form', onSubmit: create },
+                h(Field, { label: '标题' }, h('input', { value: title, required: true, maxLength: 200, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setTitle(event.target.value) })),
+                h(
+                  Field,
+                  { label: '严重级' },
+                  h(
+                    'select',
+                    { className: 'qa-select', value: severity, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setSeverity(event.target.value) },
+                    Object.keys(DEFECT_SEVERITY_LABEL).map((value) => h('option', { key: value, value }, DEFECT_SEVERITY_LABEL[value])),
+                  ),
+                ),
+                h(Field, { label: '描述' }, h('textarea', { value: description, rows: 2, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(event.target.value) })),
+                h(Field, { label: '预期' }, h('input', { value: expected, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setExpected(event.target.value) })),
+                h(Field, { label: '实际' }, h('input', { value: actual, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setActual(event.target.value) })),
+                h(Field, { label: '复现步骤（每行一条）' }, h('textarea', { value: steps, rows: 3, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSteps(event.target.value) })),
+                h(
+                  'div',
+                  { className: 'qa-form-actions' },
+                  h('button', { type: 'button', className: 'qa-btn', onClick: () => setCreating(false) }, '取消'),
+                  h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '创建缺陷'),
+                ),
+              )
+            : null,
+          filtered.length === 0
+            ? h(Empty, { text: statusFilter || severityFilter || query ? '没有符合筛选条件的缺陷。' : '暂无缺陷：可在失败的运行详情里「一键创建缺陷」。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h(
+                  'thead',
+                  null,
+                  h(
+                    'tr',
+                    null,
+                    h('th', null, '编号'),
+                    h('th', null, '标题'),
+                    h('th', null, '严重级'),
+                    h('th', null, '状态'),
+                    h('th', null, '关联运行'),
+                    h('th', null, '更新时间'),
+                    h('th', null, '操作'),
+                  ),
+                ),
+                h(
+                  'tbody',
+                  null,
+                  filtered.map((item) =>
+                    h(
+                      'tr',
+                      { key: item.id },
+                      h('td', { className: 'qa-mono qa-defect-id' }, item.id),
+                      h('td', null, item.title),
+                      h('td', null, h(DefectSeverityBadge, { severity: item.severity })),
+                      h('td', null, h(DefectStatusBadge, { status: item.status })),
+                      h('td', { className: 'qa-mono' }, item.runId ?? '—'),
+                      h('td', { className: 'qa-hint' }, nowText(item.updatedAt)),
+                      h(
+                        'td',
+                        null,
+                        h(
+                          'div',
+                          { className: 'qa-row', style: { gap: 6 } },
+                          h('button', { className: 'qa-btn qa-btn-sm', onClick: () => setSelectedId(item.id) }, '查看'),
+                          ...DEFECT_ACTIONS[item.status].map((action) =>
+                            h(
+                              'button',
+                              { key: action.next, className: 'qa-btn qa-btn-sm', disabled: busy, onClick: () => void patchStatus(item.id, action.next) },
+                              action.label,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+        ),
+        selected
+          ? h(DefectDrawer, {
+              defect: selected,
+              busy,
+              onClose: () => setSelectedId(null),
+              onStatus: (status) => void patchStatus(selected.id, status),
+            })
+          : null,
+      )
+    }
+
+    /** 缺陷详情抽屉：字段只读展示 + 合法状态流转 + 跳转关联运行。 */
+    function DefectDrawer(props: {
+      defect: DefectRecord
+      busy: boolean
+      onClose: () => void
+      onStatus: (status: DefectStatus) => void
+    }): JSX.Element {
+      const defect = props.defect
+      const [openRun, setOpenRun] = useState<string | null>(null)
+      return h(
+        Drawer,
+        { title: defect.title, subtitle: `${defect.id} · ${DEFECT_STATUS_LABEL[defect.status]}`, wide: true, onClose: props.onClose },
+        h(
+          'div',
+          { className: 'qa-row', style: { gap: 8 } },
+          h(DefectSeverityBadge, { severity: defect.severity }),
+          h(DefectStatusBadge, { status: defect.status }),
+          defect.runId
+            ? h('button', { className: 'qa-btn qa-btn-sm', onClick: () => setOpenRun(defect.runId as string) }, `查看运行 ${defect.runId}`)
+            : null,
+        ),
+        h(
+          'dl',
+          { className: 'qa-defect-fields' },
+          defect.description ? h('dt', null, '描述') : null,
+          defect.description ? h('dd', null, defect.description) : null,
+          defect.expected ? h('dt', null, '预期') : null,
+          defect.expected ? h('dd', null, defect.expected) : null,
+          defect.actual ? h('dt', null, '实际') : null,
+          defect.actual ? h('dd', null, defect.actual) : null,
+          defect.steps.length > 0 ? h('dt', null, '步骤') : null,
+          defect.steps.length > 0
+            ? h('dd', null, h('ol', { className: 'qa-defect-steps' }, defect.steps.map((step, index) => h('li', { key: index }, step))))
+            : null,
+        ),
+        h('div', { className: 'qa-defect-meta' }, `创建于 ${nowText(defect.createdAt)} · 更新于 ${nowText(defect.updatedAt)}`),
+        h(
+          'div',
+          { className: 'qa-form-actions' },
+          ...DEFECT_ACTIONS[defect.status].map((action) =>
+            h('button', { key: action.next, className: 'qa-btn', disabled: props.busy, onClick: () => props.onStatus(action.next) }, action.label),
+          ),
+          h('button', { className: 'qa-btn qa-btn-primary', onClick: props.onClose }, '关闭'),
+        ),
+        openRun ? h(RunDrawer, { runId: openRun, onClose: () => setOpenRun(null) }) : null,
       )
     }
 
@@ -5678,10 +6046,6 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function DefectPage(): JSX.Element {
-      return h('div', { className: 'qa-defect-blank', role: 'region', 'aria-label': '缺陷管理' })
-    }
-
     const ICON_PROPS = {
       width: 20,
       height: 20,
@@ -5868,7 +6232,11 @@ window.__ModuleLoader__.load({
           },
         ],
       },
-      { id: 'defect', labelKey: 'navDefect', groups: [], blank: true },
+      {
+        id: 'defect',
+        labelKey: 'navDefect',
+        groups: [{ items: [{ id: 'defects', labelKey: 'pageDefects' }] }],
+      },
       { id: 'settings', labelKey: 'navSettings', groups: [], settings: true },
     ]
 
@@ -5888,6 +6256,7 @@ window.__ModuleLoader__.load({
       'api:reports': RunsTab,
       'web:cases': WebCasesPage,
       'web:report': WebReportPage,
+      'defect:defects': DefectPage,
     }
 
     /** 设置页：顶部菜单与左侧子菜单开关，修改即 PATCH /qa/api/settings。 */
@@ -6175,6 +6544,7 @@ window.__ModuleLoader__.load({
         navPerf: '性能测试',
         navDb: '数据库测试',
         navDefect: '缺陷管理',
+        pageDefects: '缺陷列表',
         navSettings: '设置',
         pageTestsuiteOverview: '项目概览',
         pageTestsuiteDocs: '项目文档',
@@ -6239,6 +6609,7 @@ window.__ModuleLoader__.load({
         navPerf: 'Performance Testing',
         navDb: 'Database Testing',
         navDefect: 'Defect Management',
+        pageDefects: 'Defects',
         navSettings: 'Settings',
         pageTestsuiteOverview: 'Project Overview',
         pageTestsuiteDocs: 'Project Docs',

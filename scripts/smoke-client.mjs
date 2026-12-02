@@ -481,6 +481,26 @@ for (const expected of [
   assert(apiReportsHtml.includes(expected), `api:reports render is missing ${JSON.stringify(expected)}`)
 }
 assert(!apiReportsHtml.includes('这个页面还没有实现'), 'api:reports must render the real RunsTab')
+
+// 「缺陷管理 → 缺陷列表」（defect:defects）SSR：指标、筛选、列表区、空态必须直接可见。
+const defectHtml = renderInitialView({ moduleId: 'defect', pageId: 'defects', settings: { modules: { defect: true }, submenus: {} } })
+for (const expected of [
+  '缺陷管理',
+  '缺陷列表',
+  '缺陷总数',
+  '待处理',
+  '处理中',
+  '已关闭',
+  '搜索缺陷编号或标题…',
+  '全部状态',
+  '全部严重级',
+  '新建缺陷',
+  '暂无缺陷',
+]) {
+  assert(defectHtml.includes(expected), `defect:defects render is missing ${JSON.stringify(expected)}`)
+}
+assert(!defectHtml.includes('这个页面还没有实现'), 'defect:defects must render the real DefectPage, not the placeholder')
+assert(!defectHtml.includes('undefined'), 'defect:defects leaked undefined values')
 assert(!apiReportsHtml.includes('undefined'), 'api:reports leaked undefined values')
 
 // web:report 同样渲染后台执行/取消提示（运行列表可取消、active 时 2s 轮询）。
@@ -490,6 +510,12 @@ for (const expected of ['后台执行', '取消']) {
 
 // 交互路径 SSR 到不了（勾选后台执行、取消按钮、轮询超时提示），用构建产物断言文案与端点。
 for (const expected of [
+  '一键建缺陷',
+  'AI 失败归因',
+  '已创建缺陷',
+  '缺陷列表',
+  '缺陷总数',
+  '新建缺陷',
   '后台执行（可离开此页）',
   '后台执行（',
   '?async=1',
