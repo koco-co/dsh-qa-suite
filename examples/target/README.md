@@ -3,10 +3,11 @@
 自建、零外部依赖的被测系统，用于插件端到端演示与回归（ADR-0007）。
 重启进程即重置数据，便于做数据断言与失败复现。
 
-## M0 现状
+## 现状（M2）
 
 - Node 原生 `http` 单进程，默认 `http://127.0.0.1:4173`（`PORT` 可覆盖）。
 - 已有：`GET /health`、`POST /api/auth/login`、`GET /api/user/profile`、`GET /api/orders`、`GET /`。
+- `GET /openapi.json` 提供 OpenAPI 3 文档，可直接粘贴导入插件的「接口」页；同内容静态副本见 `openapi.json`。
 - 固定账号：`demo / demo123`。
 
 ## 启动

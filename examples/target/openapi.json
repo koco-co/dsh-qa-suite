@@ -1,0 +1,46 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "MuSen 演示靶场",
+    "version": "0.2.0"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:4173"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "健康检查",
+        "tags": [
+          "系统"
+        ]
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "summary": "登录并获取令牌",
+        "tags": [
+          "认证"
+        ]
+      }
+    },
+    "/api/user/profile": {
+      "get": {
+        "summary": "当前用户信息",
+        "tags": [
+          "用户"
+        ]
+      }
+    },
+    "/api/orders": {
+      "get": {
+        "summary": "订单列表",
+        "tags": [
+          "订单"
+        ]
+      }
+    }
+  }
+}

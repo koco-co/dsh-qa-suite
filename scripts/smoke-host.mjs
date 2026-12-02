@@ -6,6 +6,7 @@
  * 非回环拒绝）、运行记录、qa.* 接口工具。运行：node scripts/smoke-host.mjs
  */
 
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { apply, inject, name } from '../dist/host/index.js'
 
@@ -213,6 +214,10 @@ expect(jsonpathApi.status === 201 && jsonpathApi.body.item.id === 'API-005', '�
 const jp = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: 'API-005', environmentId: 'ENV-001' }) })
 expect(jp.body.run.status === 'passed' && jp.body.result.assertions.every((item) => item.ok), `5 种断言应全部通过：${JSON.stringify(jp.body.result)}`)
 expect(jp.body.run.extracted.domain === 'qa_suite' && jp.body.run.extracted.name === 'qa-suite', `变量提取错误：${JSON.stringify(jp.body.run.extracted)}`)
+
+const targetSpec = readFileSync(new URL('../examples/target/openapi.json', import.meta.url), 'utf8')
+const targetImport = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: targetSpec }) })
+expect(targetImport.status === 200 && targetImport.body.imported === 4 && targetImport.body.items[0].id === 'API-006', `靶场 OpenAPI 导入失败：${JSON.stringify(targetImport.body)}`)
 
 const preset = presets.find((item) => item.id === 'qa-test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', 'QA 测试模式 preset 未注册')
