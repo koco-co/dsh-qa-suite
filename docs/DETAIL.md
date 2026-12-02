@@ -16,7 +16,7 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（v1.9.0：视频级对齐 + 7 模块真实可用 + 统一设计系统 + AI 会话联动）
+## 当前状态（v1.10.0：UI 全面对齐 DSH 原生 + 7 模块真实可用 + AI 会话联动）
 
 - 宿主侧打开 `qa_suite` 存储域（`storageDomain` v8，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
@@ -168,3 +168,11 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - Web 套件执行计划（定时与立即执行）、CSV 数据驱动导入、缺陷关闭后可重新打开、设置页子菜单搜索。
 - 未实现页面（APP 7 页 / 性能 3 页 / 数据库 公共 SQL / Web 探索测试）统一为 PlannedPage 说明页：规划中徽标 + 推迟原因 + 当前可用替代 + roadmap 指向，不再出现裸占位文案。
 - 质量：`pnpm typecheck` / `pnpm build` / host smoke（含 Web 套件计划用例）/ client smoke 724 断言全绿；真实宿主 GUI 走通闭环 A（需求→测试点→用例）、B（接口调试→节点流→执行→报告）、C（AI 归因→一键建缺陷→状态流转→回归→关闭）；版本 1.9.0。
+
+## v1.10.0（2026-12-03，UI 全面对齐 DSH 原生与社区插件）
+
+- 新增 `docs/reference/ui-spec-v1.10.md`（ADR-0046）：以真实宿主 computedStyle + DSH 官方 primitives/theme CSS + dshmarket 三线交叉，给出令牌表、12 类组件规格、10 条硬性规则与有意偏离；内容列 1280 为登记在案偏离（原生插件页 960，数据表需要宽度）。
+- 组件层与页面模板重写：按钮 36/28、工具栏 32、输入 34、pill 24、只读 tag 20、switch 36×20、圆角 12/8/20/28/999；页面级 tabs 改分段容器 + `bg-layer-3`+`.5px border-l3` indicator；表格仅 .5px 水平线、10×16 行距；卡片/面板 radius 20 + 发丝描边；抽屉/模态/Toast/空态/加载全部按原生几何；表单裸控件由通用兜底样式统一。
+- 页面结构：移除模块顶部重复大标题带，只保留内容区 h1 20/500 + 一句话副标题；60 个子页全部补副标题；设置页去重并收窄到 960。
+- 新手视角修复：7 处禁用按钮补原因 title；Empty 组件支持图标/标题/说明/CTA 并铺到关键空态；导出报告状态与时间本地化；缺陷关闭后可重新打开、关联运行可点；DB 表/视图改原生列表行、示例数据可横向滚动；APP 自动化用例页、执行计划/Web 用例抽屉、SQL 查询统一原生表单。
+- 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（host smoke + client smoke 724 断言）全绿；全页一致性扫描 60 页 0 问题；真实宿主逐页截图 0 console error；版本 1.10.0。

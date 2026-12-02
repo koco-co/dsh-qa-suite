@@ -10,6 +10,7 @@
 | [video-map.md](video-map.md) | 演示视频抽帧 + 字幕 OCR + 人工复核（2026-12-02） | 全片 0:00–49:03 覆盖：模块/页面、40 行时间轴、A–F 流程、12 个 AI 介入点、技术栈线索、未演示页面清单 | 画面目视复核，个别 OCR 错字；数量类结论已复核 |
 | [dsh-plugin-capabilities.md](dsh-plugin-capabilities.md) | 本机 DSH 0.2.2-rc.5 源码 + `cordis_inspect` 侦察（2026-12-02） | 插件 API 能力矩阵：槽位/服务/工具/LLM/子进程/构建安装，含证据路径与最小骨架 | 高（有代码证据；版本升级后需复核） |
 | [environment-audit.md](environment-audit.md) | 本机环境审计（2026-12-02） | 工具链版本、缺口（adb/Docker/DB）、既有 DSH 插件先例、五类测试可行性 | 高（当机实测） |
+| [ui-spec-v1.10.md](ui-spec-v1.10.md) | 真实宿主 Playwright 实测 + DSH 官方 primitives/theme CSS + dshmarket（2026-12-03） | UI 规范：令牌表、12 类组件规格、10 条硬性规则、实施映射、有意偏离；配套 ADR-0046 | 高（computedStyle 实测 + 源码交叉） |
 
 ## 使用约定
 
