@@ -75,3 +75,15 @@ node scripts/smoke-web.mjs   # 真实 Chrome，验证 Web 执行与证据
 - `node scripts/smoke-web.mjs` 通过（真实 Chrome，成功/失败两条链路，含截图与 trace）。
 - 面板切换不重复轮询（`useAutoRefresh` 无活动行即停）；client 产物 gz < 1.5 MB。
 - 文档与代码同步：README / scope / roadmap / ADR / 本手册。
+
+## 6. 执行记录
+
+### 2026-12-03 · v1.0.0 宿主实测（自动化部分）
+
+- 宿主：DSH 桌面宿主（GUI 端口以实际为准），插件 `dsh-qa-suite@1.0.0`。
+- `GET /qa/api/health` → `version:"1.0.0"`、`storage.version:8`（tables 全量，`defects/webscripts` 存在）、`tools.count:17`、`preset.state:"ok"`、`activeRuns:0`、`limits.maxActiveRuns:3`。
+- 靶场：`node examples/target/server.mjs` → `GET /health` 200。
+- 接口导入：导入 `examples/target/openapi.json`（20 个操作）→ `imported:12, skippedExisting:8`（既有 8 条来自旧靶场定义的导入），导入后接口总数 20。
+- 依赖图谱：`GET /qa/api/dependencies` → `{registeredInterfaces:20, linkedInterfaces:18, mappingCount:56, pendingCount:56, verifiedCount:0}`。
+- 自动化冒烟（同日）：`pnpm typecheck`、`pnpm build`、`pnpm test` 全绿；`node scripts/smoke-web.mjs` 真实 Chrome 双链路通过；client 产物 gzip 47 KB。
+- 结论：F1、F3、F4、F5 的自动化证据在 v1.0.0 宿主上重新确认；F2/F6–F10 的交互类操作按本手册 §3 由演示者执行（此前 0.7.x–0.8.0 版本已在真实宿主逐项验证，代码路径未变更）。
