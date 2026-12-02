@@ -236,9 +236,9 @@ export function apply(ctx: {
     }
     try {
       presetDispose = await ctx.agentPresets.register({
-        id: 'qa-test-mode',
-        name: 'QA 测试模式',
-        description: '面向 QA 的测试模式：读取需求文档，用 qa.* 工具生成测试点与用例草稿、登记与调试接口，确认动作留给人工。',
+        id: 'test-mode',
+        name: '测试模式',
+        description: '软件测试工程师视角：需求理解、测试设计、接口与 UI 自动化、缺陷与质量报告。',
         order: 40,
         plugins: [{ id: 'qa-preset-agent', name: 'dsh-qa-suite/preset-agent' }],
       })

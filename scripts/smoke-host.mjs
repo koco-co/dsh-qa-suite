@@ -219,8 +219,8 @@ const targetSpec = readFileSync(new URL('../examples/target/openapi.json', impor
 const targetImport = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: targetSpec }) })
 expect(targetImport.status === 200 && targetImport.body.imported === 4 && targetImport.body.items[0].id === 'API-006', `靶场 OpenAPI 导入失败：${JSON.stringify(targetImport.body)}`)
 
-const preset = presets.find((item) => item.id === 'qa-test-mode')
-expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', 'QA 测试模式 preset 未注册')
+const preset = presets.find((item) => item.id === 'test-mode')
+expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
   health2.body.tools.count === 10 && health2.body.preset.state === 'ok',
@@ -234,5 +234,5 @@ console.log('host smoke ok')
 console.log(`- routes: ${['bootstrap', 'health', 'overview', 'docs', 'testpoints', 'cases', 'smoke'].length} 组 API 通过`)
 console.log(`- ids: ${doc.body.item.id}, ${tp.body.item.id}, ${cs.body.item.id}`)
 console.log(`- overview: docs=${overview.body.counts.docs} tp=${overview.body.counts.testpoints} cases=${overview.body.counts.cases}`)
-console.log(`- tools: ${registeredTools.size} 个 qa.* 工具；preset qa-test-mode ${preset ? 'ok' : 'missing'}`)
+console.log(`- tools: ${registeredTools.size} 个 qa.* 工具；preset test-mode ${preset ? 'ok' : 'missing'}`)
 console.log(`- m2: import=${imported.body.imported} 环境=${env.body.item.id} runs=${runsList.body.items.length} 非回环被拒=${blocked.body.result.error ? 'yes' : 'no'} 5断言=${jp.body.result.assertions.length}/提取=${Object.keys(jp.body.run.extracted).join(',')}`)
