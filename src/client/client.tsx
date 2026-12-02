@@ -43,6 +43,7 @@ window.__ModuleLoader__.load({
     .qa-tab:hover { color:var(--dsw-alias-label-primary,#1f2328); }
     .qa-tab-active { color:var(--dsw-alias-state-business-primary,#247bbf); border-bottom-color:var(--dsw-alias-state-business-primary,#247bbf); font-weight:600; }
     .qa-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; }
+    .qa-kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px; }
     .qa-card { border:1px solid var(--dsw-alias-border-l2,#e5e7eb); border-radius:10px; padding:14px 16px; background:var(--dsw-alias-bg-base,#fff); }
     .qa-card h3 { margin:0 0 6px; font-size:12px; font-weight:500; color:var(--dsw-alias-label-secondary,#6b7280); }
     .qa-num { font-size:26px; font-weight:600; line-height:1.1; }
