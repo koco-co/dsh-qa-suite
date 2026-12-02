@@ -135,3 +135,4 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - 接口调试（v1.3）：支持数据行 JSON 数组逐行执行同一接口并各记运行记录（数据驱动）。
 - 数据库测试（v1.4）：本机 SQLite 只读连接，支持表/视图结构、前 5 行样例与只读 SQL 查询；MySQL/PostgreSQL 推迟。
 - Web 公共流程（v1.5）：登记可复用步骤片段（登录/准备数据等），支持编辑/复制到脚本；脚本级引用推迟。
+- 数据库演示库：运行 `pnpm demo:db` 生成 `examples/target/demo.sqlite`（users/products/orders 三表），在「数据库连接」登记该绝对路径即可试用。

@@ -73,3 +73,5 @@ artifacts/       原始证据与临时产物（不入库，本地保留）
 
 - 项目设置与数据：备份导出/恢复（JSON，RESTORE 确认）。
 - 知识库文档导入：.md/.txt/.json/.yaml/.docx 上传。
+
+数据库测试演示：`pnpm demo:db` 生成 `examples/target/demo.sqlite` 后，在数据库测试 → 数据库连接登记该文件路径。
