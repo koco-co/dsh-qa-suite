@@ -506,6 +506,8 @@ window.__ModuleLoader__.load({
     .qa-empty-action { margin-top:6px; }
     .qa-empty-state { display:flex; flex-direction:column; align-items:center; gap:8px; padding:48px 16px; text-align:center; }
     .qa-empty-title, .qa-empty-desc, .qa-empty-action { display:block; }
+    /* 覆盖审计/覆盖率这类「没有缺口」属于好消息，不用空态图标，避免新手误读成缺数据。 */
+    .qa-positive-state { display:flex; align-items:center; gap:8px; padding:14px 4px; }
     .qa-loading { display:inline-flex; align-items:center; gap:8px; color:var(--dsw-alias-label-tertiary,#91888b); font-size:13px; }
     .qa-spinner { width:14px; height:14px; border-radius:50%; border:2px solid var(--dsw-alias-border-l2,#dedede); border-top-color:var(--dsw-alias-state-business-primary,#d97757); animation:qa-spin .7s linear infinite; }
     @keyframes qa-spin { to { transform:rotate(360deg); } }
@@ -6812,7 +6814,6 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'qa-head' },
           h('div', { className: 'qa-hint' }, 'Web 脚本的运行记录与证据；点「查看」可预览截图与 trace。'),
-          h('button', { type: 'button', className: 'qa-btn', onClick: () => runsQuery.reload() }, '刷新'),
         ),
         h(
           'div',
@@ -9376,7 +9377,7 @@ window.__ModuleLoader__.load({
           { className: 'qa-panel' },
           h('div', { className: 'qa-panel-head' }, h('h3', null, `缺口清单（${rulesWithoutCase.length}）`), h('span', { className: 'qa-hint' }, '尚无对应用例的业务规则（按模块聚合判断）')),
           rulesWithoutCase.length === 0
-            ? h(Empty, { text: '没有明显缺口。' })
+            ? h('div', { className: 'qa-positive-state' }, h('span', { className: 'qa-pill qa-pill-green' }, '无缺口'), h('span', { className: 'qa-hint' }, '当前所有业务规则都有用例覆盖；新增规则或调整用例后这里会自动更新。'))
             : h(
                 'table',
                 { className: 'qa-table' },
@@ -10941,7 +10942,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'qa-panel' },
           h('div', { className: 'qa-panel-head' }, h('strong', null, '未覆盖用例'), h('span', { className: 'qa-hint' }, '口径：至少执行过一次的 Web 用例；页面元素级覆盖率后续版本评估')),
           uncovered.length === 0
-            ? h(Empty, { text: '所有 Web 用例都至少执行过一次。' })
+            ? h('div', { className: 'qa-positive-state' }, h('span', { className: 'qa-pill qa-pill-green' }, '已全部覆盖'), h('span', { className: 'qa-hint' }, '所有 Web 用例都至少执行过一次；新增脚本后这里会自动列出未覆盖项。'))
             : h('ul', { className: 'qa-gap-list' }, uncovered.map((script) => h('li', { key: script.id }, `${script.id} · ${script.name}（最近更新 ${nowText(script.updatedAt)}）`))),
         ),
       )
