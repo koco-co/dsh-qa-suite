@@ -368,6 +368,35 @@ async function renderReportPdf(html: string): Promise<Buffer> {
   }
 }
 
+/** 报告里的状态 / 类型 / 时间统一成本地中文口径（导出物给非工程同学看也能读懂）。 */
+const REPORT_STATUS_LABEL: Record<string, string> = {
+  queued: '排队中',
+  running: '执行中',
+  passed: '通过',
+  failed: '失败',
+  error: '错误',
+  canceled: '已取消',
+}
+const REPORT_KIND_LABEL: Record<string, string> = {
+  api: '接口调试',
+  scenario: '节点流',
+  web: 'Web 脚本',
+  perf: '压测',
+}
+function reportStatusLabel(status: string): string {
+  return REPORT_STATUS_LABEL[status] ?? status
+}
+function reportKindLabel(kind: string): string {
+  return REPORT_KIND_LABEL[kind] ?? kind
+}
+function reportTime(value: string | null | undefined): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return String(value)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
 /** 生成运行报告：Markdown（默认）/ JSON / 单文件 HTML。 */
 function buildRunReport(
   run: Run,
@@ -377,11 +406,11 @@ function buildRunReport(
   const generatedAt = nowIso()
   const assertions = reportAssertions(run)
   const meta = [
-    ['运行状态', run.status],
-    ['运行类型', run.kind],
-    ['开始时间', run.startedAt],
-    ['结束时间', run.finishedAt ?? '—'],
-    ['生成时间', generatedAt],
+    ['运行状态', reportStatusLabel(run.status)],
+    ['运行类型', reportKindLabel(run.kind)],
+    ['开始时间', reportTime(run.startedAt)],
+    ['结束时间', reportTime(run.finishedAt)],
+    ['生成时间', reportTime(generatedAt)],
   ]
   if (format === 'json') {
     const content = JSON.stringify({ reportVersion: 1, generatedAt, run, defect }, null, 2)
@@ -399,7 +428,7 @@ function buildRunReport(
     const stepRows = run.steps
       .map(
         (step) =>
-          `<tr><td>N${step.index + 1}</td><td>${escapeHtmlText(step.name)}</td><td>${escapeHtmlText(step.kind)}</td><td>${escapeHtmlText(step.status)}</td><td>${step.statusCode ?? '—'}</td><td>${step.ms ?? '—'}ms</td><td>${escapeHtmlText(step.error ?? '')}</td></tr>`,
+          `<tr><td>N${step.index + 1}</td><td>${escapeHtmlText(step.name)}</td><td>${escapeHtmlText(step.kind)}</td><td>${escapeHtmlText(reportStatusLabel(step.status))}</td><td>${step.statusCode ?? '—'}</td><td>${step.ms ?? '—'}ms</td><td>${escapeHtmlText(step.error ?? '')}</td></tr>`,
       )
       .join('')
     const analysis = run.analysis
@@ -425,7 +454,7 @@ ${run.error ? `<h2>错误</h2><p>${escapeHtmlText(run.error)}</p>` : ''}
     return { format, filename: `${run.id}.html`, contentType: 'text/html; charset=utf-8', content }
   }
   const lines: string[] = [`# 运行报告 ${run.id}`, '']
-  lines.push(`- 运行状态：${run.status}`, `- 运行类型：${run.kind}`, `- 开始时间：${run.startedAt}`, `- 结束时间：${run.finishedAt ?? '—'}`, `- 生成时间：${generatedAt}`)
+  lines.push(`- 运行状态：${reportStatusLabel(run.status)}`, `- 运行类型：${reportKindLabel(run.kind)}`, `- 开始时间：${reportTime(run.startedAt)}`, `- 结束时间：${reportTime(run.finishedAt)}`, `- 生成时间：${reportTime(generatedAt)}`)
   lines.push('', '## 请求', '', `- 方法：${run.request.method}`, `- 地址：${run.request.url}`, `- 请求头：\`${JSON.stringify(run.request.headers ?? {})}\``, `- 请求体：${run.request.body ?? '无'}`)
   lines.push('', '## 响应', '', `- 状态码：${run.response?.status ?? '—'}`, `- 耗时：${run.response?.ms ?? 0}ms`, '', '```json', run.response?.bodyPreview ?? '（无响应）', '```')
   if (assertions.length > 0) {
@@ -437,7 +466,7 @@ ${run.error ? `<h2>错误</h2><p>${escapeHtmlText(run.error)}</p>` : ''}
   if (run.steps.length > 0) {
     lines.push('', '## 执行步骤', '', '| # | 步骤 | 类型 | 状态 | 状态码 | 耗时 | 错误 |', '| --- | --- | --- | --- | --- | --- | --- |')
     run.steps.forEach((step) => {
-      lines.push(`| N${step.index + 1} | ${step.name} | ${step.kind} | ${step.status} | ${step.statusCode ?? '—'} | ${step.ms ?? '—'}ms | ${step.error ?? ''} |`)
+      lines.push(`| N${step.index + 1} | ${step.name} | ${step.kind} | ${reportStatusLabel(step.status)} | ${step.statusCode ?? '—'} | ${step.ms ?? '—'}ms | ${step.error ?? ''} |`)
     })
   }
   if (run.analysis) {
@@ -486,37 +515,37 @@ function buildRunsReport(
   }
   if (opts.format === 'html') {
     const statusRows = Object.entries(byStatus)
-      .map(([status, count]) => `<tr><td>${escapeHtmlText(status)}</td><td>${count}</td></tr>`)
+      .map(([status, count]) => `<tr><td>${escapeHtmlText(reportStatusLabel(status))}</td><td>${count}</td></tr>`)
       .join('')
     const dailyRows = daily
       .map((day) => `<tr><td>${escapeHtmlText(day.date)}</td><td>${day.total}</td><td>${day.passed}</td><td>${day.failed}</td><td>${day.error}</td><td>${day.canceled}</td></tr>`)
       .join('')
     const failureRows = failures
-      .map((item) => `<tr><td>${escapeHtmlText(item.id)}</td><td>${escapeHtmlText(item.kind)}</td><td>${escapeHtmlText(item.status)}</td><td>${escapeHtmlText(item.url)}</td><td>${escapeHtmlText(item.startedAt)}</td><td>${escapeHtmlText(item.defectId ?? '—')}</td></tr>`)
+      .map((item) => `<tr><td>${escapeHtmlText(item.id)}</td><td>${escapeHtmlText(reportKindLabel(item.kind))}</td><td>${escapeHtmlText(reportStatusLabel(item.status))}</td><td>${escapeHtmlText(item.url)}</td><td>${escapeHtmlText(reportTime(item.startedAt))}</td><td>${escapeHtmlText(item.defectId ?? '—')}</td></tr>`)
       .join('')
     const content = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>运行汇总报告</title>
 <style>body{font:13px/1.7 -apple-system,"PingFang SC",sans-serif;color:#1f2328;max-width:960px;margin:32px auto;padding:0 20px}h1{font-size:20px}h2{font-size:15px;margin-top:24px;border-bottom:1px solid #e5e7eb;padding-bottom:6px}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #e5e7eb;padding:6px 8px;text-align:left}th{background:#f8fafc}</style></head>
 <body><h1>运行汇总报告（近 ${days} 天）</h1>
-<p>生成时间：${escapeHtmlText(generatedAt)} · 运行总数：${inWindow.length} · 通过率：${passRate === null ? '—' : `${passRate}%`}</p>
+<p>生成时间：${escapeHtmlText(reportTime(generatedAt))} · 运行总数：${inWindow.length} · 通过率：${passRate === null ? '—' : `${passRate}%`}</p>
 <h2>状态分布</h2><table><tr><th>状态</th><th>数量</th></tr>${statusRows}</table>
 <h2>每日趋势</h2><table><tr><th>日期</th><th>总数</th><th>通过</th><th>失败</th><th>错误</th><th>已取消</th></tr>${dailyRows}</table>
 <h2>失败与取消明细（前 10 条）</h2><table><tr><th>运行</th><th>类型</th><th>状态</th><th>地址</th><th>开始时间</th><th>缺陷</th></tr>${failureRows || '<tr><td colspan="6">没有失败运行</td></tr>'}</table>
 </body></html>`
     return { format: 'html', filename: `runs-summary-${generatedAt.slice(0, 10)}.html`, contentType: 'text/html; charset=utf-8', content }
   }
-  const lines: string[] = [`# 运行汇总报告（近 ${days} 天）`, '', `- 生成时间：${generatedAt}`, `- 运行总数：${inWindow.length}`, `- 已结束：${finished}`, `- 通过率：${passRate === null ? '—' : `${passRate}%`}`, '']
+  const lines: string[] = [`# 运行汇总报告（近 ${days} 天）`, '', `- 生成时间：${reportTime(generatedAt)}`, `- 运行总数：${inWindow.length}`, `- 已结束：${finished}`, `- 通过率：${passRate === null ? '—' : `${passRate}%`}`, '']
   lines.push('## 状态分布', '', '| 状态 | 数量 |', '| --- | --- |')
-  for (const [status, count] of Object.entries(byStatus)) lines.push(`| ${status} | ${count} |`)
+  for (const [status, count] of Object.entries(byStatus)) lines.push(`| ${reportStatusLabel(status)} | ${count} |`)
   lines.push('', '## 类型分布', '', '| 类型 | 数量 |', '| --- | --- |')
-  for (const [kind, count] of Object.entries(byKind)) lines.push(`| ${kind} | ${count} |`)
+  for (const [kind, count] of Object.entries(byKind)) lines.push(`| ${reportKindLabel(kind)} | ${count} |`)
   lines.push('', '## 每日趋势', '', '| 日期 | 总数 | 通过 | 失败 | 错误 | 已取消 |', '| --- | --- | --- | --- | --- | --- |')
   for (const day of daily) lines.push(`| ${day.date} | ${day.total} | ${day.passed} | ${day.failed} | ${day.error} | ${day.canceled} |`)
   lines.push('', '## 失败与取消明细（前 10 条）', '')
   if (failures.length === 0) lines.push('没有失败运行。')
   else {
     lines.push('| 运行 | 类型 | 状态 | 地址 | 开始时间 | 缺陷 |', '| --- | --- | --- | --- | --- | --- |')
-    for (const item of failures) lines.push(`| ${item.id} | ${item.kind} | ${item.status} | ${item.url} | ${item.startedAt} | ${item.defectId ?? '—'} |`)
+    for (const item of failures) lines.push(`| ${item.id} | ${reportKindLabel(item.kind)} | ${reportStatusLabel(item.status)} | ${item.url} | ${reportTime(item.startedAt)} | ${item.defectId ?? '—'} |`)
   }
   return { format: 'md', filename: `runs-summary-${generatedAt.slice(0, 10)}.md`, contentType: 'text/markdown; charset=utf-8', content: lines.join('\n') }
 }
