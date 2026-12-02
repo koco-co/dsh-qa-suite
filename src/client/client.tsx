@@ -2438,6 +2438,22 @@ window.__ModuleLoader__.load({
       /** 取消后的即时终态：不等下一次拉取就先把该行更新为已取消。 */
       const [runOverrides, setRunOverrides] = useState<Record<string, RunItem>>({})
       const [cancelError, setCancelError] = useState<string | null>(null)
+      const [exportFormat, setExportFormat] = useState<'md' | 'json' | 'html'>('md')
+      const [exportBusy, setExportBusy] = useState(false)
+      const [exportError, setExportError] = useState<string | null>(null)
+      /** 近 7 天运行汇总报告：host 生成内容，client 直接下载。 */
+      const exportSummary = async (): Promise<void> => {
+        setExportBusy(true)
+        setExportError(null)
+        try {
+          const data = await call(`/qa/api/reports/summary?days=7&format=${exportFormat}`)
+          downloadFile(String(data.filename ?? `runs-summary.${exportFormat}`), String(data.content ?? ''), String(data.contentType ?? 'text/plain'))
+        } catch (err) {
+          setExportError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setExportBusy(false)
+        }
+      }
 
       const execute = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault()
@@ -2547,8 +2563,22 @@ window.__ModuleLoader__.load({
               ),
               items.some((item) => isRunActive(item.status)) ? h('span', { className: 'qa-run-poll-note' }, '自动刷新中…') : null,
               h('button', { className: 'qa-btn', onClick: () => list.reload() }, '刷新'),
+              h(
+                'select',
+                {
+                  className: 'qa-select',
+                  value: exportFormat,
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setExportFormat(event.target.value as 'md' | 'json' | 'html'),
+                  'aria-label': '汇总报告格式',
+                },
+                h('option', { value: 'md' }, 'Markdown'),
+                h('option', { value: 'json' }, 'JSON'),
+                h('option', { value: 'html' }, 'HTML'),
+              ),
+              h('button', { className: 'qa-btn', disabled: exportBusy, onClick: exportSummary }, exportBusy ? '生成中…' : '导出汇总报告'),
             ),
           ),
+          h(ErrorBanner, { error: exportError }),
           items.length > 0
             ? h(
                 'table',

@@ -284,6 +284,77 @@ ${run.error ? `<h2>错误</h2><p>${escapeHtmlText(run.error)}</p>` : ''}
   return { format, filename: `${run.id}.md`, contentType: 'text/markdown; charset=utf-8', content: lines.join('\n') }
 }
 
+/** 汇总一段时间内的运行记录，生成「运行汇总报告」（Markdown / JSON / HTML）。 */
+function buildRunsReport(
+  items: Run[],
+  opts: { days: number; format: 'md' | 'json' | 'html' },
+): { format: string; filename: string; contentType: string; content: string } {
+  const generatedAt = nowIso()
+  const days = opts.days
+  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
+  const inWindow = items.filter((run) => run.startedAt >= cutoff).sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+  const byStatus = { queued: 0, running: 0, passed: 0, failed: 0, error: 0, canceled: 0 }
+  const byKind: Record<string, number> = {}
+  for (const run of inWindow) {
+    byStatus[run.status] += 1
+    byKind[run.kind] = (byKind[run.kind] ?? 0) + 1
+  }
+  const finished = byStatus.passed + byStatus.failed + byStatus.error + byStatus.canceled
+  const passRate = finished > 0 ? Math.round((byStatus.passed / finished) * 1000) / 10 : null
+  const dayKeys: string[] = []
+  for (let index = days - 1; index >= 0; index -= 1) {
+    dayKeys.push(new Date(Date.now() - index * 24 * 60 * 60 * 1000).toISOString().slice(0, 10))
+  }
+  const daily = dayKeys.map((date) => {
+    const bucket = inWindow.filter((run) => run.startedAt.slice(0, 10) === date)
+    const count = (status: string) => bucket.filter((run) => run.status === status).length
+    return { date, total: bucket.length, passed: count('passed'), failed: count('failed'), error: count('error'), canceled: count('canceled') }
+  })
+  const failures = inWindow
+    .filter((run) => run.status === 'failed' || run.status === 'error' || run.status === 'canceled')
+    .slice(0, 10)
+    .map((run) => ({ id: run.id, kind: run.kind, status: run.status, url: run.request.url, startedAt: run.startedAt, defectId: run.defectId ?? null, error: run.error ?? null }))
+  const report = { reportVersion: 1, generatedAt, days, generatedFor: 'qa-suite runs summary', stats: { total: inWindow.length, finished, passRate, byStatus, byKind }, daily, failures }
+  if (opts.format === 'json') {
+    return { format: 'json', filename: `runs-summary-${generatedAt.slice(0, 10)}.json`, contentType: 'application/json; charset=utf-8', content: JSON.stringify(report, null, 2) }
+  }
+  if (opts.format === 'html') {
+    const statusRows = Object.entries(byStatus)
+      .map(([status, count]) => `<tr><td>${escapeHtmlText(status)}</td><td>${count}</td></tr>`)
+      .join('')
+    const dailyRows = daily
+      .map((day) => `<tr><td>${escapeHtmlText(day.date)}</td><td>${day.total}</td><td>${day.passed}</td><td>${day.failed}</td><td>${day.error}</td><td>${day.canceled}</td></tr>`)
+      .join('')
+    const failureRows = failures
+      .map((item) => `<tr><td>${escapeHtmlText(item.id)}</td><td>${escapeHtmlText(item.kind)}</td><td>${escapeHtmlText(item.status)}</td><td>${escapeHtmlText(item.url)}</td><td>${escapeHtmlText(item.startedAt)}</td><td>${escapeHtmlText(item.defectId ?? '—')}</td></tr>`)
+      .join('')
+    const content = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>运行汇总报告</title>
+<style>body{font:13px/1.7 -apple-system,"PingFang SC",sans-serif;color:#1f2328;max-width:960px;margin:32px auto;padding:0 20px}h1{font-size:20px}h2{font-size:15px;margin-top:24px;border-bottom:1px solid #e5e7eb;padding-bottom:6px}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #e5e7eb;padding:6px 8px;text-align:left}th{background:#f8fafc}</style></head>
+<body><h1>运行汇总报告（近 ${days} 天）</h1>
+<p>生成时间：${escapeHtmlText(generatedAt)} · 运行总数：${inWindow.length} · 通过率：${passRate === null ? '—' : `${passRate}%`}</p>
+<h2>状态分布</h2><table><tr><th>状态</th><th>数量</th></tr>${statusRows}</table>
+<h2>每日趋势</h2><table><tr><th>日期</th><th>总数</th><th>通过</th><th>失败</th><th>错误</th><th>已取消</th></tr>${dailyRows}</table>
+<h2>失败与取消明细（前 10 条）</h2><table><tr><th>运行</th><th>类型</th><th>状态</th><th>地址</th><th>开始时间</th><th>缺陷</th></tr>${failureRows || '<tr><td colspan="6">没有失败运行</td></tr>'}</table>
+</body></html>`
+    return { format: 'html', filename: `runs-summary-${generatedAt.slice(0, 10)}.html`, contentType: 'text/html; charset=utf-8', content }
+  }
+  const lines: string[] = [`# 运行汇总报告（近 ${days} 天）`, '', `- 生成时间：${generatedAt}`, `- 运行总数：${inWindow.length}`, `- 已结束：${finished}`, `- 通过率：${passRate === null ? '—' : `${passRate}%`}`, '']
+  lines.push('## 状态分布', '', '| 状态 | 数量 |', '| --- | --- |')
+  for (const [status, count] of Object.entries(byStatus)) lines.push(`| ${status} | ${count} |`)
+  lines.push('', '## 类型分布', '', '| 类型 | 数量 |', '| --- | --- |')
+  for (const [kind, count] of Object.entries(byKind)) lines.push(`| ${kind} | ${count} |`)
+  lines.push('', '## 每日趋势', '', '| 日期 | 总数 | 通过 | 失败 | 错误 | 已取消 |', '| --- | --- | --- | --- | --- | --- |')
+  for (const day of daily) lines.push(`| ${day.date} | ${day.total} | ${day.passed} | ${day.failed} | ${day.error} | ${day.canceled} |`)
+  lines.push('', '## 失败与取消明细（前 10 条）', '')
+  if (failures.length === 0) lines.push('没有失败运行。')
+  else {
+    lines.push('| 运行 | 类型 | 状态 | 地址 | 开始时间 | 缺陷 |', '| --- | --- | --- | --- | --- | --- |')
+    for (const item of failures) lines.push(`| ${item.id} | ${item.kind} | ${item.status} | ${item.url} | ${item.startedAt} | ${item.defectId ?? '—'} |`)
+  }
+  return { format: 'md', filename: `runs-summary-${generatedAt.slice(0, 10)}.md`, contentType: 'text/markdown; charset=utf-8', content: lines.join('\n') }
+}
+
 async function collect<T>(table: KvTable<T>): Promise<T[]> {
   const out: T[] = []
   for await (const [, value] of table.entries()) out.push(value)
@@ -1017,7 +1088,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.1.3-dev.0',
+        version: '1.1.4-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1110,6 +1181,7 @@ export function apply(ctx: {
           'GET|PATCH /qa/api/scenarios/:id',
           'POST /qa/api/scenarios/:id/execute',
           'GET /qa/api/runs',
+          'GET /qa/api/reports/summary?days=&format=md|json|html',
           'GET /qa/api/runs/:id',
           'GET /qa/api/runs/:id/report?format=md|json|html',
           'POST /qa/api/runs/:id/analyze',
@@ -2003,6 +2075,15 @@ export function apply(ctx: {
       }
       await runs.put(runId, run)
       send(res, 200, { ok: true, run, result: outcome })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/reports/summary') {
+      const days = Math.min(Math.max(Number(url.searchParams.get('days') ?? 7) || 7, 1), 90)
+      const requested = (url.searchParams.get('format') ?? 'md').toLowerCase()
+      const format = requested === 'json' || requested === 'html' ? requested : 'md'
+      const all = await collect(runs)
+      send(res, 200, { ok: true, ...buildRunsReport(all, { days, format }) })
       return
     }
 

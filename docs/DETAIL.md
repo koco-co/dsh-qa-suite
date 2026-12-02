@@ -81,3 +81,7 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 ### 运行报告导出（v1.1.3）
 
 运行详情抽屉「导出报告」支持 Markdown / JSON / HTML 三种格式，由 host `GET /qa/api/runs/:id/report` 生成，client 直接下载；报告含请求/响应、断言、步骤、AI 归因与关联缺陷。PDF 待 v1.1 后续。
+
+### 运行汇总报告（v1.1.4）
+
+测试报告页工具栏可选 Markdown/JSON/HTML 并「导出汇总报告」，内容为近 7 天运行的状态分布、类型分布、每日趋势与失败/取消明细（含关联缺陷）；host 端点 `GET /qa/api/reports/summary`。

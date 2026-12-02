@@ -459,3 +459,14 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - Client：运行详情抽屉新增「导出报告」区（Markdown/JSON/HTML 三个按钮），用 Blob + `URL.createObjectURL` 触发下载，不经过宿主文件系统。
 - 报告内容：运行元信息、请求、响应、断言明细（期望/实际/说明/通过数）、执行步骤（节点流/Web）、AI 失败归因、关联缺陷、提取变量、证据清单、错误信息；内容已由运行记录脱敏，不再额外处理密钥。
 - 安全：路由与其他 `/qa/api/*` 一致（仅 loopback + 本机令牌），JSON 信封由 client 主动拉取，无外部 URL 访问。
+
+## 17. 增补（2026-12-03，v1.1.4-dev.0 / 运行汇总报告）
+
+- 只读派生数据，不新增实体/表；输入为全部 `Run` 记录，按 `startedAt` 取近 N 天（默认 7，范围 1–90）。
+- 接口：`GET /qa/api/reports/summary?days=&format=md|json|html`（默认 md，非法 format 回退 md）。
+  返回 JSON 信封 `{ ok, format, filename, contentType, content }`；JSON 内容为
+  `{reportVersion:1, generatedAt, days, stats:{total,finished,passRate,byStatus,byKind}, daily[], failures[]}`。
+- 统计口径：`finished` = passed+failed+error+canceled；`passRate` 按 finished 计算（无已结束运行显示 —）；
+  `daily` 为逐日 `{date,total,passed,failed,error,canceled}`；`failures` 取 failed/error/canceled 前 10 条（含 defectId/error）。
+- Client：测试报告页工具栏新增格式下拉（Markdown/JSON/HTML）+「导出汇总报告」按钮，Blob 下载。
+

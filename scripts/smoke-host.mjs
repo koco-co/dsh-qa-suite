@@ -674,6 +674,44 @@ expect(reportDefault.status === 200 && reportDefault.body.format === 'md', '非�
 const reportMissing = await api('/qa/api/runs/RUN-999/report')
 expect(reportMissing.status === 404, `不存在的运行导出应 404，实际 ${reportMissing.status}`)
 
+/* ---------- v1.1：运行汇总报告（近 N 天，Markdown/JSON/HTML） ---------- */
+const summaryMd = await api('/qa/api/reports/summary?days=7&format=md')
+expect(
+  summaryMd.status === 200 && summaryMd.body.format === 'md' && String(summaryMd.body.filename).startsWith('runs-summary-'),
+  `汇总报告（md）错误：${JSON.stringify({ status: summaryMd.status })}`,
+)
+const summaryText = String(summaryMd.body.content)
+for (const expected of ['# 运行汇总报告（近 7 天）', '## 状态分布', '## 类型分布', '## 每日趋势', '## 失败与取消明细（前 10 条）', '## 通过率'.replace('## ', '')]) {
+  expect(summaryText.includes(expected), `汇总报告缺少 ${JSON.stringify(expected)}`)
+}
+const summaryJson = await api('/qa/api/reports/summary?days=30&format=json')
+let summaryParsed = null
+try {
+  summaryParsed = JSON.parse(String(summaryJson.body.content))
+} catch {
+  summaryParsed = null
+}
+expect(
+  summaryJson.status === 200 &&
+    summaryParsed !== null &&
+    summaryParsed.days === 30 &&
+    summaryParsed.stats.total >= 1 &&
+    typeof summaryParsed.stats.byStatus.passed === 'number' &&
+    Array.isArray(summaryParsed.daily) &&
+    summaryParsed.daily.length === 30,
+  '汇总报告（JSON）错误',
+)
+const summaryHtml = await api('/qa/api/reports/summary?format=html')
+expect(
+  summaryHtml.status === 200 &&
+    String(summaryHtml.body.content).includes('运行汇总报告') &&
+    String(summaryHtml.body.content).includes('每日趋势') &&
+    !String(summaryHtml.body.content).includes('undefined'),
+  '汇总报告（HTML）错误',
+)
+const summaryFallback = await api('/qa/api/reports/summary?format=pdf')
+expect(summaryFallback.status === 200 && summaryFallback.body.format === 'md', '汇总报告非法 format 应回退 md')
+
 const toolGenerateScenario = await registeredTools.get('qa_generate_cases_for_scenario').execute({ scenarioId: 'SCN-001', count: 1 }, undefined)
 expect(
   toolGenerateScenario.created.length === 1 && toolGenerateScenario.created[0].scenarioId === 'SCN-001',
@@ -843,7 +881,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.1.3-dev.0' &&
+  health2.body.version === '1.1.4-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
