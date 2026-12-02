@@ -1,11 +1,22 @@
 /**
- * OpenAPI 3 导入（M2）：把 JSON/YAML 文档解析为接口草稿。
+ * OpenAPI 3 导入（M2 起，M4 扩展依赖图谱字段）。
  *
- * 只读取 paths/methods 与少量元数据，不做 $ref 展开；接口断言/变量提取留空，
- * 由调试页或后续 AI 生成。重复导入同一 path+method 时由调用方去重。
+ * 解析 paths/methods 为接口草稿，并从 operation 中提取：
+ * - `params`：path/query/header 参数与 application/json 请求体字段（含一层嵌套）；
+ * - `responseFields`：2xx 响应 JSON Schema 的字段名（含一层嵌套与数组元素字段）。
+ *
+ * 仅处理文档内 `$ref`（#/components/...），不做远程引用；用于「依赖图谱」的
+ * 参数流向推断，不参与执行。解析失败时由调用方返回 422。
  */
 
 import { parse as parseYaml } from 'yaml'
+
+export type ParamIn = 'path' | 'query' | 'header' | 'body'
+
+export interface ImportedParam {
+  name: string
+  in: ParamIn
+}
 
 export interface ImportedInterface {
   name: string
@@ -13,6 +24,8 @@ export interface ImportedInterface {
   path: string
   module: string
   summary: string
+  params: ImportedParam[]
+  responseFields: string[]
 }
 
 export interface ImportResult {
@@ -27,7 +40,126 @@ const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'] as 
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 
+const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+const MAX_FIELDS = 100
+const MAX_DEPTH = 2
+
+/** 解析文档内 $ref（#/components/...）。 */
+function resolveRef(doc: Record<string, unknown>, node: unknown, depth = 0): unknown {
+  let current = node
+  let guard = 0
+  while (current && typeof current === 'object' && typeof (current as Record<string, unknown>).$ref === 'string' && guard < 8) {
+    guard += 1
+    const ref = (current as Record<string, unknown>).$ref as string
+    if (!ref.startsWith('#/')) return {}
+    let target: unknown = doc
+    for (const rawPart of ref.slice(2).split('/')) {
+      const part = rawPart.replace(/~1/g, '/').replace(/~0/g, '~')
+      target = asRecord(target)[part]
+      if (target === undefined) return {}
+    }
+    current = target
+  }
+  return current ?? {}
+}
+
+/** 合并 allOf（只取 properties/items 层）。 */
+function mergeSchema(doc: Record<string, unknown>, schema: unknown, depth = 0): Record<string, unknown> {
+  const raw = asRecord(resolveRef(doc, schema))
+  const allOf = Array.isArray(raw.allOf) ? raw.allOf : []
+  let merged: Record<string, unknown> = { ...raw }
+  delete merged.allOf
+  if (allOf.length > 0) {
+    const props: Record<string, unknown> = {}
+    for (const part of allOf) {
+      const one = mergeSchema(doc, part, depth + 1)
+      Object.assign(props, asRecord(one.properties))
+      merged = { ...one, ...merged }
+    }
+    merged.properties = { ...props, ...asRecord(merged.properties) }
+  }
+  return merged
+}
+
+/** 收集 schema 顶层属性名；对象/数组的属性向下展开一层（`a.b` / `items[].id`）。 */
+function collectFields(
+  doc: Record<string, unknown>,
+  schema: unknown,
+  prefix: string,
+  out: string[],
+  depth = 0,
+): void {
+  if (out.length >= MAX_FIELDS) return
+  const raw = asRecord(resolveRef(doc, schema))
+  const props = asRecord(mergeSchema(doc, raw).properties)
+  for (const [name, rawChild] of Object.entries(props)) {
+    if (out.length >= MAX_FIELDS) return
+    const child = mergeSchema(doc, rawChild)
+    const field = `${prefix}${name}`
+    if (!out.includes(field)) out.push(field)
+    if (depth + 1 >= MAX_DEPTH) continue
+    if (child.type === 'array' || child.items !== undefined) {
+      collectFields(doc, child.items, `${field}[].`, out, depth + 1)
+    } else if (child.properties !== undefined || child.allOf !== undefined) {
+      collectFields(doc, child, `${field}.`, out, depth + 1)
+    }
+  }
+}
+
+/** 请求参数：parameters（path/query/header）+ 路径占位符 + JSON 请求体字段。 */
+function collectParams(doc: Record<string, unknown>, op: Record<string, unknown>, path: string): ImportedParam[] {
+  const params: ImportedParam[] = []
+  const seen = new Set<string>()
+  const push = (name: string, where: ParamIn): void => {
+    const key = `${where}:${name}`
+    if (!name || seen.has(key) || params.length >= MAX_FIELDS) return
+    seen.add(key)
+    params.push({ name, in: where })
+  }
+  for (const rawParam of asArray(op.parameters)) {
+    const param = asRecord(resolveRef(doc, rawParam))
+    const where = text(param.in)
+    if (where !== 'path' && where !== 'query' && where !== 'header') continue
+    push(text(param.name), where)
+  }
+  for (const match of path.matchAll(/\{([^}]+)\}/g)) push(match[1], 'path')
+  const requestBody = asRecord(resolveRef(doc, op.requestBody))
+  const content = asRecord(requestBody.content)
+  const json =
+    content['application/json'] ?? content['application/*+json'] ?? content['*/*'] ?? Object.values(content)[0]
+  if (json !== undefined) {
+    const schema = asRecord(json).schema
+    collectFields(doc, schema, '', [])
+    const fields: string[] = []
+    collectFields(doc, schema, '', fields)
+    for (const field of fields) push(field, 'body')
+  }
+  return params
+}
+
+/** 响应字段：优先 2xx，其次 default。 */
+function collectResponseFields(doc: Record<string, unknown>, op: Record<string, unknown>): string[] {
+  const responses = asRecord(op.responses)
+  const candidates = Object.keys(responses).sort((a, b) => {
+    const rank = (code: string): number => (code === '200' ? 0 : code === '201' ? 1 : /^2\d\d$/.test(code) ? 2 : code === 'default' ? 3 : 4)
+    return rank(a) - rank(b)
+  })
+  for (const code of candidates) {
+    if (!/^2\d\d$/.test(code) && code !== 'default') continue
+    const response = asRecord(resolveRef(doc, responses[code]))
+    const content = asRecord(response.content)
+    const json =
+      content['application/json'] ?? content['application/*+json'] ?? content['*/*'] ?? Object.values(content)[0]
+    if (json === undefined) continue
+    const out: string[] = []
+    collectFields(doc, asRecord(json).schema, '', out)
+    if (out.length > 0) return out.slice(0, MAX_FIELDS)
+  }
+  return []
+}
 
 export function parseOpenApi(content: string): ImportResult {
   if (content.length > 1_500_000) throw new Error('OpenAPI 文档超过 1.5MB 上限')
@@ -64,6 +196,8 @@ export function parseOpenApi(content: string): ImportResult {
         path,
         module: text(tags[0]).slice(0, 80) || '默认',
         summary: summary.slice(0, 2000),
+        params: collectParams(doc, op, path),
+        responseFields: collectResponseFields(doc, op),
       })
     }
     if (Object.keys(item).filter((key) => !METHODS.includes(key as (typeof METHODS)[number])).length > 0) {

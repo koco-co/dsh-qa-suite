@@ -263,6 +263,38 @@ for (const expected of [
 for (const expected of ['新建节点流', '还没有节点流，新建一个从两个接口开始。', '执行结果', '提取变量', '历史执行']) {
   assert(clientBundleText.includes(expected), `api-cases node flow page is missing ${JSON.stringify(expected)}`)
 }
+
+// 「依赖图谱」页（api:dependency-graph）不是默认激活子页，SSR 到不了；
+// 改为断言构建产物确实带页面骨架、tabs、KPI、筛选器、空态与数据端点。
+for (const expected of [
+  '接口依赖图谱',
+  '从响应字段到请求参数，查看每一条数据传递关系',
+  '刷新关系',
+  '已登记接口',
+  '已关联接口',
+  '参数映射',
+  '待验证映射',
+  '搜索接口、源字段、目标参数或依据…',
+  '全部状态',
+  '全部参数位置',
+  '接口目录',
+  '文档未登记',
+  '参数流向',
+  '全局拓扑',
+  '映射清单',
+  '源字段',
+  '目标参数',
+  '参数位置',
+  '依据',
+  '当前显示',
+  '适应画布',
+  '待验证',
+  '/qa/api/dependencies',
+  '还没有接口依赖关系。先在接口管理导入 OpenAPI 文档，再来查看参数流向。',
+  '加载中…',
+]) {
+  assert(clientBundleText.includes(expected), `dependency graph page is missing ${JSON.stringify(expected)}`)
+}
 assert(!clientBundleText.includes('qa-defect-blank-undefined'), 'bundle leaked undefined class names')
 
 console.log('client smoke ok')

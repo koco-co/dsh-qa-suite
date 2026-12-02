@@ -109,15 +109,31 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
+| `id` | string | `API-001` |
 | `projectId` | string | 所属项目 |
-| `number` | string | `API-001` |
-| `method` | `'GET' \| 'POST' \| 'PUT' \| 'PATCH' \| 'DELETE'` | v1 支持方法 |
+| `name` | string | 接口名（OpenAPI summary/operationId） |
+| `method` | `'GET' \| 'POST' \| 'PUT' \| 'PATCH' \| 'DELETE' \| 'HEAD' \| 'OPTIONS'` | v1 支持方法 |
 | `path` | string | 路径（可含 `{param}`） |
-| `module` | string? | 业务模块/标签 |
-| `summary` | string? | 描述 |
-| `params` | `{ query?: Param[]; path?: Param[]; headers?: Param[]; body?: unknown }` | 请求定义 |
-| `origin` | `'manual' \| 'openapi'` | 来源 |
-| `openapiRef` | string? | 导入来源标识（文档 + operationId） |
+| `module` | string | 业务模块/首个 tag，默认「默认」 |
+| `summary` | string | 描述（≤2000） |
+| `headers` | `Record<string,string>` | 调试时附带的请求头 |
+| `assertions` | `Assertion[]` | 5 种断言（status/jsonpath/contains/max_ms/schema） |
+| `extracts` | `ExtractRule[]` | 变量提取（jsonpath/regex） |
+| `params` | `{ name: string; in: 'path' \| 'query' \| 'header' \| 'body' }[]` | **M4**：OpenAPI 导入时解析的请求参数，用于依赖图谱推断 |
+| `responseFields` | `string[]` | **M4**：响应字段名（如 `token`、`items[].product_id`），用于依赖图谱推断 |
+| `source` | `'manual' \| 'openapi'` | 来源 |
+| `status` | `'draft' \| 'confirmed'` | 草稿/确认（人工确认后生效） |
+
+### 3.5.1 接口依赖图谱（推断，不落库）
+
+- **数据来源**：`Interface.params` 与 `Interface.responseFields`（OpenAPI 导入时解析；手工接口为空）。
+- **推断规则**（`src/host/dependency.ts`）：字段名取叶子并归一化（小写、只留字母数字），源接口响应字段
+  与目标接口请求参数同名即推断一条映射；同一参数最多取 3 个来源，同模块优先、其次按接口编号；
+  映射不写存储，每次请求按当前接口即时生成（`GET /qa/api/dependencies`）。
+- **状态**：v1 全部为 `inferred`（页面显示「待验证」）——推断不等于执行验证；
+  后续用节点流执行证据（变量提取/参数替换命中）或人工「查看详情」确认才转 `verified`，登记在 roadmap。
+- **统计口径**：`registeredInterfaces`（接口总数）、`linkedInterfaces`（参与任一映射的接口数）、
+  `mappingCount`（映射总数）、`pendingCount`（待验证映射数，v1 = mappingCount）、`verifiedCount`（已验证，v1 = 0）。
 
 ### 3.6 Environment
 
@@ -243,7 +259,8 @@ Defect: open ──▶ in_progress ──▶ resolved ──▶ closed
 
 域 `qa_suite` 的 `tables` 与实体一一对应（M0 仅建 `projects` / `smoke`，M1 起补齐）。
 域版本历史：v2（M1 基础表）→ v3（M2 接口/环境/运行）→ v4（M3 节点流 + Run.steps）→
-v5（M4 功能模块/业务规则/用例评审字段），`compatibleVersions` 覆盖旧数据。
+v5（M4 功能模块/业务规则/用例评审字段）→ v6（M4 Interface.params/responseFields），
+`compatibleVersions` 覆盖旧数据。
 
 | 域表名 | 实体 | 备注 |
 |---|---|---|
@@ -253,7 +270,7 @@ v5（M4 功能模块/业务规则/用例评审字段），`compatibleVersions` �
 | `cases` | TestCase | M1；M4 增 `moduleId/review` |
 | `functionmodules` | FunctionModule | M4（域 v5） |
 | `businessrules` | BusinessRule | M4（域 v5） |
-| `interfaces` | Interface | M2 |
+| `interfaces` | Interface | M2；M4 增 `params/responseFields`（依赖图谱） |
 | `environments` | Environment | M2 |
 | `scenarios` | Scenario | M3（节点流地基） |
 | `runs` | Run | M2；M3 起 `steps[]` 记录节点流逐节点结果 |
@@ -308,3 +325,15 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
   `GET/POST /qa/api/business-rules`、`PATCH /qa/api/business-rules/:id`、
   `GET/PATCH /qa/api/settings`；权限与其他 `/qa/api/*` 相同（loopback + `X-QA-Token`）。
 - 编号：`MOD_`、`BR_` 计数在 `Project.counters`，与既有计数器一致，单进程内自增。
+
+## 10. 增补（2026-12-02，ADR-0018 / 接口依赖图谱）
+
+- `Interface` 增 `params[]`（name + in: path/query/header/body）与 `responseFields[]`；OpenAPI 导入时
+  从 parameters、路径占位符、JSON 请求体与 2xx JSON 响应解析（含一层嵌套，数组写作 `items[].field`）。
+- 依赖映射为**派生数据**，不建表：`GET /qa/api/dependencies` 按当前接口即时推断，返回
+  `stats`（已登记/已关联/参数映射/待验证）、`nodes`（in/out 计数）与 `mappings`（源字段→目标参数，
+  `status: 'inferred'`）；状态名称与统计口径见 §3.5.1。
+- 重复导入同一 OpenAPI 时，已存在接口仅在其 `params`/`responseFields` 为空时补全（返回 `enriched` 计数），
+  不覆盖人工维护的数据。
+- 推迟项（roadmap）：交互编辑（手工登记/删除/合并映射）、按执行证据自动验证、画布细节（缩放滚轮、
+  布局重排）。

@@ -60,10 +60,11 @@ package.json         # name, exports {".": dist/host, "./client": dist/client, "
 cordis.patch.yml     # 向 DSH 组合树插入 qa-suite 插件
 src/shared/entities.ts   # 实体 + zod 输入契约 + 编号规则（host/client 单一来源）
 src/host/index.ts        # host 入口：name / inject / apply(ctx)、存储域、/qa/api 路由、preset 注册
-src/host/tools.ts        # qa.* 工具注册（10 个；薄 HTTP 客户端，复用 /qa/api 校验与编号）
+src/host/tools.ts        # qa.* 工具注册（13 个；薄 HTTP 客户端，复用 /qa/api 校验与编号）
 src/host/preset-agent.ts # 「测试模式」preset 子插件：systemPrompt 区段（测试工作流）
-src/host/domain.ts       # qa_suite 存储域定义（表 ↔ 实体，版本 4 → 兼容 v1–v3）
-src/host/openapi.ts      # OpenAPI 3 JSON/YAML 解析（导入为接口草稿）
+src/host/domain.ts       # qa_suite 存储域定义（表 ↔ 实体，版本 6 → 兼容 v1–v5；表名强制小写 snake）
+src/host/openapi.ts      # OpenAPI 3 JSON/YAML 解析（接口草稿 + params/responseFields）
+src/host/dependency.ts   # 依赖图谱推断：响应字段 → 请求参数（只读、待验证）
 src/host/executor.ts     # 接口执行器：fetch + 超时 + 5 种断言 + JSONPath/Regex 提取（仅回环）
 src/host/http-util.ts    # joinUrl + {{变量}} 替换（调试执行与节点流共用）
 src/host/scenario.ts     # 节点流执行器：串行步骤、变量传递、失败即停（写 Run.steps）
@@ -117,6 +118,8 @@ examples/target/         # 演示靶场（零依赖 Node http）
   用例计数）/ 业务规则（BR-###）/ 测试点 / 测试用例（CASE-### + moduleId/优先级/状态/评审）；
   公共规范、数据库设计、待澄清事项、覆盖审计、数据与知识库为占位页。
 - 接口管理列表按视频截图用卡片行：名称 + 请求方法/路径 + 文档来源 + 更新时间 + 查看详情/调试。
+- 接口依赖图谱（M4）：4 KPI（已登记/已关联/参数映射/待验证）+ 接口目录 + 参数流向/全局拓扑/映射清单三个 tab；
+  全局拓扑为自绘 SVG（拖拽平移、缩放、适应画布），映射来自 `GET /qa/api/dependencies`，不造假数据。
 - 已接真实数据：项目概览、知识库、测试点、测试用例、接口管理、测试环境、测试报告、
   接口测试概览（真实 KPI + 最近运行）、节点流「测试用例」页（接口模块 COMPOSE 分组：
   节点流列表 / 520px 编排抽屉（request/wait 步骤增删改排序）/ 选环境执行 / 逐节点执行进度与断言 /

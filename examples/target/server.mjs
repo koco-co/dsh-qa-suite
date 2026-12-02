@@ -10,6 +10,7 @@
  */
 
 import { createServer } from 'node:http'
+import { buildOpenapi } from './openapi.mjs'
 
 const PORT = Number(process.env.PORT ?? 4173)
 
@@ -17,8 +18,12 @@ const PORT = Number(process.env.PORT ?? 4173)
 const users = new Map([['demo', { username: 'demo', password: 'demo123', nickname: '演示用户' }]])
 const tokens = new Map()
 const orders = [
-  { orderNo: 'MUSEN-20261202-001', status: 'PAID', total: 199.5 },
-  { orderNo: 'MUSEN-20261202-002', status: 'SHIPPED', total: 88.8 },
+  { order_no: 'MUSEN-20261202-001', status: 'PAID', total: 199.5, product_id: 'P-1001' },
+  { order_no: 'MUSEN-20261202-002', status: 'SHIPPED', total: 88.8, product_id: 'P-1002' },
+]
+const products = [
+  { product_id: 'P-1001', name: '机械键盘', price: 199.5, stock: 32 },
+  { product_id: 'P-1002', name: '无线鼠标', price: 88.8, stock: 56 },
 ]
 
 const json = (res, status, body) => {
@@ -39,8 +44,8 @@ const readBody = async (req) => {
 }
 
 const authorized = (req) => {
-  const header = req.headers.authorization ?? ''
-  const token = header.startsWith('Bearer ') ? header.slice(7) : ''
+  const raw = req.headers.token ?? req.headers.authorization ?? ''
+  const token = String(Array.isArray(raw) ? raw[0] : raw).replace(/^Bearer\s+/i, '')
   return tokens.has(token) ? tokens.get(token) : null
 }
 
@@ -55,21 +60,12 @@ const page = `<!doctype html>
   <li><a href="/openapi.json">/openapi.json</a>（OpenAPI 3，可导入插件）</li>
   <li>POST /api/auth/login</li>
   <li>GET /api/user/profile</li>
-  <li>GET /api/orders</li>
+  <li>GET /api/products、GET /api/products/{product_id}</li>
+  <li>POST /api/cart/items、POST /api/orders（需 token header）</li>
 </ul>
 </body></html>`
 
-const openapi = {
-  openapi: '3.0.0',
-  info: { title: 'MuSen 演示靶场', version: '0.2.0' },
-  servers: [{ url: `http://127.0.0.1:${PORT}` }],
-  paths: {
-    '/health': { get: { summary: '健康检查', tags: ['系统'] } },
-    '/api/auth/login': { post: { summary: '登录并获取令牌', tags: ['认证'] } },
-    '/api/user/profile': { get: { summary: '当前用户信息', tags: ['用户'] } },
-    '/api/orders': { get: { summary: '订单列表', tags: ['订单'] } },
-  },
-}
+const openapi = buildOpenapi(PORT)
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
@@ -94,7 +90,7 @@ const server = createServer(async (req, res) => {
       }
       const token = `demo-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
       tokens.set(token, user.username)
-      return json(res, 200, { token, username: user.username })
+      return json(res, 200, { token, username: user.username, user: { id: 1, name: user.nickname, role: 'demo' } })
     }
 
     if (route === 'GET /api/user/profile') {
@@ -102,6 +98,30 @@ const server = createServer(async (req, res) => {
       if (!username) return json(res, 401, { code: 'UNAUTHORIZED', message: '缺少或无效的令牌' })
       const user = users.get(username)
       return json(res, 200, { username, nickname: user.nickname, level: 'demo' })
+    }
+
+    if (route === 'GET /api/products') return json(res, 200, { items: products })
+
+    if (route.startsWith('GET /api/products/')) {
+      const product = products.find((item) => item.product_id === decodeURIComponent(route.slice('GET /api/products/'.length)))
+      if (!product) return json(res, 404, { code: 'NOT_FOUND', message: '商品不存在' })
+      return json(res, 200, product)
+    }
+
+    if (route === 'POST /api/cart/items') {
+      if (!authorized(req)) return json(res, 401, { code: 'UNAUTHORIZED', message: '缺少或无效的令牌' })
+      const body = await readBody(req)
+      if (!body || !body.product_id) return json(res, 422, { code: 'BAD_BODY', message: '缺少 product_id' })
+      return json(res, 200, { cart_item_id: `CART-${Math.random().toString(36).slice(2, 8)}`, product_id: body.product_id, quantity: Number(body.quantity ?? 1) })
+    }
+
+    if (route === 'POST /api/orders') {
+      if (!authorized(req)) return json(res, 401, { code: 'UNAUTHORIZED', message: '缺少或无效的令牌' })
+      const body = await readBody(req)
+      if (!body || !body.product_id) return json(res, 422, { code: 'BAD_BODY', message: '缺少 product_id' })
+      const order = { order_no: `MUSEN-${Date.now()}`, status: 'CREATED', total: 0, product_id: body.product_id }
+      orders.push(order)
+      return json(res, 200, { order_id: order.order_no, product_id: body.product_id, status: order.status })
     }
 
     if (route === 'GET /api/orders') {

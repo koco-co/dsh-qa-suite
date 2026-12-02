@@ -217,7 +217,32 @@ expect(jp.body.run.extracted.domain === 'qa_suite' && jp.body.run.extracted.name
 
 const targetSpec = readFileSync(new URL('../examples/target/openapi.json', import.meta.url), 'utf8')
 const targetImport = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: targetSpec }) })
-expect(targetImport.status === 200 && targetImport.body.imported === 4 && targetImport.body.items[0].id === 'API-006', `靶场 OpenAPI 导入失败：${JSON.stringify(targetImport.body)}`)
+expect(targetImport.status === 200 && targetImport.body.imported === 8 && targetImport.body.items[0].id === 'API-006', `靶场 OpenAPI 导入失败：${JSON.stringify(targetImport.body)}`)
+expect(
+  targetImport.body.items.every((item) => item.params.length > 0 || item.responseFields.length > 0),
+  `靶场接口应解析出参数/响应字段：${JSON.stringify(targetImport.body.items)}`,
+)
+const reimport = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: targetSpec }) })
+expect(reimport.body.imported === 0 && reimport.body.skippedExisting === 8, `重复导入应全部跳过：${JSON.stringify(reimport.body)}`)
+
+const deps = await api('/qa/api/dependencies')
+expect(deps.status === 200 && deps.body.ok === true, `依赖图谱接口失败：${deps.status}`)
+const dep = deps.body
+expect(dep.stats.registeredInterfaces === 13, `依赖图谱登记接口数错误：${JSON.stringify(dep.stats)}`)
+expect(dep.stats.mappingCount >= 6, `依赖映射过少：${JSON.stringify(dep.stats)}`)
+expect(dep.stats.pendingCount === dep.stats.mappingCount && dep.stats.verifiedCount === 0, `待验证映射计数错误：${JSON.stringify(dep.stats)}`)
+expect(
+  dep.mappings.some((item) => item.sourceInterfaceId === 'API-009' && item.targetInterfaceId === 'API-010' && item.targetParam === 'product_id'),
+  `缺少商品列表→商品详情的 product_id 映射：${JSON.stringify(dep.mappings.map((item) => item.basis))}`,
+)
+expect(
+  dep.mappings.some((item) => item.sourceInterfaceId === 'API-007' && item.targetInterfaceId === 'API-008' && item.targetParam === 'token'),
+  `缺少登录 token→用户信息 header 映射：${JSON.stringify(dep.mappings.map((item) => item.basis))}`,
+)
+expect(
+  dep.nodes.length === 13 && dep.nodes.filter((node) => node.linked).length === dep.stats.linkedInterfaces,
+  `依赖图谱节点错误：${JSON.stringify(dep.nodes)}`,
+)
 
 const scenario = await api('/qa/api/scenarios', {
   method: 'POST',
@@ -322,10 +347,11 @@ server.close()
 expect(disposed === false, 'effect 未执行不应触发 dispose')
 
 console.log('host smoke ok')
-console.log(`- routes: ${['bootstrap', 'health', 'overview', 'docs', 'testpoints', 'cases', 'smoke'].length} 组 API 通过`)
+console.log(`- routes: ${['bootstrap', 'health', 'overview', 'docs', 'testpoints', 'cases', 'smoke', 'dependencies'].length} 组 API 通过`)
 console.log(`- ids: ${doc.body.item.id}, ${tp.body.item.id}, ${cs.body.item.id}`)
 console.log(`- overview: docs=${overview.body.counts.docs} tp=${overview.body.counts.testpoints} cases=${overview.body.counts.cases}`)
 console.log(`- tools: ${registeredTools.size} 个 qa.* 工具；preset test-mode ${preset ? 'ok' : 'missing'}`)
 console.log(`- m4: 功能模块=${fm.body.item.id} 规则=${br.body.item.id} 用例=${funcCase.body.item.id} settings.web=${settingsPatch.body.settings.modules.web}`)
+console.log(`- deps: 接口=${dep.stats.registeredInterfaces} 关联=${dep.stats.linkedInterfaces} 映射=${dep.stats.mappingCount} 待验证=${dep.stats.pendingCount}`)
 console.log(`- m3: scenario=${scenario.body.item.id} steps=${scenarioRun.body.run.steps.length} status=${scenarioRun.body.run.status} 变量=${scenarioRun.body.run.extracted.domain}`)
 console.log(`- m2: import=${imported.body.imported} 环境=${env.body.item.id} runs=${runsList.body.items.length} 非回环被拒=${blocked.body.result.error ? 'yes' : 'no'} 5断言=${jp.body.result.assertions.length}/提取=${Object.keys(jp.body.run.extracted).join(',')}`)

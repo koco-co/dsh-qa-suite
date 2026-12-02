@@ -136,6 +136,14 @@ export const extractRuleSchema = z.object({
   expr: z.string().min(1).max(300),
 })
 
+/** 接口参数位置（依赖图谱的「参数位置」筛选）。 */
+export const PARAM_IN = z.enum(['path', 'query', 'header', 'body'])
+
+export const paramSchema = z.object({
+  name: z.string().min(1).max(160),
+  in: PARAM_IN,
+})
+
 export const interfaceSchema = z.object({
   id: z.string().regex(/^API-\d{3,}$/),
   projectId: z.string(),
@@ -147,6 +155,10 @@ export const interfaceSchema = z.object({
   headers: z.record(z.string(), z.string()).default({}),
   assertions: z.array(assertionSchema).max(20).default([]),
   extracts: z.array(extractRuleSchema).max(20).default([]),
+  /** OpenAPI 导入时解析出的请求参数（用于依赖图谱推断；手工接口可为空）。 */
+  params: z.array(paramSchema).max(100).default([]),
+  /** OpenAPI 导入时解析出的响应字段（形如 token、items[].product_id；用于依赖图谱推断）。 */
+  responseFields: z.array(z.string().max(160)).max(100).default([]),
   source: INTERFACE_SOURCE,
   status: z.enum(['draft', 'confirmed']),
   ...meta,
@@ -313,6 +325,8 @@ export const interfaceCreate = z.object({
   headers: z.record(z.string(), z.string()).optional(),
   assertions: z.array(assertionSchema).max(20).optional(),
   extracts: z.array(extractRuleSchema).max(20).optional(),
+  params: z.array(paramSchema).max(100).optional(),
+  responseFields: z.array(z.string().max(160)).max(100).optional(),
 })
 
 export const interfacePatch = z.object({
@@ -324,6 +338,8 @@ export const interfacePatch = z.object({
   headers: z.record(z.string(), z.string()).optional(),
   assertions: z.array(assertionSchema).max(20).optional(),
   extracts: z.array(extractRuleSchema).max(20).optional(),
+  params: z.array(paramSchema).max(100).optional(),
+  responseFields: z.array(z.string().max(160)).max(100).optional(),
   status: z.enum(['draft', 'confirmed']).optional(),
 })
 

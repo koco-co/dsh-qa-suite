@@ -4,7 +4,8 @@
  * 职责：
  * - 打开 qa_suite 存储域（storageDomain，JSON per-record）；
  * - 向 Web GUI 暴露本机 API（/qa/api/*，仅 loopback + 本机令牌）；
- * - M1：项目/知识库/测试点/用例 CRUD；M2：接口、环境、调试执行与运行记录。
+ * - M1：项目/知识库/测试点/用例 CRUD；M2：接口、环境、调试执行与运行记录；
+ * - M4：功能测试模块、工作台设置、接口依赖图谱（字段名推断，只读）。
  *
  * 约束：不引入原生模块；不依赖 DSH 内部包；执行器只在 host 内跑 fetch。
  */
@@ -55,6 +56,7 @@ import {
 } from '../shared/entities.js'
 import { domainSpec } from './domain.js'
 import { executeApi } from './executor.js'
+import { buildDependencyGraph } from './dependency.js'
 import { MissingVariablesError, joinUrl, substituteVars } from './http-util.js'
 import { parseOpenApi } from './openapi.js'
 import { executeScenario } from './scenario.js'
@@ -361,7 +363,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '0.4.0-m4',
+        version: '0.5.0-m4',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -421,6 +423,7 @@ export function apply(ctx: {
           'GET|POST /qa/api/interfaces',
           'POST /qa/api/interfaces/import',
           'GET|PATCH /qa/api/interfaces/:id',
+          'GET /qa/api/dependencies',
           'GET|POST /qa/api/environments',
           'PATCH /qa/api/environments/:id',
           'POST /qa/api/execute',
@@ -745,10 +748,30 @@ export function apply(ctx: {
         throw new HttpError(422, error instanceof Error ? error.message : String(error))
       }
       const existing = await collect(interfaces)
-      const seen = new Set(existing.map((item) => `${item.method} ${item.path}`))
+      const existingByKey = new Map<string, Interface>(existing.map((item) => [`${item.method} ${item.path}`, item]))
+      const seen = new Set(existingByKey.keys())
       const created: Interface[] = []
+      let enriched = 0
       for (const item of parsed.interfaces) {
         const key = `${item.method} ${item.path}`
+        const duplicate = existingByKey.get(key)
+        if (duplicate) {
+          // 已存在的接口：补全依赖图谱字段（只在原值为空时写入，避免覆盖人工维护）。
+          if (
+            (duplicate.params.length === 0 && item.params.length > 0) ||
+            (duplicate.responseFields.length === 0 && item.responseFields.length > 0)
+          ) {
+            const next: Interface = {
+              ...duplicate,
+              params: duplicate.params.length === 0 ? item.params : duplicate.params,
+              responseFields: duplicate.responseFields.length === 0 ? item.responseFields : duplicate.responseFields,
+              updatedAt: nowIso(),
+            }
+            await interfaces.put(next.id, next)
+            enriched += 1
+          }
+          continue
+        }
         if (seen.has(key)) continue
         seen.add(key)
         const at = nowIso()
@@ -764,6 +787,8 @@ export function apply(ctx: {
           headers: {},
           assertions: [],
           extracts: [],
+          params: item.params,
+          responseFields: item.responseFields,
           source: 'openapi',
           status: 'draft',
           createdAt: at,
@@ -778,6 +803,7 @@ export function apply(ctx: {
         title: parsed.title,
         version: parsed.version,
         imported: created.length,
+        enriched,
         skippedExisting: parsed.interfaces.length - created.length,
         skipped: parsed.skipped,
         items: created,
@@ -801,6 +827,8 @@ export function apply(ctx: {
         headers: input.data.headers ?? {},
         assertions: input.data.assertions ?? [],
         extracts: input.data.extracts ?? [],
+        params: input.data.params ?? [],
+        responseFields: input.data.responseFields ?? [],
         source: 'manual',
         status: 'draft',
         createdAt: at,
@@ -829,6 +857,13 @@ export function apply(ctx: {
       const item: Interface = { ...existing, ...input.data, updatedAt: nowIso() }
       await interfaces.put(id, item)
       send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/dependencies') {
+      const all = await collect(interfaces)
+      const graph = buildDependencyGraph(all, nowIso())
+      send(res, 200, { ok: true, ...graph })
       return
     }
 

@@ -16,9 +16,9 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（M4 进行中：单入口测试工作台 + 功能测试模块）
+## 当前状态（M4 进行中：单入口测试工作台 + 功能测试 + 接口依赖图谱）
 
-- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v5，JSON per-record），已建
+- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v6，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
   scenarios/runs/settings/smoke` 表。
 - 本地 API：`/qa/api/health`、`/qa/api/bootstrap`、`/qa/api/overview`，M1 资产 CRUD，
@@ -26,14 +26,15 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
   `/execute`（5 种断言 + JSONPath/Regex 变量提取，仅回环地址）、`runs` 运行记录，
   M3 节点流 `scenarios` CRUD 与 `/qa/api/scenarios/:id/execute`（串行步骤、变量传递、失败即停，
   逐节点结果写 `Run.steps[]`），M4 功能测试 `function-modules` / `business-rules` 与工作台
-  显隐配置 `/qa/api/settings`（全部 loopback + `X-QA-Token`）。
+  显隐配置 `/qa/api/settings`，M4 接口依赖图谱 `/qa/api/dependencies`（由导入的
+  `params`/`responseFields` 推断参数流向，只读、待验证；全部 loopback + `X-QA-Token`）。
 - 工作台：单一 sidebar 入口「测试工作台」，顶部模块菜单 + 左侧动态子菜单；设置页管理
   顶部菜单/子菜单显隐（存 host settings，重启保留）。
 - 测试管理：项目概览 / 项目文档 / 功能需求（MOD-###）/ 业务规则（BR-###）/ 测试点 /
   测试用例（CASE-### + 功能模块/优先级/状态/评审）已实现，其余页面占位；
   接口自动化：测试概览（真实 KPI + 回放趋势/结果分布/最近测试活动）/ 接口管理（KPI/筛选/详情抽屉调试）/
-  测试环境 / 测试报告（运行详情抽屉）/ 测试用例（节点流：列表、编排抽屉、执行进度、历史执行）
-  已实现，其余占位；
+  测试环境 / 测试报告（运行详情抽屉）/ 测试用例（节点流：列表、编排抽屉、执行进度、历史执行）/
+  依赖图谱（已登记/已关联/参数映射/待验证 KPI，参数流向/全局拓扑/映射清单三 tab）已实现，其余占位；
   web / APP / 性能 / 数据库模块默认隐藏，启用后只见页面骨架与空态；缺陷管理按视频留白。
   新建内容先落 draft，人工「确认」后生效。
 - 测试模式 preset（`ctx.agentPresets.register`，id `test-mode`）与 13 个 `qa.*` 工具：
@@ -49,6 +50,8 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
    「设置」里可启用 web/App/性能/数据库/缺陷等模块。
    接口模块的「测试报告」页可做接口调试；AI 会话选「测试模式」后用 `qa.*` 工具生成草稿。
 3. 在「知识库」粘贴 PRD，在「测试点 / 用例」建资产；草稿确认后进入已生效状态。
+4. 在「接口管理」导入 OpenAPI（请求参数/响应字段会被解析），切到「依赖图谱」查看参数流向；
+   所有映射标注「待验证」——推断不代表已执行验证。
 
 数据落在 DSH 自己的存储域（`qa_suite`），不写系统数据库；密钥只以 DSH
 credentials 引用形式保存，不落盘明文。
