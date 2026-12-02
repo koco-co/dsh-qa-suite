@@ -6,8 +6,10 @@
  * 非回环拒绝）、运行记录、qa.* 接口工具。运行：node scripts/smoke-host.mjs
  */
 
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { apply, inject, name } from '../dist/host/index.js'
 
 const tables = new Map()
@@ -33,10 +35,19 @@ function tableOf(name) {
 
 const domain = { table: (name) => tableOf(name), async close() {} }
 
+// Web 执行证据写到临时目录，冒烟结束后删除。
+const artifactsDir = join(tmpdir(), `dsh-qa-smoke-${process.pid}`)
+process.env.QA_ARTIFACTS_DIR = artifactsDir
+
 let route
 let disposed = false
 let originRef = ''
 const registeredTools = new Map()
+const webSpawns = []
+const PNG_BYTES = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+)
 const presets = []
 const llmCalls = []
 const ctx = {
@@ -82,6 +93,34 @@ const ctx = {
   agentDefaultModel: {
     currentSelection() {
       return { provider: 'fake', model: 'fake-model' }
+    },
+  },
+  subprocess: {
+    async resolveExecutable(command) {
+      if (command !== 'node') throw new Error(`unexpected executable: ${command}`)
+      return process.execPath
+    },
+    spawn(spec) {
+      webSpawns.push(spec)
+      const job = JSON.parse(readFileSync(spec.argv[2], 'utf8'))
+      mkdirSync(join(job.outDir, 'screenshots'), { recursive: true })
+      writeFileSync(join(job.outDir, 'screenshots', 'final.png'), PNG_BYTES)
+      writeFileSync(join(job.outDir, 'trace.zip'), Buffer.from('PK-fake-trace'))
+      writeFileSync(
+        join(job.outDir, 'result.json'),
+        JSON.stringify({
+          status: 'passed',
+          steps: [
+            { name: '打开首页', status: 'passed', ms: 120, error: null },
+            { name: '检查标题', status: 'passed', ms: 30, error: null },
+          ],
+          error: null,
+          artifacts: ['screenshots/final.png', 'trace.zip'],
+          durationMs: 150,
+          browser: 'fake-chrome/1.0',
+        }),
+      )
+      return { done: Promise.resolve({ exitCode: 0, signal: null }), stdout: '', stderr: '' }
     },
   },
   effect() {},
@@ -428,12 +467,62 @@ const toolDefectMoved = await registeredTools.get('qa_update_defect_status').exe
 )
 expect(toolDefectMoved.item.status === 'resolved', 'qa_update_defect_status 错误')
 
+/* ---------- M3：Web 自动化（fake runner 子进程） ---------- */
+const ws = await api('/qa/api/webscripts', {
+  method: 'POST',
+  body: JSON.stringify({
+    name: '靶场冒烟',
+    description: '打开靶场首页并检查标题',
+    source:
+      "export default async function ({ page, baseUrl, step, assert }) {\n  await step('打开首页', async () => { await page.goto(baseUrl + '/health') })\n  await step('检查标题', async () => { assert((await page.content()).includes('MuSen')) })\n}\n",
+  }),
+})
+expect(ws.status === 201 && ws.body.item.id === 'WEB-001', `Web 脚本创建失败：${JSON.stringify(ws.body)}`)
+const wsList = await api('/qa/api/webscripts')
+expect(wsList.body.items.length === 1, 'Web 脚本列表应 1 条')
+const wsPatched = await api('/qa/api/webscripts/WEB-001', { method: 'PATCH', body: JSON.stringify({ headless: true }) })
+expect(wsPatched.status === 200 && wsPatched.body.item.headless === true, 'Web 脚本 PATCH 失败')
+const webNonLoopback = await api('/qa/api/webscripts/WEB-001/execute', {
+  method: 'POST',
+  body: JSON.stringify({ baseUrl: 'http://example.com' }),
+})
+expect(webNonLoopback.status === 422, `Web 非回环执行应 422，实际 ${webNonLoopback.status}`)
+const webRun = await api('/qa/api/webscripts/WEB-001/execute', {
+  method: 'POST',
+  body: JSON.stringify({ baseUrl: 'http://127.0.0.1:4173' }),
+})
+expect(
+  webRun.status === 200 &&
+    webRun.body.run.kind === 'web' &&
+    webRun.body.run.status === 'passed' &&
+    webRun.body.run.steps.length === 2 &&
+    webRun.body.run.artifacts.length === 2 &&
+    webRun.body.result.browser === 'fake-chrome/1.0',
+  `Web 执行失败：${JSON.stringify(webRun.body)}`,
+)
+expect(webSpawns.length === 1 && webSpawns[0].argv.length === 3, `runner 未按预期 spawn：${JSON.stringify(webSpawns)}`)
+const webRunId = webRun.body.run.id
+const wsAfter = await api('/qa/api/webscripts/WEB-001')
+expect(wsAfter.body.item.lastRunId === webRunId, 'lastRunId 未回填')
+const artifactPng = await fetch(`${base}/qa/api/artifacts/${webRunId}/screenshots/final.png?token=${encodeURIComponent(token)}`)
+expect(
+  artifactPng.status === 200 && artifactPng.headers.get('content-type') === 'image/png',
+  `证据图片读取失败：${artifactPng.status}`,
+)
+const artifactTraversal = await fetch(
+  `${base}/qa/api/artifacts/${webRunId}/..%2F..%2F..%2Fetc%2Fpasswd?token=${encodeURIComponent(token)}`,
+)
+expect(artifactTraversal.status >= 400, `路径穿越应被拒绝，实际 ${artifactTraversal.status}`)
+
 const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.tools.count === 17 &&
+  health2.body.version === '0.7.0-m3' &&
+    health2.body.tools.count === 17 &&
     health2.body.preset.state === 'ok' &&
+    health2.body.storage.tables.webScripts === 1 &&
+    health2.body.storage.tables.runs >= 2 &&
     health2.body.storage.tables.scenarios === 1 &&
     health2.body.storage.tables.functionModules === 1 &&
     health2.body.storage.tables.businessRules === 1 &&
@@ -442,6 +531,7 @@ expect(
 )
 
 server.close()
+rmSync(artifactsDir, { recursive: true, force: true })
 expect(disposed === false, 'effect 未执行不应触发 dispose')
 
 console.log('host smoke ok')
@@ -453,4 +543,5 @@ console.log(`- m4: 功能模块=${fm.body.item.id} 规则=${br.body.item.id} 用
 console.log(`- deps: 接口=${dep.stats.registeredInterfaces} 关联=${dep.stats.linkedInterfaces} 映射=${dep.stats.mappingCount} 待验证=${dep.stats.pendingCount}`)
 console.log(`- m3: scenario=${scenario.body.item.id} steps=${scenarioRun.body.run.steps.length} status=${scenarioRun.body.run.status} 变量=${scenarioRun.body.run.extracted.domain}`)
 console.log(`- m4b: 归因=${analysis.body.analysis.rootCause.slice(0, 12)}… 缺陷=${defect.body.item.id}→${defectClosed.body.item.status} 工具建缺陷=${toolDefect.item.id}`)
+console.log(`- m3b: webscript=${ws.body.item.id} run=${webRunId} status=${webRun.body.run.status} artifacts=${webRun.body.run.artifacts.join(',')}`)
 console.log(`- m2: import=${imported.body.imported} 环境=${env.body.item.id} runs=${runsList.body.items.length} 非回环被拒=${blocked.body.result.error ? 'yes' : 'no'} 5断言=${jp.body.result.assertions.length}/提取=${Object.keys(jp.body.run.extracted).join(',')}`)

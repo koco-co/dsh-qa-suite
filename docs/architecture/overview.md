@@ -84,16 +84,16 @@ examples/target/         # 演示靶场（零依赖 Node http）
 ## 4. host 分层
 
 1. **存储层**：`storageDomain('qa_suite')`，按实体分 store（projects / docs / testpoints / cases /
-   interfaces / environments / scenarios / runs / results / defects / settings），运行记录用 per-record。
+   interfaces / environments / scenarios / runs / results / defects / webscripts / settings），运行记录用 per-record。
 2. **契约层**：`src/shared/` 定义实体类型、状态机、API DTO、断言 DSL；host/client/runner 共用。
 3. **API 层**：`ctx.webServer.register({ kind: 'prefix', path: '/qa/api' })` 提供 REST；
    所有非 health/bootstrap 请求带 `X-QA-Token`；`/execute` 同步执行并写 RUN 记录。
    事件的实时推送（SSE）随 M3 运行中心引入。
 4. **编排层**：M2 的接口调试同步执行（ADR-0014）；M3 起节点流/批量运行写入队列，
    经 `ctx.jobs` 后台执行，取消/超时由 jobs 管理；定时回归留 v1.1（`ctx.schedule`）。
-5. **执行层**：接口请求在 host 内 `fetch`（ADR-0014，仅回环地址）；M3 的 Web 执行
-   用 `ctx.subprocess.spawn(node dist/runner/main.js)`，runner 读取任务 JSON、逐行 NDJSON
-   事件，host 汇总为 SSE 与结果存储。
+5. **执行层**：接口请求在 host 内 `fetch`（ADR-0014，仅回环地址）；Web 执行（M3，ADR-0020）
+   用 `ctx.subprocess.spawn(node dist/runner/web.cjs <job.json>)`，runner 写回 `result.json`
+   与截图/trace，host 复制为可回看的证据文件（`/qa/api/artifacts`）。
 6. **AI 层**：`ctx.llm.stream()` 做测试点/用例生成、失败归因；界面按钮调用 host 端点；
    另为「测试模式」会话提供 17 个 `qa.*` 工具（文档/测试点/用例/接口/环境/节点流的查询、草稿创建与执行，
    `qa_set_status`；M2 增加 `qa_list_interfaces`、`qa_create_interfaces`、`qa_run_interface`；
@@ -133,20 +133,30 @@ examples/target/         # 演示靶场（零依赖 Node http）
   `AssertionsTable`，提炼「提取变量」聚合展示；执行与查看结果共用该视图。
 - 组件：React 18.3.1 + 自研轻组件与 `qa-*` 样式（`ensureStyle` 注入），无图表库依赖；
   内置 primitives 与 echarts 等后续按需接入，避免 client 产物体积失控。
+- Web 模块（M3，ADR-0020）：自动化用例页（列表/新建编辑 TS 脚本/headless/选测试环境执行/结果与证据）、
+  测试报告页（web 运行列表 + 步骤/截图/trace 回看）；测试概览、测试套件、公共流程与状态、覆盖率分析占位。
 - 数据访问：`fetch(new URL('qa/api/…', document.baseURI))`，先取 `/qa/api/bootstrap` 的
-  本机令牌再带 `X-QA-Token`；SSE 进度随 M3 运行中心引入。
+  本机令牌再带 `X-QA-Token`；证据图片/下载用 `?token=` 查询参数（`<img>` 无法带 header）；
+  SSE 进度随 M3 运行中心引入。
 - 所有 AI 写操作走「草稿态」：AI 产出先落 draft，人工确认后生效（ADR-0011 已接受）。
 
-## 6. 执行引擎（M2 在 host 内，M3 起 runner 子进程）
+## 6. 执行引擎（接口在 host 内，Web 在 runner 子进程）
 
 - 接口执行（M2）：`src/host/executor.ts` 在 host 内 fetch，`AbortSignal` 超时（默认 15s，
   上限 60s），响应体上限 2MB；5 种断言（status / jsonpath / contains / max_ms / schema），
   变量提取（jsonpath / regex）；仅允许回环地址，域名白名单随 M3 接入（ADR-0014）。
-- M3 runner 入口 `lib/runner/main.js`，每种类型一个 worker：
-  - `api`：fetch/undici 发请求，执行 5 种断言与变量提取，记录请求/响应/耗时/断言 diff。
-  - `web`：Playwright（`channel:'chrome'`，系统 Chrome）执行 TS 脚本，开启 trace/截图。
-- 任务协议：stdin/文件读 `JobSpec`，stdout 逐行 NDJSON 事件（started/step/finished/metrics），
-  结束写 `JobResult`；host 负责校验与落库。
+- Web 执行（M3，ADR-0020）：`src/runner/web-runner.ts` 构建为 `dist/runner/web.cjs`（CJS，node 子进程）：
+  - host 写 job JSON `{script,baseUrl,headless,timeoutMs,outDir}` 到临时 job 目录，`ctx.subprocess.spawn`
+    的 spec 为 `{argv:[node, dist/runner/web.cjs, jobPath], cwd: <插件根>, stdio:{stdin:'ignore',stdout:{maxBytes:64k},stderr:{maxBytes:64k}}, graceMs:5000}`。
+  - runner 用 esbuild `transformSync`（loader ts）把脚本转 CJS 写入 `outDir/script.cjs` 后 require，
+    脚本契约 `export default async function ({ page, context, baseUrl, step, assert }) {…}`；
+    `playwright-core` 以 `channel:'chrome'` 启动系统 Chrome（无头默认，超时 5–300s，默认 60s）。
+  - 证据：tracing 全程开启，成功截 `screenshots/final.png`、失败截 `screenshots/failure.png`，
+    结束 `context.tracing.stop({path: 'trace.zip'})`；结果写 `outDir/result.json`
+    `{status,steps,error,artifacts,durationMs,browser}`。
+  - host 把声明产物复制到 `~/.cache/dsh-qa-suite/artifacts/runs/<RUN-###>/`（`QA_ARTIFACTS_DIR` 可覆盖），
+    以 `GET /qa/api/artifacts/:runId/<相对路径>?token=` 只读读取（loopback+令牌，路径越界 404）。
+  - 任务协议为「文件 job → result.json」；SSE 实时进度与并行/取消推迟（roadmap）。
 - 节点流（M3 地基）：`src/host/scenario.ts` 串行执行 Scenario.steps（request 调 M2 执行器、wait 等待），
   变量从环境带出并在步骤间传递，遇到首个失败/错误即停；`POST /qa/api/scenarios/:id/execute`
   写入 `RUN-###`（kind `scenario`，逐节点结果在 `run.steps[]`）；页面由 client 渲染，执行进度/SSE
@@ -170,6 +180,10 @@ examples/target/         # 演示靶场（零依赖 Node http）
 > 域升 v5 增加 `functionmodules` / `businessrules` 表与 `TestCase.moduleId/review`；
 > host 新增 `/qa/api/settings`、`/qa/api/function-modules`、`/qa/api/business-rules`；
 > qa.* 工具增至 17 个；`health` 版本 `0.6.0-m4`；域 v7 增 `defects` 表与 `Run.analysis/Run.defectId`。
+>
+> 2026-12-03 增补（ADR-0020）：Web 执行与证据完成——域升 v8 增 `webscripts` 表与 `Run.artifacts`；
+> host 新增 Web 脚本 CRUD/执行与 `/qa/api/artifacts`；client web 模块「自动化用例」「测试报告」页落地；
+> `health` 版本 `0.7.0-m3`。
 
 
 - 数据契约：实体/字段/状态机/存储映射见 [data-model.md](data-model.md) 草案，评审后定稿。

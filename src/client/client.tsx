@@ -284,6 +284,26 @@ const CSS_TEXT = `
 .qa-deps-table-wrap .qa-table th, .qa-deps-table-wrap .qa-table td { padding:7px 8px; white-space:nowrap; }
 .qa-deps-table-wrap .qa-badge { white-space:nowrap; }
 .qa-deps-table-wrap .qa-table td.qa-deps-basis { min-width:170px; white-space:normal; overflow-wrap:anywhere; }
+/* Web 自动化：脚本列表 / 脚本编辑 / 执行证据 */
+.qa-web-list { display:flex; flex-direction:column; }
+.qa-web-row { display:flex; flex-direction:column; gap:8px; padding:13px 16px; border-bottom:1px solid #f2f4f7; }
+.qa-web-row:last-child { border-bottom:0; }
+.qa-web-row-top { display:flex; align-items:flex-start; gap:16px; }
+.qa-web-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:6px; }
+.qa-web-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.qa-web-name { font-size:13px; font-weight:600; }
+.qa-web-desc { font-size:12px; color:#6b7280; line-height:1.6; overflow-wrap:anywhere; }
+.qa-web-meta { display:flex; align-items:center; gap:14px; flex-wrap:wrap; font-size:11px; color:#8a94a6; }
+.qa-web-actions { display:flex; align-items:center; gap:10px; flex:0 0 auto; padding-top:2px; }
+.qa-web-editor { width:100%; min-height:380px; box-sizing:border-box; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; line-height:1.6; padding:10px 12px; border:1px solid #d5d9e0; border-radius:8px; background:#fbfcfe; color:#1f2328; resize:vertical; }
+.qa-web-editor:focus { outline:none; border-color:#9dc3e6; box-shadow:0 0 0 2px rgba(36,123,191,.12); }
+.qa-web-editor-meta { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.qa-check { display:flex; align-items:center; gap:6px; font-size:12px; color:#374151; }
+.qa-check input { margin:0; }
+.qa-evidence-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px; }
+.qa-evidence-item { border:1px solid #eef0f3; border-radius:9px; background:#fbfcfe; overflow:hidden; display:flex; flex-direction:column; }
+.qa-evidence-img { display:block; width:100%; height:auto; background:#fff; }
+.qa-evidence-caption { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; font-size:11px; color:#6b7280; border-top:1px solid #eef0f3; }
 @media (max-width: 980px) {
   .qa-chart-grid { grid-template-columns:1fr; }
   .qa-drawer, .qa-drawer-wide, .qa-drawer-flow { width:100vw; }
@@ -3187,9 +3207,19 @@ window.__ModuleLoader__.load({
     interface WorkbenchPageDef {
       id: string
       labelKey: string
+      /** 直出副标题（不随语言切换），新增页面优先用 subtitleKey。 */
       subtitle?: string
+      /** 副标题的 locale key（随语言切换）。 */
+      subtitleKey?: string
       /** 页面自带标题区（如依赖图谱），避免 shell 再渲染一遍标题/副标题。 */
       ownHead?: boolean
+    }
+
+    /** 供 SSR 冒烟与深链预置初始视图：指定模块/子页并临时启用对应模块。 */
+    interface WorkbenchInitialView {
+      moduleId?: string
+      pageId?: string
+      settings?: Partial<WorkspaceSettingsData>
     }
 
     interface WorkbenchGroupDef {
@@ -3244,6 +3274,812 @@ window.__ModuleLoader__.load({
         h('h3', null, props.label),
         h('div', { className: 'qa-num' }, props.value),
         props.hint ? h('div', { className: 'qa-hint' }, props.hint) : null,
+      )
+    }
+
+    /* ---------- Web 自动化（web:cases 自动化用例 / web:report 测试报告） ---------- */
+
+    interface WebScript {
+      id: string
+      name: string
+      description: string
+      source: string
+      headless: boolean
+      lastRunId: string | null
+      createdAt: string
+      updatedAt: string
+    }
+
+    interface WebRunStep {
+      index: number
+      nodeId: string
+      name: string
+      status: string
+      ms: number
+      error: string | null
+    }
+
+    /** 执行接口的 result（host：{status,steps,error,artifacts,durationMs,browser}）。 */
+    interface WebExecuteResult {
+      status: string
+      steps: Array<{ name: string; status: string; ms: number; error: string | null }>
+      error: string | null
+      artifacts: string[]
+      durationMs: number
+      browser: string
+    }
+
+    type WebRun = RunRecord & { steps: WebRunStep[]; artifacts: string[] }
+
+    const WEB_DEFAULT_BASE_URL = 'http://127.0.0.1:4173'
+    /** 「插入示例」填充的契约示例：与 host 执行器支持的 page/step/assert 约定一致。 */
+    const WEB_DEFAULT_SOURCE = [
+      'export default async function ({ page, baseUrl, step, assert }) {',
+      "  await step('打开首页', async () => { await page.goto(baseUrl + '/') })",
+      "  await step('检查标题', async () => { assert((await page.title()).includes('MuSen'), '标题应包含 MuSen') })",
+      '}',
+    ].join('\n')
+
+    const formatMs = (ms: number | null | undefined): string => {
+      if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—'
+      return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`
+    }
+
+    const webStatusText = (status: string | null | undefined): string => (status ? STATUS_LABEL[status] ?? status : '未执行')
+
+    const webRunMs = (run: RunRecord): number | null => {
+      if (!run.finishedAt) return null
+      const ms = new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()
+      return Number.isFinite(ms) && ms >= 0 ? ms : null
+    }
+
+    const webRunDuration = (run: RunRecord): string => {
+      const ms = webRunMs(run)
+      return ms === null ? '—' : formatMs(ms)
+    }
+
+    /** web 运行没有接口名，用 request.url（web://WEB-###）反查脚本名。 */
+    const webRunScriptId = (run: RunRecord): string => (run.request?.url ?? '').replace(/^web:\/\//, '')
+
+    const webRunScriptName = (run: RunRecord, scripts: WebScript[]): string => {
+      const scriptId = webRunScriptId(run)
+      const script = scripts.find((item) => item.id === scriptId)
+      return script ? script.name : scriptId || run.id
+    }
+
+    /** 证据 URL：<img>/下载链接无法带 x-qa-token，必须把本机令牌拼到 query。 */
+    const webArtifactUrl = (runId: string, path: string, token: string): string => {
+      const encoded = path
+        .split('/')
+        .filter((part) => part.length > 0)
+        .map((part) => encodeURIComponent(part))
+        .join('/')
+      return `/qa/api/artifacts/${encodeURIComponent(runId)}/${encoded}?token=${encodeURIComponent(token)}`
+    }
+
+    /** 拉取一次 bootstrap 令牌，供截图 / trace 链接使用（call 内部已缓存）。 */
+    function useArtifactToken(): string {
+      const [token, setToken] = useState('')
+      useEffect(() => {
+        let alive = true
+        call('/qa/api/bootstrap')
+          .then((data) => {
+            if (alive && data?.token) setToken(String(data.token))
+          })
+          .catch(() => undefined)
+        return () => {
+          alive = false
+        }
+      }, [])
+      return token
+    }
+
+    const isImageArtifact = (path: string): boolean => /\.(png|jpe?g|webp|gif)$/i.test(path)
+    const artifactFileName = (path: string): string => path.split('/').filter((part) => part.length > 0).pop() ?? path
+    const artifactCaption = (path: string): string => {
+      const name = artifactFileName(path)
+      if (name === 'final.png') return '最终截图 final.png'
+      if (name === 'failure.png') return '失败截图 failure.png'
+      return name
+    }
+
+    /** 证据区：截图内联 <img>、trace.zip 等文件给下载链接；token 放 query。 */
+    function WebEvidence(props: { runId: string; artifacts: string[]; token: string }): JSX.Element {
+      const artifacts = props.artifacts ?? []
+      if (artifacts.length === 0) return h(Empty, { text: '本次运行没有生成截图或 trace 证据。' })
+      const images = artifacts.filter(isImageArtifact)
+      const files = artifacts.filter((path) => !isImageArtifact(path))
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        images.length > 0
+          ? h(
+              'div',
+              { className: 'qa-evidence-grid' },
+              images.map((path) =>
+                h(
+                  'div',
+                  { key: path, className: 'qa-evidence-item' },
+                  h('img', {
+                    className: 'qa-evidence-img',
+                    src: webArtifactUrl(props.runId, path, props.token),
+                    alt: artifactCaption(path),
+                  }),
+                  h(
+                    'div',
+                    { className: 'qa-evidence-caption' },
+                    h('span', null, artifactCaption(path)),
+                    h(
+                      'a',
+                      {
+                        className: 'qa-link',
+                        href: webArtifactUrl(props.runId, path, props.token),
+                        target: '_blank',
+                        rel: 'noreferrer',
+                      },
+                      '打开原图',
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : null,
+        files.length > 0
+          ? h(
+              'div',
+              { className: 'qa-row' },
+              files.map((path) =>
+                h(
+                  'a',
+                  {
+                    key: path,
+                    className: 'qa-btn',
+                    href: webArtifactUrl(props.runId, path, props.token),
+                    download: artifactFileName(path),
+                  },
+                  `下载 ${artifactFileName(path)}`,
+                ),
+              ),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'qa-hint' },
+          '截图与 trace.zip 等证据由执行器生成；图片直接内联预览，trace 等文件点击下载。',
+        ),
+      )
+    }
+
+    function WebStepsTable(props: { steps: WebRunStep[] }): JSX.Element {
+      if (props.steps.length === 0) return h(Empty, { text: '没有步骤记录。' })
+      return h(
+        'table',
+        { className: 'qa-table' },
+        h(
+          'thead',
+          null,
+          h('tr', null, ['步骤', '名称', '状态', '耗时', '错误'].map((label) => h('th', { key: label }, label))),
+        ),
+        h(
+          'tbody',
+          null,
+          props.steps.map((step) =>
+            h(
+              'tr',
+              { key: `${step.index}-${step.nodeId}` },
+              h('td', null, h('span', { className: 'qa-mono' }, step.nodeId ?? `N${step.index + 1}`)),
+              h('td', null, step.name),
+              h('td', null, h(Badge, { status: step.status })),
+              h('td', null, h('span', { className: 'qa-mono' }, formatMs(step.ms))),
+              h('td', { className: 'qa-break' }, step.error ?? '—'),
+            ),
+          ),
+        ),
+      )
+    }
+
+    /** 新建 / 查看 / 编辑脚本抽屉：表单字段与 host webScriptCreate/Patch 对齐。 */
+    function WebScriptDrawer(props: {
+      scriptId: string | null
+      readOnly: boolean
+      onClose: () => void
+      onEdit: () => void
+      onSaved: () => void
+      onExecute: (script: WebScript) => void
+    }): JSX.Element {
+      const isCreate = props.scriptId === null
+      const detail = useLoad<{ item: WebScript }>(
+        () => (props.scriptId ? call(`/qa/api/webscripts/${props.scriptId}`) : Promise.resolve(null)),
+        [props.scriptId],
+      )
+      const script = detail.data?.item ?? null
+      const [name, setName] = useState('')
+      const [description, setDescription] = useState('')
+      const [headless, setHeadless] = useState(true)
+      const [source, setSource] = useState('')
+      const [initialized, setInitialized] = useState(isCreate)
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+
+      useEffect(() => {
+        if (initialized || !script) return
+        setName(script.name)
+        setDescription(script.description)
+        setHeadless(script.headless)
+        setSource(script.source)
+        setInitialized(true)
+      }, [initialized, script])
+
+      const save = async (): Promise<void> => {
+        if (!name.trim()) {
+          setError('请填写脚本名称。')
+          return
+        }
+        if (!source.trim()) {
+          setError('请填写脚本源码。')
+          return
+        }
+        setBusy(true)
+        setError(null)
+        try {
+          const payload = JSON.stringify({ name: name.trim(), description: description.trim(), source, headless })
+          if (isCreate) await call('/qa/api/webscripts', { method: 'POST', body: payload })
+          else await call(`/qa/api/webscripts/${props.scriptId as string}`, { method: 'PATCH', body: payload })
+          props.onSaved()
+          props.onClose()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const readOnlyView = props.readOnly && !isCreate
+
+      const form = h(
+        'div',
+        { className: 'qa-stack' },
+        h(
+          Field,
+          { label: '脚本名称' },
+          h('input', { value: name, placeholder: '例如：首页冒烟巡检', onChange: (event) => setName(event.target.value) }),
+        ),
+        h(
+          Field,
+          { label: '脚本描述' },
+          h('input', {
+            value: description,
+            placeholder: '可选：说明这个脚本覆盖什么场景',
+            onChange: (event) => setDescription(event.target.value),
+          }),
+        ),
+        h(
+          'label',
+          { className: 'qa-check' },
+          h('input', { type: 'checkbox', checked: headless, onChange: (event) => setHeadless(event.target.checked) }),
+          '无头模式执行（headless）',
+        ),
+        h(
+          Field,
+          { label: '脚本源码（TypeScript）' },
+          h(
+            'div',
+            { className: 'qa-web-editor-meta' },
+            h('span', { className: 'qa-hint' }, '可用 page、baseUrl、step、assert；执行默认 headless、超时 60s。'),
+            h('button', { type: 'button', className: 'qa-btn', onClick: () => setSource(WEB_DEFAULT_SOURCE) }, '插入示例'),
+          ),
+          h('textarea', {
+            className: 'qa-web-editor',
+            value: source,
+            spellCheck: false,
+            placeholder: WEB_DEFAULT_SOURCE,
+            onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSource(event.target.value),
+          }),
+        ),
+      )
+
+      const readOnlyBody = h(
+        React.Fragment,
+        null,
+        h(
+          DrawerSection,
+          { title: '基本信息' },
+          h(
+            'dl',
+            { className: 'qa-kv' },
+            h(Kv, { label: '脚本 ID' }, h('span', { className: 'qa-mono' }, script ? script.id : String(props.scriptId))),
+            h(Kv, { label: '名称' }, script ? script.name : '—'),
+            h(Kv, { label: '描述' }, script && script.description ? script.description : '—'),
+            h(Kv, { label: '执行模式' }, script ? (script.headless ? 'Headless（无头）' : '有头模式') : '—'),
+            h(Kv, { label: '最近执行' }, script && script.lastRunId ? script.lastRunId : '未执行'),
+            h(Kv, { label: '更新时间' }, script ? nowText(script.updatedAt) : '—'),
+          ),
+        ),
+        h(
+          DrawerSection,
+          { title: '脚本源码' },
+          h('pre', { className: 'qa-code', style: { maxHeight: 420 } }, script ? script.source : ''),
+        ),
+        h(
+          'div',
+          { className: 'qa-hint' },
+          '执行时由 host 启动 Playwright（默认 headless、超时 60s），截图与 trace 会写入运行证据。',
+        ),
+      )
+
+      return h(
+        Drawer,
+        {
+          title: isCreate ? '新建脚本' : `脚本详情 ${props.scriptId as string}`,
+          subtitle: script ? script.name : '用 Playwright 脚本维护 Web 自动化步骤',
+          wide: true,
+          headerExtra: readOnlyView
+            ? h('button', { type: 'button', className: 'qa-btn', onClick: props.onEdit }, '编辑')
+            : null,
+          onClose: props.onClose,
+        },
+        h(ErrorBanner, { error: detail.error }),
+        h(ErrorBanner, { error }),
+        readOnlyView
+          ? !script
+            ? h(Empty, { text: detail.loading ? '加载中…' : '加载不到脚本。' })
+            : readOnlyBody
+          : !isCreate && !initialized
+            ? h(Empty, { text: detail.loading ? '加载中…' : '加载不到脚本。' })
+            : h(
+                React.Fragment,
+                null,
+                form,
+                h('div', { className: 'qa-hint' }, '保存后可在列表中执行；执行记录会写入「测试报告」。'),
+                h(
+                  'div',
+                  { className: 'qa-form-actions' },
+                  h('button', { type: 'button', className: 'qa-btn', onClick: props.onClose, disabled: busy }, '取消'),
+                  h(
+                    'button',
+                    { type: 'button', className: 'qa-btn qa-btn-primary', onClick: () => void save(), disabled: busy },
+                    busy ? '保存中…' : '保存',
+                  ),
+                ),
+              ),
+        readOnlyView && script
+          ? h(
+              'div',
+              { className: 'qa-form-actions' },
+              h('button', { type: 'button', className: 'qa-btn', onClick: props.onClose }, '关闭'),
+              h(
+                'button',
+                { type: 'button', className: 'qa-btn qa-btn-primary', onClick: () => props.onExecute(script) },
+                '执行脚本',
+              ),
+            )
+          : null,
+      )
+    }
+
+    /** 执行抽屉：选择环境 / 手填 baseUrl，内联展示结果、步骤与证据，并提示已写入运行记录。 */
+    function WebExecuteDrawer(props: {
+      script: WebScript
+      environments: EnvItem[]
+      onClose: () => void
+      onFinished: () => void
+    }): JSX.Element {
+      const token = useArtifactToken()
+      const [environmentId, setEnvironmentId] = useState(props.environments[0]?.id ?? '')
+      const [baseUrl, setBaseUrl] = useState(props.environments.length === 0 ? WEB_DEFAULT_BASE_URL : '')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const [run, setRun] = useState<WebRun | null>(null)
+      const [result, setResult] = useState<WebExecuteResult | null>(null)
+      const selectedEnv = props.environments.find((env) => env.id === environmentId) ?? null
+
+      const execute = async (): Promise<void> => {
+        setBusy(true)
+        setError(null)
+        try {
+          const body: Record<string, unknown> = { timeoutMs: 60_000 }
+          if (environmentId) body.environmentId = environmentId
+          if (!environmentId) body.baseUrl = baseUrl.trim() || WEB_DEFAULT_BASE_URL
+          const data = await call(`/qa/api/webscripts/${props.script.id}/execute`, {
+            method: 'POST',
+            body: JSON.stringify(body),
+          })
+          setRun((data?.run ?? null) as WebRun | null)
+          setResult((data?.result ?? null) as WebExecuteResult | null)
+          props.onFinished()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const params = h(
+        'div',
+        { className: 'qa-stack' },
+        props.environments.length > 0
+          ? h(
+              Field,
+              { label: '测试环境' },
+              h(
+                'select',
+                {
+                  className: 'qa-select',
+                  value: environmentId,
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value),
+                },
+                h('option', { value: '' }, '不使用环境（手填 baseUrl）'),
+                props.environments.map((env) =>
+                  h('option', { key: env.id, value: env.id }, `${env.name}（${env.baseUrl}）`),
+                ),
+              ),
+            )
+          : h('div', { className: 'qa-hint' }, '没有可选测试环境，请手填回环 baseUrl（例如 http://127.0.0.1:4173）。'),
+        environmentId === ''
+          ? h(
+              Field,
+              { label: 'baseUrl（仅允许回环地址）' },
+              h('input', {
+                value: baseUrl,
+                placeholder: WEB_DEFAULT_BASE_URL,
+                onChange: (event) => setBaseUrl(event.target.value),
+              }),
+            )
+          : h(
+              'div',
+              { className: 'qa-hint' },
+              `将使用环境 ${selectedEnv ? selectedEnv.name : ''} 的 baseUrl：${selectedEnv ? selectedEnv.baseUrl : ''}`,
+            ),
+        h(
+          'div',
+          { className: 'qa-form-actions' },
+          h(
+            'button',
+            { type: 'button', className: 'qa-btn qa-btn-primary', onClick: () => void execute(), disabled: busy },
+            busy ? '执行中…' : '开始执行',
+          ),
+        ),
+      )
+
+      const outcome = run && result
+        ? h(
+            React.Fragment,
+            null,
+            h(
+              DrawerSection,
+              { title: '执行结果' },
+              h(
+                'div',
+                { className: 'qa-run-summary' },
+                h(Badge, { status: result.status }),
+                h('span', { className: 'qa-hint' }, '耗时 ', h('span', { className: 'qa-mono' }, formatMs(result.durationMs))),
+                h('span', { className: 'qa-hint' }, '浏览器 ', h('span', { className: 'qa-mono' }, result.browser || '—')),
+                h('span', { className: 'qa-hint' }, '运行记录 ', h('span', { className: 'qa-mono' }, run.id)),
+              ),
+              result.error ? h('div', { className: 'qa-error' }, result.error) : null,
+              h('div', { className: 'qa-hint' }, `本次执行已写入运行记录 ${run.id}，可在「测试报告」查看。`),
+            ),
+            h(DrawerSection, { title: '执行步骤' }, h(WebStepsTable, { steps: run.steps ?? [] })),
+            h(
+              DrawerSection,
+              { title: '执行证据' },
+              h(WebEvidence, { runId: run.id, artifacts: run.artifacts ?? result.artifacts ?? [], token }),
+            ),
+          )
+        : null
+
+      return h(
+        Drawer,
+        {
+          title: '执行脚本',
+          subtitle: `${props.script.id} · ${props.script.name}`,
+          wide: true,
+          onClose: props.onClose,
+        },
+        h(ErrorBanner, { error }),
+        h(
+          DrawerSection,
+          { title: busy ? '执行中…' : '执行参数' },
+          busy
+            ? h('div', { className: 'qa-hint' }, '正在启动 Playwright 执行脚本，默认超时 60s，请稍候…')
+            : params,
+        ),
+        outcome,
+      )
+    }
+
+    /** 「自动化用例」页：脚本列表 + 新建/查看/编辑 + 执行抽屉。 */
+    function WebCasesPage(): JSX.Element {
+      const scriptsQuery = useLoad<{ items: WebScript[] }>(() => call('/qa/api/webscripts?limit=100'), [])
+      const runsQuery = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?limit=100'), [])
+      const envsQuery = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
+      const [editor, setEditor] = useState<{ scriptId: string | null; readOnly: boolean } | null>(null)
+      const [execScript, setExecScript] = useState<WebScript | null>(null)
+      const scripts = scriptsQuery.data?.items ?? []
+      const environments = envsQuery.data?.items ?? []
+      // host 的 /runs?kind= 目前会忽略参数，统一取 100 条后在前端过滤，兼容两种实现。
+      const webRuns = (runsQuery.data?.items ?? []).filter((item) => item.kind === 'web')
+      const refresh = (): void => {
+        scriptsQuery.reload()
+        runsQuery.reload()
+        envsQuery.reload()
+      }
+      const lastRunOf = (script: WebScript): RunRecord | null =>
+        webRuns.find((item) => item.id === script.lastRunId) ??
+        webRuns.find((item) => webRunScriptId(item) === script.id) ??
+        null
+
+      const list = scriptsQuery.loading
+        ? h('div', { className: 'qa-empty' }, '加载中…')
+        : scriptsQuery.error
+          ? h(ErrorBanner, { error: scriptsQuery.error })
+          : scripts.length === 0
+            ? h(Empty, { text: '还没有 Web 脚本，点击「新建脚本」创建第一个。' })
+            : h(
+                'div',
+                { className: 'qa-web-list' },
+                scripts.map((script) => {
+                  const lastRun = lastRunOf(script)
+                  return h(
+                    'div',
+                    { key: script.id, className: 'qa-web-row' },
+                    h(
+                      'div',
+                      { className: 'qa-web-row-top' },
+                      h(
+                        'div',
+                        { className: 'qa-web-main' },
+                        h(
+                          'div',
+                          { className: 'qa-web-line' },
+                          h('span', { className: 'qa-web-name' }, script.name),
+                          lastRun
+                            ? h(Badge, { status: lastRun.status })
+                            : h('span', { className: 'qa-badge qa-badge-deprecated' }, '未执行'),
+                          h('span', { className: 'qa-mono' }, script.id),
+                        ),
+                        script.description ? h('div', { className: 'qa-web-desc' }, script.description) : null,
+                        h(
+                          'div',
+                          { className: 'qa-web-meta' },
+                          h('span', null, `最近执行：${lastRun ? `${lastRun.id} · ${nowText(lastRun.startedAt)}` : '未执行'}`),
+                          h('span', null, `更新时间：${nowText(script.updatedAt)}`),
+                          h('span', null, script.headless ? 'Headless' : '有头模式'),
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { className: 'qa-web-actions' },
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'qa-link',
+                            onClick: () => setEditor({ scriptId: script.id, readOnly: true }),
+                          },
+                          '查看',
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'qa-link',
+                            onClick: () => setEditor({ scriptId: script.id, readOnly: false }),
+                          },
+                          '编辑',
+                        ),
+                        h(
+                          'button',
+                          { type: 'button', className: 'qa-btn qa-btn-primary', onClick: () => setExecScript(script) },
+                          '执行',
+                        ),
+                      ),
+                    ),
+                  )
+                }),
+              )
+
+      return h(
+        React.Fragment,
+        null,
+        h(
+          'div',
+          { className: 'qa-head' },
+          h(
+            'div',
+            { className: 'qa-hint' },
+            '脚本以 TypeScript 源码保存，执行时由 host 启动 Playwright；运行结果同时写入「测试报告」。',
+          ),
+          h(
+            'div',
+            { className: 'qa-row' },
+            h('button', { type: 'button', className: 'qa-btn', onClick: refresh, disabled: scriptsQuery.loading }, '刷新'),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'qa-btn qa-btn-primary',
+                onClick: () => setEditor({ scriptId: null, readOnly: false }),
+              },
+              '新建脚本',
+            ),
+          ),
+        ),
+        h(ErrorBanner, { error: runsQuery.error || envsQuery.error }),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, '脚本列表'),
+            h('span', { className: 'qa-hint' }, `共 ${scripts.length} 个脚本 · ${webRuns.length} 条 Web 执行记录`),
+          ),
+          list,
+        ),
+        editor
+          ? h(WebScriptDrawer, {
+              scriptId: editor.scriptId,
+              readOnly: editor.readOnly,
+              onClose: () => setEditor(null),
+              onEdit: () => setEditor((prev) => (prev ? { ...prev, readOnly: false } : prev)),
+              onSaved: refresh,
+              onExecute: (script) => {
+                setEditor(null)
+                setExecScript(script)
+              },
+            })
+          : null,
+        execScript
+          ? h(WebExecuteDrawer, {
+              script: execScript,
+              environments,
+              onClose: () => setExecScript(null),
+              onFinished: refresh,
+            })
+          : null,
+      )
+    }
+
+    /** 运行详情抽屉：错误、逐步骤、证据（截图内联 / trace 下载）。 */
+    function WebRunDrawer(props: { runId: string; token: string; onClose: () => void }): JSX.Element {
+      const detail = useLoad<{ item: WebRun }>(() => call(`/qa/api/runs/${props.runId}`), [props.runId])
+      const run = detail.data?.item ?? null
+      return h(
+        Drawer,
+        {
+          title: `运行详情 ${props.runId}`,
+          subtitle: run ? run.request.url : undefined,
+          wide: true,
+          headerExtra: run ? h(Badge, { status: run.status }) : null,
+          onClose: props.onClose,
+        },
+        h(ErrorBanner, { error: detail.error }),
+        !run
+          ? h(Empty, { text: detail.loading ? '加载中…' : '加载不到运行记录。' })
+          : h(
+              React.Fragment,
+              null,
+              h(
+                DrawerSection,
+                { title: '运行信息' },
+                h(
+                  'dl',
+                  { className: 'qa-kv' },
+                  h(Kv, { label: '运行编号' }, h('span', { className: 'qa-mono' }, run.id)),
+                  h(Kv, { label: '脚本地址' }, h('span', { className: 'qa-mono' }, run.request.url)),
+                  h(Kv, { label: '状态' }, webStatusText(run.status)),
+                  h(Kv, { label: '耗时' }, webRunDuration(run)),
+                  h(Kv, { label: '开始时间' }, nowText(run.startedAt)),
+                  h(Kv, { label: '结束时间' }, nowText(run.finishedAt ?? undefined)),
+                ),
+                run.error ? h('div', { className: 'qa-error' }, run.error) : null,
+              ),
+              h(DrawerSection, { title: '执行步骤' }, h(WebStepsTable, { steps: run.steps ?? [] })),
+              h(
+                DrawerSection,
+                { title: '执行证据' },
+                h(WebEvidence, { runId: run.id, artifacts: run.artifacts ?? [], token: props.token }),
+              ),
+            ),
+      )
+    }
+
+    /** 「测试报告」页：kind=web 运行列表 + 通过率 KPI + 运行详情抽屉。 */
+    function WebReportPage(): JSX.Element {
+      const runsQuery = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?limit=100'), [])
+      const scriptsQuery = useLoad<{ items: WebScript[] }>(() => call('/qa/api/webscripts?limit=100'), [])
+      const token = useArtifactToken()
+      const [detailId, setDetailId] = useState<string | null>(null)
+      const runs = (runsQuery.data?.items ?? []).filter((item) => item.kind === 'web')
+      const scripts = scriptsQuery.data?.items ?? []
+      const passed = runs.filter((item) => item.status === 'passed').length
+      const failed = runs.filter((item) => item.status === 'failed' || item.status === 'error').length
+      const passRate = runs.length > 0 ? `${Math.round((passed / runs.length) * 100)}%` : '—'
+      const lastRun = runs[0] ?? null
+
+      const table = runsQuery.loading
+        ? h('div', { className: 'qa-empty' }, '加载中…')
+        : runsQuery.error
+          ? h(ErrorBanner, { error: runsQuery.error })
+          : runs.length === 0
+            ? h(Empty, { text: '还没有 Web 运行记录，先在「自动化用例」中执行脚本。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h(
+                  'thead',
+                  null,
+                  h(
+                    'tr',
+                    null,
+                    ['运行编号', '脚本', '状态', '耗时', '开始时间', '操作'].map((label) => h('th', { key: label }, label)),
+                  ),
+                ),
+                h(
+                  'tbody',
+                  null,
+                  runs.map((run) =>
+                    h(
+                      'tr',
+                      { key: run.id },
+                      h('td', null, h('span', { className: 'qa-mono' }, run.id)),
+                      h(
+                        'td',
+                        null,
+                        h('div', null, h('div', null, webRunScriptName(run, scripts))),
+                        h('div', { className: 'qa-mono' }, webRunScriptId(run)),
+                      ),
+                      h('td', null, h(Badge, { status: run.status })),
+                      h('td', null, webRunDuration(run)),
+                      h('td', null, nowText(run.startedAt)),
+                      h(
+                        'td',
+                        null,
+                        h(
+                          'button',
+                          { type: 'button', className: 'qa-link', onClick: () => setDetailId(run.id) },
+                          '查看',
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+
+      return h(
+        React.Fragment,
+        null,
+        h(
+          'div',
+          { className: 'qa-head' },
+          h('div', { className: 'qa-hint' }, 'Web 脚本的运行记录与证据；点「查看」可预览截图与 trace。'),
+          h('button', { type: 'button', className: 'qa-btn', onClick: () => runsQuery.reload() }, '刷新'),
+        ),
+        h(
+          'div',
+          { className: 'qa-grid' },
+          h(StatCard, { label: '通过率', value: passRate, hint: `通过 ${passed} / 共 ${runs.length} 次` }),
+          h(StatCard, { label: '运行总数', value: runs.length, hint: '最近 100 条运行中的 Web 记录' }),
+          h(StatCard, { label: '失败与错误', value: failed, hint: '打开详情查看步骤与证据' }),
+          h(StatCard, {
+            label: '最近执行',
+            value: lastRun ? (lastRun.status === 'passed' ? '通过' : '未通过') : '—',
+            hint: lastRun ? nowText(lastRun.startedAt) : '暂无运行',
+          }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, 'Web 运行记录'),
+            h('span', { className: 'qa-hint' }, `共 ${runs.length} 条`),
+          ),
+          table,
+        ),
+        detailId ? h(WebRunDrawer, { runId: detailId, token, onClose: () => setDetailId(null) }) : null,
       )
     }
 
@@ -4258,13 +5094,29 @@ window.__ModuleLoader__.load({
         labelKey: 'navWeb',
         groups: [
           {
+            eyebrow: 'WORKSPACE',
+            title: '工作台',
             items: [
               { id: 'overview', labelKey: 'pageWebOverview' },
-              { id: 'cases', labelKey: 'pageWebCases' },
-              { id: 'suites', labelKey: 'pageWebSuites' },
-              { id: 'flows', labelKey: 'pageWebFlows' },
+              { id: 'explore', labelKey: 'pageWebExplore' },
+              { id: 'env', labelKey: 'pageWebEnv' },
+            ],
+          },
+          {
+            eyebrow: 'LIBRARY',
+            title: '测试资产',
+            items: [
+              { id: 'cases', labelKey: 'pageWebCases', subtitleKey: 'pageWebCasesSub' },
+              { id: 'suite', labelKey: 'pageWebSuites' },
+              { id: 'flow', labelKey: 'pageWebFlows' },
+            ],
+          },
+          {
+            eyebrow: 'ANALYSIS',
+            title: '分析与配置',
+            items: [
               { id: 'coverage', labelKey: 'pageWebCoverage' },
-              { id: 'reports', labelKey: 'pageWebReports' },
+              { id: 'report', labelKey: 'pageWebReports', subtitleKey: 'pageWebReportsSub' },
             ],
           },
         ],
@@ -4337,6 +5189,8 @@ window.__ModuleLoader__.load({
       'api:cases': ScenarioPage,
       'api:environments': EnvironmentsTab,
       'api:reports': RunsTab,
+      'web:cases': WebCasesPage,
+      'web:report': WebReportPage,
     }
 
     /** 设置页：顶部菜单与左侧子菜单开关，修改即 PATCH /qa/api/settings。 */
@@ -4426,13 +5280,16 @@ window.__ModuleLoader__.load({
     }
 
     /** 主面板：单一工作台入口，顶部菜单 + 模块标题区 + 左侧子菜单 + 内容区。 */
-    function WorkbenchPanel(props: { t: (key: string) => string }): JSX.Element {
+    function WorkbenchPanel(props: { t: (key: string) => string; initialView?: WorkbenchInitialView }): JSX.Element {
       const t = props.t
-      const [settings, setSettings] = useState<WorkspaceSettingsData>(DEFAULT_SETTINGS)
+      const [settings, setSettings] = useState<WorkspaceSettingsData>(() => normalizeSettings(props.initialView?.settings))
       const [settingsError, setSettingsError] = useState<string | null>(null)
       const settingsQuery = useLoad<{ settings: WorkspaceSettingsData }>(() => call('/qa/api/settings'), [])
-      const [activeModuleId, setActiveModuleId] = useState<string>('testsuite')
-      const [activePageByModule, setActivePageByModule] = useState<Record<string, string>>({})
+      const [activeModuleId, setActiveModuleId] = useState<string>(() => props.initialView?.moduleId ?? 'testsuite')
+      const [activePageByModule, setActivePageByModule] = useState<Record<string, string>>(() => {
+        const initial = props.initialView
+        return initial?.moduleId && initial.pageId ? { [initial.moduleId]: initial.pageId } : {}
+      })
 
       useEffect(() => {
         if (settingsQuery.data?.settings) setSettings(normalizeSettings(settingsQuery.data.settings))
@@ -4596,7 +5453,11 @@ window.__ModuleLoader__.load({
                               'div',
                               null,
                               h('h2', { className: 'qa-content-title' }, t(currentPage.labelKey)),
-                              currentPage.subtitle ? h('p', { className: 'qa-content-sub' }, currentPage.subtitle) : null,
+                              currentPage.subtitleKey
+                                ? h('p', { className: 'qa-content-sub' }, t(currentPage.subtitleKey))
+                                : currentPage.subtitle
+                                  ? h('p', { className: 'qa-content-sub' }, currentPage.subtitle)
+                                  : null,
                             ),
                           ),
                       h(PageComponent),
@@ -4642,11 +5503,15 @@ window.__ModuleLoader__.load({
         pageApiPlans: '执行计划',
         pageApiReports: '测试报告',
         pageWebOverview: '测试概览',
+        pageWebExplore: '探索测试',
+        pageWebEnv: '环境配置',
         pageWebCases: '自动化用例',
+        pageWebCasesSub: '用 Playwright 脚本维护 Web 自动化步骤，执行后留存截图与 trace',
         pageWebSuites: '测试套件',
         pageWebFlows: '公共流程与状态',
         pageWebCoverage: '覆盖率分析',
         pageWebReports: '测试报告',
+        pageWebReportsSub: '汇总 Web 脚本运行结果，查看逐步骤明细、截图与 trace 证据',
         pageAppDevices: '设备管理',
         pageAppDeviceWorkbench: '设备工作台',
         pageAppEnvSimulator: '环境与模拟',
@@ -4702,11 +5567,15 @@ window.__ModuleLoader__.load({
         pageApiPlans: 'Execution Plans',
         pageApiReports: 'Test Reports',
         pageWebOverview: 'Test Overview',
+        pageWebExplore: 'Exploratory Testing',
+        pageWebEnv: 'Environments',
         pageWebCases: 'Automation Cases',
+        pageWebCasesSub: 'Maintain web automation steps as Playwright scripts; screenshots and traces are kept after each run',
         pageWebSuites: 'Test Suites',
         pageWebFlows: 'Shared Flows & States',
         pageWebCoverage: 'Coverage Analysis',
         pageWebReports: 'Test Reports',
+        pageWebReportsSub: 'Web script run results with per-step details, screenshots and trace evidence',
         pageAppDevices: 'Devices',
         pageAppDeviceWorkbench: 'Device Workbench',
         pageAppEnvSimulator: 'Environments & Simulators',
@@ -4738,7 +5607,10 @@ window.__ModuleLoader__.load({
         const t = ctx.locale.bind('qa-suite')
         ctx.effect(() => {
           const disposers: Array<() => void> = []
-          const offMain = ctx.slots.register({ name: 'main', key: 'qa-workbench', locale: 'qa-suite' }, () => h(WorkbenchPanel, { t }))
+          // main 插槽允许宿主传入 initialView（SSR 冒烟 / 深链预置）：不影响真实运行时的默认视图。
+          const MainPanel = (slotProps?: { initialView?: WorkbenchInitialView }): JSX.Element =>
+            h(WorkbenchPanel, { t, initialView: slotProps?.initialView })
+          const offMain = ctx.slots.register({ name: 'main', key: 'qa-workbench', locale: 'qa-suite' }, MainPanel)
           if (typeof offMain === 'function') disposers.push(offMain)
           const offEntry = ctx.slots.register(
             { name: 'sidebar.panellist', id: 'qa-workbench', order: -70, locale: 'qa-suite', label: () => t('navWorkbench') },

@@ -82,11 +82,15 @@ const EXPECTED_ZH = {
   pageApiPlans: '执行计划',
   pageApiReports: '测试报告',
   pageWebOverview: '测试概览',
+  pageWebExplore: '探索测试',
+  pageWebEnv: '环境配置',
   pageWebCases: '自动化用例',
+  pageWebCasesSub: '用 Playwright 脚本维护 Web 自动化步骤，执行后留存截图与 trace',
   pageWebSuites: '测试套件',
   pageWebFlows: '公共流程与状态',
   pageWebCoverage: '覆盖率分析',
   pageWebReports: '测试报告',
+  pageWebReportsSub: '汇总 Web 脚本运行结果，查看逐步骤明细、截图与 trace 证据',
   pageAppDevices: '设备管理',
   pageAppDeviceWorkbench: '设备工作台',
   pageAppEnvSimulator: '环境与模拟',
@@ -332,8 +336,99 @@ for (const expected of [
 }
 assert(!clientBundleText.includes('qa-defect-blank-undefined'), 'bundle leaked undefined class names')
 
+// Web 模块默认关闭，默认 SSR 视图到不了；用 initialView 显式启用 web 并渲染子页。
+const renderView = (pageId) =>
+  renderToStaticMarkup(
+    React.createElement(mains[0].component, {
+      initialView: { moduleId: 'web', pageId, settings: { modules: { web: true }, submenus: {} } },
+    }),
+  )
+
+// web:cases「自动化用例」：模块/分组/标题/副标题/工具按钮/列表加载态（SSR 不跑 effects），且不残留占位页。
+const webCasesHtml = renderView('cases')
+for (const expected of [
+  'web自动化测试',
+  '工作台',
+  '测试资产',
+  '分析与配置',
+  '测试概览',
+  '探索测试',
+  '环境配置',
+  '自动化用例',
+  '用 Playwright 脚本维护 Web 自动化步骤，执行后留存截图与 trace',
+  '测试套件',
+  '公共流程与状态',
+  '覆盖率分析',
+  '测试报告',
+  '刷新',
+  '新建脚本',
+  '脚本列表',
+  '脚本以 TypeScript 源码保存，执行时由 host 启动 Playwright；运行结果同时写入「测试报告」。',
+  '加载中…',
+]) {
+  assert(webCasesHtml.includes(expected), `web:cases render is missing ${JSON.stringify(expected)}`)
+}
+assert(!webCasesHtml.includes('这个页面还没有实现'), 'web:cases must render a real page, not the placeholder')
+assert(!webCasesHtml.includes('undefined'), 'web:cases leaked undefined values')
+
+// web:report「测试报告」：KPI、面板标题与列表加载态（SSR 不跑 effects）。
+const webReportHtml = renderView('report')
+for (const expected of [
+  '测试报告',
+  '汇总 Web 脚本运行结果，查看逐步骤明细、截图与 trace 证据',
+  '通过率',
+  '运行总数',
+  '失败与错误',
+  '最近执行',
+  'Web 运行记录',
+  '加载中…',
+]) {
+  assert(webReportHtml.includes(expected), `web:report render is missing ${JSON.stringify(expected)}`)
+}
+assert(!webReportHtml.includes('这个页面还没有实现'), 'web:report must render a real page, not the placeholder')
+assert(!webReportHtml.includes('undefined'), 'web:report leaked undefined values')
+
+// 其余 web 子页仍为占位页（文案不变）。
+const webOverviewHtml = renderView('overview')
+assert(webOverviewHtml.includes('这个页面还没有实现，后续版本补齐。'), 'web:overview must stay a placeholder page')
+assert(webOverviewHtml.includes('测试概览'), 'web:overview placeholder keeps the page title')
+
+// 交互部分（新建/编辑抽屉、执行结果、证据图片）SSR 到不了，用构建产物断言关键文案与端点。
+for (const expected of [
+  '/qa/api/webscripts',
+  '/qa/api/runs?limit=100',
+  '/qa/api/environments',
+  '/qa/api/artifacts/',
+  '插入示例',
+  '执行脚本',
+  '开始执行',
+  '执行中…',
+  '执行结果',
+  '执行步骤',
+  '执行证据',
+  '已写入运行记录',
+  '本次执行已写入运行记录',
+  '打开原图',
+  'final.png',
+  'failure.png',
+  'trace.zip',
+  'Headless（无头）',
+  '最近执行',
+  'web:cases',
+  'web:report',
+  'pageWebReportsSub',
+  '运行编号',
+  '开始时间',
+  '操作',
+  '还没有 Web 脚本，点击「新建脚本」创建第一个。',
+  '还没有 Web 运行记录，先在「自动化用例」中执行脚本。',
+]) {
+  assert(clientBundleText.includes(expected), `web automation UI is missing ${JSON.stringify(expected)}`)
+}
+
 console.log('client smoke ok')
 console.log(`module id: ${captured.id}`)
 console.log(`slots (${registeredSlots.length}): ${registeredSlots.map((slot) => (slot.meta.name === 'main' ? `main:${slot.meta.key}` : `sidebar:${slot.meta.id}`)).join(', ')}`)
 console.log(`sidebar entries: ${sidebars.map((slot) => `${slot.meta.id}@${slot.meta.order}=${slot.meta.label()}`).join(' | ')}`)
 console.log(`rendered bytes: main=${mainHtml.length} icon=${iconMarkup.length}`)
+console.log(`rendered web pages: cases=${webCasesHtml.length} reports=${webReportHtml.length} overview=${webOverviewHtml.length}`)

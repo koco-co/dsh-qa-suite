@@ -11,6 +11,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
+import { readFile, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   businessRuleCreate,
@@ -58,6 +59,9 @@ import {
   type TestCase,
   type TestPoint,
   type WorkspaceSettings,
+  type WebScript,
+  webScriptCreate,
+  webScriptPatch,
 } from '../shared/entities.js'
 import { domainSpec } from './domain.js'
 import { executeApi } from './executor.js'
@@ -66,9 +70,10 @@ import { MissingVariablesError, joinUrl, substituteVars } from './http-util.js'
 import { parseOpenApi } from './openapi.js'
 import { executeScenario } from './scenario.js'
 import { QA_TOOL_NAMES, registerQaTools } from './tools.js'
+import { resolveArtifact, runWebScript, type WebOutcome, type WebSpawnFn } from './web.js'
 
 export const name = 'qa-suite'
-export const inject = ['webServer', 'storageDomain', 'tools', 'agentPresets', 'llm', 'agentDefaultModel']
+export const inject = ['webServer', 'storageDomain', 'tools', 'agentPresets', 'llm', 'agentDefaultModel', 'subprocess']
 
 interface KvTable<T> {
   get(key: string): Promise<T | undefined>
@@ -86,9 +91,9 @@ type DomainFacility = {
   open(spec: unknown): Promise<Domain>
 }
 
-type CounterKind = 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run' | 'bug'
+type CounterKind = 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run' | 'bug' | 'web'
 
-const PREFIX: Record<CounterKind, 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG'> = {
+const PREFIX: Record<CounterKind, 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'> = {
   doc: 'DOC',
   tp: 'TP',
   case: 'CASE',
@@ -99,6 +104,7 @@ const PREFIX: Record<CounterKind, 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' |
   scenario: 'SCN',
   run: 'RUN',
   bug: 'BUG',
+  web: 'WEB',
 }
 
 const nowIso = () => new Date().toISOString()
@@ -173,7 +179,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     id: DEFAULT_PROJECT_ID,
     key: 'DEMO',
     name: '演示项目',
-    counters: { doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0, scenario: 0, run: 0, bug: 0 },
+    counters: { doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0, scenario: 0, run: 0, bug: 0, web: 0 },
     createdAt: at,
     updatedAt: at,
     createdBy: 'human',
@@ -244,6 +250,28 @@ const send = (res: ServerResponse, status: number, payload: unknown): void => {
     'cache-control': 'no-store',
   })
   res.end(JSON.stringify(payload))
+}
+
+const ARTIFACT_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.zip': 'application/zip',
+  '.json': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+}
+
+/** 以只读方式发送证据文件（图片直接给 <img> 展示，zip 供下载）。 */
+async function sendFile(res: ServerResponse, file: string): Promise<void> {
+  const info = await stat(file)
+  const ext = file.slice(file.lastIndexOf('.')).toLowerCase()
+  res.writeHead(200, {
+    'content-type': ARTIFACT_MIME[ext] ?? 'application/octet-stream',
+    'content-length': info.size,
+    'cache-control': 'no-store',
+  })
+  res.end(await readFile(file))
 }
 
 const readJson = async (req: IncomingMessage, limit = 1_000_000): Promise<unknown> => {
@@ -356,6 +384,10 @@ export function apply(ctx: {
   agentPresets?: PresetFacility
   llm?: LlmFacility
   agentDefaultModel?: AgentDefaultModelFacility
+  subprocess?: {
+    resolveExecutable(command: string): Promise<string>
+    spawn(spec: unknown): unknown
+  }
   effect(fn: () => void | (() => void)): void
 }): void {
   const token = randomBytes(24).toString('hex')
@@ -524,13 +556,14 @@ export function apply(ctx: {
               scenarios: domain.table<Scenario>('scenarios').size,
               runs: domain.table<Run>('runs').size,
               defects: domain.table<Defect>('defects').size,
+              webScripts: domain.table<WebScript>('webscripts').size,
               smoke: domain.table<unknown>('smoke').size,
             },
           }
       send(res, 200, {
         ok: true,
         name,
-        version: '0.6.0-m4',
+        version: '0.7.0-m3',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -542,6 +575,27 @@ export function apply(ctx: {
     if (path === '/qa/api/bootstrap') {
       if (!isLoopback(req)) throw new HttpError(403, '仅允许本机访问')
       send(res, 200, { ok: true, token })
+      return
+    }
+
+
+    /* ---------- M3：执行证据（截图 / trace）---------- */
+
+    if (path.startsWith('/qa/api/artifacts/')) {
+      if (!isLoopback(req)) throw new HttpError(403, '仅允许本机访问')
+      const provided = url.searchParams.get('token') ?? String(req.headers['x-qa-token'] ?? '')
+      if (provided !== token) throw new HttpError(401, '缺少或无效的本机令牌')
+      const rest = path.slice('/qa/api/artifacts/'.length)
+      const slash = rest.indexOf('/')
+      if (slash <= 0) throw new HttpError(404, '证据文件不存在')
+      let file: string | null = null
+      try {
+        file = resolveArtifact(decodeURIComponent(rest.slice(0, slash)), decodeURIComponent(rest.slice(slash + 1)))
+      } catch {
+        throw new HttpError(404, '证据文件不存在')
+      }
+      if (!file) throw new HttpError(404, '证据文件不存在')
+      await sendFile(res, file)
       return
     }
 
@@ -558,6 +612,7 @@ export function apply(ctx: {
     const businessRules = domain.table<BusinessRule>('businessrules')
     const interfaces = domain.table<Interface>('interfaces')
     const environments = domain.table<Environment>('environments')
+  const webscripts = domain.table<WebScript>('webscripts')
     const scenarios = domain.table<Scenario>('scenarios')
     const runs = domain.table<Run>('runs')
     const defects = domain.table<Defect>('defects')
@@ -603,6 +658,10 @@ export function apply(ctx: {
           'POST /qa/api/runs/:id/analyze',
           'GET|POST /qa/api/defects',
           'PATCH /qa/api/defects/:id',
+          'GET|POST /qa/api/webscripts',
+          'GET|PATCH /qa/api/webscripts/:id',
+          'POST /qa/api/webscripts/:id/execute',
+          'GET /qa/api/artifacts/:runId/*',
           'POST /qa/api/smoke',
         ],
       })
@@ -630,6 +689,7 @@ export function apply(ctx: {
           runs: allRuns.length,
           defects: (await collect(domain.table<Defect>('defects'))).length,
           openDefects: allDefects.filter((item) => item.status !== 'closed').length,
+          webScripts: (await collect(webscripts)).length,
         },
         recentDocs: allDocs.slice(0, 3),
       }
@@ -652,7 +712,7 @@ export function apply(ctx: {
         id,
         key: input.data.key,
         name: input.data.name,
-        counters: { doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0, scenario: 0, run: 0, bug: 0 },
+        counters: { doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0, scenario: 0, run: 0, bug: 0, web: 0 },
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
@@ -1173,6 +1233,7 @@ export function apply(ctx: {
         assertions: [],
         extracted: outcome.extracted,
         steps: outcome.steps,
+        artifacts: [],
         defectId: null,
         analysis: null,
         status: outcome.status,
@@ -1242,6 +1303,7 @@ export function apply(ctx: {
         assertions: outcome.assertions,
         extracted: outcome.extracted,
         steps: [],
+        artifacts: [],
         defectId: null,
         analysis: null,
         status: runStatus,
@@ -1362,6 +1424,147 @@ export function apply(ctx: {
       const updated: Defect = { ...existing, ...input.data, updatedAt: nowIso() }
       await defects.put(id, updated)
       send(res, 200, { ok: true, item: updated })
+      return
+    }
+
+
+    /* ---------- M3：Web 自动化脚本与执行 ---------- */
+
+    if (method === 'GET' && path === '/qa/api/webscripts') {
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 50) || 50, 1), 100)
+      const items = (await collect(webscripts)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit)
+      send(res, 200, { ok: true, items })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/webscripts') {
+      const input = webScriptCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'web')
+      const at = nowIso()
+      const item: WebScript = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        name: input.data.name,
+        description: input.data.description ?? '',
+        source: input.data.source,
+        headless: input.data.headless ?? true,
+        lastRunId: null,
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await webscripts.put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    const webMatch = /^\/qa\/api\/webscripts\/([^/]+)(\/execute)?$/.exec(path)
+
+    if (method === 'GET' && webMatch && !webMatch[2]) {
+      const id = decodeURIComponent(webMatch[1])
+      const item = await webscripts.get(id)
+      if (!item) throw new HttpError(404, `Web 脚本不存在：${id}`)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'PATCH' && webMatch && !webMatch[2]) {
+      const id = decodeURIComponent(webMatch[1])
+      const existing = await webscripts.get(id)
+      if (!existing) throw new HttpError(404, `Web 脚本不存在：${id}`)
+      const input = webScriptPatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const item: WebScript = { ...existing, ...input.data, updatedAt: nowIso() }
+      await webscripts.put(id, item)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'POST' && webMatch && webMatch[2]) {
+      const id = decodeURIComponent(webMatch[1])
+      const script = await webscripts.get(id)
+      if (!script) throw new HttpError(404, `Web 脚本不存在：${id}`)
+      const body = (await readJson(req)) as Record<string, unknown>
+      let baseUrl = typeof body.baseUrl === 'string' && body.baseUrl.trim() ? body.baseUrl.trim() : ''
+      let environmentId: string | null = null
+      let envVariables: Environment['variables'] = []
+      if (typeof body.environmentId === 'string' && body.environmentId) {
+        const env = await environments.get(body.environmentId)
+        if (!env) throw new HttpError(404, `环境不存在：${body.environmentId}`)
+        environmentId = env.id
+        envVariables = env.variables
+        if (!baseUrl) baseUrl = env.baseUrl
+      }
+      if (!baseUrl) throw new HttpError(422, '请选择测试环境或提供 baseUrl')
+      let targetHost: string
+      try {
+        targetHost = new URL(baseUrl).hostname
+      } catch {
+        throw new HttpError(422, `baseUrl 不合法：${baseUrl}`)
+      }
+      if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(targetHost)) {
+        throw new HttpError(422, `M3 仅允许执行回环地址（收到 ${targetHost}），域名白名单在 v1.1 接入`)
+      }
+      if (!ctx.subprocess) throw new HttpError(503, '当前宿主未提供 subprocess 服务，无法执行 Web 脚本')
+
+      const variables: Record<string, string> = {}
+      for (const entry of envVariables) variables[entry.key] = entry.value
+      if (body.variables && typeof body.variables === 'object') {
+        for (const [key, value] of Object.entries(body.variables as Record<string, unknown>)) {
+          if (typeof value === 'string') variables[key] = value
+        }
+      }
+
+      const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+      const startedAt = nowIso()
+      const outcome: WebOutcome = await runWebScript({
+        script: script.source,
+        baseUrl,
+        variables,
+        headless: script.headless,
+        timeoutMs: typeof body.timeoutMs === 'number' ? body.timeoutMs : 60_000,
+        runId,
+        spawn: ctx.subprocess.spawn.bind(ctx.subprocess) as unknown as WebSpawnFn,
+        resolveExecutable: (command) => ctx.subprocess!.resolveExecutable(command),
+      })
+      const finishedAt = nowIso()
+      const run: Run = {
+        id: runId,
+        projectId: DEFAULT_PROJECT_ID,
+        kind: 'web',
+        interfaceId: null,
+        environmentId,
+        request: { method: 'GET', url: `web://${script.id}`, headers: {}, body: null },
+        response: null,
+        assertions: [],
+        extracted: {},
+        steps: outcome.steps.map((step, index) => ({
+          index,
+          nodeId: `N${index + 1}`,
+          name: step.name,
+          kind: 'web' as const,
+          status: step.status,
+          statusCode: null,
+          ms: step.ms,
+          assertions: [],
+          extracted: {},
+          error: step.error,
+        })),
+        artifacts: outcome.artifacts,
+        defectId: null,
+        analysis: null,
+        status: outcome.status,
+        error: outcome.error,
+        startedAt,
+        finishedAt,
+        createdAt: startedAt,
+        updatedAt: finishedAt,
+        createdBy: 'human',
+      }
+      await runs.put(runId, run)
+      await webscripts.put(script.id, { ...script, lastRunId: runId, updatedAt: finishedAt })
+      send(res, 200, { ok: true, run, result: outcome })
       return
     }
 

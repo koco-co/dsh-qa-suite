@@ -168,13 +168,15 @@ assertions[], extracts[] }`。`request` 必须给 `interfaceId`，断言/提取�
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
+| `id` | string | `RUN-001`（实现以 id 为准，旧稿 `number` 字段已废弃） |
 | `projectId` | string | 所属项目 |
-| `number` | string | `RUN-001` |
 | `environmentId` | string | 使用的环境（快照环境变量） |
 | `kind` | `'case' \| 'batch'` | 单用例 / 批量 |
 | `status` | `'queued' \| 'running' \| 'passed' \| 'failed' \| 'canceled' \| 'error'` | 运行状态 |
 | `startedAt` / `finishedAt` | string? | 时间 |
 | `trigger` | `'manual' \| 'retry'` | 触发方式 |
+| `steps` | array | 节点流/Web 逐节点结果（`index/nodeId/name/kind/status/ms/error` 等） |
+| `artifacts` | string[] | Web 执行证据相对路径（`screenshots/final.png`、`trace.zip`） |
 | `caseSnapshot` | object | 冻结的用例/场景快照（只读） |
 | `envSnapshot` | object | 冻结的环境（密钥仍为引用） |
 | `stats` | `{ total: number; passed: number; failed: number; durationMs: number }` | 汇总 |
@@ -276,11 +278,11 @@ v7（M4 缺陷闭环：`defects` 表 + Run.analysis/Run.defectId），`compatibl
 | `interfaces` | Interface | M2；M4 增 `params/responseFields`（依赖图谱） |
 | `environments` | Environment | M2 |
 | `scenarios` | Scenario | M3（节点流地基） |
-| `runs` | Run | M2；M3 起 `steps[]` 记录节点流逐节点结果；M4 增 `analysis`/`defectId` |
+| `runs` | Run | M2；M3 起 `steps[]` 记录节点流逐节点结果，Web 运行存 `artifacts[]`；M4 增 `analysis`/`defectId` |
 | `results` | RunResult | M2 |
 | `defects` | Defect | M4（域 v7，ADR-0019） |
 | `settings` | Setting | M1；M4 起 key `workspace` 存工作台显隐配置 |
-| `webscripts` | WebScript | M4 |
+| `webscripts` | WebScript | M3（域 v8，ADR-0020） |
 | `smoke` | — | M0 调试用，M1 移除 |
 
 ## 6. 契约与校验
@@ -354,3 +356,17 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - 工具：`qa_analyze_run`、`qa_list_defects`、`qa_create_defect`、`qa_update_defect_status`，qa.* 共 17 个。
 - 演示口径（F7）：靶场 `POST /api/orders` 对不存在商品返回 `404 PRODUCT_NOT_FOUND`，制造失败运行，
   归因 → 建缺陷 → 修复请求后回归通过 → 缺陷关闭。
+
+## 12. 增补（2026-12-03，ADR-0020 / Web 执行与证据）
+
+- 实体：`WebScript`（`WEB-###`，域 v8 `webscripts` 表）+ `Run.artifacts[]`；`Run.kind` 增 `web`。
+- 执行：host `POST /qa/api/webscripts/:id/execute` 写 job JSON，经 `ctx.subprocess.spawn` 拉起
+  `node dist/runner/web.cjs <job.json>`；runner 用 esbuild 把 TS 脚本转 CJS 后 require，按
+  `{page,context,baseUrl,step,assert}` 契约执行，`channel:'chrome'` 无头运行系统 Chrome，
+  开启 tracing，成功截 `screenshots/final.png`、失败截 `screenshots/failure.png`，trace 停止写
+  `trace.zip`，最终 `result.json` 回传 `{status,steps,error,artifacts,durationMs,browser}`。
+- 证据落盘：host 把 job 目录产物复制到 `~/.cache/dsh-qa-suite/artifacts/runs/<RUN-###>/`
+  （可用 `QA_ARTIFACTS_DIR` 覆盖），只读暴露 `GET /qa/api/artifacts/:runId/<相对路径>?token=`
+  （图片给 `<img>`、zip 供下载，路径越界 404）。
+- 状态：脚本 `lastRunId` 回填；Run `status` 由 runner 结果决定（passed/failed/error）；
+  非回环 baseUrl 422；runner 缺失结果时返回 error 并带 stderr 摘要。

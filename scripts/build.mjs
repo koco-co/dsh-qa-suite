@@ -42,4 +42,17 @@ for (const entry of ['index', 'preset-agent']) {
   })
 }
 
-console.log('build ok: dist/host/{index,preset-agent}.js, dist/client/client.js')
+// runner：独立子进程，CJS 产物（脚本内使用 require 加载用户脚本，且需在 node 下运行）。
+await build({
+  entryPoints: [abs('src/runner/web-runner.ts')],
+  outfile: abs('dist/runner/web.cjs'),
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  target: 'node22',
+  external: ['playwright-core', 'esbuild', 'node:*'],
+  legalComments: 'none',
+  logLevel: 'warning',
+})
+
+console.log('build ok: dist/host/{index,preset-agent}.js, dist/client/client.js, dist/runner/web.cjs')

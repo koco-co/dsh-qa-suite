@@ -24,6 +24,7 @@ export const INTERFACE_SOURCE = z.enum(['openapi', 'manual'])
 export const RUN_STATUS = z.enum(['passed', 'failed', 'error'])
 export const ASSERTION_TYPE = z.enum(['status', 'jsonpath', 'contains', 'max_ms', 'schema'])
 export const EXTRACT_FROM = z.enum(['jsonpath', 'regex'])
+export const RUN_STEP_KIND = z.enum(['request', 'wait', 'web'])
 
 const meta = {
   createdAt: z.string().min(1),
@@ -46,6 +47,7 @@ export const projectSchema = z.object({
     scenario: z.number().int().nonnegative().default(0),
     run: z.number().int().nonnegative().default(0),
     bug: z.number().int().nonnegative().default(0),
+    web: z.number().int().nonnegative().default(0),
   }),
   ...meta,
 })
@@ -211,7 +213,7 @@ export const runStepSchema = z.object({
   index: z.number().int().min(0),
   nodeId: z.string(),
   name: z.string(),
-  kind: SCENARIO_STEP_KIND,
+  kind: RUN_STEP_KIND,
   status: RUN_STATUS,
   statusCode: z.number().int().nullable(),
   ms: z.number(),
@@ -229,6 +231,31 @@ export const runStepSchema = z.object({
     .default([]),
   extracted: z.record(z.string(), z.string()).default({}),
   error: z.string().nullable().default(null),
+})
+
+export const webScriptSchema = z.object({
+  id: z.string().regex(/^WEB-\d{3,}$/),
+  projectId: z.string(),
+  name: z.string().min(1).max(120),
+  description: z.string().max(2000).default(''),
+  source: z.string().min(1).max(200_000),
+  headless: z.boolean().default(true),
+  lastRunId: z.string().nullable().default(null),
+  ...meta,
+})
+
+export const webScriptCreate = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(2000).optional(),
+  source: z.string().min(1).max(200_000),
+  headless: z.boolean().optional(),
+})
+
+export const webScriptPatch = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().max(2000).optional(),
+  source: z.string().min(1).max(200_000).optional(),
+  headless: z.boolean().optional(),
 })
 
 export const DEFECT_SEVERITY = z.enum(['blocker', 'critical', 'normal', 'minor'])
@@ -262,7 +289,7 @@ export const defectSchema = z.object({
 export const runSchema = z.object({
   id: z.string().regex(/^RUN-\d{3,}$/),
   projectId: z.string(),
-  kind: z.enum(['debug', 'interface', 'scenario']),
+  kind: z.enum(['debug', 'interface', 'scenario', 'web']),
   interfaceId: z.string().nullable(),
   environmentId: z.string().nullable(),
   request: z.object({
@@ -291,7 +318,9 @@ export const runSchema = z.object({
     .max(30),
   extracted: z.record(z.string(), z.string()),
   /** 节点流执行时逐节点结果；接口调试为空数组。 */
-  steps: z.array(runStepSchema).max(30).default([]),
+  steps: z.array(runStepSchema).max(60).default([]),
+  /** Web 执行证据相对路径（截图 / trace.zip），由 /qa/api/artifacts 提供。 */
+  artifacts: z.array(z.string().max(500)).max(50).default([]),
   /** 一键建缺陷后回填的缺陷编号。 */
   defectId: z.string().regex(/^BUG-\d{3,}$/).nullable().default(null),
   /** AI 失败归因结果（人工触发，仅引用执行证据）。 */
@@ -526,6 +555,7 @@ export type ExtractRule = z.infer<typeof extractRuleSchema>
 export type Interface = z.infer<typeof interfaceSchema>
 export type Environment = z.infer<typeof environmentSchema>
 export type Run = z.infer<typeof runSchema>
+export type WebScript = z.infer<typeof webScriptSchema>
 export type RunAnalysis = z.infer<typeof runAnalysisSchema>
 export type Defect = z.infer<typeof defectSchema>
 export type DefectSeverity = z.infer<typeof DEFECT_SEVERITY>
@@ -552,6 +582,7 @@ export type Overview = {
     runs: number
     defects: number
     openDefects: number
+    webScripts: number
   }
   recentDocs: Doc[]
 }
@@ -559,7 +590,7 @@ export type Overview = {
 export const ID_WIDTH = 3
 
 export function formatId(
-  prefix: 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG', n: number): string {
+  prefix: 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB', n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }
 
