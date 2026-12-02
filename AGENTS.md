@@ -5,7 +5,7 @@
 
 ## 项目状态
 
-Phase 0（设计定稿）。v1 范围见 `docs/product/scope-v1.md`；推迟项见 `docs/product/roadmap.md`。
+Phase 5（v1.0.0 验收）。DoD 见 `docs/product/scope-v1.md` §5，验收手册见 `docs/product/acceptance-v1.md`；推迟项见 `docs/product/roadmap.md`。
 
 ## 语言与提交
 

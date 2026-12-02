@@ -6,7 +6,8 @@
 收进 DSH 的一个整页插件里。AI 只做**生成与归因**，执行与断言始终可复现、可追溯。
 
 - **定位**：个人自用（单机、localhost）；架构与文档按「后续可开源」的标准建设。
-- **当前阶段**：v1.0 收尾（M0–M3 完成、M4 进行中）：单入口「测试工作台」（顶部模块导航 +
+- **当前阶段**：**v1.0.0 已完成**（M0–M5 全部完成，验收手册见
+  [docs/product/acceptance-v1.md](docs/product/acceptance-v1.md)）：单入口「测试工作台」（顶部模块导航 +
   可配置显隐，ADR-0017），测试管理含项目概览/项目文档/功能需求（MOD-）/业务规则（BR-）/测试点/
   测试用例（CASE-）。接口模块含 OpenAPI 导入、测试环境、5 种断言 + 变量提取调试执行、运行记录、
   节点流编排与执行进度、接口依赖图谱（参数流向/全局拓扑/映射清单，只读、待验证，ADR-0018）；
@@ -18,7 +19,7 @@
 - **形态**：DSH bundle 插件（host + web client 单包双面），不引入独立服务端，
   v1 不依赖 MySQL / Redis / Docker 等外部服务。
 
-## 快速开始（M0）
+## 快速开始（v1.0.0）
 
 ```bash
 pnpm install                       # 安装开发依赖（esbuild / TypeScript / React 冒烟测试）
@@ -33,11 +34,13 @@ plugin_manager install_bundle /Users/poco/Projects/ai/dsh-qa-suite   # 在 DSH �
 
 ```bash
 curl -s http://127.0.0.1:49784/qa/api/health          # GUI 端口以实际为准
-node scripts/smoke-host.mjs                            # host API 集成冒烟（真实 HTTP）
+node scripts/smoke-host.mjs                            # host API 集成冒烟（真实 HTTP，假 ctx/假数据）
 node scripts/smoke-client.mjs                          # client 渲染冒烟（无需浏览器）
+node scripts/smoke-web.mjs                             # Web 执行冒烟（真实 Chrome；需 pnpm target）
 ```
 
 开发循环：改代码后 `pnpm build`，再重新安装 bundle 并刷新页面；替换已安装包后需重启 DSH 宿主。
+完整验收步骤（DoD F1–F10、十分钟演示、已知限制）见 [docs/product/acceptance-v1.md](docs/product/acceptance-v1.md)。
 
 ## 文档入口
 

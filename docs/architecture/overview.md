@@ -191,10 +191,13 @@ examples/target/         # 演示靶场（零依赖 Node http）
 > 2026-12-03 增补（M4 概览打磨）：项目概览对齐视频——4 KPI（来源文档/功能模块/业务规则/测试点）、
 > 测试设计进度（规则/测试点/用例确认率）、需要跟进（草稿与最近失败运行）、功能需求进度表；
 > `/qa/api/overview` 增 `progress`、`modules`、`recentRuns`，`health` 0.8.0-m4。
+>
+> 2026-12-03 增补（M5 验收）：版本 `1.0.0`、`health` 版本 `1.0.0`；DoD F1–F10 均已有实现与自动化证据，
+> 验收手册见 [docs/product/acceptance-v1.md](../product/acceptance-v1.md)（含十分钟演示脚本与已知限制）。
 
 
-- 数据契约：实体/字段/状态机/存储映射见 [data-model.md](data-model.md) 草案，评审后定稿。
+- 数据契约：实体/字段/状态机/存储映射见 [data-model.md](data-model.md)（已确认，2026-12-02 评审）。
 - AI 写入门控：一律 draft，人工确认后生效；AI 不得覆盖已确认资产（ADR-0011 已接受）。
 - 安全：密钥只存 credentials 引用；路由仅 127.0.0.1 + 本机令牌（ADR-0012 已接受）。
 - DB 断言节点：v1 不做（schema 预留、UI 灰显），随 v1.1 数据库模块（roadmap 已登记）。
-- 验收演示脚本与 DoD 的最终签字：M5 前完成，演示脚本已在 scope-v1 §5.2 起草。
+- 验收：DoD 与演示脚本见 [acceptance-v1.md](../product/acceptance-v1.md)（v1.0.0 已就绪）。

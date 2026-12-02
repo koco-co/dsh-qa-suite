@@ -22,9 +22,16 @@ const orders = [
   { order_no: 'MUSEN-20261202-002', status: 'SHIPPED', total: 88.8, product_id: 'P-1002' },
 ]
 const products = [
-  { product_id: 'P-1001', name: '机械键盘', price: 199.5, stock: 32 },
-  { product_id: 'P-1002', name: '无线鼠标', price: 88.8, stock: 56 },
+  { product_id: 'P-1001', name: '机械键盘', price: 199.5, stock: 32, category_id: 'C-01' },
+  { product_id: 'P-1002', name: '无线鼠标', price: 88.8, stock: 56, category_id: 'C-02' },
 ]
+const categories = [
+  { category_id: 'C-01', name: '外设' },
+  { category_id: 'C-02', name: '配件' },
+]
+const addresses = [{ address_id: 'ADDR-001', contact: '演示用户', detail: '上海市浦东新区 1 号' }]
+const reviews = [{ review_id: 'REV-001', product_id: 'P-1001', rating: 5, content: '手感很好' }]
+const cart = new Map([['demo', [{ cart_item_id: 'CART-001', product_id: 'P-1001', quantity: 1 }]]])
 
 const json = (res, status, body) => {
   const payload = JSON.stringify(body, null, 0)
@@ -124,6 +131,93 @@ const server = createServer(async (req, res) => {
       const order = { order_no: `MUSEN-${Date.now()}`, status: 'CREATED', total: product.price * Number(body.quantity ?? 1), product_id: product.product_id }
       orders.push(order)
       return json(res, 200, { order_id: order.order_no, product_id: body.product_id, status: order.status })
+    }
+
+    if (route === 'GET /api/categories') return json(res, 200, { items: categories })
+
+    if (route === 'POST /api/auth/logout') {
+      const username = authorized(req)
+      if (!username) return json(res, 401, { code: 'UNAUTHORIZED', message: '缺少或无效的令牌' })
+      return json(res, 200, { ok: true, username })
+    }
+
+    if (route === 'POST /api/auth/refresh') {
+      const body = await readBody(req)
+      if (!body || !body.token || !tokens.has(String(body.token))) {
+        return json(res, 401, { code: 'BAD_TOKEN', message: '令牌无效' })
+      }
+      const token = `demo-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      tokens.set(token, tokens.get(String(body.token)))
+      return json(res, 200, { token, expires_in: 7200 })
+    }
+
+    if (route === 'GET /api/user/addresses') {
+      if (!authorized(req)) return json(res, 401, { code: 'UNAUTHORIZED', message: '缺少或无效的令牌' })
+      return json(res, 200, { items: addresses })
+    }
+
+    if (route.startsWith('PUT /api/user/addresses/')) {
+      if (!authorized(req)) return json(res, 401, { code: 'UNAUTHORIZED', message: '缺少或无效的令牌' })
+      const addressId = decodeURIComponent(route.slice('PUT /api/user/addresses/'.length))
+      const address = addresses.find((item) => item.address_id === addressId)
+      if (!address) return json(res, 404, { code: 'NOT_FOUND', message: '地址不存在' })
+      const body = await readBody(req)
+      if (body && body.contact) address.contact = String(body.contact)
+      if (body && body.detail) address.detail = String(body.detail)
+      return json(res, 200, { address_id: address.address_id, contact: address.contact })
+    }
+
+    if (route === 'GET /api/cart') {
+      const username = authorized(req)
+      if (!username) return json(res, 401, { code: 'UNAUTHORIZED', message: '缺少或无效的令牌' })
+      return json(res, 200, { items: cart.get(username) ?? [] })
+    }
+
+    if (route.startsWith('DELETE /api/cart/items/')) {
+      const username = authorized(req)
+      if (!username) return json(res, 401, { code: 'UNAUTHORIZED', message: '缺少或无效的令牌' })
+      const productId = decodeURIComponent(route.slice('DELETE /api/cart/items/'.length))
+      const items = (cart.get(username) ?? []).filter((item) => item.product_id !== productId)
+      cart.set(username, items)
+      return json(res, 200, { removed: true, product_id: productId })
+    }
+
+    if (route.startsWith('GET /api/orders/') && !route.endsWith('/cancel')) {
+      if (!authorized(req)) return json(res, 401, { code: 'UNAUTHORIZED', message: '缺少或无效的令牌' })
+      const orderNo = decodeURIComponent(route.slice('GET /api/orders/'.length))
+      const order = orders.find((item) => item.order_no === orderNo)
+      if (!order) return json(res, 404, { code: 'NOT_FOUND', message: '订单不存在' })
+      return json(res, 200, order)
+    }
+
+    if (route.startsWith('POST /api/orders/') && route.endsWith('/cancel')) {
+      if (!authorized(req)) return json(res, 401, { code: 'UNAUTHORIZED', message: '缺少或无效的令牌' })
+      const orderNo = decodeURIComponent(route.slice('POST /api/orders/'.length, -'/cancel'.length))
+      const order = orders.find((item) => item.order_no === orderNo)
+      if (!order) return json(res, 404, { code: 'NOT_FOUND', message: '订单不存在' })
+      order.status = 'CANCELED'
+      return json(res, 200, { order_no: order.order_no, status: order.status })
+    }
+
+    if (route === 'GET /api/reviews') {
+      const productId = url.searchParams.get('product_id')
+      const items = productId ? reviews.filter((item) => item.product_id === productId) : reviews
+      return json(res, 200, { items })
+    }
+
+    if (route === 'POST /api/reviews') {
+      if (!authorized(req)) return json(res, 401, { code: 'UNAUTHORIZED', message: '缺少或无效的令牌' })
+      const body = await readBody(req)
+      if (!body || !body.product_id || body.rating === undefined) return json(res, 422, { code: 'BAD_BODY', message: '缺少 product_id 或 rating' })
+      const review = { review_id: `REV-${String(reviews.length + 1).padStart(3, '0')}`, product_id: String(body.product_id), rating: Number(body.rating), content: String(body.content ?? '') }
+      reviews.push(review)
+      return json(res, 200, { review_id: review.review_id, product_id: review.product_id })
+    }
+
+    if (route === 'GET /api/search') {
+      const keyword = String(url.searchParams.get('q') ?? '')
+      const items = products.filter((item) => item.name.includes(keyword))
+      return json(res, 200, { total: items.length, items })
     }
 
     if (route === 'GET /api/orders') {

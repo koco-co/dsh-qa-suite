@@ -16,7 +16,7 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（M4 进行中：单入口测试工作台 + 功能测试 + 依赖图谱 + 失败归因/缺陷闭环）
+## 当前状态（v1.0.0：单入口测试工作台 + 功能测试 + 依赖图谱 + 失败归因/缺陷闭环 + 运行中心 + Web 证据 + 安全收尾）
 
 - 宿主侧打开 `qa_suite` 存储域（`storageDomain` v8，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/

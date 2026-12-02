@@ -1,6 +1,6 @@
 {
   "name": "dsh-qa-suite",
-  "version": "0.8.0-dev.0",
+  "version": "1.0.0",
   "private": true,
   "description": "AI-powered QA workbench as a DeepSeek Harness plugin (host + web client bundle).",
   "type": "module",

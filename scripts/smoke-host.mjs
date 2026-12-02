@@ -299,18 +299,18 @@ expect(jp.body.run.extracted.domain === 'qa_suite' && jp.body.run.extracted.name
 
 const targetSpec = readFileSync(new URL('../examples/target/openapi.json', import.meta.url), 'utf8')
 const targetImport = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: targetSpec }) })
-expect(targetImport.status === 200 && targetImport.body.imported === 8 && targetImport.body.items[0].id === 'API-006', `靶场 OpenAPI 导入失败：${JSON.stringify(targetImport.body)}`)
+expect(targetImport.status === 200 && targetImport.body.imported === 20 && targetImport.body.items[0].id === 'API-006', `靶场 OpenAPI 导入失败：${JSON.stringify(targetImport.body)}`)
 expect(
   targetImport.body.items.every((item) => item.params.length > 0 || item.responseFields.length > 0),
   `靶场接口应解析出参数/响应字段：${JSON.stringify(targetImport.body.items)}`,
 )
 const reimport = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: targetSpec }) })
-expect(reimport.body.imported === 0 && reimport.body.skippedExisting === 8, `重复导入应全部跳过：${JSON.stringify(reimport.body)}`)
+expect(reimport.body.imported === 0 && reimport.body.skippedExisting === 20, `重复导入应全部跳过：${JSON.stringify(reimport.body)}`)
 
 const deps = await api('/qa/api/dependencies')
 expect(deps.status === 200 && deps.body.ok === true, `依赖图谱接口失败：${deps.status}`)
 const dep = deps.body
-expect(dep.stats.registeredInterfaces === 13, `依赖图谱登记接口数错误：${JSON.stringify(dep.stats)}`)
+expect(dep.stats.registeredInterfaces === 25, `依赖图谱登记接口数错误：${JSON.stringify(dep.stats)}`)
 expect(dep.stats.mappingCount >= 6, `依赖映射过少：${JSON.stringify(dep.stats)}`)
 expect(dep.stats.pendingCount === dep.stats.mappingCount && dep.stats.verifiedCount === 0, `待验证映射计数错误：${JSON.stringify(dep.stats)}`)
 expect(
@@ -322,7 +322,7 @@ expect(
   `缺少登录 token→用户信息 header 映射：${JSON.stringify(dep.mappings.map((item) => item.basis))}`,
 )
 expect(
-  dep.nodes.length === 13 && dep.nodes.filter((node) => node.linked).length === dep.stats.linkedInterfaces,
+  dep.nodes.length === 25 && dep.nodes.filter((node) => node.linked).length === dep.stats.linkedInterfaces,
   `依赖图谱节点错误：${JSON.stringify(dep.nodes)}`,
 )
 
@@ -330,17 +330,19 @@ const scenario = await api('/qa/api/scenarios', {
   method: 'POST',
   body: JSON.stringify({
     name: '健康检查节点流',
-    description: '冒烟：请求 → 等待 → 再请求',
+    description: '冒烟：5 步串行（前置 → 等待 → 断言 → 复核 → 收尾）',
     steps: [
-      { kind: 'request', interfaceId: 'API-005', name: '健康检查' },
+      { kind: 'request', interfaceId: 'API-005', name: '前置：健康检查' },
       { kind: 'wait', waitMs: 20, name: '等待 20ms' },
-      { kind: 'request', interfaceId: 'API-005', name: '再查一次' },
+      { kind: 'request', interfaceId: 'API-005', name: '断言：再查一次' },
+      { kind: 'request', interfaceId: 'API-005', name: '复核：第三次' },
+      { kind: 'wait', waitMs: 10, name: '收尾等待 10ms' },
     ],
   }),
 })
 expect(scenario.status === 200 && scenario.body.item.id === 'SCN-001', `节点流创建失败：${JSON.stringify(scenario.body)}`)
 expect(
-  scenario.body.item.steps.length === 3 && scenario.body.item.steps[0].nodeId === 'N1',
+  scenario.body.item.steps.length === 5 && scenario.body.item.steps[0].nodeId === 'N1',
   `节点流步骤规范化错误：${JSON.stringify(scenario.body.item.steps)}`,
 )
 const scenarioRun = await api('/qa/api/scenarios/SCN-001/execute', {
@@ -350,7 +352,7 @@ const scenarioRun = await api('/qa/api/scenarios/SCN-001/execute', {
 expect(scenarioRun.status === 200 && /^RUN-\d{3,}$/.test(scenarioRun.body.run.id), `节点流执行失败：${JSON.stringify(scenarioRun.body)}`)
 expect(
   scenarioRun.body.run.status === 'passed' &&
-    scenarioRun.body.run.steps.length === 3 &&
+    scenarioRun.body.run.steps.length === 5 &&
     scenarioRun.body.run.steps.every((item) => item.status === 'passed') &&
     scenarioRun.body.run.steps[0].statusCode === 200,
   `节点流逐节点结果错误：${JSON.stringify(scenarioRun.body.run.steps)}`,
@@ -375,7 +377,7 @@ expect(
   `异步节点流应 202 queued：${JSON.stringify(asyncScenario.body)}`,
 )
 const asyncScenarioDone = await pollRun(asyncScenario.body.run.id)
-expect(asyncScenarioDone.status === 'passed' && asyncScenarioDone.steps.length === 3, `异步节点流未通过：${JSON.stringify(asyncScenarioDone)}`)
+expect(asyncScenarioDone.status === 'passed' && asyncScenarioDone.steps.length === 5, `异步节点流未通过：${JSON.stringify(asyncScenarioDone)}`)
 
 const slowScenario = await api('/qa/api/scenarios', {
   method: 'POST',
@@ -682,7 +684,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '0.8.0-m4' &&
+  health2.body.version === '1.0.0' &&
     health2.body.tools.count === 17 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
