@@ -4,8 +4,44 @@
   "private": true,
   "description": "AI-powered QA workbench as a DeepSeek Harness plugin (host + web client bundle).",
   "type": "module",
+  "scripts": {
+    "check": "node --check src/host/index.js && node --check src/client/client.js",
+    "test:smoke": "node scripts/smoke-client.mjs",
+    "target": "node examples/target/server.mjs"
+  },
+  "main": "./src/host/index.js",
   "engines": {
     "node": ">=22"
   },
-  "packageManager": "pnpm@10.33.0"
+  "packageManager": "pnpm@10.33.0",
+  "exports": {
+    ".": "./src/host/index.js",
+    "./client": "./src/client/client.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "locale",
+    "docs/DETAIL.md",
+    "cordis.patch.yml",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
 }

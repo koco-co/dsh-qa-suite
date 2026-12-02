@@ -1,0 +1,239 @@
+# 数据模型（v1 草案）
+
+> 状态：草案，待评审（2026-12-02）｜适用版本：v1.0｜依据：ADR-0004、ADR-0011，Round 3 Q23–Q26 已确认原则
+> 存储实现：DSH `storageDomain('qa_suite')`，`layout: 'per-record'`（ADR-0004）；本文件只定义契约，
+> 代码契约放 `src/shared/`，host 侧用 zod schema 校验。
+
+## 1. 设计原则（已确认）
+
+1. **实体独立、ID 引用**：实体之间只用 ID 关联，不嵌套可变副本；展示层自行 join。
+2. **统一基础字段**：`id`（`crypto.randomUUID()`）、`createdAt` / `updatedAt`（ISO 8601）、
+   `source: 'human' | 'ai'`（记录来源）。
+3. **编号与 ID 分离**：`id` 是内部主键；业务编号（`PROJ-` / `TP-` / `CASE-` / `API-` / `RUN-` / `BUG-`）面向人，
+   按项目内计数器生成，允许重号检测但不做主键。
+4. **运行快照**：`Run` 创建时冻结所引用用例/接口的**只读快照**，后续用例编辑不影响历史报告。
+5. **AI 写入门控**：AI 产出只创建 `draft`；`confirmed` 记录只能由人工操作变更（ADR-0011）。
+6. **删除**：v1 一律软删（`deletedAt`），列表默认过滤；被引用实体（项目、接口、用例）不允许硬删。
+7. **导入导出**：整库导出为 JSON（`{ schemaVersion, exportedAt, tables: {...} }`），导入做 schema 校验与 ID 冲突处理。
+8. **不存储明文密钥**：`Environment` / 设置中的密钥字段只存 DSH credentials 引用（ADR-0012）。
+
+## 2. 实体清单
+
+| 实体 | 编号前缀 | 说明 | v1 |
+|---|---|---|---|
+| Project | `PROJ-` | 项目根实体，含计数器与默认环境 | ✅ |
+| RequirementDoc | — | 需求文档（粘贴的 Markdown/纯文本），解析出业务规则 | ✅ |
+| TestPoint | `TP-` | 测试点，可由文档 AI 生成或人工新增 | ✅ |
+| TestCase | `CASE-` | 测试用例（步骤 + 期望），可绑定接口用例或 Web 脚本 | ✅ |
+| Interface | `API-` | 接口定义（OpenAPI 导入或手工新增） | ✅ |
+| Environment | — | 测试环境：base_url、变量、密钥引用 | ✅ |
+| Scenario | — | 接口用例节点流（前置 → 主接口 → 后置，串行） | ✅ |
+| Run | `RUN-` | 一次执行（单用例或批量），含快照与配置 | ✅ |
+| RunResult | — | 单个用例在一次运行中的结果与证据 | ✅ |
+| Defect | `BUG-` | 缺陷，可从失败结果一键创建 | ✅ |
+| Setting | — | 全局设置（AI 端点、执行器、Playwright、导出） | ✅ |
+| WebScript | — | Web 脚本用例（Playwright TS 源码与路径） | ✅（P1） |
+
+## 3. 字段契约（v1 必填/可选）
+
+> 所有实体均含 `id`、`createdAt`、`updatedAt`、`source`、`deletedAt?`，下表不再重复。
+
+### 3.1 Project
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `name` | string | 项目名 |
+| `key` | string | 大写短码，`/^[A-Z][A-Z0-9]{1,7}$/`，编号前缀使用 |
+| `description` | string? | 简介 |
+| `defaultEnvironmentId` | string? | 默认环境 |
+| `counters` | Record<string, number> | 各类编号计数器（`TP`/`CASE`/`API`/`RUN`/`BUG`） |
+
+### 3.2 RequirementDoc
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `projectId` | string | 所属项目 |
+| `title` | string | 文档标题 |
+| `format` | `'markdown' \| 'text'` | v1 只支持粘贴/导入 md、txt |
+| `content` | string | 原文（v1 限制大小，例如 ≤ 200KB） |
+| `status` | `'draft' \| 'parsed' \| 'confirmed' \| 'archived'` | 解析与确认状态 |
+| `summary` | string? | AI 解析摘要（草稿） |
+
+### 3.3 TestPoint
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `projectId` | string | 所属项目 |
+| `requirementDocId` | string | 来源文档 |
+| `number` | string | `TP-001` |
+| `title` | string | 测试点标题 |
+| `description` | string? | 展开说明 |
+| `priority` | `'P0' \| 'P1' \| 'P2'` | 优先级 |
+| `status` | `'draft' \| 'confirmed' \| 'deprecated'` | draft 来自 AI |
+| `businessRule` | string? | 关联的业务规则原文 |
+
+### 3.4 TestCase
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `projectId` | string | 所属项目 |
+| `number` | string | `CASE-001` |
+| `title` | string | 用例标题 |
+| `testPointIds` | string[] | 关联测试点（可多个） |
+| `type` | `'api' \| 'web'` | 用例类型 |
+| `steps` | TestStep[] | 步骤（嵌入，见 3.4.1） |
+| `bindings` | `{ scenarioId?: string; webScriptId?: string }` | 绑定的接口场景 / Web 脚本 |
+| `status` | `'draft' \| 'confirmed' \| 'deprecated' \| 'disabled'` | 状态机 |
+| `tags` | string[] | 自定义标签 |
+
+#### 3.4.1 TestStep（嵌入）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `order` | number | 执行顺序 |
+| `action` | string | 操作描述 |
+| `expected` | string | 期望结果（人读） |
+| `assertions` | Assertion[]? | 接口用例的结构化断言 |
+
+### 3.5 Interface
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `projectId` | string | 所属项目 |
+| `number` | string | `API-001` |
+| `method` | `'GET' \| 'POST' \| 'PUT' \| 'PATCH' \| 'DELETE'` | v1 支持方法 |
+| `path` | string | 路径（可含 `{param}`） |
+| `module` | string? | 业务模块/标签 |
+| `summary` | string? | 描述 |
+| `params` | `{ query?: Param[]; path?: Param[]; headers?: Param[]; body?: unknown }` | 请求定义 |
+| `origin` | `'manual' \| 'openapi'` | 来源 |
+| `openapiRef` | string? | 导入来源标识（文档 + operationId） |
+
+### 3.6 Environment
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `projectId` | string | 所属项目 |
+| `name` | string | 环境名（dev/test/staging） |
+| `baseUrl` | string | 被测系统基地址（必须通过 URL 白名单校验） |
+| `variables` | Record<string, string> | 普通变量 |
+| `secretRefs` | Record<string, string> | **DSH credentials 引用**，不存明文 |
+
+### 3.7 Scenario（接口节点流）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `projectId` | string | 所属项目 |
+| `name` | string | 场景名 |
+| `interfaceId` | string | 主接口（阶段二；v1 简化为单主接口） |
+| `nodes` | ScenarioNode[] | 串行节点 |
+
+`ScenarioNode`：`{ id, kind: 'request' | 'extract' | 'wait', ... }`；`request` 含 `interfaceId`、
+`overrides`（覆盖请求参数）、`assertions`；`extract` 含 `variable`、`source: 'jsonpath' | 'regex'`、`expression`；
+`wait` 含 `ms`。v1 只允许串行，分支/循环推迟（roadmap）。
+
+### 3.8 Run
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `projectId` | string | 所属项目 |
+| `number` | string | `RUN-001` |
+| `environmentId` | string | 使用的环境（快照环境变量） |
+| `kind` | `'case' \| 'batch'` | 单用例 / 批量 |
+| `status` | `'queued' \| 'running' \| 'passed' \| 'failed' \| 'canceled' \| 'error'` | 运行状态 |
+| `startedAt` / `finishedAt` | string? | 时间 |
+| `trigger` | `'manual' \| 'retry'` | 触发方式 |
+| `caseSnapshot` | object | 冻结的用例/场景快照（只读） |
+| `envSnapshot` | object | 冻结的环境（密钥仍为引用） |
+| `stats` | `{ total: number; passed: number; failed: number; durationMs: number }` | 汇总 |
+
+### 3.9 RunResult
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `runId` | string | 所属运行 |
+| `caseId` | string | 原用例 ID（展示跳转用） |
+| `status` | `'passed' \| 'failed' \| 'error' \| 'skipped'` | 结果 |
+| `stepResults` | StepResult[] | 每步请求/响应/断言 diff/耗时/提取变量 |
+| `evidence` | `{ screenshots?: string[]; tracePath?: string; logs?: string }` | 证据文件相对路径 |
+| `defectId` | string? | 一键建缺陷后回填 |
+
+### 3.10 Defect
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `projectId` | string | 所属项目 |
+| `number` | string | `BUG-001` |
+| `title` | string | 标题 |
+| `description` | string | 复现步骤/期望/实际 |
+| `severity` | `'blocker' \| 'critical' \| 'major' \| 'minor'` | 严重级 |
+| `status` | `'open' \| 'in_progress' \| 'resolved' \| 'closed' \| 'reopened'` | 状态机 |
+| `runId` / `caseId` / `resultId` | string? | 来源（可空，手工缺陷） |
+| `regressionRunIds` | string[] | 回归关联的运行 |
+
+### 3.11 Setting
+
+单条记录（id 固定为 `global`），字段：`ai: { endpoint?: string; model?: string; credentialRef?: string }`、
+`executor: { apiTimeoutMs: number; maxSteps: number }`、`web: { playwrightChannel: 'chrome'; headless: boolean }`、
+`ui: { locale: 'zh' | 'en' }`。密钥同样只存引用。
+
+### 3.12 WebScript
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `projectId` | string | 所属项目 |
+| `name` | string | 名称 |
+| `language` | `'ts'` | v1 只支持 TS |
+| `source` | string | 脚本源码（存库；执行时写临时目录） |
+| `baseUrlRef` | `'environment' \| 'custom'` | 从环境取 baseUrl 或脚本内自定 |
+| `lastRunId` | string? | 最近一次运行 |
+
+## 4. 状态机
+
+```text
+TestPoint/TestCase:  draft ──确认──▶ confirmed ──停用──▶ deprecated
+                        │                 │
+                        └──人工修改──────┘
+Run:    queued ──▶ running ──▶ passed | failed | canceled | error
+Defect: open ──▶ in_progress ──▶ resolved ──▶ closed
+                                  └──reopened──▶ in_progress
+```
+
+- 只有 `confirmed` 的用例可被「批量执行 / 回归」选中；`draft` 只能单次调试运行。
+- `resolved`/`closed` 缺陷可被重新打开（`reopened`），并记录一条回归运行。
+
+## 5. 存储映射
+
+域 `qa_suite` 的 `tables` 与实体一一对应（M0 仅建 `projects` / `smoke`，M1 起补齐）：
+
+| 域表名 | 实体 | 备注 |
+|---|---|---|
+| `projects` | Project | M0 已建 |
+| `docs` | RequirementDoc | M1 |
+| `testpoints` | TestPoint | M1 |
+| `cases` | TestCase | M1 |
+| `interfaces` | Interface | M2 |
+| `environments` | Environment | M2 |
+| `scenarios` | Scenario | M2 |
+| `runs` | Run | M2 |
+| `results` | RunResult | M2 |
+| `defects` | Defect | M3 |
+| `settings` | Setting | M1 |
+| `webscripts` | WebScript | M4 |
+| `smoke` | — | M0 调试用，M1 移除 |
+
+## 6. 契约与校验
+
+- 类型与常量：`src/shared/`（M1 起 TS：`entities.ts`、`ids.ts`、`states.ts`、`dto.ts`）。
+- host 端在写入前用 zod schema 校验（与 `src/shared` 单一来源；避免 client 与 host 漂移）。
+- API DTO 与实体分离：`GET /qa/api/cases` 返回列表 DTO（含 join 后的 `testPointTitles` 等展示字段），
+  写请求只接受白名单字段，服务端忽略未知字段。
+- `schemaVersion`：整库导出与域 spec `version` 同步递增；迁移逻辑写入 `src/host/migrations/`。
+
+## 7. 待评审点
+
+1. `Scenario` 的 v1 形态是否简化为「单接口 + 断言 + 变量提取」，还是保留多节点？（当前草案保留多节点但串行）
+2. `TestCase.type` 与 `bindings` 是否合并为 `kind: 'manual' | 'api' | 'web'`？
+3. `RunResult` 证据文件放 `artifacts/` 还是域内 JSON（建议大文件放磁盘、记录相对路径）。
+4. `Setting` 单例用固定 id `global` 是否可接受（备选：`settings` 表按 key 存）。
+5. 编号计数器放在 `Project.counters` 会带来并发写冲突（host 单进程可接受；导入时需重排）。

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "AI 测试平台",
+    "description": "DSH 内的 AI 测试工作台：需求 → 测试点 → 用例 → 接口/Web 执行 → 报告 → 缺陷。",
+    "detail": "docs/DETAIL.md"
+  }
+}

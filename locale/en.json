@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "AI QA Suite",
+    "description": "AI-powered QA workbench inside DSH: requirement → test point → case → API/Web run → report → defect.",
+    "detail": "docs/DETAIL.md"
+  }
+}

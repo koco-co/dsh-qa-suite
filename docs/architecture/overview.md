@@ -1,7 +1,8 @@
-# 架构总览（v1 草案）
+# 架构总览
 
-> 状态：草案（待 Round 3 数据契约/安全确认后定稿）｜更新：2026-12-02
-> 依据：ADR-0001 ~ ADR-0009；能力事实见 [../reference/dsh-plugin-capabilities.md](../reference/dsh-plugin-capabilities.md)。
+> 状态：已确认（Round 3，2026-12-02）｜适用版本：v1.0
+> 依据：ADR-0001 ~ ADR-0013（ADR-0011/0012 已接受）；能力事实见 [../reference/dsh-plugin-capabilities.md](../reference/dsh-plugin-capabilities.md)；
+> 数据契约见 [data-model.md](data-model.md)（草案）。
 
 ## 1. 运行时约束（硬性）
 
@@ -19,7 +20,7 @@
 ```mermaid
 flowchart LR
   subgraph DSH[DSH 宿主进程]
-    P[qa-suite host 插件<br/>lib/index.js]
+    P[qa-suite host 插件<br/>src/host/index.js]
     S[(storageDomain qa_suite)]
     W[webServer /qa/api/*<br/>+ SSE]
     SUB[ctx.subprocess<br/>runner 子进程]
@@ -49,17 +50,23 @@ flowchart LR
 
 ## 3. 单包双面 bundle
 
+M0 用纯 JS 直出版本（不引入构建链，ADR-0013）；M1 起切换为 TS 构建到 `dist/`
+（同时更新 `exports` 与文件放置规范）。
+
 ```text
-package.json         # name, dsh.bundle.patch, dsh.client{platform:web, inject, immediately}
+package.json         # name, exports {".": host, "./client": client, "./locale/*", "./icon"},
+                     # dsh.bundle.patch, dsh.client{platform:web, immediately:true}
 cordis.patch.yml     # 向 DSH 组合树插入 qa-suite 插件
-lib/index.js         # host 入口：export name / inject / apply(ctx)
-lib/**               # host 与 runner 的构建产物（ESM）
-client/client.js     # client 产物：window.__ModuleLoader__.load({ id, factory })
-skills/*/SKILL.md    # QA Skill（可选，随 bundle 分发）
-assets/              # 图标等静态资源
+src/host/index.js    # host 入口：export name / inject / apply(ctx) + 存储域 + /qa/api 路由
+src/client/client.js # client 产物：window.__ModuleLoader__.load({ id, factory })
+locale/{en,zh}.json  # meta.title/description/detail（注册表显示元数据）
+icon.svg             # 侧栏与注册表图标
+scripts/             # smoke-client.mjs 等开发脚本
+skills/*/SKILL.md    # QA Skill（可选，随 bundle 分发，M1 起）
+examples/target/     # 演示靶场
 ```
 
-构建由 `scripts/` 驱动（host: tsc/tsdown；client: tsdown + 外部化 React），
+构建由 `scripts/` 驱动（M1：host/client 用 tsdown 打包并外部化 React），
 本地安装通过 `plugin_manager install_bundle` 指向本目录绝对路径（先 build）。
 
 ## 4. host 分层
@@ -85,7 +92,7 @@ assets/              # 图标等静态资源
   图表用 echarts（打包进 client.js）；表格/表单自研轻组件。
 - 数据访问：`fetch(new URL('qa/api/…', document.baseURI))`，统一封装错误与 loading；
   运行进度用 EventSource 订阅 SSE，页面失焦时降频/断开。
-- 所有 AI 写操作走「草稿态」：AI 产出先落 draft，人工确认后生效（ADR-0011 待确认）。
+- 所有 AI 写操作走「草稿态」：AI 产出先落 draft，人工确认后生效（ADR-0011 已接受）。
 
 ## 6. 执行引擎（runner）
 
@@ -105,9 +112,10 @@ assets/              # 图标等静态资源
 - 路由：仅 127.0.0.1；client 启动时从 host 获取短期令牌，所有非 GET 请求校验令牌。
 - 被测地址：默认 localhost/白名单；执行前做 URL 校验，禁止内网扫描行为。
 
-## 8. 待定（Round 3）
+## 8. Round 3 结论（2026-12-02 已确认）
 
-- 数据契约字段与状态机细节（下一节补 `data-model.md`）。
-- AI 写入门控（draft/confirm）与「AI 不得覆盖已确认资产」的边界。
-- 验收演示脚本与 DoD 的最终签字。
-- Q19a 的 DB 断言节点与「数据库模块不在 v1」的冲突裁定。
+- 数据契约：实体/字段/状态机/存储映射见 [data-model.md](data-model.md) 草案，评审后定稿。
+- AI 写入门控：一律 draft，人工确认后生效；AI 不得覆盖已确认资产（ADR-0011 已接受）。
+- 安全：密钥只存 credentials 引用；路由仅 127.0.0.1 + 本机令牌（ADR-0012 已接受）。
+- DB 断言节点：v1 不做（schema 预留、UI 灰显），随 v1.1 数据库模块（roadmap 已登记）。
+- 验收演示脚本与 DoD 的最终签字：M5 前完成，演示脚本已在 scope-v1 §5.2 起草。
