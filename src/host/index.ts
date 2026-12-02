@@ -1050,6 +1050,19 @@ export function apply(ctx: {
     return { created, model: `${selection.provider}/${selection.model}`, notes: parsed.data.notes ?? null }
   }
 
+  /** 合并节点流绑定的测试夹具步骤：夹具步骤在前（nodeId P1、P2…），失败即停。 */
+  const scenarioWithFixture = async (scenario: Scenario): Promise<Scenario> => {
+    if (!scenario.fixtureId || !domain) return scenario
+    const fixture = (await domain.table<Fixture>('fixtures').get(scenario.fixtureId)) ?? null
+    if (!fixture || fixture.steps.length === 0) return scenario
+    const fixtureSteps: ScenarioStep[] = fixture.steps.map((step, index) => ({
+      ...step,
+      nodeId: `P${index + 1}`,
+      name: step.name.startsWith('夹具') ? step.name : `夹具·${step.name}`,
+    }))
+    return { ...scenario, steps: [...fixtureSteps, ...scenario.steps] }
+  }
+
   /** 同步执行一条节点流并落 Run 记录（场景执行与「生成并运行」共用，统一脱敏）。 */
   const executeScenarioAndRecord = async (
     scenario: Scenario,
@@ -1061,8 +1074,9 @@ export function apply(ctx: {
     const runTable = domain.table<Run>('runs')
     const envSecrets = env.variables.filter((item) => item.secret).map((item) => item.value)
     const startedAt = nowIso()
+    const effective = await scenarioWithFixture(scenario)
     const outcome = await executeScenario({
-      scenario,
+      scenario: effective,
       environment: env,
       lookupInterface: (key) => Promise.resolve(interfaceTable.get(key)).then((v) => v ?? null),
       variables: input.variables,
@@ -1301,7 +1315,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.2.4-dev.0',
+        version: '1.2.5-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1928,6 +1942,7 @@ export function apply(ctx: {
         projectId: DEFAULT_PROJECT_ID,
         name: `接口场景：${iface.name}`,
         description: `由「生成并运行」根据接口 ${iface.id} 自动创建，可继续编排为多步业务流程。`,
+        fixtureId: null,
         steps: [
           {
             nodeId: 'N1',
@@ -2057,6 +2072,11 @@ export function apply(ctx: {
       const input = scenarioCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       const steps = await normalizeScenarioSteps(input.data.steps ?? [], (id) => Promise.resolve(interfaces.get(id)).then((v) => v ?? null))
+      const fixtureId = input.data.fixtureId ?? null
+      if (fixtureId) {
+        const fixture = (await fixtures.get(fixtureId)) ?? null
+        if (!fixture) throw new HttpError(422, `测试夹具不存在：${fixtureId}`)
+      }
       const at = nowIso()
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'scenario')
       const item: Scenario = {
@@ -2064,6 +2084,7 @@ export function apply(ctx: {
         projectId: DEFAULT_PROJECT_ID,
         name: input.data.name,
         description: input.data.description ?? '',
+        fixtureId,
         steps,
         status: 'draft',
         createdAt: at,
@@ -2128,6 +2149,10 @@ export function apply(ctx: {
         input.data.steps === undefined
           ? existing.steps
           : await normalizeScenarioSteps(input.data.steps, (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null))
+      if (input.data.fixtureId) {
+        const fixture = (await fixtures.get(input.data.fixtureId)) ?? null
+        if (!fixture) throw new HttpError(422, `测试夹具不存在：${input.data.fixtureId}`)
+      }
       const item: Scenario = {
         ...existing,
         ...input.data,
@@ -2186,9 +2211,10 @@ export function apply(ctx: {
           const startedAt = nowIso()
           try {
             await runs.put(runId, { ...stub, status: 'running', startedAt, updatedAt: startedAt })
+            const effective = await scenarioWithFixture(scenario)
             const outcome = await executeScenario(
               {
-                scenario,
+                scenario: effective,
                 environment: env,
                 lookupInterface: (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null),
                 variables: input.data.variables,
@@ -2407,6 +2433,7 @@ export function apply(ctx: {
     if (method === 'POST' && path === '/qa/api/fixtures') {
       const input = fixtureCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const steps = await normalizeScenarioSteps(input.data.steps ?? [], (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null))
       const at = nowIso()
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'fixture')
       const item: Fixture = {
@@ -2416,6 +2443,7 @@ export function apply(ctx: {
         description: input.data.description ?? '',
         before: input.data.before ?? '',
         after: input.data.after ?? '',
+        steps,
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
@@ -2431,7 +2459,11 @@ export function apply(ctx: {
       if (!current) throw new HttpError(404, `测试夹具不存在：${id}`)
       const input = fixturePatch.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
-      const item: Fixture = { ...current, ...input.data, updatedAt: nowIso() }
+      const steps =
+        input.data.steps === undefined
+          ? current.steps
+          : await normalizeScenarioSteps(input.data.steps, (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null))
+      const item: Fixture = { ...current, ...input.data, steps, updatedAt: nowIso() }
       await fixtures.put(id, item)
       send(res, 200, { ok: true, item })
       return

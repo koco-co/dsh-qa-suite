@@ -211,6 +211,8 @@ export const scenarioSchema = z.object({
   projectId: z.string(),
   name: z.string().min(1).max(120),
   description: z.string().max(2000).default(''),
+  /** 测试夹具（FIX-###）：执行时先跑夹具步骤，再跑本节点流步骤（v1.2.5）。 */
+  fixtureId: z.string().regex(/^FIX-\d{3,}$/).nullable().default(null),
   steps: z.array(scenarioStepSchema).max(30).default([]),
   status: z.enum(['draft', 'confirmed']).default('draft'),
   ...meta,
@@ -505,12 +507,14 @@ export const scenarioStepInput = z.object({
 export const scenarioCreate = z.object({
   name: z.string().trim().min(1).max(120),
   description: z.string().max(2000).optional(),
+  fixtureId: z.string().regex(/^FIX-\d{3,}$/).nullable().optional(),
   steps: z.array(scenarioStepInput).max(30).optional(),
 })
 
 export const scenarioPatch = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   description: z.string().max(2000).optional(),
+  fixtureId: z.string().regex(/^FIX-\d{3,}$/).nullable().optional(),
   steps: z.array(scenarioStepInput).max(30).optional(),
   status: z.enum(['draft', 'confirmed']).optional(),
 })
@@ -608,10 +612,12 @@ export const fixtureSchema = z.object({
   projectId: z.string(),
   name: z.string().min(1).max(120),
   description: z.string().max(2_000).default(''),
-  /** 前置步骤（每行一条，v1.2 仅记录，尚未接入节点流执行）。 */
+  /** 前置步骤（每行一条，人类可读说明）。 */
   before: z.string().max(20_000).default(''),
-  /** 后置/清理步骤（每行一条，v1.2 仅记录）。 */
+  /** 后置/清理步骤（每行一条，人类可读说明）。 */
   after: z.string().max(20_000).default(''),
+  /** 可执行夹具步骤：节点流引用夹具时先串行执行（v1.2.5）。 */
+  steps: z.array(scenarioStepSchema).max(15).default([]),
   ...meta,
 })
 
@@ -620,6 +626,7 @@ export const fixtureCreate = z.object({
   description: z.string().max(2_000).optional(),
   before: z.string().max(20_000).optional(),
   after: z.string().max(20_000).optional(),
+  steps: z.array(scenarioStepInput).max(15).optional(),
 })
 
 export const fixturePatch = z.object({
@@ -627,6 +634,7 @@ export const fixturePatch = z.object({
   description: z.string().max(2_000).optional(),
   before: z.string().max(20_000).optional(),
   after: z.string().max(20_000).optional(),
+  steps: z.array(scenarioStepInput).max(15).optional(),
 })
 
 export const SUITE_KIND = z.enum(['scenario', 'web'])

@@ -3387,6 +3387,7 @@ window.__ModuleLoader__.load({
       id: string
       name: string
       description: string
+      fixtureId: string | null
       steps: ScenarioStepRecord[]
       status: string
       updatedAt: string
@@ -3766,11 +3767,13 @@ window.__ModuleLoader__.load({
       const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
       const runs = useLoad<{ items: ScenarioRunRecord[] }>(() => call('/qa/api/runs?kind=scenario&limit=100'), [])
       const apis = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
+      const fixtures = useLoad<{ items: FixtureItem[] }>(() => call('/qa/api/fixtures'), [])
       const [current, setCurrent] = useState<ScenarioRecord | null>(null)
       const [initialized, setInitialized] = useState<string | null>(null)
       const [name, setName] = useState('')
       const [description, setDescription] = useState('')
       const [steps, setSteps] = useState<StepDraft[]>([])
+      const [fixtureId, setFixtureId] = useState('')
       const [busy, setBusy] = useState(false)
       const [confirming, setConfirming] = useState(false)
       const [running, setRunning] = useState(false)
@@ -3786,6 +3789,7 @@ window.__ModuleLoader__.load({
         setCurrent(item)
         setName(item.name)
         setDescription(item.description ?? '')
+        setFixtureId(item.fixtureId ?? '')
         setSteps(
           item.steps.map((step) => ({
             kind: step.kind,
@@ -3815,6 +3819,7 @@ window.__ModuleLoader__.load({
       const dirty = current
         ? name.trim() !== current.name ||
           description.trim() !== (current.description ?? '') ||
+          (current.fixtureId ?? '') !== fixtureId ||
           savedSteps.length !== steps.length ||
           steps.some((step, index) => {
             const saved = savedSteps[index]
@@ -3848,6 +3853,7 @@ window.__ModuleLoader__.load({
           const payload = JSON.stringify({
             name: trimmedName,
             description: description.trim(),
+            fixtureId: fixtureId || null,
             steps: steps.map(stepDraftPayload),
           })
           const data = current
@@ -3950,6 +3956,16 @@ window.__ModuleLoader__.load({
                   Field,
                   { label: '说明（可选）' },
                   h('textarea', { value: description, maxLength: 2000, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(event.target.value), placeholder: '节点流用途 / 前置条件…' }),
+                ),
+                h(
+                  Field,
+                  { label: '测试夹具（可选）' },
+                  h(
+                    'select',
+                    { value: fixtureId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setFixtureId(event.target.value), 'aria-label': '测试夹具' },
+                    h('option', { value: '' }, '不使用夹具'),
+                    (fixtures.data?.items ?? []).map((fixture) => h('option', { key: fixture.id, value: fixture.id }, `${fixture.id} ${fixture.name}`)),
+                  ),
                 ),
               ),
               h(
@@ -6651,6 +6667,7 @@ window.__ModuleLoader__.load({
       description: string
       before: string
       after: string
+      steps: ScenarioStepRecord[]
       updatedAt: string
     }
 
@@ -6793,12 +6810,14 @@ window.__ModuleLoader__.load({
 
     function FixturesPage(): JSX.Element {
       const list = useLoad<{ items: FixtureItem[] }>(() => call('/qa/api/fixtures'), [])
+      const apis = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
       const [open, setOpen] = useState(false)
       const [editing, setEditing] = useState<FixtureItem | null>(null)
       const [name, setName] = useState('')
       const [description, setDescription] = useState('')
       const [before, setBefore] = useState('')
       const [after, setAfter] = useState('')
+      const [steps, setSteps] = useState<StepDraft[]>([])
       const [error, setError] = useState<string | null>(null)
       const [busy, setBusy] = useState(false)
       const items = list.data?.items ?? []
@@ -6808,6 +6827,7 @@ window.__ModuleLoader__.load({
         setDescription('')
         setBefore('')
         setAfter('')
+        setSteps([])
         setError(null)
         setOpen(true)
       }
@@ -6817,15 +6837,44 @@ window.__ModuleLoader__.load({
         setDescription(item.description)
         setBefore(item.before)
         setAfter(item.after)
+        setSteps(
+          (item.steps ?? []).map((step) => ({
+            kind: step.kind === 'wait' ? 'wait' : 'request',
+            interfaceId: step.interfaceId ?? '',
+            name: step.name ?? '',
+            waitMs: String(step.waitMs ?? 0),
+          })),
+        )
         setError(null)
         setOpen(true)
       }
+      const apiItems = apis.data?.items ?? []
+      const updateStep = (index: number, patch: Partial<StepDraft>): void =>
+        setSteps((prev) => prev.map((step, at) => (at === index ? { ...step, ...patch } : step)))
+      const addStep = (): void => setSteps((prev) => (prev.length >= 15 ? prev : [...prev, emptyStepDraft()]))
+      const removeStep = (index: number): void => setSteps((prev) => prev.filter((_, at) => at !== index))
+      const moveStep = (index: number, offset: number): void =>
+        setSteps((prev) => {
+          const target = index + offset
+          if (target < 0 || target >= prev.length) return prev
+          const next = prev.slice()
+          const tmp = next[index]
+          next[index] = next[target]
+          next[target] = tmp
+          return next
+        })
       const submit = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault()
+        for (let index = 0; index < steps.length; index += 1) {
+          if (steps[index].kind === 'request' && !steps[index].interfaceId) {
+            setError(`夹具第 ${index + 1} 步是调用接口，请选择接口。`)
+            return
+          }
+        }
         setBusy(true)
         setError(null)
         try {
-          const body = JSON.stringify({ name: name.trim(), description, before, after })
+          const body = JSON.stringify({ name: name.trim(), description, before, after, steps: steps.map(stepDraftPayload) })
           if (editing) await call(`/qa/api/fixtures/${editing.id}`, { method: 'PATCH', body })
           else await call('/qa/api/fixtures', { method: 'POST', body })
           setOpen(false)
@@ -6843,7 +6892,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'qa-toolbar' },
-          h('div', { className: 'qa-toolbar-info' }, h('strong', null, `测试夹具（${items.length}）`), h('span', { className: 'qa-hint' }, '登记前置/后置步骤，供节点流引用（v1.2 仅记录）')),
+          h('div', { className: 'qa-toolbar-info' }, h('strong', null, `测试夹具（${items.length}）`), h('span', { className: 'qa-hint' }, '配置可执行夹具步骤；节点流绑定夹具后先跑夹具步骤再跑节点流步骤')),
           h('button', { className: 'qa-btn qa-btn-primary', onClick: openCreate }, '新建夹具'),
         ),
         items.length === 0
@@ -6851,7 +6900,7 @@ window.__ModuleLoader__.load({
           : h(
               'table',
               { className: 'qa-table' },
-              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '前置步骤'), h('th', null, '后置步骤'), h('th', null, '操作'))),
+              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '执行步骤'), h('th', null, '前置步骤'), h('th', null, '后置步骤'), h('th', null, '操作'))),
               h(
                 'tbody',
                 null,
@@ -6861,6 +6910,7 @@ window.__ModuleLoader__.load({
                     { key: item.id },
                     h('td', { className: 'qa-mono' }, item.id),
                     h('td', null, item.name, h('div', { className: 'qa-hint' }, item.description)),
+                    h('td', { className: 'qa-hint' }, `${(item.steps ?? []).length} 步`),
                     h('td', { className: 'qa-hint', style: { whiteSpace: 'pre-wrap' } }, item.before || '—'),
                     h('td', { className: 'qa-hint', style: { whiteSpace: 'pre-wrap' } }, item.after || '—'),
                     h('td', null, h('button', { className: 'qa-btn qa-btn-sm', onClick: () => openEdit(item) }, '编辑')),
@@ -6877,6 +6927,88 @@ window.__ModuleLoader__.load({
                 { onSubmit: submit },
                 h(Field, { label: '名称' }, h('input', { value: name, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value), required: true, className: 'qa-input' })),
                 h(Field, { label: '说明' }, h('textarea', { value: description, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value), rows: 2, className: 'qa-input' })),
+                h(
+                  'div',
+                  { className: 'qa-stack', style: { marginBottom: 12 } },
+                  h('div', { className: 'qa-hint' }, `可执行夹具步骤（${steps.length}/15）：节点流选择该夹具后，会先按 N1、N2… 串行执行这些步骤。`),
+                  steps.length === 0
+                    ? h('div', { className: 'qa-hint' }, '还没有可执行步骤（仍可作为说明型夹具）。')
+                    : h(
+                        'div',
+                        { className: 'qa-stack' },
+                        steps.map((step, index) =>
+                          h(
+                            'div',
+                            { key: index, className: 'qa-step-editor' },
+                            h(
+                              'div',
+                              { className: 'qa-step-editor-head' },
+                              h('span', { className: 'qa-flow-node' }, `F${index + 1}`),
+                              h(
+                                'select',
+                                {
+                                  value: step.kind,
+                                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
+                                    updateStep(index, { kind: event.target.value === 'wait' ? 'wait' : 'request' }),
+                                  'aria-label': `夹具第 ${index + 1} 步类型`,
+                                },
+                                h('option', { value: 'request' }, '调用接口'),
+                                h('option', { value: 'wait' }, '等待'),
+                              ),
+                              h(
+                                'div',
+                                { className: 'qa-flow-actions' },
+                                h('button', { type: 'button', className: 'qa-btn', disabled: index === 0, onClick: () => moveStep(index, -1) }, '上移'),
+                                h('button', { type: 'button', className: 'qa-btn', disabled: index === steps.length - 1, onClick: () => moveStep(index, 1) }, '下移'),
+                                h('button', { type: 'button', className: 'qa-btn', onClick: () => removeStep(index) }, '删除'),
+                              ),
+                            ),
+                            step.kind === 'request'
+                              ? h(
+                                  'div',
+                                  { className: 'qa-step-grid' },
+                                  h(
+                                    Field,
+                                    { label: '接口' },
+                                    h(
+                                      'select',
+                                      {
+                                        value: step.interfaceId,
+                                        onChange: (event: React.ChangeEvent<HTMLSelectElement>) => updateStep(index, { interfaceId: event.target.value }),
+                                        'aria-label': `夹具第 ${index + 1} 步接口`,
+                                      },
+                                      h('option', { value: '' }, apiItems.length > 0 ? '选择接口…' : '还没有接口'),
+                                      apiItems.map((api) => h('option', { key: api.id, value: api.id }, `${api.method} ${api.path}`)),
+                                    ),
+                                  ),
+                                  h(
+                                    Field,
+                                    { label: '步骤名（可空，留空自动）' },
+                                    h('input', { value: step.name, maxLength: 120, onChange: (event: React.ChangeEvent<HTMLInputElement>) => updateStep(index, { name: event.target.value }), placeholder: '例如：前置 登录' }),
+                                  ),
+                                )
+                              : h(
+                                  Field,
+                                  { label: '等待毫秒（0–10000）' },
+                                  h('input', {
+                                    type: 'number',
+                                    min: 0,
+                                    max: WAIT_MAX_MS,
+                                    step: 100,
+                                    value: step.waitMs,
+                                    onChange: (event: React.ChangeEvent<HTMLInputElement>) => updateStep(index, { waitMs: event.target.value }),
+                                    'aria-label': `夹具第 ${index + 1} 步等待毫秒`,
+                                  }),
+                                ),
+                          ),
+                        ),
+                      ),
+                  h(
+                    'div',
+                    { className: 'qa-row' },
+                    h('button', { type: 'button', className: 'qa-btn', disabled: steps.length >= 15, onClick: addStep }, '添加夹具步骤'),
+                  ),
+                ),
                 h(Field, { label: '前置步骤（每行一条）' }, h('textarea', { value: before, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setBefore(e.target.value), rows: 4, className: 'qa-input' })),
                 h(Field, { label: '后置步骤（每行一条）' }, h('textarea', { value: after, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setAfter(e.target.value), rows: 4, className: 'qa-input' })),
                 h('div', { className: 'qa-form-actions' }, h('button', { className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),

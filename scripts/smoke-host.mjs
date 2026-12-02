@@ -891,6 +891,47 @@ expect(fixturePatched.body.item.description === '更新后的说明', '测试夹
 const fixtureList = await api('/qa/api/fixtures')
 expect(fixtureList.body.total === 1 && fixtureList.body.items[0].id === fixture.body.item.id, '测试夹具列表错误')
 
+// v1.2.5：测试夹具接入节点流执行
+const fixtureWithSteps = await api(`/qa/api/fixtures/${fixture.body.item.id}`, {
+  method: 'PATCH',
+  body: JSON.stringify({
+    steps: [
+      { kind: 'request', interfaceId: 'API-001', name: '检查服务健康' },
+      { kind: 'wait', waitMs: 1 },
+    ],
+  }),
+})
+expect(fixtureWithSteps.body.item.steps.length === 2, `夹具步骤保存失败：${JSON.stringify(fixtureWithSteps.body)}`)
+expect(
+  fixtureWithSteps.body.item.steps[0].nodeId === 'N1' && fixtureWithSteps.body.item.steps[1].nodeId === 'N2',
+  '夹具步骤编号错误',
+)
+const fixtureScenario = await api('/qa/api/scenarios', {
+  method: 'POST',
+  body: JSON.stringify({
+    name: '夹具 + 节点流冒烟',
+    fixtureId: fixture.body.item.id,
+    steps: [{ kind: 'request', interfaceId: 'API-001', name: '再次检查健康' }],
+  }),
+})
+expect(fixtureScenario.status === 200 && fixtureScenario.body.item.fixtureId === fixture.body.item.id, `绑定夹具失败：${JSON.stringify(fixtureScenario.body)}`)
+const fixtureRun = await api(`/qa/api/scenarios/${fixtureScenario.body.item.id}/execute`, {
+  method: 'POST',
+  body: JSON.stringify({ environmentId: 'ENV-001' }),
+})
+expect(fixtureRun.body.run.status === 'passed', `夹具节点流执行失败：${JSON.stringify(fixtureRun.body)}`)
+expect(
+  fixtureRun.body.run.steps.length === 3 &&
+    fixtureRun.body.run.steps[0].nodeId === 'P1' &&
+    fixtureRun.body.run.steps[0].name.startsWith('夹具·'),
+  `夹具步骤未参与执行：${JSON.stringify(fixtureRun.body.run.steps)}`,
+)
+const fixtureMissing = await api('/qa/api/scenarios', {
+  method: 'POST',
+  body: JSON.stringify({ name: '坏夹具', fixtureId: 'FIX-999', steps: [] }),
+})
+expect(fixtureMissing.status === 422, `不存在的夹具应 422：${JSON.stringify(fixtureMissing.body)}`)
+
 const clarification = await api('/qa/api/clarifications', {
   method: 'POST',
   body: JSON.stringify({ moduleId: 'MOD-001', title: '密码错误次数上限？', detail: '需求未说明锁定策略' }),
@@ -1063,7 +1104,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.2.4-dev.0' &&
+  health2.body.version === '1.2.5-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&

@@ -514,3 +514,10 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - Collection 解析：递归 `item`/`item.item`（文件夹名作 module）、`request.method`、`request.url`（字符串或 `{raw}`）→ path（URL 解析后 decode，路径占位生成 path 参数）、`request.body.mode='raw'` 的 JSON 字段生成 body 参数；不读取 tests/pre-request 脚本，不推断 responseFields；≤500 请求。
 - 导入结果与 OpenAPI 导入同形（`imported/enriched/skippedExisting/items`），落库 `source='openapi'`（来源仍标记 OpenAPI 文档导入，页面显示「OpenAPI 导入」；后续如需区分来源可加字段，已登记 roadmap）。
 - 安全：沿用导入大小上限（2MB 请求体、1.5MB 文档）与去重（method+path）。
+
+## 22. 增补（2026-12-03，v1.2.5 测试夹具接入节点流执行）
+
+- `Fixture` 增 `steps: ScenarioStep[]`（≤15）：可执行夹具步骤（request 调接口 / wait 等待，可带断言与提取），由 host 按 N1、N2… 规范化；`before`/`after` 保留为人类可读说明，后置自动执行未实现。
+- `Scenario` 增 `fixtureId: FIX-### | null`（默认 null）：节点流可绑定一个测试夹具；创建/更新时校验夹具存在（不存在 422「测试夹具不存在：FIX-xxx」）。
+- 执行语义：执行节点流（同步/异步/套件/生成并运行）时，若绑定夹具且夹具含步骤，则把夹具步骤合并到节点流步骤之前执行——Run 步骤中 nodeId 记为 `P1、P2…`，名称前缀「夹具·」；夹具步骤失败即停（节点流步骤不再执行）；夹具步骤的 `extracts` 变量可被后续节点流步骤通过 `{{name}}` 使用；运行记录统一脱敏。
+- 前端：夹具页可编辑可执行步骤（接口/等待/上下移/删除，最多 15 步）；节点流编辑器的「测试夹具（可选）」下拉选择绑定夹具。
