@@ -174,6 +174,7 @@ interface KvTable<T> {
   get(key: string): Promise<T | undefined>
   entries(): AsyncIterable<[string, T]> | Iterable<[string, T]>
   put(key: string, value: T): Promise<void>
+  delete?(key: string): Promise<void>
   size: number
 }
 
@@ -1323,7 +1324,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.2.6-dev.0',
+        version: '1.3.0-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -2429,6 +2430,54 @@ export function apply(ctx: {
     /** 套件/计划执行：按顺序逐个执行节点流，每个节点流落一条 RUN（同步）。 */
     const runSuiteScenarios = runSuiteScenariosShared
 
+
+
+    /* ---------------- 项目设置与数据（v1.3）：备份 / 恢复 ---------------- */
+
+    if (method === 'GET' && path === '/qa/api/backup') {
+      const tables: Record<string, Record<string, unknown>> = {}
+      for (const name of Object.keys(domainSpec.tables)) {
+        const table = domain.table<Record<string, unknown>>(name)
+        const rows: Record<string, unknown> = {}
+        for await (const [key, value] of table.entries()) rows[key] = value as Record<string, unknown>
+        tables[name] = rows
+      }
+      send(res, 200, { ok: true, exportedAt: nowIso(), formatVersion: 1, tables })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/backup/restore') {
+      const body = (await readJson(req)) as { backup?: unknown; confirm?: unknown }
+      if (body.confirm !== 'RESTORE') throw new HttpError(400, '恢复备份需要输入 RESTORE 确认')
+      const backup = body.backup as { tables?: Record<string, unknown> } | undefined
+      if (!backup || typeof backup !== 'object' || !backup.tables || typeof backup.tables !== 'object') {
+        throw new HttpError(422, '备份数据格式不正确：缺少 tables')
+      }
+      const known = new Set(Object.keys(domainSpec.tables))
+      for (const name of Object.keys(backup.tables)) {
+        if (!known.has(name)) throw new HttpError(422, `备份包含未知数据表：${name}`)
+      }
+      const counts: Record<string, number> = {}
+      for (const name of Object.keys(domainSpec.tables)) {
+        const table = domain.table<Record<string, unknown>>(name)
+        const rows = (backup.tables[name] ?? {}) as Record<string, unknown>
+        const keys: string[] = []
+        for await (const [key] of table.entries()) keys.push(key)
+        for (const key of keys) await table.delete?.(key)
+        let written = 0
+        for (const [key, value] of Object.entries(rows)) {
+          if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            throw new HttpError(422, `备份表 ${name} 的记录 ${key} 不是对象`)
+          }
+          await table.put(key, value as Record<string, unknown>)
+          written += 1
+        }
+        counts[name] = written
+      }
+      await ensureDefaultProject(domain)
+      send(res, 200, { ok: true, restoredAt: nowIso(), counts })
+      return
+    }
 
     /* ---------------- 测试夹具（v1.2） ---------------- */
 

@@ -30,6 +30,9 @@ function tableOf(name) {
     async put(key, value) {
       map.set(key, value)
     },
+    async delete(key) {
+      map.delete(key)
+    },
   }
 }
 
@@ -1105,7 +1108,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.2.6-dev.0' &&
+  health2.body.version === '1.3.0-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
@@ -1122,6 +1125,41 @@ expect(
   `health 工具/preset 状态错误：${JSON.stringify({ tools: health2.body.tools, preset: health2.body.preset, tables: health2.body.storage.tables })}`,
 )
 expect(health2.body.activeRuns === 0, `health.activeRuns 应为 0，实际 ${health2.body.activeRuns}`)
+
+// v1.3：项目设置与数据（备份 / 恢复）
+const backup = await api('/qa/api/backup')
+expect(
+  backup.status === 200 &&
+    backup.body.formatVersion === 1 &&
+    backup.body.tables.projects &&
+    Object.keys(backup.body.tables.projects).length === 1,
+  `备份导出异常：${JSON.stringify(backup.body).slice(0, 200)}`,
+)
+const docsBefore = Object.keys(backup.body.tables.docs).length
+const extraDoc = await api('/qa/api/docs', { method: 'POST', body: JSON.stringify({ title: '备份恢复测试文档' }) })
+expect(extraDoc.status === 201, '备份前新增文档失败')
+const badConfirm = await api('/qa/api/backup/restore', {
+  method: 'POST',
+  body: JSON.stringify({ backup: backup.body, confirm: 'nope' }),
+})
+expect(badConfirm.status === 400, `错误确认口令应 400，实际 ${badConfirm.status}`)
+const unknownTable = await api('/qa/api/backup/restore', {
+  method: 'POST',
+  body: JSON.stringify({ backup: { tables: { not_a_table: {} } }, confirm: 'RESTORE' }),
+})
+expect(unknownTable.status === 422, `未知表应 422，实际 ${unknownTable.status}`)
+const restored = await api('/qa/api/backup/restore', {
+  method: 'POST',
+  body: JSON.stringify({ backup: backup.body, confirm: 'RESTORE' }),
+})
+expect(restored.status === 200 && restored.body.counts.docs === docsBefore, `恢复失败：${JSON.stringify(restored.body).slice(0, 200)}`)
+const docsAfterRestore = await api('/qa/api/docs')
+expect(
+  docsAfterRestore.body.items.length === docsBefore &&
+    !docsAfterRestore.body.items.some((item) => item.id === extraDoc.body.item.id),
+  '恢复后数据未回到备份时状态',
+)
+console.log(`- v1.3: 备份表=${Object.keys(backup.body.tables).length} 恢复后文档=${docsAfterRestore.body.items.length}`)
 
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })

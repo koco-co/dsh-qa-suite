@@ -500,6 +500,7 @@ const pageCases = [
   ['testsuite', 'clarifications', ['待澄清事项', '新建待澄清']],
   ['testsuite', 'coverage', ['业务规则', '模块覆盖', '缺口清单']],
   ['testsuite', 'data', ['数据与知识库', '需求文档索引']],
+  ['testsuite', 'settings-data', ['项目设置与数据', '导出备份 JSON', '恢复备份', '确认口令', '备份 JSON']],
 ]
 for (const [moduleId, pageId, expectedList] of pageCases) {
   const html = renderInitialView({ moduleId, pageId })

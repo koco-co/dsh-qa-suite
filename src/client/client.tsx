@@ -6517,6 +6517,7 @@ window.__ModuleLoader__.load({
             items: [
               { id: 'coverage', labelKey: 'pageTestsuiteCoverage' },
               { id: 'data', labelKey: 'pageTestsuiteData' },
+              { id: 'settings-data', labelKey: 'pageTestsuiteSettingsData' },
             ],
           },
         ],
@@ -7580,6 +7581,128 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /* ---------- 项目设置与数据（v1.3）：备份 / 恢复 ---------- */
+
+    interface BackupPayload {
+      exportedAt: string
+      formatVersion: number
+      tables: Record<string, Record<string, Record<string, unknown>>>
+    }
+
+    function SettingsDataPage(): JSX.Element {
+      const backup = useLoad<BackupPayload>(() => call('/qa/api/backup'), [])
+      const [message, setMessage] = useState<string | null>(null)
+      const [localError, setLocalError] = useState<string | null>(null)
+      const [busy, setBusy] = useState(false)
+      const [restoreText, setRestoreText] = useState('')
+      const [confirmText, setConfirmText] = useState('')
+      const tables = backup.data?.tables ?? {}
+      const names = Object.keys(tables).sort()
+      const total = names.reduce((sum, name) => sum + Object.keys(tables[name] ?? {}).length, 0)
+      function download(): void {
+        if (!backup.data) return
+        downloadFile(
+          `dsh-qa-suite-backup-${new Date().toISOString().slice(0, 10)}.json`,
+          JSON.stringify(backup.data, null, 2),
+          'application/json',
+        )
+      }
+      async function restore(): Promise<void> {
+        setBusy(true)
+        setLocalError(null)
+        setMessage(null)
+        try {
+          const parsed = JSON.parse(restoreText) as unknown
+          const data = await call('/qa/api/backup/restore', {
+            method: 'POST',
+            body: JSON.stringify({ backup: parsed, confirm: confirmText }),
+          })
+          const counts = Object.entries((data?.counts ?? {}) as Record<string, number>)
+            .map(([key, value]) => `${key} ${value}`)
+            .join('、')
+          setMessage(`已恢复备份：${counts}`)
+          setRestoreText('')
+          setConfirmText('')
+          backup.reload()
+        } catch (err) {
+          setLocalError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const disabled = busy || restoreText.trim() === '' || confirmText !== 'RESTORE'
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: backup.error ?? localError }),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, `项目设置与数据（${names.length} 张表 / ${total} 条记录）`),
+            h('span', { className: 'qa-hint' }, `备份生成时间 ${backup.data ? nowText(backup.data.exportedAt) : '—'}`),
+          ),
+          h(
+            'div',
+            { className: 'qa-row' },
+            h('button', { type: 'button', className: 'qa-btn', onClick: download, disabled: !backup.data }, '导出备份 JSON'),
+            h('button', { type: 'button', className: 'qa-btn qa-btn-ghost', onClick: () => backup.reload() }, '刷新统计'),
+          ),
+          names.length === 0
+            ? h(Empty, { text: '还没有可备份的数据。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '数据表'), h('th', null, '记录数'))),
+                h(
+                  'tbody',
+                  null,
+                  names.map((name) =>
+                    h('tr', { key: name }, h('td', { className: 'qa-mono' }, name), h('td', null, String(Object.keys(tables[name] ?? {}).length))),
+                  ),
+                ),
+              ),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, '恢复备份'),
+            h('span', { className: 'qa-hint' }, '恢复会清空当前全部测试资产并写入备份内容，请先导出当前备份'),
+          ),
+          h(
+            Field,
+            { label: '备份 JSON' },
+            h('textarea', {
+              value: restoreText,
+              onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setRestoreText(event.target.value),
+              placeholder: '粘贴「导出备份」得到的 JSON 内容…',
+            }),
+          ),
+          h(
+            'div',
+            { className: 'qa-row' },
+            h(
+              Field,
+              { label: '确认口令' },
+              h('input', {
+                className: 'qa-input',
+                value: confirmText,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => setConfirmText(event.target.value),
+                placeholder: '输入 RESTORE',
+              }),
+            ),
+            h('button', { type: 'button', className: 'qa-btn qa-btn-danger', onClick: () => { void restore() }, disabled }, busy ? '恢复中…' : '恢复备份'),
+          ),
+          message ? h('div', { className: 'qa-hint' }, message) : null,
+        ),
+      )
+    }
+
     /* ---------- Web 自动化（v1.2.2）：测试概览 / 环境配置 / 覆盖率分析 ---------- */
 
     function WebOverviewPage(): JSX.Element {
@@ -7805,6 +7928,7 @@ window.__ModuleLoader__.load({
       'testsuite:clarifications': ClarificationsPage,
       'testsuite:coverage': CoverageAuditPage,
       'testsuite:data': KnowledgeDataPage,
+      'testsuite:settings-data': SettingsDataPage,
       'api:overview': ApiOverviewPage,
       'api:interfaces': InterfacesTab,
       'api:interface-coverage': CoveragePage,
@@ -8126,6 +8250,7 @@ window.__ModuleLoader__.load({
         pageTestsuiteClarifications: '待澄清事项',
         pageTestsuiteCoverage: '覆盖审计',
         pageTestsuiteData: '数据与知识库',
+        pageTestsuiteSettingsData: '项目设置与数据',
         pageApiOverview: '测试概览',
         pageApiInterfaceCoverage: '接口覆盖率',
         pageApiInterfaces: '接口管理',
@@ -8191,6 +8316,7 @@ window.__ModuleLoader__.load({
         pageTestsuiteClarifications: 'Clarifications',
         pageTestsuiteCoverage: 'Coverage Audit',
         pageTestsuiteData: 'Data & Knowledge Base',
+        pageTestsuiteSettingsData: 'Project settings & data',
         pageApiOverview: 'Test Overview',
         pageApiInterfaceCoverage: 'Interface Coverage',
         pageApiInterfaces: 'Interface Management',
