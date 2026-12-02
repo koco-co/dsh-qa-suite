@@ -1126,6 +1126,51 @@ expect(
 )
 expect(health2.body.activeRuns === 0, `health.activeRuns 应为 0，实际 ${health2.body.activeRuns}`)
 
+// 构造最小 DOCX（单个 word/document.xml，store 压缩）用于知识库导入冒烟。
+function makeDocx(paragraphs) {
+  const xml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+    paragraphs.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('') +
+    '</w:body></w:document>'
+  const name = Buffer.from('word/document.xml')
+  const data = Buffer.from(xml)
+  const local = Buffer.alloc(30)
+  local.writeUInt32LE(0x04034b50, 0)
+  local.writeUInt16LE(20, 4)
+  local.writeUInt16LE(0, 6)
+  local.writeUInt16LE(0, 8)
+  local.writeUInt16LE(0, 12)
+  local.writeUInt32LE(data.length, 18)
+  local.writeUInt32LE(data.length, 22)
+  local.writeUInt16LE(name.length, 26)
+  local.writeUInt16LE(0, 28)
+  const central = Buffer.alloc(46)
+  central.writeUInt32LE(0x02014b50, 0)
+  central.writeUInt16LE(20, 4)
+  central.writeUInt16LE(20, 6)
+  central.writeUInt16LE(0, 8)
+  central.writeUInt16LE(0, 10)
+  central.writeUInt16LE(0, 12)
+  central.writeUInt32LE(0, 16)
+  central.writeUInt32LE(data.length, 20)
+  central.writeUInt32LE(data.length, 24)
+  central.writeUInt16LE(name.length, 28)
+  central.writeUInt16LE(0, 30)
+  central.writeUInt16LE(0, 32)
+  central.writeUInt32LE(0, 38)
+  central.writeUInt32LE(0, 42)
+  const centralOffset = local.length + data.length + name.length
+  const entriesSize = name.length + data.length + name.length + central.length
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(1, 8)
+  eocd.writeUInt16LE(1, 10)
+  eocd.writeUInt32LE(central.length + name.length, 12)
+  eocd.writeUInt32LE(centralOffset, 16)
+  return Buffer.concat([local, name, data, central, name, eocd])
+}
+
 // v1.3：项目设置与数据（备份 / 恢复）
 const backup = await api('/qa/api/backup')
 expect(
@@ -1160,6 +1205,28 @@ expect(
   '恢复后数据未回到备份时状态',
 )
 console.log(`- v1.3: 备份表=${Object.keys(backup.body.tables).length} 恢复后文档=${docsAfterRestore.body.items.length}`)
+
+// v1.3：知识库文档导入（txt / docx / 非法 docx）
+const txtImport = await api('/qa/api/docs/import', {
+  method: 'POST',
+  body: JSON.stringify({ fileName: '登录需求说明.txt', base64: Buffer.from('登录支持账号密码与短信验证码。').toString('base64') }),
+})
+expect(txtImport.status === 201 && txtImport.body.item.format === 'txt' && txtImport.body.item.title === '登录需求说明', `txt 导入失败：${JSON.stringify(txtImport.body)}`)
+expect(txtImport.body.item.source === 'file', '导入文档 source 应为 file')
+const docxImport = await api('/qa/api/docs/import', {
+  method: 'POST',
+  body: JSON.stringify({ fileName: '电商需求.docx', base64: makeDocx(['账号认证', '支持注册、登录、找回密码。']).toString('base64') }),
+})
+expect(
+  docxImport.status === 201 && docxImport.body.item.format === 'docx' && docxImport.body.item.content.includes('账号认证') && docxImport.body.item.content.includes('找回密码'),
+  `docx 导入失败：${JSON.stringify(docxImport.body).slice(0, 200)}`,
+)
+const badDocx = await api('/qa/api/docs/import', {
+  method: 'POST',
+  body: JSON.stringify({ fileName: 'broken.docx', base64: Buffer.from('not-a-zip').toString('base64') }),
+})
+expect(badDocx.status === 422 && String(badDocx.body.error ?? '').includes('DOCX'), `非法 docx 应 422：${JSON.stringify(badDocx.body)}`)
+console.log(`- v1.3: 文档导入 txt=${txtImport.body.item.id} docx=${docxImport.body.item.id}`)
 
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })

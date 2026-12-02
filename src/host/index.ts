@@ -88,6 +88,7 @@ import { isPostmanCollection, parsePostmanCollection } from './postman.js'
 import { executeScenario } from './scenario.js'
 import { QA_TOOL_NAMES, registerQaTools } from './tools.js'
 import { resolveArtifact, runWebScript, type WebOutcome, type WebSpawnFn } from './web.js'
+import { extractDocxText, isDocxFileName } from './docx.js'
 
 /** 失败三因归类展示名（运行报告/页面共用）。 */
 const ANALYSIS_CAUSE_LABEL: Record<string, string> = {
@@ -1401,6 +1402,7 @@ export function apply(ctx: {
           'GET /qa/api/overview',
           'GET|POST /qa/api/projects',
           'GET|POST /qa/api/docs',
+          'POST /qa/api/docs/import',
           'GET|PATCH /qa/api/docs/:id',
           'GET|POST /qa/api/testpoints',
           'PATCH /qa/api/testpoints/:id',
@@ -1667,6 +1669,60 @@ export function apply(ctx: {
         content: input.data.content ?? '',
         format: input.data.format ?? 'md',
         source: input.data.source ?? 'paste',
+        status: 'draft',
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await docs.put(id, doc)
+      send(res, 201, { ok: true, item: doc })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/docs/import') {
+      const body = (await readJson(req)) as { fileName?: unknown; base64?: unknown }
+      const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : ''
+      if (typeof body.base64 !== 'string' || body.base64.trim().length === 0) {
+        throw new HttpError(422, '缺少文件内容（base64）')
+      }
+      if (body.base64.length > 8 * 1024 * 1024) throw new HttpError(413, '上传文件过大（上限约 6MB）')
+      let buffer: Buffer
+      try {
+        buffer = Buffer.from(body.base64, 'base64')
+      } catch {
+        throw new HttpError(422, '文件内容不是合法的 base64')
+      }
+      if (buffer.length === 0) throw new HttpError(422, '上传文件为空')
+      const lower = fileName.toLowerCase()
+      let format: 'md' | 'txt' | 'json' | 'yaml' | 'docx' = 'txt'
+      let content = ''
+      if (lower.endsWith('.docx') || isDocxFileName(fileName)) {
+        format = 'docx'
+        try {
+          content = extractDocxText(buffer)
+        } catch (error) {
+          throw new HttpError(422, error instanceof Error ? error.message : 'DOCX 解析失败')
+        }
+      } else {
+        content = buffer.toString('utf8')
+        if (content.includes('\u0000')) throw new HttpError(422, '文件看起来是二进制格式，仅支持 .md/.txt/.json/.yaml/.docx')
+        if (lower.endsWith('.md') || lower.endsWith('.markdown')) format = 'md'
+        else if (lower.endsWith('.json')) format = 'json'
+        else if (lower.endsWith('.yaml') || lower.endsWith('.yml')) format = 'yaml'
+      }
+      if (content.trim().length === 0) throw new HttpError(422, '文档中没有可导入的文字内容')
+      if (content.length > 200_000) throw new HttpError(422, `文档正文过长（${content.length} 字符，上限 200000）`)
+      const bareName = fileName.replace(/\.[^.]+$/, '').trim()
+      const title = (bareName.length > 0 ? bareName : '导入文档').slice(0, 200)
+      const at = nowIso()
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'doc')
+      const doc: Doc = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        title,
+        content,
+        format,
+        source: 'file',
         status: 'draft',
         createdAt: at,
         updatedAt: at,

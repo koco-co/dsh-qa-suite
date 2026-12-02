@@ -526,3 +526,10 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 
 - `Run.analysis` 增 `cause: 'case' | 'env' | 'product'`（默认 `product`）：AI 失败归因先做三因归类（用例问题 / 环境问题 / 产品缺陷），再给摘要/根因/证据/建议；归因提示词要求 cause 只能取三值之一。
 - 运行报告（Markdown/HTML）、运行详情归因面板均展示「归类」及对应徽标；旧运行记录无 cause 时按产品缺陷展示。
+
+## 25. 增补（2026-12-03，v1.3 知识库文档导入）
+
+- `Doc.format` 增 `docx`：新增 `POST /qa/api/docs/import`，body `{ fileName?, base64 }`（base64 上限约 6MB）。
+- 支持格式：`.md/.markdown` → md，`.txt` → txt，`.json` → json，`.yaml/.yml` → yaml，`.docx` → docx（host 内纯 Node 解析：手写 ZIP 中央目录读取 + `word/document.xml` 转纯文本，不引入第三方依赖，见 `src/host/docx.ts`；上限 ZIP 20MB / 解压正文 5MB）。
+- 语义：文档以 `status='draft'`、`source='file'` 入库，标题取文件名（去扩展名，缺省「导入文档」）；正文上限 200,000 字符；空文件/二进制内容/损坏 DOCX 返回 422；不支持 `.doc` 老格式、加密文档、图片与批注。
+- 前端：项目文档页「上传文档」按钮（FileReader → base64 → 上述接口），导入成功提示编号/格式/字符数并刷新列表。

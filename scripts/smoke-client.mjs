@@ -338,6 +338,11 @@ for (const expected of [
 }
 assert(!clientBundleText.includes('qa-defect-blank-undefined'), 'bundle leaked undefined class names')
 
+// v1.3：知识库上传文档（txt/md/json/yaml/docx）。
+for (const expected of ['上传文档', '导入中…', '已导入', '.docx']) {
+  assert(clientBundleText.includes(expected), `docs import UI is missing ${JSON.stringify(expected)}`)
+}
+
 // Web 模块默认关闭，默认 SSR 视图到不了；用 initialView 显式启用 web 并渲染子页。
 const renderView = (pageId) =>
   renderToStaticMarkup(

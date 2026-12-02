@@ -11,7 +11,7 @@ import { z } from 'zod'
 
 export const CREATED_BY = z.enum(['human', 'ai'])
 export const DOC_SOURCE = z.enum(['paste', 'file', 'openapi'])
-export const DOC_FORMAT = z.enum(['md', 'txt', 'json', 'yaml'])
+export const DOC_FORMAT = z.enum(['md', 'txt', 'json', 'yaml', 'docx'])
 export const DOC_STATUS = z.enum(['draft', 'confirmed'])
 export const TP_CATEGORY = z.enum(['functional', 'api', 'web', 'perf', 'security', 'compat'])
 export const TP_PRIORITY = z.enum(['P0', 'P1', 'P2', 'P3'])

@@ -914,6 +914,35 @@ window.__ModuleLoader__.load({
       const [content, setContent] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
+      const [importBusy, setImportBusy] = useState(false)
+      const [importMessage, setImportMessage] = useState<string | null>(null)
+      const fileRef = React.useRef<HTMLInputElement | null>(null)
+
+      const importFile = async (file: File): Promise<void> => {
+        setImportBusy(true)
+        setError(null)
+        setImportMessage(null)
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(String(reader.result ?? ''))
+            reader.onerror = () => reject(new Error('读取文件失败'))
+            reader.readAsDataURL(file)
+          })
+          const base64 = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : dataUrl
+          const data = await call('/qa/api/docs/import', {
+            method: 'POST',
+            body: JSON.stringify({ fileName: file.name, base64 }),
+          })
+          setImportMessage(`已导入 ${data.item.id}（${data.item.format}，${String(data.item.content ?? '').length} 字符）`)
+          docs.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setImportBusy(false)
+          if (fileRef.current) fileRef.current.value = ''
+        }
+      }
 
       const submit = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault()
@@ -949,7 +978,36 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, `需求文档（${items.length}）`), h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建文档')),
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, `需求文档（${items.length}）`),
+            h(
+              'div',
+              { className: 'qa-row' },
+              h(
+                'button',
+                {
+                  className: 'qa-btn',
+                  disabled: importBusy,
+                  onClick: () => fileRef.current?.click(),
+                },
+                importBusy ? '导入中…' : '上传文档',
+              ),
+              h('input', {
+                ref: fileRef,
+                type: 'file',
+                accept: '.md,.markdown,.txt,.json,.yaml,.yml,.docx',
+                style: { display: 'none' },
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                  const file = event.target.files?.[0]
+                  if (file) void importFile(file)
+                },
+              }),
+              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建文档'),
+            ),
+          ),
+          importMessage ? h('div', { className: 'qa-hint' }, importMessage) : null,
           items.length > 0
             ? h(
                 'table',
