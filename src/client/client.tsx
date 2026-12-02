@@ -128,9 +128,32 @@ const CSS_TEXT = `
 .qa-bar-label { font-size:10px; color:#9ca3af; white-space:nowrap; }
 .qa-donut-body { display:flex; align-items:center; gap:18px; padding:18px 16px; flex-wrap:wrap; }
 .qa-donut-legend { display:flex; flex-direction:column; gap:8px; font-size:12px; }
+/* 用例节点流：步骤编排 + 执行进度流水（逐节点结果） */
+.qa-drawer-flow { width:520px; }
+.qa-flow { display:flex; flex-direction:column; }
+.qa-flow-item { display:flex; gap:10px; }
+.qa-flow-rail { flex:0 0 28px; display:flex; flex-direction:column; align-items:center; }
+.qa-flow-node { flex:0 0 auto; width:26px; height:26px; border-radius:999px; display:flex; align-items:center; justify-content:center; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; font-weight:600; background:#eef4fb; color:#247bbf; border:1px solid #d5e5f5; }
+.qa-flow-node-pass { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
+.qa-flow-node-fail { background:#fef2f2; color:#b91c1c; border-color:#fecaca; }
+.qa-flow-connector { width:1px; flex:1 1 auto; min-height:10px; background:#e5e7eb; }
+.qa-flow-body { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:6px; padding-bottom:12px; }
+.qa-flow-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.qa-flow-title { font-size:12px; font-weight:600; }
+.qa-flow-meta { font-size:11px; color:#6b7280; }
+.qa-flow-toggle { appearance:none; border:0; background:transparent; padding:0; font-size:11px; color:#247bbf; cursor:pointer; }
+.qa-flow-detail { display:flex; flex-direction:column; gap:8px; padding:8px 10px; border:1px dashed #e2e6ec; border-radius:8px; background:#fbfcfe; }
+.qa-flow-actions { display:flex; gap:4px; margin-left:auto; }
+.qa-flow-actions .qa-btn { padding:2px 8px; }
+.qa-step-editor { display:flex; flex-direction:column; gap:8px; padding:10px 12px; border:1px solid #eef0f3; border-radius:8px; background:#fbfcfe; }
+.qa-step-editor-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.qa-step-grid { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:8px; }
+.qa-run-summary { display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+.qa-run-total { font-size:18px; font-weight:600; }
 @media (max-width: 980px) {
   .qa-chart-grid { grid-template-columns:1fr; }
-  .qa-drawer, .qa-drawer-wide { width:100vw; }
+  .qa-drawer, .qa-drawer-wide, .qa-drawer-flow { width:100vw; }
+  .qa-step-grid { grid-template-columns:1fr; }
 }
 `
 
@@ -307,6 +330,8 @@ window.__ModuleLoader__.load({
       title: string
       subtitle?: string
       wide?: boolean
+      /** 用例节点流编排 / 执行结果抽屉：520px（与既有 wide 560px 区分）。 */
+      flow?: boolean
       headerExtra?: React.ReactNode
       onClose: () => void
       children?: React.ReactNode
@@ -324,7 +349,7 @@ window.__ModuleLoader__.load({
         h(
           'aside',
           {
-            className: `qa-drawer${props.wide ? ' qa-drawer-wide' : ''}`,
+            className: `qa-drawer${props.wide ? ' qa-drawer-wide' : ''}${props.flow ? ' qa-drawer-flow' : ''}`,
             role: 'dialog',
             'aria-modal': 'true',
             'aria-label': props.title,
@@ -1322,6 +1347,834 @@ window.__ModuleLoader__.load({
     }
 
     // ---------------------------------------------------------------------
+    // COMPOSE 用例编排：节点流（Scenario）列表 / 步骤编排抽屉 / 执行进度与结果
+    // ---------------------------------------------------------------------
+
+    interface ScenarioStepRecord {
+      nodeId: string
+      name: string
+      kind: 'request' | 'wait'
+      interfaceId: string | null
+      waitMs: number
+      assertions: ApiAssertion[]
+      extracts: ApiExtract[]
+    }
+
+    interface ScenarioRecord {
+      id: string
+      name: string
+      description: string
+      steps: ScenarioStepRecord[]
+      status: string
+      updatedAt: string
+    }
+
+    interface ScenarioRunStep {
+      index: number
+      nodeId: string
+      name: string
+      kind: string
+      status: string
+      statusCode: number | null
+      ms: number
+      assertions: RunAssertion[]
+      extracted: Record<string, string>
+      error: string | null
+    }
+
+    interface ScenarioRunRecord extends RunRecord {
+      environmentId: string | null
+      steps: ScenarioRunStep[]
+    }
+
+    interface ScenarioResultData {
+      runId: string
+      status: string
+      error: string | null
+      ms: number
+      environmentId: string | null
+      steps: ScenarioRunStep[]
+    }
+
+    interface StepDraft {
+      kind: 'request' | 'wait'
+      interfaceId: string
+      name: string
+      waitMs: string
+    }
+
+    const STEP_KIND_LABEL: Record<string, string> = { request: '调用接口', wait: '等待' }
+    const WAIT_MAX_MS = 10_000
+    /** 与 host 的 scenarioStepInput 上限一致（steps.max(30)）。 */
+    const MAX_SCENARIO_STEPS = 30
+
+    const emptyStepDraft = (): StepDraft => ({ kind: 'request', interfaceId: '', name: '', waitMs: '0' })
+
+    const clampWaitMs = (text: string): number => {
+      const value = Number(text)
+      if (!Number.isFinite(value)) return 0
+      return Math.max(0, Math.min(WAIT_MAX_MS, Math.round(value)))
+    }
+
+    const stepDraftPayload = (step: StepDraft): Record<string, unknown> => {
+      const payload: Record<string, unknown> = { kind: step.kind }
+      const name = step.name.trim()
+      if (name) payload.name = name
+      if (step.kind === 'wait') {
+        payload.interfaceId = null
+        payload.waitMs = clampWaitMs(step.waitMs)
+      } else {
+        payload.interfaceId = step.interfaceId || null
+        payload.waitMs = 0
+      }
+      return payload
+    }
+
+    const scenarioRunUrl = (scenarioId: string): string => `scenario://${scenarioId}`
+
+    const runsOfScenario = (runs: ScenarioRunRecord[], scenarioId: string): ScenarioRunRecord[] =>
+      runs.filter((run) => run.request?.url === scenarioRunUrl(scenarioId))
+
+    const runToResultData = (run: ScenarioRunRecord): ScenarioResultData => ({
+      runId: run.id,
+      status: run.status,
+      error: run.error,
+      ms: (run.steps ?? []).reduce((sum, step) => sum + (Number.isFinite(step.ms) ? step.ms : 0), 0),
+      environmentId: run.environmentId ?? null,
+      steps: run.steps ?? [],
+    })
+
+    /** 只聚合各节点自己提取的变量；result.extracted 是环境变量全集，不在这里展示。 */
+    const mergeExtracted = (steps: ScenarioRunStep[]): Array<[string, string]> => {
+      const merged = new Map<string, string>()
+      for (const step of steps) {
+        for (const [key, value] of Object.entries(step.extracted ?? {})) merged.set(key, String(value))
+      }
+      return Array.from(merged.entries())
+    }
+
+    /** 执行结果：总状态 + 逐节点进度流水（失败节点默认展开断言明细）。 */
+    function ScenarioResultView(props: { data: ScenarioResultData; envName: string }): JSX.Element {
+      const data = props.data
+      const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+      const extracted = mergeExtracted(data.steps)
+      const isOpen = (step: ScenarioRunStep, index: number): boolean => {
+        const key = `${step.nodeId}-${index}`
+        const saved = expanded[key]
+        return typeof saved === 'boolean' ? saved : step.status !== 'passed'
+      }
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(
+          'div',
+          { className: 'qa-run-summary' },
+          h(Badge, { status: data.status }),
+          h('span', { className: 'qa-hint' }, '总耗时 ', h('span', { className: 'qa-run-total' }, `${data.ms}ms`)),
+          h('span', { className: 'qa-hint' }, '执行环境 ', h('span', { className: 'qa-mono' }, props.envName || '—')),
+          h('span', { className: 'qa-hint' }, '运行编号 ', h('span', { className: 'qa-mono' }, data.runId)),
+        ),
+        data.error ? h('div', { className: 'qa-error' }, data.error) : null,
+        data.steps.length === 0
+          ? h(Empty, { text: '本次执行没有产生节点结果。' })
+          : h(
+              'div',
+              { className: 'qa-flow' },
+              data.steps.map((step, index) =>
+                h(
+                  'div',
+                  { key: `${step.nodeId}-${index}`, className: 'qa-flow-item' },
+                  h(
+                    'div',
+                    { className: 'qa-flow-rail' },
+                    h('span', { className: `qa-flow-node${step.status === 'passed' ? ' qa-flow-node-pass' : ' qa-flow-node-fail'}` }, step.nodeId),
+                    index === data.steps.length - 1 ? null : h('span', { className: 'qa-flow-connector' }),
+                  ),
+                  h(
+                    'div',
+                    { className: 'qa-flow-body' },
+                    h(
+                      'div',
+                      { className: 'qa-flow-line' },
+                      h('span', { className: 'qa-flow-title' }, step.name || step.nodeId),
+                      h('span', { className: 'qa-hint' }, STEP_KIND_LABEL[step.kind] ?? step.kind),
+                      h(Badge, { status: step.status }),
+                      h('span', { className: 'qa-flow-meta' }, '状态码 ', h('span', { className: 'qa-mono' }, step.statusCode == null ? '—' : String(step.statusCode))),
+                      h('span', { className: 'qa-flow-meta' }, '耗时 ', h('span', { className: 'qa-mono' }, `${Math.round(step.ms)}ms`)),
+                      h(
+                        'button',
+                        {
+                          className: 'qa-flow-toggle',
+                          onClick: () => {
+                            const key = `${step.nodeId}-${index}`
+                            setExpanded((prev) => {
+                              const current = typeof prev[key] === 'boolean' ? prev[key] : step.status !== 'passed'
+                              return { ...prev, [key]: !current }
+                            })
+                          },
+                        },
+                        isOpen(step, index) ? '收起' : '展开',
+                      ),
+                    ),
+                    isOpen(step, index)
+                      ? h(
+                          'div',
+                          { className: 'qa-flow-detail' },
+                          step.error ? h('div', { className: 'qa-error' }, step.error) : null,
+                          step.assertions.length > 0
+                            ? h(
+                                React.Fragment,
+                                null,
+                                h('div', { className: 'qa-hint' }, `断言（${step.assertions.length}）`),
+                                h(AssertionsTable, { items: step.assertions }),
+                              )
+                            : h('div', { className: 'qa-hint' }, '本次节点没有断言。'),
+                          Object.keys(step.extracted ?? {}).length > 0
+                            ? h(
+                                React.Fragment,
+                                null,
+                                h('div', { className: 'qa-hint' }, '提取变量'),
+                                h(
+                                  'dl',
+                                  { className: 'qa-kv' },
+                                  Object.entries(step.extracted ?? {}).map(([key, value]) => h(Kv, { key, label: key }, h('span', { className: 'qa-mono' }, String(value)))),
+                                ),
+                              )
+                            : null,
+                        )
+                      : null,
+                  ),
+                ),
+              ),
+            ),
+        extracted.length > 0
+          ? h(
+              'div',
+              null,
+              h('div', { className: 'qa-hint' }, '提取变量'),
+              h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '变量'), h('th', null, '值'))),
+                h(
+                  'tbody',
+                  null,
+                  extracted.map(([key, value]) => h('tr', { key }, h('td', { className: 'qa-mono' }, key), h('td', { className: 'qa-mono qa-break' }, value))),
+                ),
+              ),
+            )
+          : null,
+      )
+    }
+
+    /** 历史执行：最近 5 条记录，点击展开对应执行结果。 */
+    function ScenarioHistory(props: {
+      scenarioId: string
+      runs: ScenarioRunRecord[]
+      envName: (environmentId: string | null) => string
+    }): JSX.Element {
+      const [openId, setOpenId] = useState<string | null>(null)
+      const items = runsOfScenario(props.runs, props.scenarioId).slice(0, 5)
+      const openRun = items.find((run) => run.id === openId) ?? null
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        items.length === 0
+          ? h('div', { className: 'qa-hint' }, '还没有执行记录。')
+          : h(
+              'table',
+              { className: 'qa-table' },
+              h('thead', null, h('tr', null, h('th', null, '节点流'), h('th', null, '运行'), h('th', null, '状态'), h('th', null, '时间'), h('th', null, '操作'))),
+              h(
+                'tbody',
+                null,
+                items.map((run) =>
+                  h(
+                    'tr',
+                    { key: run.id },
+                    h('td', { className: 'qa-mono' }, props.scenarioId),
+                    h('td', { className: 'qa-mono' }, run.id),
+                    h('td', null, h(Badge, { status: run.status })),
+                    h('td', { className: 'qa-hint' }, nowText(run.startedAt)),
+                    h(
+                      'td',
+                      null,
+                      h('button', { className: 'qa-btn', onClick: () => setOpenId(openId === run.id ? null : run.id) }, openId === run.id ? '收起' : '查看'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        openRun ? h(ScenarioResultView, { data: runToResultData(openRun), envName: props.envName(openRun.environmentId ?? null) }) : null,
+      )
+    }
+
+    /** 列表「执行」：选环境执行节点流，展示逐节点执行进度。 */
+    function ScenarioExecuteDrawer(props: { scenario: ScenarioRecord; onClose: () => void; onChanged: () => void }): JSX.Element {
+      const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
+      const [environmentId, setEnvironmentId] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const [outcome, setOutcome] = useState<ScenarioRunRecord | null>(null)
+      const envList = envs.data?.items ?? []
+      const envName = (id: string | null): string => {
+        if (!id) return '—'
+        const env = envList.find((item) => item.id === id)
+        return env ? env.name : id
+      }
+      const execute = async (): Promise<void> => {
+        setBusy(true)
+        setError(null)
+        try {
+          const data = await call(`/qa/api/scenarios/${props.scenario.id}/execute`, {
+            method: 'POST',
+            body: JSON.stringify({ environmentId }),
+          })
+          setOutcome(data.run as ScenarioRunRecord)
+          props.onChanged()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h(
+        Drawer,
+        {
+          title: `${props.scenario.id} 执行`,
+          subtitle: props.scenario.name,
+          flow: true,
+          headerExtra: h(Badge, { status: props.scenario.status }),
+          onClose: props.onClose,
+        },
+        h(ErrorBanner, { error: envs.error ?? error }),
+        h(
+          DrawerSection,
+          { title: '执行' },
+          envList.length === 0 ? h('div', { className: 'qa-hint' }, '还没有测试环境，先去「执行分析 → 测试环境」创建一个。') : null,
+          h(
+            'div',
+            { className: 'qa-row', style: { alignItems: 'flex-end' } },
+            h(
+              Field,
+              { label: '执行环境' },
+              h(
+                'select',
+                { value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value), 'aria-label': '执行环境' },
+                h('option', { value: '' }, '选择执行环境…'),
+                envList.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} ${env.name}`)),
+              ),
+            ),
+            h(
+              'button',
+              { className: 'qa-btn qa-btn-primary', disabled: busy || !environmentId, onClick: () => { void execute() } },
+              busy ? '执行中…' : outcome ? '再次执行' : '执行',
+            ),
+          ),
+          h('div', { className: 'qa-hint' }, `${props.scenario.steps.length} 个步骤按顺序执行，遇到失败停止；变量以 {{name}} 替换。`),
+        ),
+        outcome ? h(DrawerSection, { title: '执行结果' }, h(ScenarioResultView, { data: runToResultData(outcome), envName: envName(outcome.environmentId) })) : null,
+      )
+    }
+
+    /** 列表「查看结果」：最近一次执行结果 + 历史执行。 */
+    function ScenarioResultDrawer(props: {
+      scenario: ScenarioRecord
+      runs: ScenarioRunRecord[]
+      loading: boolean
+      error: string | null
+      envName: (environmentId: string | null) => string
+      onClose: () => void
+    }): JSX.Element {
+      const latest = runsOfScenario(props.runs, props.scenario.id)[0]
+      return h(
+        Drawer,
+        {
+          title: `${props.scenario.id} 执行结果`,
+          subtitle: props.scenario.name,
+          flow: true,
+          headerExtra: latest ? h(Badge, { status: latest.status }) : null,
+          onClose: props.onClose,
+        },
+        h(ErrorBanner, { error: props.error }),
+        !latest
+          ? h(Empty, { text: props.loading ? '加载中…' : '还没有执行记录，先执行一次。' })
+          : h(
+              React.Fragment,
+              null,
+              h(DrawerSection, { title: '执行结果' }, h(ScenarioResultView, { data: runToResultData(latest), envName: props.envName(latest.environmentId ?? null) })),
+              h(DrawerSection, { title: '历史执行' }, h(ScenarioHistory, { scenarioId: props.scenario.id, runs: props.runs, envName: props.envName })),
+            ),
+      )
+    }
+
+    /** 节点流编排抽屉：基本信息 + 步骤编排 + 执行 + 执行结果 + 历史执行。 */
+    function ScenarioEditor(props: { scenarioId: string | null; onClose: () => void; onChanged: () => void }): JSX.Element {
+      const detail = useLoad<{ item: ScenarioRecord } | null>(
+        () => (props.scenarioId ? call(`/qa/api/scenarios/${props.scenarioId}`) : Promise.resolve(null)),
+        [props.scenarioId],
+      )
+      const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
+      const runs = useLoad<{ items: ScenarioRunRecord[] }>(() => call('/qa/api/runs?kind=scenario&limit=100'), [])
+      const apis = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
+      const [current, setCurrent] = useState<ScenarioRecord | null>(null)
+      const [initialized, setInitialized] = useState<string | null>(null)
+      const [name, setName] = useState('')
+      const [description, setDescription] = useState('')
+      const [steps, setSteps] = useState<StepDraft[]>([])
+      const [busy, setBusy] = useState(false)
+      const [confirming, setConfirming] = useState(false)
+      const [running, setRunning] = useState(false)
+      const [environmentId, setEnvironmentId] = useState('')
+      const [error, setError] = useState<string | null>(null)
+      const [message, setMessage] = useState<string | null>(null)
+      const [outcome, setOutcome] = useState<ScenarioRunRecord | null>(null)
+
+      useEffect(() => {
+        const item = detail.data?.item
+        if (!item || initialized === item.id) return
+        setInitialized(item.id)
+        setCurrent(item)
+        setName(item.name)
+        setDescription(item.description ?? '')
+        setSteps(
+          item.steps.map((step) => ({
+            kind: step.kind,
+            interfaceId: step.interfaceId ?? '',
+            name: step.name,
+            waitMs: String(step.waitMs ?? 0),
+          })),
+        )
+      }, [detail.data, initialized])
+
+      const updateStep = (index: number, patch: Partial<StepDraft>): void =>
+        setSteps((prev) => prev.map((step, at) => (at === index ? { ...step, ...patch } : step)))
+      const addStep = (): void => setSteps((prev) => (prev.length >= MAX_SCENARIO_STEPS ? prev : [...prev, emptyStepDraft()]))
+      const removeStep = (index: number): void => setSteps((prev) => prev.filter((_, at) => at !== index))
+      const moveStep = (index: number, offset: number): void =>
+        setSteps((prev) => {
+          const target = index + offset
+          if (target < 0 || target >= prev.length) return prev
+          const next = prev.slice()
+          const tmp = next[index]
+          next[index] = next[target]
+          next[target] = tmp
+          return next
+        })
+
+      const savedSteps = current?.steps ?? []
+      const dirty = current
+        ? name.trim() !== current.name ||
+          description.trim() !== (current.description ?? '') ||
+          savedSteps.length !== steps.length ||
+          steps.some((step, index) => {
+            const saved = savedSteps[index]
+            if (!saved) return true
+            if (saved.kind !== step.kind) return true
+            if (step.kind === 'request') return (saved.interfaceId ?? '') !== step.interfaceId
+            return (saved.waitMs ?? 0) !== clampWaitMs(step.waitMs)
+          })
+        : false
+
+      const save = async (): Promise<void> => {
+        setError(null)
+        setMessage(null)
+        const trimmedName = name.trim()
+        if (!trimmedName) {
+          setError('请填写节点流名称。')
+          return
+        }
+        for (let index = 0; index < steps.length; index += 1) {
+          if (steps[index].kind === 'request' && !steps[index].interfaceId) {
+            setError(`第 ${index + 1} 步是调用接口，请选择接口。`)
+            return
+          }
+        }
+        if (!current && props.scenarioId) {
+          setError('节点流还在加载，请稍候再保存。')
+          return
+        }
+        setBusy(true)
+        try {
+          const payload = JSON.stringify({
+            name: trimmedName,
+            description: description.trim(),
+            steps: steps.map(stepDraftPayload),
+          })
+          const data = current
+            ? await call(`/qa/api/scenarios/${current.id}`, { method: 'PATCH', body: payload })
+            : await call('/qa/api/scenarios', { method: 'POST', body: payload })
+          const item = data.item as ScenarioRecord
+          setCurrent(item)
+          setInitialized(item.id)
+          setMessage('已保存')
+          props.onChanged()
+          runs.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const confirmScenario = async (): Promise<void> => {
+        if (!current) return
+        setConfirming(true)
+        setError(null)
+        try {
+          const data = await call(`/qa/api/scenarios/${current.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'confirmed' }) })
+          setCurrent(data.item as ScenarioRecord)
+          setMessage('已确认')
+          props.onChanged()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setConfirming(false)
+        }
+      }
+
+      const execute = async (): Promise<void> => {
+        if (!current || !environmentId || dirty) return
+        setRunning(true)
+        setError(null)
+        try {
+          const data = await call(`/qa/api/scenarios/${current.id}/execute`, {
+            method: 'POST',
+            body: JSON.stringify({ environmentId }),
+          })
+          setOutcome(data.run as ScenarioRunRecord)
+          runs.reload()
+          props.onChanged()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setRunning(false)
+        }
+      }
+
+      const apiItems = apis.data?.items ?? []
+      const envItems = envs.data?.items ?? []
+      const historyRuns = runs.data?.items ?? []
+      const envName = (id: string | null | undefined): string => {
+        if (!id) return '—'
+        const env = envItems.find((item) => item.id === id)
+        return env ? env.name : id
+      }
+      const headerExtra = h(
+        React.Fragment,
+        null,
+        current ? h(Badge, { status: current.status }) : null,
+        current && current.status === 'draft'
+          ? h(
+              'button',
+              { className: 'qa-btn qa-btn-primary', disabled: confirming || dirty || busy, onClick: () => { void confirmScenario() } },
+              confirming ? '确认中…' : '确认',
+            )
+          : null,
+      )
+
+      return h(
+        Drawer,
+        {
+          title: current ? `${current.id} 节点流编排` : '新建节点流',
+          subtitle: current ? current.name : '给节点流起名，再按顺序编排接口步骤。',
+          flow: true,
+          headerExtra,
+          onClose: props.onClose,
+        },
+        h(ErrorBanner, { error: detail.error ?? envs.error ?? runs.error ?? apis.error ?? error ?? null }),
+        message ? h('div', { className: 'qa-hint' }, message) : null,
+        props.scenarioId && !current
+          ? h(Empty, { text: detail.loading ? '加载中…' : '加载不到节点流。' })
+          : h(
+              React.Fragment,
+              null,
+              h(
+                DrawerSection,
+                { title: '基本信息' },
+                h(
+                  Field,
+                  { label: '名称' },
+                  h('input', { value: name, maxLength: 120, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：登录后修改收货地址' }),
+                ),
+                h(
+                  Field,
+                  { label: '说明（可选）' },
+                  h('textarea', { value: description, maxLength: 2000, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(event.target.value), placeholder: '节点流用途 / 前置条件…' }),
+                ),
+              ),
+              h(
+                DrawerSection,
+                { title: `步骤（${steps.length}）` },
+                steps.length === 0
+                  ? h('div', { className: 'qa-hint' }, '还没有步骤，点「添加步骤」开始编排。')
+                  : h(
+                      'div',
+                      { className: 'qa-stack' },
+                      steps.map((step, index) =>
+                        h(
+                          'div',
+                          { key: index, className: 'qa-step-editor' },
+                          h(
+                            'div',
+                            { className: 'qa-step-editor-head' },
+                            h('span', { className: 'qa-flow-node' }, `N${index + 1}`),
+                            h(
+                              'select',
+                              {
+                                value: step.kind,
+                                onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
+                                  updateStep(index, { kind: event.target.value === 'wait' ? 'wait' : 'request' }),
+                                'aria-label': `第 ${index + 1} 步类型`,
+                              },
+                              h('option', { value: 'request' }, '调用接口'),
+                              h('option', { value: 'wait' }, '等待'),
+                            ),
+                            h(
+                              'div',
+                              { className: 'qa-flow-actions' },
+                              h('button', { type: 'button', className: 'qa-btn', disabled: index === 0, onClick: () => moveStep(index, -1) }, '上移'),
+                              h('button', { type: 'button', className: 'qa-btn', disabled: index === steps.length - 1, onClick: () => moveStep(index, 1) }, '下移'),
+                              h('button', { type: 'button', className: 'qa-btn', onClick: () => removeStep(index) }, '删除'),
+                            ),
+                          ),
+                          step.kind === 'request'
+                            ? h(
+                                'div',
+                                { className: 'qa-step-grid' },
+                                h(
+                                  Field,
+                                  { label: '接口' },
+                                  h(
+                                    'select',
+                                    {
+                                      value: step.interfaceId,
+                                      onChange: (event: React.ChangeEvent<HTMLSelectElement>) => updateStep(index, { interfaceId: event.target.value }),
+                                      'aria-label': `第 ${index + 1} 步接口`,
+                                    },
+                                    h('option', { value: '' }, apiItems.length > 0 ? '选择接口…' : '还没有接口'),
+                                    apiItems.map((api) => h('option', { key: api.id, value: api.id }, `${api.method} ${api.path}`)),
+                                  ),
+                                ),
+                                h(
+                                  Field,
+                                  { label: '步骤名（可空，留空自动）' },
+                                  h('input', {
+                                    value: step.name,
+                                    maxLength: 120,
+                                    onChange: (event: React.ChangeEvent<HTMLInputElement>) => updateStep(index, { name: event.target.value }),
+                                    placeholder: '例如：前置 用户登录',
+                                  }),
+                                ),
+                              )
+                            : h(
+                                Field,
+                                { label: '等待毫秒（0–10000）' },
+                                h('input', {
+                                  type: 'number',
+                                  min: 0,
+                                  max: WAIT_MAX_MS,
+                                  step: 100,
+                                  value: step.waitMs,
+                                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => updateStep(index, { waitMs: event.target.value }),
+                                  'aria-label': `第 ${index + 1} 步等待毫秒`,
+                                }),
+                              ),
+                          step.kind === 'request' && apiItems.length === 0
+                            ? h('div', { className: 'qa-hint' }, '还没有接口，先去「接口资产 → 接口管理」导入或登记接口。')
+                            : null,
+                        ),
+                      ),
+                    ),
+                h(
+                  'div',
+                  { className: 'qa-row' },
+                  h(
+                    'button',
+                    { type: 'button', className: 'qa-btn', disabled: steps.length >= MAX_SCENARIO_STEPS, onClick: addStep },
+                    '添加步骤',
+                  ),
+                  h('span', { className: 'qa-hint' }, `步骤按 N1、N2… 顺序串行执行（最多 ${MAX_SCENARIO_STEPS} 个）。`),
+                ),
+              ),
+              h(
+                DrawerSection,
+                { title: '执行' },
+                current
+                  ? h(
+                      React.Fragment,
+                      null,
+                      envItems.length === 0 ? h('div', { className: 'qa-hint' }, '还没有测试环境，先去「执行分析 → 测试环境」创建一个。') : null,
+                      h(
+                        'div',
+                        { className: 'qa-row', style: { alignItems: 'flex-end' } },
+                        h(
+                          Field,
+                          { label: '执行环境' },
+                          h(
+                            'select',
+                            { value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value), 'aria-label': '执行环境' },
+                            h('option', { value: '' }, '选择执行环境…'),
+                            envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} ${env.name}`)),
+                          ),
+                        ),
+                        h(
+                          'button',
+                          { type: 'button', className: 'qa-btn qa-btn-primary', disabled: running || !environmentId || dirty, onClick: () => { void execute() } },
+                          running ? '执行中…' : outcome ? '再次执行' : '执行',
+                        ),
+                      ),
+                      dirty
+                        ? h('div', { className: 'qa-hint' }, '有未保存的修改：保存后再执行。')
+                        : h('div', { className: 'qa-hint' }, '执行使用已保存的节点流；失败即停止，变量以 {{name}} 传递。'),
+                    )
+                  : h('div', { className: 'qa-hint' }, '保存节点流后可选择执行环境并执行。'),
+              ),
+              outcome
+                ? h(DrawerSection, { title: '执行结果' }, h(ScenarioResultView, { data: runToResultData(outcome), envName: envName(outcome.environmentId) }))
+                : null,
+              current ? h(DrawerSection, { title: '历史执行' }, h(ScenarioHistory, { scenarioId: current.id, runs: historyRuns, envName })) : null,
+            ),
+        h(
+          'div',
+          { className: 'qa-form-actions' },
+          h('button', { type: 'button', className: 'qa-btn', onClick: props.onClose }, '取消'),
+          h('button', { type: 'button', className: 'qa-btn qa-btn-primary', disabled: busy, onClick: () => { void save() } }, busy ? '保存中…' : '保存'),
+        ),
+      )
+    }
+
+    /** 「测试用例」页：节点流列表 + 新建 / 编排 / 执行 / 查看结果。 */
+    function ScenarioPage(): JSX.Element {
+      const list = useLoad<{ items: ScenarioRecord[] }>(() => call('/qa/api/scenarios?limit=100'), [])
+      const interfaces = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
+      const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
+      const runs = useLoad<{ items: ScenarioRunRecord[] }>(() => call('/qa/api/runs?kind=scenario&limit=100'), [])
+      const [editor, setEditor] = useState<{ mode: 'create' } | { mode: 'edit'; id: string } | null>(null)
+      const [executeTarget, setExecuteTarget] = useState<ScenarioRecord | null>(null)
+      const [resultTarget, setResultTarget] = useState<ScenarioRecord | null>(null)
+      const [error, setError] = useState<string | null>(null)
+
+      const items = list.data?.items ?? []
+      const allRuns = runs.data?.items ?? []
+      const confirmed = items.filter((item) => item.status === 'confirmed').length
+      const weekStart = Date.now() - 7 * 24 * 60 * 60 * 1000
+      const weekRuns = allRuns.filter((run) => {
+        const at = new Date(run.startedAt).getTime()
+        return !Number.isNaN(at) && at >= weekStart
+      })
+      const latestByScenario = new Map<string, ScenarioRunRecord>()
+      for (const run of allRuns) {
+        const url = run.request?.url ?? ''
+        if (!url.startsWith('scenario://')) continue
+        const id = url.slice('scenario://'.length)
+        if (!latestByScenario.has(id)) latestByScenario.set(id, run)
+      }
+      const envName = (id: string | null): string => {
+        if (!id) return '—'
+        const env = (envs.data?.items ?? []).find((item) => item.id === id)
+        return env ? env.name : id
+      }
+      const reloadAll = (): void => {
+        list.reload()
+        runs.reload()
+      }
+      const confirmScenario = async (scenario: ScenarioRecord): Promise<void> => {
+        setError(null)
+        try {
+          await call(`/qa/api/scenarios/${scenario.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'confirmed' }) })
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      }
+
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: list.error ?? runs.error ?? envs.error ?? interfaces.error ?? error ?? null }),
+        h(
+          'div',
+          { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
+          h('span', { className: 'qa-hint' }, '选执行环境运行节点流，失败节点会展开断言明细。'),
+          h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setEditor({ mode: 'create' }) }, '新建节点流'),
+        ),
+        h(
+          'div',
+          { className: 'qa-grid', style: { gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' } },
+          h(StatCard, { label: '节点流数量', value: items.length, hint: '已编排的接口节点流' }),
+          h(StatCard, { label: '已确认', value: confirmed, hint: '草稿确认后生效' }),
+          h(StatCard, { label: '近 7 天执行次数', value: weekRuns.length, hint: '按开始时间统计' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, `节点流（${items.length}）`),
+            h('button', { className: 'qa-btn', onClick: reloadAll }, '刷新'),
+          ),
+          list.loading && items.length === 0
+            ? h(Empty, { text: '加载中…' })
+            : items.length === 0
+              ? h(Empty, { text: '还没有节点流，新建一个从两个接口开始。' })
+              : h(
+                  'table',
+                  { className: 'qa-table' },
+                  h(
+                    'thead',
+                    null,
+                    h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '步骤数'), h('th', null, '状态'), h('th', null, '更新时间'), h('th', null, '操作')),
+                  ),
+                  h(
+                    'tbody',
+                    null,
+                    items.map((scenario) => {
+                      const latest = latestByScenario.get(scenario.id)
+                      return h(
+                        'tr',
+                        { key: scenario.id },
+                        h('td', { className: 'qa-mono' }, scenario.id),
+                        h('td', null, scenario.name, scenario.description ? h('div', { className: 'qa-hint' }, scenario.description) : null),
+                        h('td', { className: 'qa-hint' }, `${scenario.steps.length} 个步骤`),
+                        h('td', null, h(Badge, { status: scenario.status })),
+                        h('td', { className: 'qa-hint' }, nowText(scenario.updatedAt)),
+                        h(
+                          'td',
+                          { className: 'qa-table-actions', style: { flexWrap: 'wrap' } },
+                          h('button', { className: 'qa-btn', onClick: () => setEditor({ mode: 'edit', id: scenario.id }) }, '打开编排'),
+                          h('button', { className: 'qa-btn', onClick: () => setExecuteTarget(scenario) }, '执行'),
+                          latest ? h('button', { className: 'qa-btn', onClick: () => setResultTarget(scenario) }, '查看结果') : null,
+                          scenario.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => { void confirmScenario(scenario) } }, '确认') : null,
+                        ),
+                      )
+                    }),
+                  ),
+                ),
+        ),
+        editor
+          ? h(ScenarioEditor, {
+              scenarioId: editor.mode === 'edit' ? editor.id : null,
+              onClose: () => setEditor(null),
+              onChanged: reloadAll,
+            })
+          : null,
+        executeTarget ? h(ScenarioExecuteDrawer, { scenario: executeTarget, onClose: () => setExecuteTarget(null), onChanged: reloadAll }) : null,
+        resultTarget
+          ? h(ScenarioResultDrawer, {
+              scenario: resultTarget,
+              runs: allRuns,
+              loading: runs.loading,
+              error: runs.error,
+              envName,
+              onClose: () => setResultTarget(null),
+            })
+          : null,
+      )
+    }
+
+    // ---------------------------------------------------------------------
     // 模块化信息架构（IA）：7 个平级入口 = 7 个模块页
     // 模块页 = 顶部标题区 + 模块内二级导航（分组 eyebrow + 中文）+ 右侧内容区
     // ---------------------------------------------------------------------
@@ -1785,7 +2638,7 @@ window.__ModuleLoader__.load({
             eyebrow: 'COMPOSE',
             title: '用例编排',
             items: [
-              { id: 'api-cases', label: '测试用例' },
+              { id: 'api-cases', label: '测试用例', subtitle: '用节点编排接口用例：前置 → 主接口 → 后置。' },
               { id: 'business-flows', label: '业务流程' },
               { id: 'fixtures', label: '测试夹具' },
             ],
@@ -1922,6 +2775,7 @@ window.__ModuleLoader__.load({
       cases: CasesTab,
       'api-overview': ApiOverviewPage,
       interfaces: InterfacesTab,
+      'api-cases': ScenarioPage,
       environments: EnvironmentsTab,
       reports: RunsTab,
       'web-overview': WebOverviewPage,

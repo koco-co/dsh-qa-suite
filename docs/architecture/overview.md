@@ -111,8 +111,11 @@ examples/target/         # 演示靶场（零依赖 Node http）
 - 每个模块页 = 顶部标题 + 模块内二级导航（英文 eyebrow + 中文分组，如 `WORKSPACE 测试工作台`）
   + 右侧内容区；模块内切换用 `useState`，无 URL 路由；只渲染当前 active 页面（面板常驻）。
 - 已接真实数据：项目概览、知识库、测试点、测试用例、接口管理、测试环境、测试报告、
-  接口测试概览（真实 KPI + 最近运行）；其余页面按视频保留标题与分组，空态一句说明，
-  不展示假数据；缺陷管理按视频留白（空 region）。
+  接口测试概览（真实 KPI + 最近运行）、节点流「测试用例」页（接口模块 COMPOSE 分组：
+  节点流列表 / 520px 编排抽屉（request/wait 步骤增删改排序）/ 选环境执行 / 逐节点执行进度与断言 /
+  历史执行）；其余页面按视频保留标题与分组，空态一句说明，不展示假数据；缺陷管理按视频留白（空 region）。
+- 节点流执行进度：`ScenarioResultView` 按 `run.steps[]` 渲染 N1…Nn 流水，失败节点默认展开
+  `AssertionsTable`，提炼「提取变量」聚合展示；执行与查看结果共用该视图。
 - 组件：React 18.3.1 + 自研轻组件与 `qa-*` 样式（`ensureStyle` 注入），无图表库依赖；
   内置 primitives 与 echarts 等后续按需接入，避免 client 产物体积失控。
 - 数据访问：`fetch(new URL('qa/api/…', document.baseURI))`，先取 `/qa/api/bootstrap` 的

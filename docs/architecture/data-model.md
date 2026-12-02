@@ -258,5 +258,5 @@ Defect: open ──▶ in_progress ──▶ resolved ──▶ closed
 5. 编号计数器放 `Project.counters`；host 单进程可接受，导入时重排编号。
 
 实现进度：M1 `projects/docs/testpoints/cases/settings`、M2 `interfaces/environments/runs` 已按本模型实现；
-M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点流执行器与 API 已落地，节点流页面待做；
+M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点流执行器/API/页面（列表、编排、执行进度、历史）已落地；
 `RunResult/Defect/WebScript` 在 M3–M4 落地。

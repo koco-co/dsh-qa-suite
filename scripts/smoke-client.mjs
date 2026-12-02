@@ -10,6 +10,7 @@
  * Run: pnpm build && node scripts/smoke-client.mjs
  */
 
+import { readFile } from 'node:fs/promises'
 import { renderToStaticMarkup } from 'react-dom/server'
 import React from 'react'
 
@@ -231,6 +232,15 @@ const defectHtml = renderPanel('defect-management')
 if (!defectHtml.includes('aria-label="缺陷管理"')) throw new Error(`defect panel is missing aria-label: ${defectHtml}`)
 const defectText = defectHtml.replace(/<[^>]*>/g, '').trim()
 if (defectText !== '') throw new Error(`defect panel must be blank, got text: ${JSON.stringify(defectText)}`)
+
+// 「测试用例」页（api-cases）不是模块默认 landing，服务端渲染到不了；
+// 改为断言构建产物里确实带节点流页面的关键文案，防止组件没接进 renderer / 被 tree-shake。
+// esbuild 默认把非 ASCII 转成 \uXXXX，先还原再匹配。
+const clientBundle = await readFile(new URL('../dist/client/client.js', import.meta.url), 'utf8')
+const clientBundleText = clientBundle.replace(/\\u([0-9a-fA-F]{4})/g, (_all, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
+for (const expected of ['新建节点流', '还没有节点流，新建一个从两个接口开始。', '执行结果', '提取变量', '历史执行']) {
+  if (!clientBundleText.includes(expected)) throw new Error(`api-cases node flow page is missing ${JSON.stringify(expected)}`)
+}
 
 console.log('client smoke ok')
 console.log(`module id: ${captured.id}`)
