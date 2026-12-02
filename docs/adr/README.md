@@ -11,7 +11,7 @@
 | ADR-0002 | v1 范围：纵向闭环（项目/用例 + 接口 + Web + 缺陷）；APP/性能/数据库移出 v1 | 6–8 周工时预算下闭环优先；三大模块依赖缺失 | Accepted | 2026-12-02 |
 | ADR-0003 | 前端：原生 React 18 client + DSH primitives + 主题 token，不用 iframe | 主题/布局/常驻面板一致；iframe 割裂且调试链路长 | Accepted | 2026-12-02 |
 | ADR-0004 | 数据：`storageDomain` JSON per-record 为唯一真相；SQLite 推迟 | DSH 已内置存储服务；Electron Node 24.21 对原生模块有兼容风险 | Accepted（推翻早期 SQLite 决定） | 2026-12-02 |
-| ADR-0005 | AI：独立「QA 测试模式」preset + `qa.*` 工具 + host 侧 `ctx.llm.stream` | 工具 schema 不污染普通会话；页面按钮不依赖会话 | Accepted | 2026-12-02 |
+| ADR-0005 | AI：独立「测试模式」preset + `qa.*` 工具 + host 侧 `ctx.llm.stream` | 工具 schema 不污染普通会话；页面按钮不依赖会话 | Accepted | 2026-12-02 |
 | ADR-0006 | 执行：host 通过 `ctx.subprocess` 拉起 runner 子进程，`ctx.jobs` 后台任务 + SSE 进度 | 隔离崩溃；取消/超时可控；与 UI 解耦 | Accepted（接口调试改由 ADR-0014 在 host 内 fetch；子进程保留给 M3 Web 执行） | 2026-12-02 |
 | ADR-0007 | 靶场：`examples/target` 自建 Node 单进程电商 API + 极简 Web，一键启动 | 零外部依赖、可故意造缺陷、可复现 | Accepted | 2026-12-02 |
 | ADR-0008 | 接口场景：用例节点流（前置→主接口→后置，串行），不做通用编排 | 覆盖主流接口用例形态；分支/循环推迟 v1.2 | Accepted | 2026-12-02 |
@@ -21,6 +21,7 @@
 | ADR-0012 | 密钥与接口鉴权：密钥只存 DSH credentials 引用；自定义路由仅 127.0.0.1 + 本机令牌 | 无内建鉴权；密钥不得落库/落日志 | Accepted（Round 3 确认） | 2026-12-02 |
 | ADR-0013 | M0 用纯 JS 直出版本（无构建链）；M1 起引入 TS 构建到 `dist/` | 最快验证安装/槽位/存储/路由链路；避免 M0 就搭构建脚手架 | Accepted | 2026-12-02 |
 | ADR-0014 | M2 接口执行器在 host 内 `fetch` 同步执行（超时/上限/5 断言/提取），仅回环地址；不做队列/SSE；runner 子进程只留给 M3 Web 执行 | 接口调试需要低延迟与变量链，子进程/队列在 M2 是过度设计；回环限制闭合本地安全红线 | Accepted | 2026-12-02 |
+| ADR-0015 | 信息架构复刻视频：7 个平级 `sidebar.panellist` 模块入口（项目测试管理 / 接口自动化测试 / web自动化测试 / APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理）+ 模块内二级导航，取代原「AI 测试平台」单入口 + 顶部页签 | 用户明确要求先复刻视频插件功能与文案，模块名沿用视频通俗叫法；单入口页签与视频结构差异大，不利于对照复刻 | Accepted（用户指令 m00781） | 2026-12-02 |
 
 ## 模板（新增大决策时复制）
 

@@ -61,7 +61,7 @@ cordis.patch.yml     # 向 DSH 组合树插入 qa-suite 插件
 src/shared/entities.ts   # 实体 + zod 输入契约 + 编号规则（host/client 单一来源）
 src/host/index.ts        # host 入口：name / inject / apply(ctx)、存储域、/qa/api 路由、preset 注册
 src/host/tools.ts        # qa.* 工具注册（10 个；薄 HTTP 客户端，复用 /qa/api 校验与编号）
-src/host/preset-agent.ts # 「QA 测试模式」preset 子插件：systemPrompt 区段（QA 铁律）
+src/host/preset-agent.ts # 「测试模式」preset 子插件：systemPrompt 区段（测试工作流）
 src/host/domain.ts       # qa_suite 存储域定义（表 ↔ 实体，版本 3 → 兼容 v1/v2）
 src/host/openapi.ts      # OpenAPI 3 JSON/YAML 解析（导入为接口草稿）
 src/host/executor.ts     # 接口执行器：fetch + 超时 + 5 种断言 + JSONPath/Regex 提取（仅回环）
@@ -92,24 +92,29 @@ examples/target/         # 演示靶场（零依赖 Node http）
    用 `ctx.subprocess.spawn(node dist/runner/main.js)`，runner 读取任务 JSON、逐行 NDJSON
    事件，host 汇总为 SSE 与结果存储。
 6. **AI 层**：`ctx.llm.stream()` 做测试点/用例生成、失败归因；界面按钮调用 host 端点；
-   另为「QA 测试模式」会话提供 10 个 `qa.*` 工具（文档/测试点/用例的查询与草稿创建、
+   另为「测试模式」会话提供 10 个 `qa.*` 工具（文档/测试点/用例的查询与草稿创建、
    `qa_set_status`；M2 增加 `qa_list_interfaces`、`qa_create_interfaces`、`qa_run_interface`，
    均带 output schema）。工具注册在宿主全局作用域（v1 所有会话可见；
    scope 化留待 preset 隔离修订）；工具内部调 `/qa/api/*`（loopback + 令牌），不二次打开
-   storageDomain。`qa-test-mode` preset 由 host 通过 `ctx.agentPresets.register` 注册，
-   子插件入口 `dsh-qa-suite/preset-agent` 仅 inject `systemPrompt` 并注册 QA 铁律区段；
+   storageDomain。`test-mode` preset 由 host 通过 `ctx.agentPresets.register` 注册，
+   子插件入口 `dsh-qa-suite/preset-agent` 仅 inject `systemPrompt` 并注册测试工作流区段；
    preset 注册失败只影响该入口，不阻断工作台（health 暴露 `preset.state`）。
 
 ## 5. client 结构
 
-- 注册 1 个 `sidebar.panellist` 入口（id `qa-suite`，标题「AI 测试平台」）+
-  1 个 keyed `main` 面板；先注册 main 再注册 panellist，id 必须一致。
-- 面板内部用「顶部页签 + hash 二级路由」切换 16 个页面；只渲染 active 页面（面板常驻）。
-  M2 已实现 7 个页签：概览 / 知识库 / 测试点 / 用例 / 接口 / 环境 / 运行。
-- 组件：React + `@deepseek-ai/dsh-client-ui-primitives`（Button/Modal/Toast 等）+ DSH 主题 token；
-  图表用 echarts（打包进 client.js）；表格/表单自研轻组件。
-- 数据访问：`fetch(new URL('qa/api/…', document.baseURI))`，统一封装错误与 loading；
-  运行进度用 EventSource 订阅 SSE，页面失焦时降频/断开。
+- 按 ADR-0015 复刻演示视频的信息架构：注册 7 个平级 `sidebar.panellist` 入口（id
+  `project-testing` / `api-testing` / `web-testing` / `app-testing` / `performance-testing` /
+  `database-testing` / `defect-management`，标题逐字用视频里的模块名），每个入口对应一个
+  keyed `main` 面板，id 必须一致；入口 order 为 −70…−64，保证排在 DSH 内置入口之后。
+- 每个模块页 = 顶部标题 + 模块内二级导航（英文 eyebrow + 中文分组，如 `WORKSPACE 测试工作台`）
+  + 右侧内容区；模块内切换用 `useState`，无 URL 路由；只渲染当前 active 页面（面板常驻）。
+- 已接真实数据：项目概览、知识库、测试点、测试用例、接口管理、测试环境、测试报告、
+  接口测试概览（真实 KPI + 最近运行）；其余页面按视频保留标题与分组，空态一句说明，
+  不展示假数据；缺陷管理按视频留白（空 region）。
+- 组件：React 18.3.1 + 自研轻组件与 `qa-*` 样式（`ensureStyle` 注入），无图表库依赖；
+  内置 primitives 与 echarts 等后续按需接入，避免 client 产物体积失控。
+- 数据访问：`fetch(new URL('qa/api/…', document.baseURI))`，先取 `/qa/api/bootstrap` 的
+  本机令牌再带 `X-QA-Token`；SSE 进度随 M3 运行中心引入。
 - 所有 AI 写操作走「草稿态」：AI 产出先落 draft，人工确认后生效（ADR-0011 已接受）。
 
 ## 6. 执行引擎（M2 在 host 内，M3 起 runner 子进程）
