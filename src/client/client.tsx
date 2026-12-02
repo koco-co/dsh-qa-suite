@@ -271,7 +271,7 @@ window.__ModuleLoader__.load({
     .qa-api-row-top { display:flex; align-items:flex-start; gap:16px; }
     .qa-api-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:6px; }
     .qa-api-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-    .qa-api-name { font-size:13px; font-weight:600; }
+    .qa-api-name { font-size:13px; font-weight:500; }
     .qa-api-source { font-size:11px; color:var(--dsw-alias-label-tertiary,#8a94a6); }
     .qa-api-meta { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
     .qa-api-actions { display:flex; align-items:center; gap:12px; flex:0 0 auto; padding-top:2px; }
@@ -393,10 +393,10 @@ window.__ModuleLoader__.load({
     .qa-module, .qa-page { color:var(--dsw-alias-label-primary,#161616); font-size:13px; -webkit-font-smoothing:antialiased; }
     .qa-workbench-top { align-items:center; gap:12px; padding:10px 24px; background:transparent; border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); }
     .qa-topnav { align-items:center; gap:2px; padding:2px; border-radius:14px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 5%, transparent); }
-    .qa-topnav-item { height:30px; padding:0 14px; border:0; border-radius:12px; font-size:13px; font-weight:500; line-height:1.2; color:var(--dsw-alias-label-secondary,#70696b); }
+    .qa-topnav-item { height:30px; padding:0 12px; border:0; border-radius:12px; font-size:14px; font-weight:500; line-height:20px; color:var(--dsw-alias-label-secondary,#70696b); }
     .qa-topnav-item:hover { color:var(--dsw-alias-label-primary,#161616); background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 5%, transparent); }
-    .qa-topnav-item-active { color:var(--dsw-alias-label-primary,#161616); background:var(--dsw-alias-bg-base,#fff); box-shadow:0 0 0 .5px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.04); font-weight:500; }
-    .qa-topnav-settings { height:30px; padding:0 12px; border-radius:12px; border:1px solid var(--dsw-alias-border-l3,#cfcfcf); background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-secondary,#70696b); font-weight:500; }
+    .qa-topnav-item-active { color:var(--dsw-alias-label-primary,#161616); background:var(--dsw-alias-bg-layer-3,#fff); box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l3,#cfcfcf); font-weight:500; }
+    .qa-topnav-settings { height:32px; padding:0 12px; border-radius:12px; border:.5px solid var(--dsw-alias-border-l3,#cfcfcf); background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-secondary,#70696b); font-weight:500; }
     .qa-topnav-settings:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.08)); color:var(--dsw-alias-label-primary,#161616); }
     .qa-module-head { padding:20px 24px 12px; border-bottom:0; }
     .qa-module-title { font-size:20px; font-weight:500; letter-spacing:0; color:var(--dsw-alias-label-primary,#161616); }
@@ -410,113 +410,208 @@ window.__ModuleLoader__.load({
     .qa-content-head { margin:0 0 14px; align-items:flex-start; }
     .qa-content-title { font-size:17px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
     .qa-content-sub { margin-top:4px; color:var(--dsw-alias-label-secondary,#70696b); font-size:12.5px; }
-    /* 按钮：原生 32px / 12px 圆角 / 13px 字号；主按钮用主题强调色 */
-    .qa-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 14px; border-radius:12px; border:1px solid var(--dsw-alias-border-l3,#cfcfcf); background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-primary,#161616); font-size:13px; font-weight:400; line-height:1; white-space:nowrap; transition:background .12s ease,border-color .12s ease; }
+    /* ===== v1.10 原生视觉对齐 =====
+       数值来源：DSH 官方 primitives CSS（_button_1ulci/_input_14sgc/_field_181ew/_pill_rs966/
+       _switch_1ik0f/_modal_1ytzq/_toast_af3m1）与内置「插件」「自动化任务」页实测；
+       颜色一律走 --dsw-alias-* 主题变量，暗色主题自动跟随。 */
+    .qa-content { max-width:1280px; margin:0 auto; width:100%; padding:22px 28px 40px; box-sizing:border-box; }
+    .qa-content-title { font-size:20px; font-weight:500; line-height:1.3; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-content-sub { margin-top:6px; color:var(--dsw-alias-label-secondary,#70696b); font-size:13px; line-height:1.65; }
+    .qa-module-head { padding:22px 28px 10px; max-width:1280px; margin:0 auto; width:100%; box-sizing:border-box; }
+    .qa-module { font-size:14px; line-height:22px; }
+    .qa-module-title { font-size:20px; font-weight:500; line-height:1.3; letter-spacing:0; color:var(--dsw-alias-label-primary,#161616); }
+    /* 按钮：原生 md 36px/12 圆角/14px，sm 28px/8 圆角/12px；次级按钮为发丝描边 */
+    .qa-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:36px; padding:0 14px; border:0; border-radius:var(--dsw-radius-md,12px); background:transparent; color:var(--dsw-alias-label-primary,#161616); font-size:14px; font-weight:400; line-height:22px; white-space:nowrap; cursor:pointer; box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l3,#cfcfcf); transition:background .12s ease, box-shadow .12s ease; }
     .qa-btn:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.08)); }
-    .qa-btn:active:not(:disabled) { background:var(--dsw-alias-interactive-bg-active,rgba(246,136,98,.26)); }
-    .qa-btn-primary { background:var(--dsw-alias-button-primary-fill,#d97757); border-color:transparent; color:var(--dsw-alias-label-on-color,#fff); }
+    .qa-btn:active:not(:disabled) { background:var(--dsw-alias-interactive-bg-active,rgba(6,6,6,.12)); }
+    .qa-btn-primary { background:var(--dsw-alias-button-primary-fill,#d97757); color:var(--dsw-alias-label-primary-foreground,#fff); box-shadow:none; }
     .qa-btn-primary:hover:not(:disabled) { background:var(--dsw-alias-button-primary-hover,#c46343); }
-    .qa-btn-sm { height:26px; padding:0 10px; font-size:12px; border-radius:9px; }
+    .qa-btn-danger { color:var(--dsw-alias-state-error-primary,#ec1313); box-shadow:inset 0 0 0 .5px color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 45%, transparent); }
+    .qa-btn-danger:hover:not(:disabled) { background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 8%, transparent); }
+    .qa-btn-sm { height:28px; padding:0 10px; font-size:12px; line-height:18px; border-radius:var(--dsw-radius-sm,8px); }
     .qa-btn:disabled { opacity:.4; cursor:not-allowed; }
+    .qa-btn:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary,#d97757); outline-offset:2px; }
     .qa-file-btn { position:relative; overflow:hidden; cursor:pointer; }
-    .qa-btn:focus-visible, .qa-input:focus-visible, .qa-select:focus-visible, .qa-subnav-item:focus-visible, .qa-topnav-item:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary,#d97757); outline-offset:2px; }
+    .qa-table-actions { gap:6px; }
+    .qa-table .qa-btn, .qa-table-actions .qa-btn, .qa-drawer .qa-table .qa-btn { height:28px; padding:0 10px; font-size:12px; border-radius:var(--dsw-radius-sm,8px); margin:0; }
     .qa-link { color:var(--dsw-alias-link,#bf6446); font-size:13px; border-radius:6px; }
-    .qa-link:hover { text-decoration:none; background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 8%, transparent); }
-    .qa-table-actions .qa-btn { height:26px; padding:0 9px; font-size:12px; border-radius:9px; }
-    /* 输入控件：32px / 12px 圆角 / 聚焦强调色描边 */
-    .qa-input, .qa-select, .qa-field input, .qa-field select, .qa-field textarea { height:32px; border-radius:12px; border:1px solid var(--dsw-alias-border-l3,#cfcfcf); background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-primary,#161616); font-size:13px; padding:0 12px; }
-    .qa-field textarea, .qa-input.qa-textarea { height:auto; min-height:84px; padding:9px 12px; line-height:1.6; }
-    .qa-input:focus, .qa-select:focus, .qa-field input:focus, .qa-field select:focus, .qa-field textarea:focus { outline:none; border-color:var(--dsw-alias-state-business-primary,#d97757); box-shadow:0 0 0 .5px var(--dsw-alias-state-business-primary,#d97757); }
+    .qa-link:hover { text-decoration:underline; }
+    /* 输入控件：原生 field 34px/12 圆角/发丝边框/13px；聚焦仅变强调色边框 */
+    .qa-input, .qa-select, .qa-field input, .qa-field select, .qa-field textarea, .qa-toolbar input, .qa-toolbar select { height:34px; border-radius:var(--dsw-radius-md,12px); border:.5px solid var(--dsw-alias-border-l4,#d9dde3); background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-primary,#161616); font-size:13px; line-height:1.5; padding:0 12px; }
+    .qa-field textarea, .qa-input.qa-textarea { height:auto; min-height:88px; padding:10px 12px; line-height:1.65; }
+    .qa-input:hover, .qa-select:hover, .qa-field input:hover, .qa-field select:hover, .qa-field textarea:hover, .qa-toolbar input:hover, .qa-toolbar select:hover { border-color:var(--dsw-alias-border-l3,#cfcfcf); }
+    .qa-input:focus, .qa-select:focus, .qa-field input:focus, .qa-field select:focus, .qa-field textarea:focus, .qa-toolbar input:focus, .qa-toolbar select:focus { outline:none; border-color:var(--dsw-alias-state-business-primary,#d97757); box-shadow:none; }
+    .qa-input::placeholder, .qa-field input::placeholder, .qa-field textarea::placeholder { color:var(--dsw-alias-label-dimmed,#b2acae); }
     .qa-field { gap:6px; }
-    .qa-field label { font-size:12px; color:var(--dsw-alias-label-secondary,#70696b); }
-    .qa-form { background:var(--dsw-alias-card-fill,#fafafa); border-top:1px solid var(--dsw-alias-border-l1,#e9e9e9); padding:14px 16px; }
-    /* 卡片 / 面板 / 表格 */
-    .qa-card { border-radius:16px; border:1px solid var(--dsw-alias-border-l1,#e9e9e9); background:var(--dsw-alias-bg-base,#fff); padding:16px 18px; }
-    .qa-card h3 { font-size:12px; font-weight:500; color:var(--dsw-alias-label-secondary,#70696b); margin-bottom:8px; }
-    .qa-num { font-size:28px; font-weight:500; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
-    .qa-panel { border-radius:16px; border:1px solid var(--dsw-alias-border-l1,#e9e9e9); background:var(--dsw-alias-bg-base,#fff); }
-    .qa-panel-head { padding:12px 16px; border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); }
-    .qa-panel-head h3 { font-size:13px; font-weight:500; }
+    .qa-field label { font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-form { background:var(--dsw-alias-bg-layer-1,#fafafa); border-top:.5px solid var(--dsw-alias-border-l2,#dedede); padding:16px 18px; border-radius:12px; }
+    /* 卡片 / 面板：原生 radius-lg 16px + 发丝描边；KPI 数字 28/500 */
+    .qa-card { border-radius:var(--dsw-radius-xl,20px); border:.5px solid var(--dsw-alias-settings-card-stroke,#00000029); background:var(--dsw-alias-bg-layer-2,#fff); padding:14px 16px; }
+    .qa-card h3 { font-size:13px; font-weight:500; color:var(--dsw-alias-label-secondary,#70696b); margin-bottom:6px; }
+    .qa-num { font-size:28px; font-weight:500; letter-spacing:-.02em; font-variant-numeric:tabular-nums; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-panel { border-radius:var(--dsw-radius-xl,20px); border:.5px solid var(--dsw-alias-settings-card-stroke,#00000029); background:var(--dsw-alias-bg-layer-2,#fff); }
+    .qa-panel-head { padding:14px 18px; border-bottom:.5px solid var(--dsw-alias-border-l2,#dedede); }
+    .qa-panel-head h3 { font-size:14px; font-weight:500; }
+    /* 表格：表头 12/500 secondary + 浅底，行 13px、44px 高、发丝分隔、悬停 3% 着色 */
     .qa-table { font-size:13px; }
-    .qa-table th { height:36px; padding:8px 16px; font-size:12px; font-weight:500; color:var(--dsw-alias-label-secondary,#70696b); background:var(--dsw-alias-bg-base,#fff); border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); }
-    .qa-table td { padding:11px 16px; color:var(--dsw-alias-label-primary,#161616); border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); vertical-align:middle; line-height:1.5; }
+    .qa-table th { height:38px; padding:0 16px; font-size:12px; font-weight:500; color:var(--dsw-alias-label-secondary,#70696b); background:var(--dsw-alias-bg-layer-1,#fafafa); border-bottom:.5px solid var(--dsw-alias-border-l2,#dedede); }
+    .qa-table td { padding:10px 16px; color:var(--dsw-alias-label-primary,#161616); border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); vertical-align:middle; line-height:1.55; }
+    .qa-table tbody tr:last-child td { border-bottom:0; }
     .qa-table tbody tr:hover td { background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 3%, transparent); }
-    .qa-table-actions .qa-btn { margin:0; }
-    .qa-mono { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11.5px; color:var(--dsw-alias-label-secondary,#70696b); }
-    /* 徽标统一几何（保留语义色） */
-    .qa-badge, .qa-pill, .qa-sev, .qa-defect-status { display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:999px; font-size:11px; font-weight:500; line-height:1; }
-    .qa-badge-version { height:20px; display:inline-flex; align-items:center; padding:0 8px; border-radius:999px; font-size:11px; background:var(--dsw-alias-state-business-tertiary,#f6ded7); color:var(--dsw-alias-state-business-primary,#d97757); border:0; }
+    .qa-mono { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; color:var(--dsw-alias-label-secondary,#70696b); }
+    /* 徽标 / 胶囊：原生 pill 24px、999 圆角、12px；语义色全部 token 化 */
+    .qa-badge, .qa-pill, .qa-sev, .qa-defect-status { display:inline-flex; align-items:center; gap:4px; height:20px; padding:0 7px; border-radius:999px; border:0; font-size:11px; font-weight:500; line-height:1; white-space:nowrap; }
+    .qa-badge { display:inline-flex; }
+    .qa-badge-draft { background:color-mix(in srgb, var(--dsw-alias-state-warn-primary,#f59e0b) 14%, transparent); color:color-mix(in srgb, var(--dsw-alias-state-warn-primary,#f59e0b) 72%, var(--dsw-alias-label-primary,#161616)); }
+    .qa-badge-confirmed { background:color-mix(in srgb, var(--dsw-alias-state-success-primary,#22c55e) 14%, transparent); color:color-mix(in srgb, var(--dsw-alias-state-success-primary,#22c55e) 66%, var(--dsw-alias-label-primary,#161616)); }
+    .qa-badge-deprecated { background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 7%, transparent); color:var(--dsw-alias-label-secondary,#70696b); }
+    .qa-badge-failed { background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 12%, transparent); color:var(--dsw-alias-state-error-primary,#ec1313); }
+    .qa-badge-running { background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 14%, transparent); color:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 78%, var(--dsw-alias-label-primary,#161616)); }
+    .qa-badge-queued { background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 7%, transparent); color:var(--dsw-alias-label-secondary,#70696b); }
+    .qa-badge-canceled { background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 7%, transparent); color:var(--dsw-alias-label-tertiary,#91888b); }
+    .qa-badge-version { display:inline-flex; align-items:center; height:24px; padding:0 8px; border-radius:999px; font-size:12px; background:var(--dsw-alias-state-business-tertiary,#f6ded7); color:var(--dsw-alias-state-business-primary,#d97757); border:0; }
+    .qa-tag { display:inline-flex; align-items:center; gap:4px; height:24px; padding:0 8px; border-radius:999px; background:var(--dsw-alias-bg-layer-2,#f3f4f6); color:var(--dsw-alias-label-secondary,#70696b); font-size:12px; }
     /* 进度 / 图表 */
-    .qa-progress { height:6px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 8%, transparent); }
+    .qa-progress { height:6px; border-radius:999px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 8%, transparent); }
     .qa-progress-fill { background:var(--dsw-alias-state-business-primary,#d97757); }
-    .qa-sev-bar { height:6px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 8%, transparent); }
+    .qa-sev-bar { height:6px; border-radius:999px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 8%, transparent); }
     /* 筛选栏 / 工具条 */
-    .qa-filter-bar { padding:10px 16px; background:var(--dsw-alias-card-fill,#fafafa); border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); }
-    .qa-toolbar { border-radius:14px; border:1px solid var(--dsw-alias-border-l1,#e9e9e9); background:var(--dsw-alias-bg-base,#fff); }
-    /* 抽屉 / 弹层 / Toast / 空态 / 加载 */
-    .qa-drawer-mask { background:rgba(0,0,0,.32); }
-    .qa-drawer { width:480px; background:var(--dsw-alias-bg-base,#fff); border-left:1px solid var(--dsw-alias-border-l1,#e9e9e9); box-shadow:-12px 0 40px rgba(0,0,0,.14); }
-    .qa-drawer-wide { width:640px; }
-    .qa-drawer-flow { width:560px; }
-    .qa-drawer-head { padding:18px 20px; border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); }
-    .qa-drawer-title { font-size:16px; font-weight:500; }
-    .qa-drawer-body { padding:16px 20px 28px; }
-    .qa-drawer-section { border:1px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:12px; padding:12px 14px; }
-    .qa-drawer-section h4 { font-size:12px; font-weight:500; color:var(--dsw-alias-label-secondary,#70696b); }
-    .qa-empty { padding:36px 16px; color:var(--dsw-alias-label-tertiary,#91888b); font-size:13px; }
-    .qa-placeholder { border:1px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:16px; background:var(--dsw-alias-card-fill,#fafafa); padding:44px 20px; color:var(--dsw-alias-label-tertiary,#91888b); font-size:13px; }
-    .qa-hint { color:var(--dsw-alias-label-secondary,#70696b); font-size:12px; line-height:1.65; }
-    .qa-error { border:1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 30%, transparent); background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 7%, transparent); color:var(--dsw-alias-state-error-primary,#ec1313); padding:8px 12px; border-radius:10px; font-size:12px; }
-    .qa-success { background:color-mix(in srgb, var(--dsw-alias-state-success-primary,#22c55e) 10%, transparent); color:var(--dsw-alias-state-success-primary,#16a34a); border:1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary,#22c55e) 30%, transparent); border-radius:10px; }
-    .qa-ai-answer { background:var(--dsw-alias-card-fill,#fafafa); border:1px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:12px; color:var(--dsw-alias-label-primary,#161616); }
-    .qa-ai-launcher { border-radius:999px; box-shadow:0 8px 28px rgba(0,0,0,.18); }
-    .qa-switch { border:0; background:#cfcfcf; }
-    .qa-switch-on { background:var(--dsw-alias-button-primary-fill,#d97757); }
-    .qa-tab { height:32px; padding:0 12px; border:0; border-radius:10px; color:var(--dsw-alias-label-secondary,#70696b); font-size:13px; }
-    .qa-tab:hover { background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 5%, transparent); color:var(--dsw-alias-label-primary,#161616); }
-    .qa-tab-active { color:var(--dsw-alias-label-primary,#161616); background:var(--dsw-alias-bg-base,#fff); box-shadow:0 0 0 .5px rgba(0,0,0,.08); font-weight:500; }
-    .qa-deps-tabs { border-bottom:1px solid var(--dsw-alias-border-l1,#e9e9e9); background:transparent; gap:4px; padding:6px 12px; }
-    /* 新增组件层工具类 */
-    .qa-empty-state { display:flex; flex-direction:column; align-items:center; gap:8px; padding:44px 16px; text-align:center; }
-    .qa-empty-title { font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
-    .qa-empty-desc { font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); line-height:1.7; max-width:460px; }
-    .qa-loading { display:inline-flex; align-items:center; gap:8px; color:var(--dsw-alias-label-tertiary,#91888b); font-size:12px; }
+    .qa-filter-bar { padding:12px 16px; background:var(--dsw-alias-bg-layer-1,#fafafa); border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); gap:8px; flex-wrap:wrap; }
+    .qa-toolbar { border-radius:var(--dsw-radius-lg,16px); border:.5px solid var(--dsw-alias-border-l2,#dedede); background:var(--dsw-alias-bg-layer-2,#fff); }
+    /* 抽屉：原生面板 28px 圆角 + 突出阴影，标题 16/500 */
+    .qa-drawer-mask { background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 28%, transparent); }
+    .qa-drawer { width:480px; background:var(--dsw-alias-bg-layer-2,#fff); border-left:.5px solid var(--dsw-alias-border-l2,#dedede); box-shadow:var(--dsw-elevation-prominent,0 24px 60px rgba(0,0,0,.18)); }
+    .qa-drawer-wide { width:680px; }
+    .qa-drawer-flow { width:600px; }
+    .qa-drawer-head { padding:20px 24px; border-bottom:.5px solid var(--dsw-alias-border-l2,#dedede); }
+    .qa-drawer-title { font-size:16px; font-weight:500; line-height:24px; }
+    .qa-drawer-body { padding:18px 24px 32px; }
+    .qa-drawer-section { border:.5px solid var(--dsw-alias-border-l2,#dedede); border-radius:var(--dsw-radius-md,12px); padding:14px 16px; }
+    .qa-drawer-section h4 { font-size:13px; font-weight:500; color:var(--dsw-alias-label-secondary,#70696b); }
+    /* 模态：原生 dialog 560 宽/28 圆角/突出阴影；遮罩模糊 */
+    .qa-modal-mask { position:fixed; inset:0; z-index:1300; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 22%, transparent); backdrop-filter:blur(2px); display:flex; align-items:center; justify-content:center; padding:24px; }
+    .qa-modal { width:min(560px,100%); max-height:calc(100vh - 48px); overflow:auto; background:var(--dsw-alias-bg-layer-2,#fff); border-radius:var(--dsw-radius-panel,28px); box-shadow:var(--dsw-elevation-prominent,0 24px 60px rgba(0,0,0,.18)); padding:0 0 20px; display:flex; flex-direction:column; gap:0; }
+    .qa-modal-title { margin:0; padding:22px 24px 0; font-size:16px; font-weight:500; line-height:24px; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-modal-desc { margin:8px 0 0; padding:0 24px; font-size:13px; color:var(--dsw-alias-label-secondary,#70696b); line-height:1.7; }
+    .qa-modal > :not(.qa-modal-title):not(.qa-modal-desc):not(.qa-modal-foot) { margin:16px 24px 0; }
+    .qa-modal-foot { display:flex; justify-content:flex-end; gap:8px; padding:20px 24px 0; }
+    /* Toast：原生位于顶部居中，16 圆角、14px、lv3 阴影 */
+    .qa-toast { position:fixed; top:40px; left:50%; transform:translateX(-50%); background:var(--dsw-alias-toast-bg,#353638); color:var(--dsw-alias-toast-label,#fff); padding:12px 16px; border-radius:var(--dsw-radius-lg,16px); font-size:14px; line-height:22px; box-shadow:var(--dsw-shadow-lv3,0 12px 32px rgba(0,0,0,.2)); z-index:2000; max-width:min(640px,calc(100vw - 48px)); }
+    .qa-toast-error { background:var(--dsw-alias-state-error-primary,#ec1313); }
+    /* 空态：图标 + 14/500 标题 + 13 说明 + CTA（对齐内置「自动化任务」空态） */
+    .qa-empty { display:flex; flex-direction:column; align-items:center; gap:8px; padding:48px 16px; text-align:center; color:var(--dsw-alias-label-tertiary,#91888b); font-size:13px; }
+    .qa-empty-icon { color:var(--dsw-alias-label-tertiary,#91888b); opacity:.9; line-height:0; }
+    .qa-empty-title { font-size:14px; font-weight:500; color:var(--dsw-alias-label-tertiary,#91888b); }
+    .qa-empty-desc { font-size:13px; color:var(--dsw-alias-label-tertiary,#91888b); line-height:1.7; max-width:460px; }
+    .qa-empty-action { margin-top:6px; }
+    .qa-empty-state { display:flex; flex-direction:column; align-items:center; gap:8px; padding:48px 16px; text-align:center; }
+    .qa-empty-title, .qa-empty-desc, .qa-empty-action { display:block; }
+    .qa-loading { display:inline-flex; align-items:center; gap:8px; color:var(--dsw-alias-label-tertiary,#91888b); font-size:13px; }
     .qa-spinner { width:14px; height:14px; border-radius:50%; border:2px solid var(--dsw-alias-border-l2,#dedede); border-top-color:var(--dsw-alias-state-business-primary,#d97757); animation:qa-spin .7s linear infinite; }
     @keyframes qa-spin { to { transform:rotate(360deg); } }
-    .qa-toast { position:fixed; left:50%; bottom:32px; transform:translateX(-50%); background:var(--dsw-alias-toast-bg,#353638); color:var(--dsw-alias-toast-label,#fff); padding:9px 16px; border-radius:12px; font-size:13px; box-shadow:0 8px 28px rgba(0,0,0,.22); z-index:2000; }
-    .qa-toast-error { background:var(--dsw-alias-state-error-primary,#ec1313); }
-    .qa-modal-mask { position:fixed; inset:0; z-index:1300; background:rgba(0,0,0,.32); display:flex; align-items:center; justify-content:center; padding:24px; }
-    .qa-modal { width:min(560px,100%); max-height:calc(100vh - 48px); overflow:auto; background:var(--dsw-alias-bg-base,#fff); border-radius:24px; box-shadow:0 0 0 .5px rgba(0,0,0,.16),0 24px 60px rgba(0,0,0,.18); padding:22px 24px 20px; display:flex; flex-direction:column; gap:14px; }
-    .qa-modal-title { margin:0; font-size:17px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
-    .qa-modal-desc { margin:0; font-size:13px; color:var(--dsw-alias-label-secondary,#70696b); line-height:1.7; }
-    .qa-modal-foot { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }
-    .qa-tag { display:inline-flex; align-items:center; gap:4px; height:22px; padding:0 8px; border-radius:999px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 6%, transparent); color:var(--dsw-alias-label-secondary,#70696b); font-size:11px; }
-    .qa-kpi-note { font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); line-height:1.6; }
-    .qa-ellipsis { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
-    .qa-seg { display:inline-flex; gap:2px; padding:2px; border-radius:12px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 5%, transparent); }
-    .qa-seg-item { height:28px; padding:0 12px; border:0; border-radius:10px; background:transparent; color:var(--dsw-alias-label-secondary,#70696b); font-size:12px; cursor:pointer; }
-    .qa-seg-item:hover { color:var(--dsw-alias-label-primary,#161616); }
-    .qa-seg-item-active { background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-primary,#161616); box-shadow:0 0 0 .5px rgba(0,0,0,.08); font-weight:500; }
-    .qa-tabs { display:flex; gap:4px; align-items:center; padding:2px; border-radius:12px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 5%, transparent); width:max-content; }
+    .qa-placeholder { border:.5px solid var(--dsw-alias-border-l2,#dedede); border-radius:var(--dsw-radius-lg,16px); background:var(--dsw-alias-bg-layer-1,#fafafa); padding:48px 20px; color:var(--dsw-alias-label-tertiary,#91888b); font-size:13px; }
+    .qa-hint { color:var(--dsw-alias-label-secondary,#70696b); font-size:13px; line-height:1.65; }
+    .qa-error { border:.5px solid color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 35%, transparent); background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 7%, transparent); color:var(--dsw-alias-state-error-primary,#ec1313); padding:8px 12px; border-radius:var(--dsw-radius-md,12px); font-size:13px; }
+    .qa-success { background:color-mix(in srgb, var(--dsw-alias-state-success-primary,#22c55e) 10%, transparent); color:color-mix(in srgb, var(--dsw-alias-state-success-primary,#22c55e) 70%, var(--dsw-alias-label-primary,#161616)); border:.5px solid color-mix(in srgb, var(--dsw-alias-state-success-primary,#22c55e) 32%, transparent); border-radius:var(--dsw-radius-md,12px); }
+    .qa-ai-answer { background:var(--dsw-alias-bg-layer-1,#fafafa); border:.5px solid var(--dsw-alias-border-l2,#dedede); border-radius:var(--dsw-radius-lg,16px); color:var(--dsw-alias-label-primary,#161616); }
+    .qa-ai-launcher { border-radius:999px; box-shadow:var(--dsw-shadow-lv3,0 8px 28px rgba(0,0,0,.18)); }
+    /* 开关：原生 36x20、拇指 16、强调色开启 */
+    .qa-switch { position:relative; flex:0 0 auto; width:36px; height:20px; padding:2px; border:0; border-radius:999px; background:var(--dsw-alias-border-l3,#cfcfcf); cursor:pointer; transition:background .12s ease; }
+    .qa-switch:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary,#d97757); outline-offset:2px; }
+    .qa-switch-on { background:var(--dsw-alias-brand-primary,var(--dsw-alias-button-primary-fill,#d97757)); }
+    .qa-switch:disabled { opacity:.4; cursor:not-allowed; }
+    .qa-switch-thumb { position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:var(--dsw-alias-label-primary-foreground,#fff); transition:left .12s ease; }
+    .qa-switch-on .qa-switch-thumb { left:18px; }
+    /* 分段控制 / 标签页：原生容器 30px + 2px 内边距、白底药丸 */
+    .qa-tabs, .qa-seg { display:inline-flex; gap:2px; align-items:center; padding:2px; border-radius:14px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 5%, var(--dsw-alias-bg-base,#fff)); width:max-content; }
+    .qa-tab, .qa-seg-item { height:30px; padding:0 12px; border:0; border-radius:var(--dsw-radius-md,12px); background:transparent; color:var(--dsw-alias-label-secondary,#70696b); font-size:14px; font-weight:500; line-height:1; cursor:pointer; }
+    .qa-tab:hover, .qa-seg-item:hover { color:var(--dsw-alias-label-primary,#161616); }
+    .qa-tab-active, .qa-seg-item-active { background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-primary,#161616); box-shadow:0 0 0 .5px rgba(0,0,0,.08); }
+    .qa-seg-item-active { font-weight:500; }
+    .qa-deps-tabs { border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); background:transparent; gap:4px; padding:6px 12px; }
+    /* 表格内容细节 */
     .qa-table td:last-child { white-space:nowrap; }
     .qa-table td .qa-row { flex-wrap:nowrap; }
     .qa-table td.qa-mono { white-space:nowrap; }
+    .qa-ellipsis { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+    .qa-table td.qa-col-name { min-width:180px; max-width:200px; }
+    .qa-api-meta { display:flex; align-items:center; gap:8px; margin-top:3px; flex-wrap:wrap; row-gap:2px; justify-content:flex-start; }
+    .qa-table td.qa-col-title { max-width:260px; }
+    .qa-table td.qa-table-actions { white-space:nowrap; }
+    .qa-table th.qa-nowrap, .qa-table td.qa-nowrap { white-space:nowrap; width:1%; }
+    .qa-table td.qa-col-method { max-width:240px; }
+    .qa-table td.qa-col-method .qa-mono { display:inline-block; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:middle; }
+    .qa-content .qa-table th, .qa-content .qa-table td { padding:10px 12px; }
+    .qa-table-fixed { table-layout:fixed; width:100%; }
+    .qa-content .qa-table .qa-table-actions .qa-btn { padding:0 8px; }
+    .qa-content .qa-table .qa-table-actions { gap:4px; }
+    .qa-kpi-note { font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); line-height:1.6; }
+    /* 使用流程卡（测试概览） */
     .qa-flow-steps { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
-    .qa-flow-step { display:flex; flex-direction:column; gap:6px; padding:14px 16px; border:1px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:16px; background:var(--dsw-alias-card-fill,#fafafa); }
-    .qa-flow-step-no { width:22px; height:22px; border-radius:999px; background:var(--dsw-alias-state-business-tertiary,#f6ded7); color:var(--dsw-alias-state-business-primary,#d97757); font-size:12px; font-weight:600; display:inline-flex; align-items:center; justify-content:center; }
-    .qa-flow-step-title { font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
-    .qa-flow-step-desc { font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); line-height:1.6; }
-    .qa-flow-step-value { font-size:20px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); line-height:1.2; }
+    .qa-flow-step { display:flex; flex-direction:column; gap:6px; padding:16px 18px; border:.5px solid var(--dsw-alias-border-l2,#dedede); border-radius:var(--dsw-radius-lg,16px); background:var(--dsw-alias-bg-layer-2,#fff); }
+    .qa-flow-step-no { width:24px; height:24px; border-radius:999px; background:var(--dsw-alias-state-business-tertiary,#f6ded7); color:var(--dsw-alias-state-business-primary,#d97757); font-size:12px; font-weight:600; display:inline-flex; align-items:center; justify-content:center; }
+    .qa-flow-step-title { font-size:14px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-flow-step-desc { font-size:13px; color:var(--dsw-alias-label-tertiary,#91888b); line-height:1.6; }
+    .qa-flow-step-value { font-size:22px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); line-height:1.2; }
     @media (max-width: 1100px) { .qa-flow-steps { grid-template-columns:repeat(2,minmax(0,1fr)); } }
     /* 推迟页（视频有、外部依赖未就绪）：诚实说明原因与当前可用替代 */
-    .qa-planned { display:flex; flex-direction:column; gap:14px; padding:20px 22px; }
+    .qa-planned { display:flex; flex-direction:column; gap:14px; padding:24px; }
     .qa-planned-head { display:flex; align-items:center; gap:10px; }
-    .qa-planned-kicker { font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); }
+    .qa-planned-kicker { font-size:13px; color:var(--dsw-alias-label-tertiary,#91888b); }
     .qa-planned-reason { margin:0; font-size:13px; line-height:1.8; color:var(--dsw-alias-label-secondary,#70696b); }
-    .qa-planned-now { border:1px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:12px; background:var(--dsw-alias-card-fill,#fafafa); padding:12px 14px; }
-    .qa-planned-now strong { display:block; font-size:12px; font-weight:500; color:var(--dsw-alias-label-secondary,#70696b); margin-bottom:6px; }
+    .qa-planned-now { border:.5px solid var(--dsw-alias-border-l2,#dedede); border-radius:var(--dsw-radius-md,12px); background:var(--dsw-alias-bg-layer-1,#fafafa); padding:14px 16px; }
+    .qa-planned-now strong { display:block; font-size:13px; font-weight:500; color:var(--dsw-alias-label-secondary,#70696b); margin-bottom:6px; }
     .qa-planned-now ul { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; }
-    .qa-planned-now li { font-size:12px; line-height:1.7; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-planned-now li { font-size:13px; line-height:1.7; color:var(--dsw-alias-label-primary,#161616); }
+
+    /* 面板头与工具栏：标题不换行，操作区允许换行（窄屏不挤压标题） */
+    .qa-panel-head { flex-wrap:wrap; row-gap:8px; }
+    .qa-panel-head h3 { white-space:nowrap; }
+    .qa-table-actions { flex-wrap:wrap; row-gap:6px; }
+    /* 遗留内联表单统一成 DS 控件：label 直挂的 input/select/textarea 自动套原生样式 */
+    .qa-form > label { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-form > label > input:not(.qa-input):not([type="checkbox"]):not([type="radio"]),
+    .qa-form > label > select:not(.qa-select),
+    .qa-form > label > textarea {
+      width:100%; box-sizing:border-box; font:inherit; font-size:13px; font-weight:400;
+      color:var(--dsw-alias-label-primary,#161616); background:var(--dsw-alias-bg-layer-1,#fff);
+      border:.5px solid var(--dsw-alias-border-l4,#d0d0d0); border-radius:var(--dsw-radius-md,12px);
+      padding:0 12px; height:34px; outline:none; transition:border-color .15s ease;
+    }
+    .qa-form > label > textarea { height:auto; min-height:140px; padding:9px 12px; line-height:1.65; resize:vertical; font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace); }
+    .qa-form > label > input:focus,
+    .qa-form > label > select:focus,
+    .qa-form > label > textarea:focus { border-color:var(--dsw-alias-state-business-primary,#d97757); }
+    .qa-form > label > input::placeholder,
+    .qa-form > label > textarea::placeholder { color:var(--dsw-alias-label-tertiary,#91888b); }
+    .qa-form-actions > button:not(.qa-btn) { height:36px; padding:0 14px; border:0; border-radius:var(--dsw-radius-md,12px); background:var(--dsw-alias-button-primary-fill,#d97757); color:var(--dsw-alias-label-primary-foreground,#fff); font-size:14px; font-weight:500; cursor:pointer; }
+    .qa-form-actions > button:not(.qa-btn):disabled { opacity:.4; cursor:not-allowed; }
+    /* Field / Drawer 里未显式带 class 的控件也套原生样式，避免遗留裸控件 */
+    .qa-field > input:not(.qa-input):not([type="checkbox"]):not([type="radio"]),
+    .qa-field > select:not(.qa-select),
+    .qa-field > textarea,
+    .qa-drawer label > input:not(.qa-input):not([type="checkbox"]):not([type="radio"]),
+    .qa-drawer label > select:not(.qa-select),
+    .qa-drawer label > textarea {
+      width:100%; box-sizing:border-box; font:inherit; font-size:13px; font-weight:400;
+      color:var(--dsw-alias-label-primary,#161616); background:var(--dsw-alias-bg-layer-1,#fff);
+      border:.5px solid var(--dsw-alias-border-l4,#d0d0d0); border-radius:var(--dsw-radius-md,12px);
+      padding:0 12px; height:34px; outline:none; transition:border-color .15s ease;
+    }
+    .qa-field > textarea, .qa-drawer label > textarea { height:auto; min-height:120px; padding:9px 12px; line-height:1.65; resize:vertical; font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace); }
+    .qa-field > input:focus, .qa-field > select:focus, .qa-field > textarea:focus,
+    .qa-drawer label > input:focus, .qa-drawer label > select:focus, .qa-drawer label > textarea:focus { border-color:var(--dsw-alias-state-business-primary,#d97757); }
+    .qa-drawer label { display:block; margin:12px 0 6px; font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-drawer label > input[type="checkbox"], .qa-drawer label > input[type="radio"] { width:16px; height:16px; margin-right:6px; accent-color:var(--dsw-alias-state-business-primary,#d97757); }
+    /* 侧边对象列表（数据库表/视图、模块清单等） */
+    .qa-list-nav { display:flex; flex-direction:column; gap:2px; padding:8px; }
+    .qa-list-nav-item { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; height:34px; padding:0 10px; border:0; border-radius:var(--dsw-radius-sm,8px); background:transparent; color:var(--dsw-alias-label-primary,#161616); font-size:13px; text-align:left; cursor:pointer; }
+    .qa-list-nav-item:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.06)); }
+    .qa-list-nav-item-active { background:var(--dsw-specific-sidebar-nav-item-active,#ebeef2); font-weight:500; }
+    .qa-list-nav-type { font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); }
+
+    /* 原生约定：输入类控件聚焦只把描边换成强调色，不额外画 focus ring */
+    .qa-input:focus, .qa-select:focus, .qa-field input:focus, .qa-field textarea:focus, .qa-field select:focus, .qa-form input:focus, .qa-form select:focus, .qa-form textarea:focus, .qa-drawer input:focus, .qa-drawer select:focus, .qa-drawer textarea:focus { box-shadow:none; outline:none; border-color:var(--dsw-alias-state-business-primary,#d97757); }
     .qa-content::-webkit-scrollbar { width:10px; height:10px; }
     .qa-content::-webkit-scrollbar-thumb { background:var(--dsw-alias-scrollbar-bg-l1,#e5e5e5); border-radius:999px; border:3px solid transparent; background-clip:content-box; }
     .qa-content::-webkit-scrollbar-track { background:transparent; }
@@ -746,8 +841,27 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Empty({ text }: { text: string }): JSX.Element {
-      return h('div', { className: 'qa-empty' }, text)
+    /** 空态：图标 + 标题 + 可选说明/CTA，几何对齐内置「自动化任务」空态。 */
+    function Empty(props: { text: string; hint?: string; action?: React.ReactNode }): JSX.Element {
+      return h(
+        'div',
+        { className: 'qa-empty' },
+        h(
+          'div',
+          { className: 'qa-empty-icon', 'aria-hidden': 'true' },
+          h(
+            'svg',
+            { width: 44, height: 44, viewBox: '0 0 44 44', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
+            h('rect', { x: 9.5, y: 12.5, width: 25, height: 19, rx: 4, stroke: 'currentColor', strokeWidth: 1.4 }),
+            h('path', { d: 'M14.5 20h15M14.5 25h9', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }),
+            h('circle', { cx: 31, cy: 31, r: 7, fill: 'var(--dsw-alias-bg-base, #fff)', stroke: 'currentColor', strokeWidth: 1.4 }),
+            h('path', { d: 'M31 27.5v3.6l2.6 1.6', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }),
+          ),
+        ),
+        h('div', { className: 'qa-empty-title' }, props.text),
+        props.hint ? h('div', { className: 'qa-empty-desc' }, props.hint) : null,
+        props.action ? h('div', { className: 'qa-empty-action' }, props.action) : null,
+      )
     }
 
     function Field(props: { label: string; children?: React.ReactNode }): JSX.Element {
@@ -1538,7 +1652,7 @@ window.__ModuleLoader__.load({
                   if (file) void importFile(file)
                 },
               }),
-              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建文档'),
+              h('button', { className: `qa-btn${openForm ? '' : ' qa-btn-primary'}`, onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建文档'),
             ),
           ),
           importMessage ? h('div', { className: 'qa-hint' }, importMessage) : null,
@@ -1699,7 +1813,7 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'qa-row', style: { gap: 6 } },
               Object.values(picked).some(Boolean) ? h('button', { className: 'qa-btn', onClick: () => { void bulkUpdate('confirmed') } }, `批量确认（${Object.values(picked).filter(Boolean).length}）`) : null,
-              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建测试点'),
+              h('button', { className: `qa-btn${openForm ? '' : ' qa-btn-primary'}`, onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建测试点'),
             ),
           ),
           items.length > 0
@@ -1846,7 +1960,7 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'qa-row', style: { gap: 6 } },
               Object.values(picked).some(Boolean) ? h('button', { className: 'qa-btn', onClick: () => { void bulkUpdate('confirmed') } }, `批量确认（${Object.values(picked).filter(Boolean).length}）`) : null,
-              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建用例'),
+              h('button', { className: `qa-btn${openForm ? '' : ' qa-btn-primary'}`, onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建用例'),
             ),
           ),
           items.length > 0
@@ -2150,7 +2264,7 @@ window.__ModuleLoader__.load({
                 h('option', { value: '' }, '全部模块'),
                 modules.map((module) => h('option', { key: module.id, value: module.id }, `${module.id} ${module.name}`)),
               ),
-              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => { setFormOpen((value) => !value); setMessage(null) } }, formOpen ? '收起' : '+ 新建业务规则'),
+              h('button', { className: `qa-btn${formOpen ? '' : ' qa-btn-primary'}`, onClick: () => { setFormOpen((value) => !value); setMessage(null) } }, formOpen ? '收起' : '+ 新建业务规则'),
             ),
           ),
           items.length === 0
@@ -2288,7 +2402,7 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'qa-panel-head' },
             h('h3', null, `用例（${filtered.length}/${items.length}）`),
-            h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setFormOpen((value) => !value) }, formOpen ? '收起' : '+ 新建用例'),
+            h('button', { className: `qa-btn${formOpen ? '' : ' qa-btn-primary'}`, onClick: () => setFormOpen((value) => !value) }, formOpen ? '收起' : '+ 新建用例'),
           ),
           h(
             'div',
@@ -2326,12 +2440,17 @@ window.__ModuleLoader__.load({
               : null,
           ),
           items.length === 0
-            ? h(Empty, { text: '还没有测试用例，新建一条把功能模块、优先级与步骤记下来。' })
+            ? h(Empty, { text: '还没有测试用例', hint: '新建一条把功能模块、优先级与步骤记下来，评审通过后即可纳入执行。', action: h(QaButton, { variant: 'primary', onClick: () => setFormOpen(true) }, '新建用例') })
             : filtered.length === 0
               ? h(Empty, { text: '没有匹配的用例，试试调整筛选条件。' })
               : h(
                   'table',
-                  { className: 'qa-table' },
+                  { className: 'qa-table qa-table-fixed' },
+                  h(
+                    'colgroup',
+                    null,
+                    [8, 26, 12, 6, 9, 10, 5, 24].map((width) => h('col', { key: String(width), style: { width: width + '%' } })),
+                  ),
                   h('thead', null, h('tr', null, ['用例编号', '用例标题', '功能模块', '优先级', '状态', '评审结论', '步骤数', '操作'].map((label) => h('th', { key: label }, label)))),
                   h(
                     'tbody',
@@ -2341,18 +2460,18 @@ window.__ModuleLoader__.load({
                         'tr',
                         { key: item.id },
                         h('td', { className: 'qa-mono' }, item.id),
-                        h('td', null, item.title),
-                        h('td', { className: 'qa-hint' }, moduleName(item.moduleId)),
-                        h('td', { className: 'qa-mono' }, item.priority),
-                        h('td', null, h(Badge, { status: item.status })),
-                        h('td', null, h(ReviewBadge, { review: item.review })),
-                        h('td', { className: 'qa-mono' }, String(item.steps.length)),
+                        h('td', { className: 'qa-col-title qa-ellipsis', title: item.title }, item.title),
+                        h('td', { className: 'qa-hint qa-nowrap' }, moduleName(item.moduleId)),
+                        h('td', { className: 'qa-mono qa-nowrap' }, item.priority),
+                        h('td', { className: 'qa-nowrap' }, h(Badge, { status: item.status })),
+                        h('td', { className: 'qa-nowrap' }, h(ReviewBadge, { review: item.review })),
+                        h('td', { className: 'qa-mono qa-nowrap' }, String(item.steps.length)),
                         h(
                           'td',
                           { className: 'qa-table-actions' },
                           item.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => { void patch(item.id, { status: 'confirmed' }) } }, '确认') : h('span', { className: 'qa-hint' }, '已确认'),
-                          h('button', { className: 'qa-btn', disabled: item.review === 'passed', onClick: () => { void patch(item.id, { review: 'passed' }) } }, '评审通过'),
-                          h('button', { className: 'qa-btn', disabled: item.review === 'rejected', onClick: () => { void patch(item.id, { review: 'rejected' }) } }, '评审不通过'),
+                          h('button', { className: 'qa-btn', disabled: item.review === 'passed', title: item.review === 'passed' ? '该用例已评审通过' : undefined, onClick: () => { void patch(item.id, { review: 'passed' }) } }, '评审通过'),
+                          h('button', { className: 'qa-btn', disabled: item.review === 'rejected', title: item.review === 'rejected' ? '该用例已评审不通过' : undefined, onClick: () => { void patch(item.id, { review: 'rejected' }) } }, '评审不通过'),
                         ),
                       ),
                     ),
@@ -2617,7 +2736,7 @@ window.__ModuleLoader__.load({
             hasFilter ? h('button', { className: 'qa-btn', onClick: resetFilters }, '清空筛选') : null,
           ),
           items.length === 0
-            ? h(Empty, { text: '暂无接口：粘贴 OpenAPI 3 或 Postman Collection 导入，或手动登记后调试。' })
+            ? h(Empty, { text: '还没有接口', hint: '粘贴 OpenAPI 3 或 Postman Collection 导入，或手动登记后调试。', action: h(QaButton, { variant: 'primary', onClick: () => setShowImport(true) }, '导入接口') })
             : filtered.length === 0
               ? h(Empty, { text: '没有匹配的接口，试试调整搜索或筛选条件。' })
               : h(
@@ -2648,21 +2767,21 @@ window.__ModuleLoader__.load({
                         { key: item.id },
                         h(
                           'td',
-                          null,
-                          h('div', { className: 'qa-api-name' }, item.name),
+                          { className: 'qa-col-name' },
+                          h('div', { className: 'qa-api-name qa-ellipsis', title: item.name }, item.name),
                           h(
                             'div',
-                            { className: 'qa-hint' },
-                            `文档来源：${item.source === 'openapi' ? 'OpenAPI 导入' : item.module || '手工登记'}`,
-                            lastRun ? h('span', { style: { marginLeft: 8 } }, '最近执行 ', h(Badge, { status: lastRun.status })) : null,
+                            { className: 'qa-api-meta' },
+                            h('span', { className: 'qa-hint' }, `来源：${item.source === 'openapi' ? 'OpenAPI' : '手工'}`),
+                            lastRun ? h('span', { className: 'qa-hint' }, '最近 ', h(Badge, { status: lastRun.status })) : null,
                           ),
                         ),
                         h(
                           'td',
-                          null,
-                          h('div', { className: 'qa-row', style: { alignItems: 'center', gap: 6 } }, h('span', { className: `qa-method qa-method-${methodClass(item.method)}` }, item.method), h('span', { className: 'qa-mono' }, item.path)),
+                          { className: 'qa-col-method' },
+                          h('div', { className: 'qa-row', style: { alignItems: 'center', gap: 6, flexWrap: 'nowrap' } }, h('span', { className: `qa-method qa-method-${methodClass(item.method)}` }, item.method), h('span', { className: 'qa-mono', title: item.path }, item.path)),
                         ),
-                        h('td', null, item.module || '—'),
+                        h('td', { className: 'qa-nowrap' }, item.module || '—'),
                         h('td', null, String(linked.length)),
                         h('td', { className: 'qa-mono' }, nowText(item.updatedAt)),
                         h(
@@ -3568,7 +3687,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, `测试环境（${items.length}）`), h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建环境')),
+          h('div', { className: 'qa-panel-head' }, h('h3', null, `测试环境（${items.length}）`), h('button', { className: `qa-btn${openForm ? '' : ' qa-btn-primary'}`, onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建环境')),
           items.length > 0
             ? h(
                 'table',
@@ -3646,11 +3765,11 @@ window.__ModuleLoader__.load({
                 placeholder: '[{"key":"username","value":"demo"},{"key":"token","value":"abc","secret":true}]',
               }),
             ),
-            h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', disabled: manageBusy || !manageEnvId || !importText.trim(), onClick: () => { void importVariables() } }, manageBusy ? '处理中…' : '批量导入')),
+            h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', disabled: manageBusy || !manageEnvId || !importText.trim(), title: !manageEnvId ? '先选择要管理的环境' : !importText.trim() ? '粘贴 JSON 数组后再导入' : undefined, onClick: () => { void importVariables() } }, manageBusy ? '处理中…' : '批量导入')),
             h('div', { className: 'qa-row', style: { gap: 8 } },
               h(Field, { label: '轮换密钥变量名' }, h('input', { value: rotateKey, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setRotateKey(e.target.value), placeholder: '例如 token' })),
               h(Field, { label: '新密钥值' }, h('input', { value: rotateValue, type: 'password', onChange: (e: React.ChangeEvent<HTMLInputElement>) => setRotateValue(e.target.value), placeholder: '仅提交，不落库' })),
-              h('button', { type: 'button', className: 'qa-btn', disabled: manageBusy || !manageEnvId || !rotateKey.trim() || !rotateValue, onClick: () => { void rotateSecret() } }, '轮换密钥'),
+              h('button', { type: 'button', className: 'qa-btn', disabled: manageBusy || !manageEnvId || !rotateKey.trim() || !rotateValue, title: !manageEnvId ? '先选择要管理的环境' : !rotateKey.trim() || !rotateValue ? '填写变量名与新密钥值后再轮换' : undefined, onClick: () => { void rotateSecret() } }, '轮换密钥'),
             ),
             manageMessage ? h('div', { className: 'qa-hint' }, manageMessage) : null,
           ),
@@ -3770,7 +3889,7 @@ window.__ModuleLoader__.load({
               { className: 'qa-row' },
               h(Field, { label: '接口' }, h('select', { value: interfaceId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setInterfaceId(e.target.value), required: true }, h('option', { value: '' }, '选择接口…'), (apis.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} ${item.method} ${item.path}`)))),
               h(Field, { label: '环境（可选）' }, h('select', { value: environmentId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(e.target.value) }, h('option', { value: '' }, '不使用环境'), (envs.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} ${item.name}`)))),
-              h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy || !interfaceId }, busy ? '执行中…' : '执行'),
+              h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy || !interfaceId, title: !interfaceId ? '先选择要执行的接口' : undefined }, busy ? '执行中…' : '执行'),
             ),
             h(Field, { label: '断言覆盖（JSON 数组，可选）' }, h('textarea', { value: assertText, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setAssertText(e.target.value), placeholder: '[{"type":"status","expected":200},{"type":"max_ms","expected":800}]' })),
             h('div', { className: 'qa-hint' }, '接口的 path 会拼到环境 baseUrl 后；变量以 {{name}} 形式替换。断言类型：status / jsonpath / contains / max_ms / schema。执行结果写入运行记录。'),
@@ -4103,7 +4222,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'qa-panel-head' },
-            h('h3', null, '缺陷列表'),
+            h('h3', null, '全部缺陷'),
             h(
               'div',
               { className: 'qa-row', style: { gap: 8 } },
@@ -4150,7 +4269,7 @@ window.__ModuleLoader__.load({
                 ),
               ),
               h('button', { className: 'qa-btn', onClick: exportLedger, disabled: busy || counts.total === 0 }, busy ? '导出中…' : '导出台账（Markdown）'),
-              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setCreating((value) => !value) }, creating ? '收起表单' : '新建缺陷'),
+              h('button', { className: `qa-btn${creating ? '' : ' qa-btn-primary'}`, onClick: () => setCreating((value) => !value) }, creating ? '收起表单' : '新建缺陷'),
             ),
           ),
           creating
@@ -5651,7 +5770,7 @@ window.__ModuleLoader__.load({
             ),
             h(
               'button',
-              { className: 'qa-btn', disabled: !generateTargetId, onClick: () => setGenerateOpen(true) },
+              { className: 'qa-btn', disabled: !generateTargetId, title: !generateTargetId ? '先选择要生成用例的节点流' : undefined, onClick: () => setGenerateOpen(true) },
               '按场景生成用例',
             ),
             h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setEditor({ mode: 'create' }) }, '新建节点流'),
@@ -8193,43 +8312,43 @@ window.__ModuleLoader__.load({
             eyebrow: 'PROJECT',
             title: '项目知识库',
             items: [
-              { id: 'overview', labelKey: 'pageTestsuiteOverview' },
-              { id: 'knowledge', labelKey: 'pageTestsuiteKnowledge' },
-              { id: 'docs', labelKey: 'pageTestsuiteDocs' },
-              { id: 'experience', labelKey: 'pageTestsuiteExperience' },
+              { id: 'overview', labelKey: 'pageTestsuiteOverview', subtitle: '项目测试资产总览：需求文档、功能模块、业务规则、测试点与近期执行表现。' },
+              { id: 'knowledge', labelKey: 'pageTestsuiteKnowledge', subtitle: '按功能模块汇总文档、规则、测试点与经验沉淀，作为测试设计的统一入口。' },
+              { id: 'docs', labelKey: 'pageTestsuiteDocs', subtitle: '上传或粘贴需求文档，确认后作为测试点与用例的来源依据。' },
+              { id: 'experience', labelKey: 'pageTestsuiteExperience', subtitle: '记录可复用的测试经验与踩坑结论，供后续用例设计参考。' },
             ],
           },
           {
             eyebrow: 'DESIGN',
             title: '测试设计',
             items: [
-              { id: 'function-modules', labelKey: 'pageTestsuiteFunctionModules' },
-              { id: 'business-rules', labelKey: 'pageTestsuiteBusinessRules' },
-              { id: 'testpoints', labelKey: 'pageTestsuiteTestpoints' },
-              { id: 'cases', labelKey: 'pageTestsuiteCases' },
-              { id: 'clarifications', labelKey: 'pageTestsuiteClarifications' },
+              { id: 'function-modules', labelKey: 'pageTestsuiteFunctionModules', subtitle: '从需求拆出的功能模块清单，维护状态与规则、用例数量。' },
+              { id: 'business-rules', labelKey: 'pageTestsuiteBusinessRules', subtitle: '按模块沉淀业务规则，作为测试点设计与覆盖审计的依据。' },
+              { id: 'testpoints', labelKey: 'pageTestsuiteTestpoints', subtitle: '从需求与规则拆出的验证点，标注分类、优先级与所属模块。' },
+              { id: 'cases', labelKey: 'pageTestsuiteCases', subtitle: '按模块维护功能测试用例，支持评审、状态流转与步骤管理。' },
+              { id: 'clarifications', labelKey: 'pageTestsuiteClarifications', subtitle: '记录需求中的待澄清问题，跟踪处理状态避免遗漏。' },
             ],
           },
           {
             eyebrow: 'CODE',
             title: '代码分析',
             items: [
-              { id: 'source', labelKey: 'pageTestsuiteSource' },
-              { id: 'business-analysis', labelKey: 'pageTestsuiteBusinessAnalysis' },
-              { id: 'change-impact', labelKey: 'pageTestsuiteChangeImpact' },
-              { id: 'regression', labelKey: 'pageTestsuiteRegression' },
+              { id: 'source', labelKey: 'pageTestsuiteSource', subtitle: '查看源码仓库提交记录与工作区状态，作为变更分析与回归的依据。' },
+              { id: 'business-analysis', labelKey: 'pageTestsuiteBusinessAnalysis', subtitle: '按功能模块梳理测试点、规则与代码证据，AI 可基于当前版本补充建议。' },
+              { id: 'change-impact', labelKey: 'pageTestsuiteChangeImpact', subtitle: '基于最近一次提交 diff 分析变更风险与建议补充的测试，并可生成回归清单。' },
+              { id: 'regression', labelKey: 'pageTestsuiteRegression', subtitle: '按未关闭缺陷、近期失败运行与未覆盖模块派生回归清单，只读不写库。' },
             ],
           },
           {
             eyebrow: 'QUALITY',
             title: '质量与数据',
             items: [
-              { id: 'coverage', labelKey: 'pageTestsuiteCoverage' },
-              { id: 'requirement-coverage', labelKey: 'pageTestsuiteRequirementCoverage' },
-              { id: 'standards', labelKey: 'pageTestsuiteStandards' },
-              { id: 'db-design', labelKey: 'pageTestsuiteDbDesign' },
-              { id: 'data', labelKey: 'pageTestsuiteData' },
-              { id: 'settings-data', labelKey: 'pageTestsuiteSettingsData' },
+              { id: 'coverage', labelKey: 'pageTestsuiteCoverage', subtitle: '审计功能模块的业务规则与测试用例覆盖情况，发现覆盖缺口。' },
+              { id: 'requirement-coverage', labelKey: 'pageTestsuiteRequirementCoverage', subtitle: '从需求到规则、测试点与用例的覆盖率视图，聚焦未被覆盖的部分。' },
+              { id: 'standards', labelKey: 'pageTestsuiteStandards', subtitle: '团队级测试设计、评审与追溯规范。' },
+              { id: 'db-design', labelKey: 'pageTestsuiteDbDesign', subtitle: '数据库测试的数据设计与断言约定。' },
+              { id: 'data', labelKey: 'pageTestsuiteData', subtitle: '需求文档、用例与经验沉淀的汇总检索入口。' },
+              { id: 'settings-data', labelKey: 'pageTestsuiteSettingsData', subtitle: '项目数据表统计、备份恢复与资产导出。' },
             ],
           },
         ],
@@ -8243,21 +8362,21 @@ window.__ModuleLoader__.load({
             title: '测试工作台',
             items: [
               { id: 'overview', labelKey: 'pageApiOverview', subtitle: '查看接口用例执行趋势、结果分布与环境表现' },
-              { id: 'interface-coverage', labelKey: 'pageApiInterfaceCoverage' },
+              { id: 'interface-coverage', labelKey: 'pageApiInterfaceCoverage', subtitle: '按模块查看接口覆盖率与尚未被用例覆盖的接口。' },
             ],
           },
           {
             eyebrow: 'CATALOG',
             title: '接口资产',
             items: [
-              { id: 'interfaces', labelKey: 'pageApiInterfaces' },
+              { id: 'interfaces', labelKey: 'pageApiInterfaces', subtitle: 'OpenAPI / Postman 导入的接口资产，可查看详情、生成用例并批量回放。' },
               {
                 id: 'dependency-graph',
                 labelKey: 'pageApiDependencyGraph',
                 subtitle: '从响应字段到请求参数，查看每一条数据传递关系',
                 ownHead: true,
               },
-              { id: 'standards', labelKey: 'pageApiStandards' },
+              { id: 'standards', labelKey: 'pageApiStandards', subtitle: '接口自动化的命名、断言与安全约定。' },
             ],
           },
           {
@@ -8265,18 +8384,18 @@ window.__ModuleLoader__.load({
             title: '用例编排',
             items: [
               { id: 'cases', labelKey: 'pageApiCases', subtitle: '用节点编排接口用例：前置 → 主接口 → 后置。' },
-              { id: 'business-flows', labelKey: 'pageApiBusinessFlows' },
-              { id: 'fixtures', labelKey: 'pageApiFixtures' },
+              { id: 'business-flows', labelKey: 'pageApiBusinessFlows', subtitle: '用业务流程把多个接口串成端到端场景，可引用到节点流。' },
+              { id: 'fixtures', labelKey: 'pageApiFixtures', subtitle: '维护节点流的前置/后置夹具，跨用例复用准备与清理步骤。' },
             ],
           },
           {
             eyebrow: 'EXECUTE',
             title: '执行分析',
             items: [
-              { id: 'environments', labelKey: 'pageApiEnvironments' },
-              { id: 'suites', labelKey: 'pageApiSuites' },
-              { id: 'plans', labelKey: 'pageApiPlans' },
-              { id: 'reports', labelKey: 'pageApiReports' },
+              { id: 'environments', labelKey: 'pageApiEnvironments', subtitle: '维护接口执行环境：baseUrl、变量与密钥引用。' },
+              { id: 'suites', labelKey: 'pageApiSuites', subtitle: '把节点流或 Web 用例编成测试套件，供执行计划按 cron 触发。' },
+              { id: 'plans', labelKey: 'pageApiPlans', subtitle: '绑定套件与执行环境，按 cron 定时执行或立即执行。' },
+              { id: 'reports', labelKey: 'pageApiReports', subtitle: '查看接口、节点流与 Web 的运行记录，导出报告并做失败归因。' },
             ],
           },
         ],
@@ -8289,9 +8408,9 @@ window.__ModuleLoader__.load({
             eyebrow: 'WORKSPACE',
             title: '工作台',
             items: [
-              { id: 'overview', labelKey: 'pageWebOverview' },
-              { id: 'explore', labelKey: 'pageWebExplore' },
-              { id: 'env', labelKey: 'pageWebEnv' },
+              { id: 'overview', labelKey: 'pageWebOverview', subtitle: 'Web 自动化执行总览：脚本资产、回放趋势、通过率与最近活动。' },
+              { id: 'explore', labelKey: 'pageWebExplore', subtitle: 'AI 视觉探索测试（v2 推迟项）。' },
+              { id: 'env', labelKey: 'pageWebEnv', subtitle: '维护 Web 执行环境与启动参数。' },
             ],
           },
           {
@@ -8299,15 +8418,15 @@ window.__ModuleLoader__.load({
             title: '测试资产',
             items: [
               { id: 'cases', labelKey: 'pageWebCases', subtitleKey: 'pageWebCasesSub' },
-              { id: 'suite', labelKey: 'pageWebSuites' },
-              { id: 'flow', labelKey: 'pageWebFlows' },
+              { id: 'suite', labelKey: 'pageWebSuites', subtitle: '把 Web 脚本编成套件，供执行计划按 cron 触发。' },
+              { id: 'flow', labelKey: 'pageWebFlows', subtitle: '沉淀可复用的公共步骤与页面状态。' },
             ],
           },
           {
             eyebrow: 'ANALYSIS',
             title: '分析与配置',
             items: [
-              { id: 'coverage', labelKey: 'pageWebCoverage' },
+              { id: 'coverage', labelKey: 'pageWebCoverage', subtitle: '按页面与功能查看 Web 用例覆盖情况。' },
               { id: 'report', labelKey: 'pageWebReports', subtitleKey: 'pageWebReportsSub' },
             ],
           },
@@ -8322,27 +8441,27 @@ window.__ModuleLoader__.load({
             eyebrow: 'DEVICES',
             title: '设备与环境',
             items: [
-              { id: 'devices', labelKey: 'pageAppDevices' },
-              { id: 'device-workbench', labelKey: 'pageAppDeviceWorkbench' },
-              { id: 'env-simulator', labelKey: 'pageAppEnvSimulator' },
+              { id: 'devices', labelKey: 'pageAppDevices', subtitle: '登记安卓设备并探测 adb 执行环境，查看设备状态与占用情况。' },
+              { id: 'device-workbench', labelKey: 'pageAppDeviceWorkbench', subtitle: '投屏与真机操作工作台（依赖 Appium/模拟器，v2 推迟项）。' },
+              { id: 'env-simulator', labelKey: 'pageAppEnvSimulator', subtitle: '模拟器与运行环境管理（v2 推迟项）。' },
             ],
           },
           {
             eyebrow: 'ASSETS',
             title: '测试资产',
             items: [
-              { id: 'cases', labelKey: 'pageAppCases' },
-              { id: 'flows', labelKey: 'pageAppFlows' },
-              { id: 'serial-suites', labelKey: 'pageAppSerialSuites' },
+              { id: 'cases', labelKey: 'pageAppCases', subtitle: '维护 APP 自动化脚本资产：步骤脚本与说明。' },
+              { id: 'flows', labelKey: 'pageAppFlows', subtitle: '公共流程与状态（规划中）。' },
+              { id: 'serial-suites', labelKey: 'pageAppSerialSuites', subtitle: '串行套件（规划中）。' },
             ],
           },
           {
             eyebrow: 'REPORTS',
             title: '回归与报告',
             items: [
-              { id: 'regressions', labelKey: 'pageAppRegressions' },
-              { id: 'reports', labelKey: 'pageAppReports' },
-              { id: 'coverage', labelKey: 'pageAppCoverage' },
+              { id: 'regressions', labelKey: 'pageAppRegressions', subtitle: '批量回归（规划中）。' },
+              { id: 'reports', labelKey: 'pageAppReports', subtitle: 'APP 测试报告（规划中）。' },
+              { id: 'coverage', labelKey: 'pageAppCoverage', subtitle: '功能覆盖（规划中）。' },
             ],
           },
         ],
@@ -8355,23 +8474,23 @@ window.__ModuleLoader__.load({
           {
             eyebrow: 'WORKSPACE',
             title: '测试概览',
-            items: [{ id: 'overview', labelKey: 'pagePerfOverview' }],
+            items: [{ id: 'overview', labelKey: 'pagePerfOverview', subtitle: '压测总览：环境、场景、最近执行与服务器监控（Prometheus 采集属 v2）。' }],
           },
           {
             eyebrow: 'CONFIG',
             title: '测试配置',
             items: [
-              { id: 'environments', labelKey: 'pagePerfEnvironments' },
-              { id: 'collectors', labelKey: 'pagePerfCollectors' },
-              { id: 'datasets', labelKey: 'pagePerfDatasets' },
-              { id: 'scenarios', labelKey: 'pagePerfScenarios' },
-              { id: 'plans', labelKey: 'pagePerfPlans' },
+              { id: 'environments', labelKey: 'pagePerfEnvironments', subtitle: '复用接口测试环境作为压测目标。' },
+              { id: 'collectors', labelKey: 'pagePerfCollectors', subtitle: 'Prometheus 服务器数据采集（v2 推迟项）。' },
+              { id: 'datasets', labelKey: 'pagePerfDatasets', subtitle: '压测数据集（v2 推迟项）。' },
+              { id: 'scenarios', labelKey: 'pagePerfScenarios', subtitle: '内置 HTTP 压测场景：目标接口、并发与持续时间。' },
+              { id: 'plans', labelKey: 'pagePerfPlans', subtitle: '定时压测计划（v2 推迟项）。' },
             ],
           },
           {
             eyebrow: 'EXECUTE',
             title: '执行与分析',
-            items: [{ id: 'records', labelKey: 'pagePerfRecords' }],
+            items: [{ id: 'records', labelKey: 'pagePerfRecords', subtitle: '压测记录与报告：TPS、P95/P99、SLA 判定与逐秒吞吐。' }],
           },
         ],
       },
@@ -8381,10 +8500,10 @@ window.__ModuleLoader__.load({
         groups: [
           {
             items: [
-              { id: 'connections', labelKey: 'pageDbConnections' },
-              { id: 'schema', labelKey: 'pageDbSchema' },
-              { id: 'sql-query', labelKey: 'pageDbSqlQuery' },
-              { id: 'shared-sql', labelKey: 'pageDbSharedSql' },
+              { id: 'connections', labelKey: 'pageDbConnections', subtitle: '登记本机 SQLite 数据库连接（MySQL/PostgreSQL 属 v2）。' },
+              { id: 'schema', labelKey: 'pageDbSchema', subtitle: '查看表结构与字段，维护字段映射约定。' },
+              { id: 'sql-query', labelKey: 'pageDbSqlQuery', subtitle: '执行单条只读 SQL（SELECT / WITH / EXPLAIN / PRAGMA）。' },
+              { id: 'shared-sql', labelKey: 'pageDbSharedSql', subtitle: '公共 SQL 资产（规划中）。' },
             ],
           },
         ],
@@ -8392,7 +8511,7 @@ window.__ModuleLoader__.load({
       {
         id: 'defect',
         labelKey: 'navDefect',
-        groups: [{ items: [{ id: 'defects', labelKey: 'pageDefects' }] }],
+        groups: [{ items: [{ id: 'defects', labelKey: 'pageDefects', subtitle: '缺陷列表：按运行失败一键建缺陷，跟踪处理、修复与回归关闭。' }] }],
       },
       { id: 'settings', labelKey: 'navSettings', groups: [], settings: true },
     ]
@@ -9453,7 +9572,7 @@ window.__ModuleLoader__.load({
                 placeholder: '输入 RESTORE',
               }),
             ),
-            h('button', { type: 'button', className: 'qa-btn qa-btn-danger', onClick: () => { void restore() }, disabled }, busy ? '恢复中…' : '恢复备份'),
+            h('button', { type: 'button', className: 'qa-btn qa-btn-danger', onClick: () => { void restore() }, disabled, title: busy ? undefined : restoreText.trim() === '' ? '请先粘贴导出的备份 JSON' : confirmText !== 'RESTORE' ? '请输入确认口令 RESTORE' : undefined }, busy ? '恢复中…' : '恢复备份'),
           ),
           message ? h('div', { className: 'qa-hint' }, message) : null,
         ),
@@ -9703,17 +9822,19 @@ window.__ModuleLoader__.load({
                   ? h('div', { className: 'qa-hint' }, tables.loading ? '加载中…' : '数据库中没有可读取的表。')
                   : h(
                       'div',
-                      { className: 'qa-stack' },
+                      { className: 'qa-list-nav' },
                       tableRows.map((row) =>
                         h(
                           'button',
                           {
                             key: row.name,
                             type: 'button',
-                            className: `qa-btn qa-btn-sm${row.name === selectedTable ? ' qa-btn-primary' : ''}`,
+                            className: `qa-list-nav-item${row.name === selectedTable ? ' qa-list-nav-item-active' : ''}`,
+                            'aria-pressed': row.name === selectedTable,
                             onClick: () => setTableName(row.name),
                           },
-                          `${row.name}（${row.type === 'view' ? '视图' : '表'}）`,
+                          h('span', { className: 'qa-ellipsis' }, row.name),
+                          h('span', { className: 'qa-list-nav-type' }, row.type === 'view' ? '视图' : '表'),
                         ),
                       ),
                     ),
@@ -9754,7 +9875,7 @@ window.__ModuleLoader__.load({
                             { style: { overflowX: 'auto' } },
                             h(
                               'table',
-                              { className: 'qa-table' },
+                              { className: 'qa-table', style: { minWidth: Math.max(560, sampleColumns.length * 120) } },
                               h('thead', null, h('tr', null, sampleColumns.map((column) => h('th', { key: column }, column)))),
                               h('tbody', null, sample.map((row, index) => h('tr', { key: index }, sampleColumns.map((column) => h('td', { key: column, className: 'qa-mono' }, renderDbValue(row[column])))))),
                             ),
@@ -10510,7 +10631,9 @@ window.__ModuleLoader__.load({
     }
     function AppScriptsPage(): JSX.Element {
       const list = useLoad<{ items: AppScriptItem[] }>(() => call('/qa/api/appscripts'), [])
+      const [formOpen, setFormOpen] = useState(false)
       const [editing, setEditing] = useState<string | null>(null)
+      const [viewing, setViewing] = useState<AppScriptItem | null>(null)
       const [name, setName] = useState('')
       const [platform, setPlatform] = useState('android')
       const [description, setDescription] = useState('')
@@ -10527,6 +10650,22 @@ window.__ModuleLoader__.load({
         setSource('')
       }
 
+      const openCreate = (): void => {
+        reset()
+        setError(null)
+        setFormOpen(true)
+      }
+
+      const startEdit = (item: AppScriptItem): void => {
+        setEditing(item.id)
+        setName(item.name)
+        setPlatform(item.platform)
+        setDescription(item.description)
+        setSource(item.source)
+        setError(null)
+        setFormOpen(true)
+      }
+
       const save = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault()
         setBusy(true)
@@ -10538,6 +10677,7 @@ window.__ModuleLoader__.load({
             await call('/qa/api/appscripts', { method: 'POST', body: JSON.stringify({ name, platform, description, source }) })
           }
           reset()
+          setFormOpen(false)
           list.reload()
         } catch (cause) {
           setError(cause instanceof Error ? cause.message : String(cause))
@@ -10546,55 +10686,107 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const startEdit = (item: AppScriptItem): void => {
-        setEditing(item.id)
-        setName(item.name)
-        setPlatform(item.platform)
-        setDescription(item.description)
-        setSource(item.source)
+      const remove = async (item: AppScriptItem): Promise<void> => {
+        if (!window.confirm(`删除 APP 脚本「${item.name}」？`)) return
+        try {
+          await call(`/qa/api/appscripts/${item.id}`, { method: 'DELETE' })
+          list.reload()
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        }
       }
 
       return h(
         'div',
         { className: 'qa-stack' },
-        h('div', { className: 'qa-panel qa-stack' },
-          h('div', { className: 'qa-panel-head' }, h('strong', null, editing ? `编辑 ${editing}` : '新建 APP 自动化用例')),
-          h('p', { className: 'qa-hint' }, 'v1.7 只做 Appium/WebdriverIO 脚本资产登记与编辑；真机执行在 v2 接入（需要 adb + 模拟器/真机）。'),
-          h('form', { className: 'qa-form', onSubmit: save },
-            h('label', null, '名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), required: true })),
-            h('label', null, '平台', h('select', { value: platform, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPlatform(event.target.value) }, h('option', { value: 'android' }, 'Android'), h('option', { value: 'ios' }, 'iOS'))),
-            h('label', null, '说明', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '可选' })),
-            h('label', null, '脚本内容（Appium / WebdriverIO，TS/JS）', h('textarea', { value: source, rows: 8, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSource(event.target.value), placeholder: '// 例如：await driver.$("~login").click()' })),
-            h('div', { className: 'qa-form-actions' },
-              editing ? h('button', { type: 'button', className: 'qa-btn', onClick: reset }, '取消编辑') : null,
-              h('button', { type: 'submit', disabled: busy }, busy ? '保存中…' : editing ? '保存修改' : '创建脚本'),
-            ),
+        h(ErrorBanner, { error: list.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-row', style: { justifyContent: 'space-between' } },
+          h('p', { className: 'qa-hint' }, 'v1.9 只做 Appium / WebdriverIO 脚本资产登记与编辑；真机执行在 v2 接入（需要 adb + 模拟器/真机）。'),
+          h(
+            'div',
+            { className: 'qa-table-actions' },
+            h(QaButton, { onClick: () => list.reload() }, '刷新'),
+            h(QaButton, { variant: 'primary', onClick: openCreate }, '新建脚本'),
           ),
-          error ? h('p', { className: 'qa-error' }, error) : null,
         ),
-        h('div', { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('strong', null, '自动化用例'), h('span', { className: 'qa-hint' }, `${items.length} 个脚本`)),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '自动化用例'), h('span', { className: 'qa-hint' }, `${items.length} 个脚本`)),
           items.length === 0
-            ? h(Empty, { text: '还没有 APP 自动化用例。先新建一个脚本资产。' })
-            : h('table', { className: 'qa-table' },
+            ? h(Empty, {
+                text: '还没有 APP 自动化用例',
+                hint: '把 Appium / WebdriverIO 脚本登记为资产，后续真机执行接入后可直接复用。',
+                action: h(QaButton, { variant: 'primary', onClick: openCreate }, '新建脚本'),
+              })
+            : h(
+                'table',
+                { className: 'qa-table' },
                 h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '平台'), h('th', null, '说明'), h('th', null, '字符数'), h('th', null, '更新时间'), h('th', null, '操作'))),
-                h('tbody', null, items.map((item) => h('tr', { key: item.id },
-                  h('td', null, item.id),
-                  h('td', null, item.name),
-                  h('td', null, item.platform),
-                  h('td', null, item.description || '-'),
-                  h('td', null, String(item.source.length)),
-                  h('td', null, nowText(item.meta.updatedAt)),
-                  h('td', null,
-                    h('button', { type: 'button', className: 'qa-btn', onClick: () => startEdit(item) }, '编辑'),
-                    ' ',
-                    h('button', { type: 'button', className: 'qa-btn', title: 'v1.7 暂不支持执行（需要 adb + Appium 环境）', disabled: true }, '执行（v2）'),
-                    ' ',
-                    h('button', { type: 'button', className: 'qa-btn', onClick: async () => { await call(`/qa/api/appscripts/${item.id}`, { method: 'DELETE' }); list.reload() } }, '删除'),
+                h(
+                  'tbody',
+                  null,
+                  items.map((item) =>
+                    h(
+                      'tr',
+                      { key: item.id },
+                      h('td', { className: 'qa-mono' }, item.id),
+                      h('td', { className: 'qa-ellipsis', title: item.name }, item.name),
+                      h('td', null, h('span', { className: 'qa-badge qa-badge-draft' }, item.platform === 'ios' ? 'iOS' : 'Android')),
+                      h('td', { className: 'qa-hint' }, item.description || '—'),
+                      h('td', { className: 'qa-mono' }, String(item.source.length)),
+                      h('td', { className: 'qa-hint' }, nowText(item.meta.updatedAt)),
+                      h(
+                        'td',
+                        null,
+                        h(
+                          'div',
+                          { className: 'qa-table-actions' },
+                          h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => setViewing(item) }, '查看脚本'),
+                          h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => startEdit(item) }, '编辑'),
+                          h('button', { type: 'button', className: 'qa-btn qa-btn-sm', title: 'v1.9 暂不支持执行（需要 adb + Appium 环境）', disabled: true }, '执行（v2）'),
+                          h('button', { type: 'button', className: 'qa-btn qa-btn-sm qa-btn-danger', onClick: () => { void remove(item) } }, '删除'),
+                        ),
+                      ),
+                    ),
                   ),
-                ))),
+                ),
               ),
         ),
+        formOpen
+          ? h(
+              QaModal,
+              {
+                title: editing ? `编辑 ${editing}` : '新建 APP 自动化用例',
+                description: '脚本资产只登记内容不执行；真机执行依赖 adb 与 Appium，属 v2 推迟项。',
+                onClose: () => setFormOpen(false),
+              },
+              h(
+                'form',
+                { className: 'qa-form', onSubmit: (event: React.FormEvent) => { void save(event) } },
+                h('label', null, '名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如 登录流程冒烟', required: true })),
+                h('label', null, '平台', h('select', { value: platform, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPlatform(event.target.value) }, h('option', { value: 'android' }, 'Android'), h('option', { value: 'ios' }, 'iOS'))),
+                h('label', null, '说明（可选）', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '这个脚本覆盖什么场景' })),
+                h('label', null, '脚本内容（Appium / WebdriverIO，TS/JS）', h('textarea', { value: source, rows: 10, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSource(event.target.value), placeholder: '// 例如：await driver.$("~login").click()' })),
+                h(
+                  'div',
+                  { className: 'qa-form-actions' },
+                  h('button', { type: 'button', className: 'qa-btn', onClick: () => setFormOpen(false) }, '取消'),
+                  h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : editing ? '保存修改' : '创建脚本'),
+                ),
+              ),
+            )
+          : null,
+        viewing
+          ? h(
+              Drawer,
+              { title: `${viewing.id} · ${viewing.name}`, subtitle: `${viewing.platform === 'ios' ? 'iOS' : 'Android'} · ${viewing.source.length} 字符`, wide: true, onClose: () => setViewing(null) },
+              h(DrawerSection, { title: '脚本内容' }, h('pre', { className: 'qa-mono', style: { whiteSpace: 'pre-wrap', wordBreak: 'break-all', background: 'var(--dsw-alias-bg-layer-1,#fafafa)', border: '0.5px solid var(--dsw-alias-border-l2,#dedede)', borderRadius: 12, padding: 12, maxHeight: 520, overflow: 'auto', margin: 0 } }, viewing.source || '（空脚本）')),
+              h('div', { className: 'qa-row' }, h(QaButton, { onClick: () => { void navigator.clipboard?.writeText(viewing.source) } }, '复制脚本'), h(QaButton, { variant: 'primary', onClick: () => { startEdit(viewing); setViewing(null) } }, '编辑')),
+            )
+          : null,
       )
     }
 
@@ -11994,9 +12186,8 @@ window.__ModuleLoader__.load({
       })
       return h(
         'div',
-        { className: 'qa-stack' },
+        { className: 'qa-stack', style: { maxWidth: 960, width: '100%', margin: '0 auto' } },
         h(ErrorBanner, { error: props.error }),
-        h('div', { className: 'qa-hint' }, '开关修改后立即保存；关闭的顶部菜单不会出现在主面板顶部，关闭的子菜单不会出现在左侧。左侧子菜单可用下方搜索框快速定位。'),
         h(
           'div',
           { className: 'qa-panel' },
@@ -12178,7 +12369,6 @@ window.__ModuleLoader__.load({
             t('navSettings'),
           ),
         ),
-        h('header', { className: 'qa-module-head' }, h('h1', { className: 'qa-module-title' }, t(module.labelKey))),
         h(
           'div',
           { className: 'qa-module-body' },
@@ -12219,7 +12409,21 @@ window.__ModuleLoader__.load({
             'section',
             { className: `qa-content${module.blank ? ' qa-content-blank' : ''}` },
             module.settings
-              ? h(WorkbenchSettingsPage, { t, settings, error: settingsError, onToggleModule: toggleModule, onToggleSubmenu: toggleSubmenu })
+              ? h(
+                  React.Fragment,
+                  null,
+                  h(
+                    'div',
+                    { className: 'qa-content-head' },
+                    h(
+                      'div',
+                      null,
+                      h('h2', { className: 'qa-content-title' }, t('navSettings')),
+                      h('p', { className: 'qa-content-sub' }, '工作台顶部菜单与左侧子菜单的显示开关；修改立即保存，关闭的菜单不会出现在主面板。'),
+                    ),
+                  ),
+                  h(WorkbenchSettingsPage, { t, settings, error: settingsError, onToggleModule: toggleModule, onToggleSubmenu: toggleSubmenu }),
+                )
               : module.blank
                 ? h(DefectPage)
                 : currentPage && PageComponent

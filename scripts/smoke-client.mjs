@@ -268,7 +268,7 @@ for (const expected of [
   '顶部菜单',
   '左侧子菜单',
   '默认开启，不可关闭',
-  '开关修改后立即保存',
+  '修改立即保存',
   '/qa/api/settings',
   '/qa/api/function-modules',
   '/qa/api/business-rules',
@@ -447,10 +447,10 @@ for (const [pageId, expected] of [['overview', '执行引擎'], ['scenarios', '�
 }
 
 // v1.7：APP 自动化（设备管理/自动化用例）。
-for (const expected of ['设备管理', '刷新设备', '登记设备', '已登记设备', '检查执行环境', '可用设备', '占用中', '待授权', '登记为资产', '投屏与真机执行依赖 Appium', '新建 APP 自动化用例', '自动化用例']) {
+for (const expected of ['设备管理', '刷新设备', '登记设备', '已登记设备', '检查执行环境', '可用设备', '占用中', '待授权', '登记为资产', '投屏与真机执行依赖 Appium', '新建脚本', '自动化用例']) {
   assert(clientBundleText.includes(expected), `app UI is missing ${JSON.stringify(expected)}`)
 }
-for (const [pageId, expected] of [['devices', '设备管理'], ['cases', '新建 APP 自动化用例']]) {
+for (const [pageId, expected] of [['devices', '设备管理'], ['cases', '新建脚本']]) {
   const html = renderToStaticMarkup(
     React.createElement(mains[0].component, {
       initialView: { moduleId: 'app', pageId, settings: { modules: { app: true }, submenus: {} } },
