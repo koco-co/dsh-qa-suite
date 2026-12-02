@@ -45,6 +45,7 @@ export const projectSchema = z.object({
     env: z.number().int().nonnegative().default(0),
     scenario: z.number().int().nonnegative().default(0),
     run: z.number().int().nonnegative().default(0),
+    bug: z.number().int().nonnegative().default(0),
   }),
   ...meta,
 })
@@ -230,6 +231,34 @@ export const runStepSchema = z.object({
   error: z.string().nullable().default(null),
 })
 
+export const DEFECT_SEVERITY = z.enum(['blocker', 'critical', 'normal', 'minor'])
+export const DEFECT_STATUS = z.enum(['open', 'in_progress', 'resolved', 'closed'])
+
+/** AI 失败归因结果：必须引用执行证据，只给建议，不改用例/断言。 */
+export const runAnalysisSchema = z.object({
+  summary: z.string().max(2000),
+  rootCause: z.string().max(2000),
+  evidence: z.array(z.string().max(1000)).max(10).default([]),
+  suggestions: z.array(z.string().max(1000)).max(10).default([]),
+  model: z.string().max(200),
+  at: z.string(),
+})
+
+/** 缺陷：可从失败运行一键创建，状态流转 open → in_progress → resolved → closed。 */
+export const defectSchema = z.object({
+  id: z.string().regex(/^BUG-\d{3,}$/),
+  projectId: z.string(),
+  runId: z.string().regex(/^RUN-\d{3,}$/).nullable().default(null),
+  title: z.string().min(1).max(200),
+  severity: DEFECT_SEVERITY.default('normal'),
+  status: DEFECT_STATUS.default('open'),
+  description: z.string().max(4000).default(''),
+  expected: z.string().max(2000).default(''),
+  actual: z.string().max(2000).default(''),
+  steps: z.array(z.string().max(500)).max(30).default([]),
+  ...meta,
+})
+
 export const runSchema = z.object({
   id: z.string().regex(/^RUN-\d{3,}$/),
   projectId: z.string(),
@@ -263,6 +292,10 @@ export const runSchema = z.object({
   extracted: z.record(z.string(), z.string()),
   /** 节点流执行时逐节点结果；接口调试为空数组。 */
   steps: z.array(runStepSchema).max(30).default([]),
+  /** 一键建缺陷后回填的缺陷编号。 */
+  defectId: z.string().regex(/^BUG-\d{3,}$/).nullable().default(null),
+  /** AI 失败归因结果（人工触发，仅引用执行证据）。 */
+  analysis: runAnalysisSchema.nullable().default(null),
   status: RUN_STATUS,
   error: z.string().nullable(),
   startedAt: z.string(),
@@ -419,6 +452,27 @@ export const scenarioExecuteRequest = z.object({
   variables: z.record(z.string(), z.string()).optional(),
   timeoutMs: z.number().int().min(1000).max(60_000).optional(),
 })
+export const defectCreate = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  severity: DEFECT_SEVERITY.optional(),
+  description: z.string().max(4000).optional(),
+  expected: z.string().max(2000).optional(),
+  actual: z.string().max(2000).optional(),
+  steps: z.array(z.string().max(500)).max(30).optional(),
+  runId: z.string().regex(/^RUN-\d{3,}$/).nullable().optional(),
+})
+
+export const defectPatch = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  severity: DEFECT_SEVERITY.optional(),
+  description: z.string().max(4000).optional(),
+  expected: z.string().max(2000).optional(),
+  actual: z.string().max(2000).optional(),
+  steps: z.array(z.string().max(500)).max(30).optional(),
+  status: DEFECT_STATUS.optional(),
+})
+
+
 
 export const testCasePatch = z.object({
   title: z.string().trim().min(1).max(200).optional(),
@@ -472,6 +526,10 @@ export type ExtractRule = z.infer<typeof extractRuleSchema>
 export type Interface = z.infer<typeof interfaceSchema>
 export type Environment = z.infer<typeof environmentSchema>
 export type Run = z.infer<typeof runSchema>
+export type RunAnalysis = z.infer<typeof runAnalysisSchema>
+export type Defect = z.infer<typeof defectSchema>
+export type DefectSeverity = z.infer<typeof DEFECT_SEVERITY>
+export type DefectStatus = z.infer<typeof DEFECT_STATUS>
 export type RunStep = z.infer<typeof runStepSchema>
 export type ExecuteRequest = z.infer<typeof executeRequest>
 export type Scenario = z.infer<typeof scenarioSchema>
@@ -492,6 +550,8 @@ export type Overview = {
     environments: number
     scenarios: number
     runs: number
+    defects: number
+    openDefects: number
   }
   recentDocs: Doc[]
 }

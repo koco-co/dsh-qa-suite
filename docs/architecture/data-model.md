@@ -211,18 +211,21 @@ assertions[], extracts[] }`。`request` 必须给 `interfaceId`，断言/提取�
 | `evidence` | `{ screenshots?: string[]; tracePath?: string; logs?: string }` | 证据文件相对路径 |
 | `defectId` | string? | 一键建缺陷后回填 |
 
+实现说明（M3/M4）：`Run` 直接承载 `analysis` 与 `defectId`，不再单独建 `RunResult` 表：
+`defectId: string | null`（建缺陷后回填）、`analysis: { summary, rootCause, evidence[], suggestions[], model, at } | null`
+（AI 失败归因，见 ADR-0019）。`results` 表在 v1 不建，节点流逐节点结果存 `Run.steps[]`。
+
 ### 3.10 Defect
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `projectId` | string | 所属项目 |
-| `number` | string | `BUG-001` |
-| `title` | string | 标题 |
-| `description` | string | 复现步骤/期望/实际 |
-| `severity` | `'blocker' \| 'critical' \| 'major' \| 'minor'` | 严重级 |
-| `status` | `'open' \| 'in_progress' \| 'resolved' \| 'closed' \| 'reopened'` | 状态机 |
-| `runId` / `caseId` / `resultId` | string? | 来源（可空，手工缺陷） |
-| `regressionRunIds` | string[] | 回归关联的运行 |
+实现（M4，域 v7）：`id: BUG-###`、`projectId`、`runId: string | null`（来源运行，可空=手工缺陷）、
+`title`、`severity: 'blocker' | 'critical' | 'normal' | 'minor'`、`status: 'open' | 'in_progress' | 'resolved' | 'closed'`、
+`description`（空则用运行错误）、`expected` / `actual`（取首个失败断言的期望/实际 JSON，可空）、
+`steps: string[]`（节点流逐节点摘要，接口运行为请求-响应摘要）、`createdBy/createdAt/updatedAt`。
+`POST /qa/api/defects {runId?, title?}` 从运行派生标题与证据并回填 `Run.defectId`；同一运行重复建返回 409；
+状态机 `open→in_progress|resolved`、`in_progress→resolved`、`resolved→closed|open`、`closed` 为终态（ADR-0019）。
+`RunResult.defectId` 回填即 `Run.defectId`。
 
 ### 3.11 Setting
 
@@ -259,8 +262,8 @@ Defect: open ──▶ in_progress ──▶ resolved ──▶ closed
 
 域 `qa_suite` 的 `tables` 与实体一一对应（M0 仅建 `projects` / `smoke`，M1 起补齐）。
 域版本历史：v2（M1 基础表）→ v3（M2 接口/环境/运行）→ v4（M3 节点流 + Run.steps）→
-v5（M4 功能模块/业务规则/用例评审字段）→ v6（M4 Interface.params/responseFields），
-`compatibleVersions` 覆盖旧数据。
+v5（M4 功能模块/业务规则/用例评审字段）→ v6（M4 Interface.params/responseFields）→
+v7（M4 缺陷闭环：`defects` 表 + Run.analysis/Run.defectId），`compatibleVersions` 覆盖旧数据。
 
 | 域表名 | 实体 | 备注 |
 |---|---|---|
@@ -273,9 +276,9 @@ v5（M4 功能模块/业务规则/用例评审字段）→ v6（M4 Interface.par
 | `interfaces` | Interface | M2；M4 增 `params/responseFields`（依赖图谱） |
 | `environments` | Environment | M2 |
 | `scenarios` | Scenario | M3（节点流地基） |
-| `runs` | Run | M2；M3 起 `steps[]` 记录节点流逐节点结果 |
+| `runs` | Run | M2；M3 起 `steps[]` 记录节点流逐节点结果；M4 增 `analysis`/`defectId` |
 | `results` | RunResult | M2 |
-| `defects` | Defect | M3 |
+| `defects` | Defect | M4（域 v7，ADR-0019） |
 | `settings` | Setting | M1；M4 起 key `workspace` 存工作台显隐配置 |
 | `webscripts` | WebScript | M4 |
 | `smoke` | — | M0 调试用，M1 移除 |
@@ -337,3 +340,17 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
   不覆盖人工维护的数据。
 - 推迟项（roadmap）：交互编辑（手工登记/删除/合并映射）、按执行证据自动验证、画布细节（缩放滚轮、
   布局重排）。
+
+## 11. 增补（2026-12-03，ADR-0019 / 失败归因与缺陷闭环）
+
+- 失败归因：`POST /qa/api/runs/:id/analyze` 仅允许 `passed` 之外的运行；使用宿主默认模型
+  （`ctx.agentDefaultModel.currentSelection()`，`ctx.llm.stream`，temperature 0），提示词要求只输出
+  JSON 且根因必须引用执行证据、不得建议删除/降低断言；结果校验通过后写入 `Run.analysis`（model 存
+  `provider/model`）。未提供 llm/agentDefaultModel、未配置模型返回 503，模型调用或输出异常返回 502；
+  通过的运行返回 422。
+- 缺陷闭环：`POST /qa/api/defects { runId? }` 从运行派生标题/期望/实际/步骤并回填 `Run.defectId`；
+  `PATCH /qa/api/defects/:id` 按状态机流转；`GET /qa/api/defects` 返回 `counts { total, open }`；
+  `overview` 增 `defects/openDefects`。
+- 工具：`qa_analyze_run`、`qa_list_defects`、`qa_create_defect`、`qa_update_defect_status`，qa.* 共 17 个。
+- 演示口径（F7）：靶场 `POST /api/orders` 对不存在商品返回 `404 PRODUCT_NOT_FOUND`，制造失败运行，
+  归因 → 建缺陷 → 修复请求后回归通过 → 缺陷关闭。

@@ -16,7 +16,7 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（M4 进行中：单入口测试工作台 + 功能测试 + 接口依赖图谱）
+## 当前状态（M4 进行中：单入口测试工作台 + 功能测试 + 依赖图谱 + 失败归因/缺陷闭环）
 
 - 宿主侧打开 `qa_suite` 存储域（`storageDomain` v6，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
@@ -37,10 +37,11 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
   依赖图谱（已登记/已关联/参数映射/待验证 KPI，参数流向/全局拓扑/映射清单三 tab）已实现，其余占位；
   web / APP / 性能 / 数据库模块默认隐藏，启用后只见页面骨架与空态；缺陷管理按视频留白。
   新建内容先落 draft，人工「确认」后生效。
-- 测试模式 preset（`ctx.agentPresets.register`，id `test-mode`）与 13 个 `qa.*` 工具：
+- 测试模式 preset（`ctx.agentPresets.register`，id `test-mode`）与 17 个 `qa.*` 工具：
   文档/测试点/用例的查询与草稿创建、`qa_set_status`，以及 M2 的 `qa_list_interfaces` /
   `qa_create_interfaces` / `qa_run_interface`，M4 的 `qa_list_function_modules` /
-  `qa_list_business_rules` / `qa_create_business_rules`。工具经本机 API 读写资产，
+  `qa_list_business_rules` / `qa_create_business_rules`，以及失败归因与缺陷闭环的
+  `qa_analyze_run` / `qa_list_defects` / `qa_create_defect` / `qa_update_defect_status`。工具经本机 API 读写资产，
   编号、校验与草稿态只有宿主一套逻辑；preset 子插件（`dsh-qa-suite/preset-agent`）注入测试工作流提示词。
 
 ## 使用

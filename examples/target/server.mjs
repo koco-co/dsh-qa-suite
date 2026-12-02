@@ -119,7 +119,9 @@ const server = createServer(async (req, res) => {
       if (!authorized(req)) return json(res, 401, { code: 'UNAUTHORIZED', message: '缺少或无效的令牌' })
       const body = await readBody(req)
       if (!body || !body.product_id) return json(res, 422, { code: 'BAD_BODY', message: '缺少 product_id' })
-      const order = { order_no: `MUSEN-${Date.now()}`, status: 'CREATED', total: 0, product_id: body.product_id }
+      const product = products.find((item) => item.product_id === String(body.product_id))
+      if (!product) return json(res, 404, { code: 'PRODUCT_NOT_FOUND', message: `商品不存在：${String(body.product_id)}` })
+      const order = { order_no: `MUSEN-${Date.now()}`, status: 'CREATED', total: product.price * Number(body.quantity ?? 1), product_id: product.product_id }
       orders.push(order)
       return json(res, 200, { order_id: order.order_no, product_id: body.product_id, status: order.status })
     }

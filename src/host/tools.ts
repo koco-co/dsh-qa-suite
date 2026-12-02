@@ -548,6 +548,116 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         return { ok: true, count: created.length, items: created }
       },
     },
+    {
+      name: 'qa_analyze_run',
+      description:
+        '对一次失败/错误的运行做 AI 失败归因（只引用执行证据，不改断言）。需要先拿到运行编号，通常来自 qa_run_interface 或页面上的运行记录。',
+      parameters: {
+        type: 'object',
+        properties: { runId: { type: 'string', description: '运行编号，例如 RUN-001' } },
+        required: ['runId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object', properties: { analysis: { type: 'object' } }, required: ['analysis'], additionalProperties: true },
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const runId = readString(args.runId, 'runId')
+        const body = await request(`/qa/api/runs/${encodeURIComponent(runId)}/analyze`, { method: 'POST' })
+        return body.analysis ?? body
+      },
+    },
+    {
+      name: 'qa_list_defects',
+      description: '列出缺陷（编号/标题/严重级/状态/关联运行），可按状态过滤。',
+      parameters: {
+        type: 'object',
+        properties: {
+          status: { type: 'string', enum: ['open', 'in_progress', 'resolved', 'closed'] },
+          limit: { type: 'number', description: '返回条数，1–100，默认 50' },
+        },
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const status = readOptionalString(args.status)
+        const body = await request(`/qa/api/defects${listQuery({ status, limit: String(readLimit(args.limit, 50)) })}`)
+        return { ok: true, count: (body.items as unknown[] | undefined)?.length ?? 0, items: body.items ?? [], counts: body.counts }
+      },
+    },
+    {
+      name: 'qa_create_defect',
+      description:
+        '从失败运行一键创建缺陷（草稿即缺陷本身，状态 open）。给 runId 时标题/期望/实际/步骤可从运行证据自动派生，也可显式覆盖。',
+      parameters: {
+        type: 'object',
+        properties: {
+          runId: { type: 'string', description: '关联运行编号，例如 RUN-001' },
+          title: { type: 'string', description: '缺陷标题；省略时从运行证据派生' },
+          severity: { type: 'string', enum: ['blocker', 'critical', 'normal', 'minor'] },
+          description: { type: 'string' },
+          expected: { type: 'string' },
+          actual: { type: 'string' },
+          steps: { type: 'array', items: { type: 'string' } },
+        },
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object', properties: { item: { type: 'object' } }, required: ['item'], additionalProperties: true },
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const steps = Array.isArray(args.steps) ? args.steps.filter((item): item is string => typeof item === 'string').slice(0, 30) : undefined
+        const body = await request('/qa/api/defects', {
+          method: 'POST',
+          body: JSON.stringify({
+            runId: readOptionalString(args.runId),
+            title: readOptionalString(args.title),
+            severity: readOptionalString(args.severity),
+            description: readOptionalString(args.description),
+            expected: readOptionalString(args.expected),
+            actual: readOptionalString(args.actual),
+            steps,
+          }),
+        })
+        return { ok: true, item: body.item, run: body.run }
+      },
+    },
+    {
+      name: 'qa_update_defect_status',
+      description:
+        '流转缺陷状态：open → in_progress → resolved → closed；resolved 可退回 open 重新排查，closed 不可再改。',
+      parameters: {
+        type: 'object',
+        properties: {
+          defectId: { type: 'string', description: '缺陷编号，例如 BUG-001' },
+          status: { type: 'string', enum: ['open', 'in_progress', 'resolved', 'closed'] },
+        },
+        required: ['defectId', 'status'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object', properties: { item: { type: 'object' } }, required: ['item'], additionalProperties: true },
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const defectId = readString(args.defectId, 'defectId')
+        const status = readString(args.status, 'status')
+        const body = await request(`/qa/api/defects/${encodeURIComponent(defectId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status }),
+        })
+        return { ok: true, item: body.item }
+      },
+    },
   ]
 }
 
@@ -566,6 +676,10 @@ export const QA_TOOL_NAMES = [
   'qa_list_function_modules',
   'qa_list_business_rules',
   'qa_create_business_rules',
+  'qa_analyze_run',
+  'qa_list_defects',
+  'qa_create_defect',
+  'qa_update_defect_status',
 ] as const
 
 /** 在宿主 ctx 上注册全部 qa.* 工具；返回集合销毁函数。 */

@@ -112,6 +112,33 @@ const CSS_TEXT = `
 .qa-drawer .qa-table th, .qa-drawer .qa-table td { padding:6px 8px; }
 .qa-drawer .qa-empty { padding:14px 8px; }
 .qa-exec-box { display:flex; flex-direction:column; gap:8px; }
+/* 运行详情：AI 失败归因 + 缺陷闭环 */
+.qa-analysis-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.qa-analysis-panel { border:1px solid #e3eef9; border-radius:9px; background:#f8fbff; padding:12px 14px; display:flex; flex-direction:column; gap:10px; }
+.qa-analysis-title { font-size:12px; font-weight:600; color:#247bbf; }
+.qa-analysis-summary { margin:0; font-size:12px; line-height:1.7; color:#1f2328; }
+.qa-analysis-block { display:flex; flex-direction:column; gap:4px; }
+.qa-analysis-block h5 { margin:0; font-size:11px; font-weight:600; color:#6b7280; }
+.qa-analysis-text { margin:0; font-size:12px; line-height:1.7; color:#374151; white-space:pre-wrap; word-break:break-word; }
+.qa-analysis-list { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; font-size:12px; line-height:1.6; color:#374151; }
+.qa-analysis-muted { font-size:12px; color:#9ca3af; line-height:1.7; }
+.qa-analysis-foot { font-size:11px; color:#9ca3af; border-top:1px dashed #e3eaf3; padding-top:8px; }
+.qa-defect-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.qa-defect-id { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; font-weight:600; color:#b91c1c; }
+.qa-defect-status { font-size:11px; padding:1px 8px; border-radius:999px; border:1px solid transparent; }
+.qa-defect-status-open { background:#fff7e6; color:#b45309; border-color:#fde3b3; }
+.qa-defect-status-in_progress { background:#eef4fb; color:#247bbf; border-color:#d5e5f5; }
+.qa-defect-status-resolved { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
+.qa-defect-status-closed { background:#f3f4f6; color:#6b7280; border-color:#e5e7eb; }
+.qa-defect-title { margin:0; font-size:12px; line-height:1.6; color:#1f2328; }
+.qa-defect-fields { display:grid; grid-template-columns:48px minmax(0,1fr); gap:5px 10px; margin:0; font-size:12px; align-items:start; }
+.qa-defect-fields dt { color:#6b7280; }
+.qa-defect-fields dd { margin:0; word-break:break-word; }
+.qa-defect-steps { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:3px; font-size:11px; line-height:1.6; color:#4b5563; }
+.qa-defect-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.qa-defect-meta { font-size:11px; color:#9ca3af; }
+.qa-defect-row-badge { appearance:none; margin-left:6px; padding:1px 7px; border:1px solid #fecaca; border-radius:999px; background:#fef2f2; color:#b91c1c; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:10px; line-height:1.6; cursor:pointer; }
+.qa-defect-row-badge:hover { background:#fee2e2; }
 /* 测试概览：回放趋势 / 结果分布 */
 .qa-chart-grid { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(260px,1fr); gap:12px; }
 .qa-chart-body { padding:14px 16px 12px; display:flex; flex-direction:column; gap:10px; }
@@ -411,6 +438,32 @@ window.__ModuleLoader__.load({
       message: string
     }
 
+    /** AI 失败归因结果：只引用执行证据，不修改用例与断言。 */
+    interface RunAnalysis {
+      summary: string
+      rootCause: string
+      evidence: string[]
+      suggestions: string[]
+      model: string
+      at: string
+    }
+
+    type DefectStatus = 'open' | 'in_progress' | 'resolved' | 'closed'
+
+    interface DefectRecord {
+      id: string
+      runId: string | null
+      title: string
+      severity: string
+      status: DefectStatus
+      description: string
+      expected: string
+      actual: string
+      steps: string[]
+      createdAt: string
+      updatedAt: string
+    }
+
     interface RunRecord {
       id: string
       kind: string
@@ -423,6 +476,10 @@ window.__ModuleLoader__.load({
       assertions: RunAssertion[]
       extracted: Record<string, string>
       error: string | null
+      /** 一键创建缺陷后回填的缺陷编号。 */
+      defectId: string | null
+      /** 人工触发的 AI 失败归因结果。 */
+      analysis: RunAnalysis | null
     }
 
     /** JSON.stringify 的展示兜底：undefined / 循环引用不抛错。 */
@@ -1945,7 +2002,7 @@ window.__ModuleLoader__.load({
                       { key: item.id },
                       h('td', { className: 'qa-mono' }, item.id),
                       h('td', { className: 'qa-hint' }, item.interfaceId ?? item.request.url),
-                      h('td', null, h(Badge, { status: item.status })),
+                      h('td', null, h(Badge, { status: item.status }), item.defectId ? h('button', { className: 'qa-defect-row-badge', title: '查看关联缺陷', onClick: () => setDetailRunId(item.id) }, item.defectId) : null),
                       h('td', { className: 'qa-mono' }, item.response?.status ?? '—'),
                       h('td', { className: 'qa-mono' }, item.response ? `${item.response.ms}ms` : '—'),
                       h('td', { className: 'qa-hint' }, nowText(item.startedAt)),
@@ -1956,15 +2013,279 @@ window.__ModuleLoader__.load({
               )
             : h(Empty, { text: '暂无运行记录：选择接口与环境执行一次。' }),
         ),
-        detailRunId ? h(RunDrawer, { runId: detailRunId, onClose: () => setDetailRunId(null) }) : null,
+        detailRunId ? h(RunDrawer, { runId: detailRunId, onClose: () => setDetailRunId(null), onRunChange: () => list.reload() }) : null,
       )
     }
 
-    /** 运行记录详情抽屉：请求 / 响应 / 断言明细 / 提取变量 / 错误。 */
-    function RunDrawer(props: { runId: string; onClose: () => void }): JSX.Element {
+    const DEFECT_STATUS_LABEL: Record<DefectStatus, string> = {
+      open: '待处理',
+      in_progress: '处理中',
+      resolved: '已解决',
+      closed: '已关闭',
+    }
+
+    const DEFECT_STATUS_CLASS: Record<DefectStatus, string> = {
+      open: 'qa-defect-status-open',
+      in_progress: 'qa-defect-status-in_progress',
+      resolved: 'qa-defect-status-resolved',
+      closed: 'qa-defect-status-closed',
+    }
+
+    interface DefectAction {
+      next: DefectStatus
+      label: string
+    }
+
+    /** 与 host 的缺陷状态机对齐；非法流转仍由 host 返回 422 兜底。 */
+    const DEFECT_ACTIONS: Record<DefectStatus, DefectAction[]> = {
+      open: [
+        { next: 'in_progress', label: '开始处理' },
+        { next: 'resolved', label: '标记已解决' },
+      ],
+      in_progress: [{ next: 'resolved', label: '标记已解决' }],
+      resolved: [
+        { next: 'closed', label: '关闭缺陷' },
+        { next: 'open', label: '重新打开' },
+      ],
+      closed: [],
+    }
+
+    function DefectStatusBadge({ status }: { status: DefectStatus }): JSX.Element {
+      return h(
+        'span',
+        { className: `qa-defect-status ${DEFECT_STATUS_CLASS[status] ?? 'qa-defect-status-open'}` },
+        DEFECT_STATUS_LABEL[status] ?? status,
+      )
+    }
+
+    /** 只读归因结果：失败归因 / 根因 / 证据 / 建议 / 模型脚注。 */
+    function AnalysisPanel({ analysis }: { analysis: RunAnalysis }): JSX.Element {
+      const evidence = analysis.evidence ?? []
+      const suggestions = analysis.suggestions ?? []
+      return h(
+        'div',
+        { className: 'qa-analysis-panel' },
+        h('div', { className: 'qa-analysis-title' }, '失败归因'),
+        analysis.summary ? h('p', { className: 'qa-analysis-summary' }, analysis.summary) : null,
+        h(
+          'div',
+          { className: 'qa-analysis-block' },
+          h('h5', null, '根因'),
+          h('p', { className: 'qa-analysis-text' }, analysis.rootCause || '证据不足'),
+        ),
+        h(
+          'div',
+          { className: 'qa-analysis-block' },
+          h('h5', null, '证据'),
+          evidence.length > 0
+            ? h('ul', { className: 'qa-analysis-list' }, evidence.map((item, index) => h('li', { key: index }, item)))
+            : h('div', { className: 'qa-analysis-muted' }, '没有可引用的证据。'),
+        ),
+        h(
+          'div',
+          { className: 'qa-analysis-block' },
+          h('h5', null, '建议'),
+          suggestions.length > 0
+            ? h('ul', { className: 'qa-analysis-list' }, suggestions.map((item, index) => h('li', { key: index }, item)))
+            : h('div', { className: 'qa-analysis-muted' }, '暂无排查建议。'),
+        ),
+        h('div', { className: 'qa-analysis-foot' }, `由 ${analysis.model} 生成，仅基于执行证据`),
+      )
+    }
+
+    /** AI 失败归因区：失败的运行可分析 / 重新分析；通过的运行只给灰色提示。 */
+    function AnalysisSection(props: { run: RunRecord; onChange: (run: RunRecord) => void }): JSX.Element {
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const run = props.run
+      const analysis = run.analysis ?? null
+
+      if (run.status === 'passed') {
+        return h(DrawerSection, { title: 'AI 失败归因' }, h('div', { className: 'qa-analysis-muted' }, '通过的运行无需归因'))
+      }
+
+      const analyze = async (): Promise<void> => {
+        setBusy(true)
+        setError(null)
+        try {
+          const data = await call(`/qa/api/runs/${encodeURIComponent(run.id)}/analyze`, { method: 'POST' })
+          // host 返回的 run 已带 analysis，优先整体替换本地缓存。
+          props.onChange((data.run as RunRecord | undefined) ?? { ...run, analysis: data.analysis as RunAnalysis })
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      return h(
+        DrawerSection,
+        { title: 'AI 失败归因' },
+        h(
+          'div',
+          { className: 'qa-analysis-actions' },
+          h(
+            'button',
+            { className: 'qa-btn qa-btn-primary', disabled: busy, onClick: analyze },
+            busy ? '分析中…' : analysis ? '重新分析' : 'AI 失败归因',
+          ),
+          h('span', { className: 'qa-hint' }, '只读执行证据，不改动用例与断言'),
+        ),
+        h(ErrorBanner, { error }),
+        analysis
+          ? h(AnalysisPanel, { analysis })
+          : h('div', { className: 'qa-analysis-muted' }, '尚未分析：可让 AI 基于本次执行证据给出失败归因。'),
+      )
+    }
+
+    /** 缺陷区：一键创建；已有缺陷时按 run.defectId 拉取状态并做合法流转。 */
+    function DefectSection(props: { run: RunRecord; onChange: (run: RunRecord) => void }): JSX.Element {
+      const run = props.run
+      const defectId = run.defectId ?? null
+      const [defect, setDefect] = useState<DefectRecord | null>(null)
+      const [loading, setLoading] = useState(false)
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+
+      useEffect(() => {
+        if (!defectId) {
+          setDefect(null)
+          return
+        }
+        let alive = true
+        // 切换到另一条缺陷时丢弃旧缓存，同一编号（如一键创建后回填）则直接复用。
+        setDefect((prev) => (prev && prev.id === defectId ? prev : null))
+        setLoading(true)
+        call('/qa/api/defects?limit=100')
+          .then((data: { items?: DefectRecord[] }) => {
+            if (!alive) return
+            setDefect((data.items ?? []).find((item) => item.id === defectId) ?? null)
+          })
+          .catch((err: unknown) => {
+            if (alive) setError(err instanceof Error ? err.message : String(err))
+          })
+          .finally(() => {
+            if (alive) setLoading(false)
+          })
+        return () => {
+          alive = false
+        }
+      }, [defectId])
+
+      const createDefect = async (): Promise<void> => {
+        setBusy(true)
+        setError(null)
+        try {
+          const data = await call('/qa/api/defects', { method: 'POST', body: JSON.stringify({ runId: run.id }) })
+          setDefect(data.item as DefectRecord)
+          props.onChange((data.run as RunRecord | undefined) ?? { ...run, defectId: data.item.id as string })
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err)
+          const existing = /BUG-\d{3,}/.exec(message)
+          if (existing) {
+            // host 幂等保护：该运行已关联缺陷，回填已有编号并提示。
+            setError('该运行已关联缺陷')
+            props.onChange({ ...run, defectId: existing[0] })
+          } else {
+            setError(message)
+          }
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const moveDefect = async (next: DefectStatus): Promise<void> => {
+        if (!defect) return
+        setBusy(true)
+        setError(null)
+        try {
+          const data = await call(`/qa/api/defects/${encodeURIComponent(defect.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: next }),
+          })
+          setDefect(data.item as DefectRecord)
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      if (!defectId) {
+        return h(
+          DrawerSection,
+          { title: '缺陷' },
+          h('div', { className: 'qa-hint' }, '把本次失败转为缺陷：标题、期望、实际与复现步骤由运行证据自动生成。'),
+          h(ErrorBanner, { error }),
+          h(
+            'div',
+            { className: 'qa-defect-actions' },
+            h('button', { className: 'qa-btn qa-btn-primary', disabled: busy, onClick: createDefect }, busy ? '创建中…' : '一键创建缺陷'),
+          ),
+        )
+      }
+
+      const actions = defect ? DEFECT_ACTIONS[defect.status] ?? [] : []
+      return h(
+        DrawerSection,
+        { title: '缺陷' },
+        h(ErrorBanner, { error }),
+        h(
+          'div',
+          { className: 'qa-defect-head' },
+          h('span', { className: 'qa-defect-id' }, defect?.id ?? defectId),
+          defect ? h(DefectStatusBadge, { status: defect.status }) : h('span', { className: 'qa-hint' }, loading ? '加载中…' : '状态未知'),
+        ),
+        defect
+          ? h(
+              React.Fragment,
+              null,
+              h('p', { className: 'qa-defect-title' }, defect.title),
+              h(
+                'dl',
+                { className: 'qa-defect-fields' },
+                h('dt', null, '期望'),
+                h('dd', { className: 'qa-mono qa-break' }, defect.expected || '—'),
+                h('dt', null, '实际'),
+                h('dd', { className: 'qa-mono qa-break' }, defect.actual || '—'),
+              ),
+              (defect.steps ?? []).length > 0
+                ? h('ol', { className: 'qa-defect-steps' }, (defect.steps ?? []).map((step, index) => h('li', { key: index }, step)))
+                : null,
+              h('div', { className: 'qa-defect-meta' }, `关联运行 ${defect.runId ?? run.id} · 更新于 ${nowText(defect.updatedAt)}`),
+            )
+          : null,
+        actions.length > 0
+          ? h(
+              'div',
+              { className: 'qa-defect-actions' },
+              actions.map((action) => h('button', { key: action.next, className: 'qa-btn', disabled: busy, onClick: () => moveDefect(action.next) }, action.label)),
+            )
+          : defect
+            ? h('div', { className: 'qa-analysis-muted' }, '缺陷已关闭，状态不可再变更。')
+            : null,
+      )
+    }
+
+    /** 运行记录详情抽屉：请求 / 响应 / 断言明细 / 提取变量 / 错误 + AI 失败归因 + 缺陷闭环。 */
+    function RunDrawer(props: { runId: string; onClose: () => void; onRunChange?: () => void }): JSX.Element {
       const detail = useLoad<{ item: RunRecord }>(() => call(`/qa/api/runs/${props.runId}`), [props.runId])
-      const run = detail.data?.item
+      const serverRun = detail.data?.item ?? null
+      /** 本地副本：归因 / 建缺陷 / 缺陷流转后立即刷新抽屉内容。 */
+      const [localRun, setLocalRun] = useState<RunRecord | null>(null)
+      // 抽屉复用到另一条运行记录时先丢弃上一条的本地副本，避免展示旧数据。
+      useEffect(() => {
+        setLocalRun(null)
+      }, [props.runId])
+      useEffect(() => {
+        if (serverRun) setLocalRun(serverRun)
+      }, [serverRun])
+      const run = localRun ?? serverRun
       const extracted = run?.extracted ?? {}
+      const applyRun = (next: RunRecord): void => {
+        setLocalRun(next)
+        props.onRunChange?.()
+      }
       return h(
         Drawer,
         {
@@ -2022,6 +2343,8 @@ window.__ModuleLoader__.load({
                   : h('div', { className: 'qa-hint' }, '本次运行没有提取变量。'),
               ),
               run.error ? h(DrawerSection, { title: '错误信息' }, h('div', { className: 'qa-error' }, run.error)) : null,
+              h(AnalysisSection, { run, onChange: applyRun }),
+              h(DefectSection, { run, onChange: applyRun }),
               h('div', { className: 'qa-hint' }, `开始于 ${nowText(run.startedAt)}${run.finishedAt ? ` · 结束于 ${nowText(run.finishedAt)}` : ''}`),
             ),
       )

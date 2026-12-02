@@ -295,6 +295,41 @@ for (const expected of [
 ]) {
   assert(clientBundleText.includes(expected), `dependency graph page is missing ${JSON.stringify(expected)}`)
 }
+// 运行详情抽屉里的「AI 失败归因 + 缺陷闭环」只在点开某条运行记录时渲染，SSR 到不了；
+// 改为断言构建产物带按钮、状态机动作、空态提示与新增端点。
+for (const expected of [
+  'AI 失败归因',
+  '失败归因',
+  '分析中…',
+  '重新分析',
+  '通过的运行无需归因',
+  '根因',
+  '证据',
+  '建议',
+  '仅基于执行证据',
+  '一键创建缺陷',
+  '创建中…',
+  '该运行已关联缺陷',
+  '开始处理',
+  '标记已解决',
+  '关闭缺陷',
+  '重新打开',
+  '待处理',
+  '处理中',
+  '已解决',
+  '已关闭',
+  '缺陷已关闭，状态不可再变更。',
+  '只读执行证据，不改动用例与断言',
+  '把本次失败转为缺陷',
+  '查看关联缺陷',
+  'qa-analysis-panel',
+  'qa-defect-status-resolved',
+  '/analyze',
+  '/qa/api/defects',
+  'qa-defect-row-badge',
+]) {
+  assert(clientBundleText.includes(expected), `run drawer analysis/defect UI is missing ${JSON.stringify(expected)}`)
+}
 assert(!clientBundleText.includes('qa-defect-blank-undefined'), 'bundle leaked undefined class names')
 
 console.log('client smoke ok')

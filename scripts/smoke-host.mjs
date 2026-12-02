@@ -38,6 +38,7 @@ let disposed = false
 let originRef = ''
 const registeredTools = new Map()
 const presets = []
+const llmCalls = []
 const ctx = {
   storageDomain: { async open() { return domain } },
   webServer: {
@@ -61,6 +62,26 @@ const ctx = {
     async register(definition) {
       presets.push(definition)
       return async () => {}
+    },
+  },
+  llm: {
+    stream(options) {
+      llmCalls.push(options)
+      const text = JSON.stringify({
+        summary: '健康检查返回 200，但断言期望 201',
+        rootCause: '断言期望值与接口实际状态码不一致，属于用例编写错误而非被测系统缺陷',
+        evidence: ['响应状态码 200 与断言期望 201 不一致', '接口 /health 行为符合其文档'],
+        suggestions: ['确认断言期望值改为 200', '重新执行该用例确认通过'],
+      })
+      return (async function* () {
+        yield { type: 'text-delta', index: 0, text }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+  },
+  agentDefaultModel: {
+    currentSelection() {
+      return { provider: 'fake', model: 'fake-model' }
     },
   },
   effect() {},
@@ -134,7 +155,7 @@ const notFound = await api('/qa/api/docs/NOPE')
 expect(notFound.status === 404, '未知文档应 404')
 
 // qa.* tools：工具注册 + 经 HTTP 调回 /qa/api 的闭环
-expect(registeredTools.size === 13, `应有 13 个 qa.* 工具，实际 ${registeredTools.size}`)
+expect(registeredTools.size === 17, `应有 17 个 qa.* 工具，实际 ${registeredTools.size}`)
 const listed = await registeredTools.get('qa_list_documents').execute({ limit: 10 }, undefined)
 expect(Array.isArray(listed.items) && listed.items.length === 1, 'qa_list_documents 应返回 1 篇文档')
 const read = await registeredTools.get('qa_read_document').execute({ docId: doc.body.item.id }, undefined)
@@ -331,15 +352,92 @@ expect(
   `设置更新错误：${JSON.stringify(settingsPatch.body.settings)}`,
 )
 
+const failRun = await api('/qa/api/execute', {
+  method: 'POST',
+  body: JSON.stringify({
+    interfaceId: 'API-005',
+    environmentId: 'ENV-001',
+    assertions: [{ type: 'status', expected: 201 }],
+  }),
+})
+expect(failRun.status === 200 && failRun.body.run.status === 'failed', `失败运行构造失败：${JSON.stringify(failRun.body.run)}`)
+const analysis = await api(`/qa/api/runs/${failRun.body.run.id}/analyze`, { method: 'POST' })
+expect(
+  analysis.status === 200 &&
+    analysis.body.analysis.model === 'fake/fake-model' &&
+    analysis.body.analysis.evidence.length === 2 &&
+    llmCalls.length === 1 &&
+    llmCalls[0].provider === 'fake',
+  `AI 失败归因错误：${JSON.stringify(analysis.body)}`,
+)
+const analyzePassed = await api(`/qa/api/runs/${scenarioRun.body.run.id}/analyze`, { method: 'POST' })
+expect(analyzePassed.status === 422, `通过的运行不应归因，实际 ${analyzePassed.status}`)
+
+const defect = await api('/qa/api/defects', {
+  method: 'POST',
+  body: JSON.stringify({ runId: failRun.body.run.id, severity: 'critical', description: '冒烟：状态码断言不一致' }),
+})
+expect(
+  defect.status === 201 &&
+    defect.body.item.id === 'BUG-001' &&
+    defect.body.item.runId === failRun.body.run.id &&
+    defect.body.item.expected === '201' &&
+    defect.body.item.steps.length >= 2 &&
+    defect.body.run.defectId === 'BUG-001',
+  `缺陷创建错误：${JSON.stringify(defect.body)}`,
+)
+const defectDup = await api('/qa/api/defects', {
+  method: 'POST',
+  body: JSON.stringify({ runId: failRun.body.run.id }),
+})
+expect(defectDup.status === 409, `重复建缺陷应 409，实际 ${defectDup.status}`)
+const defectList = await api('/qa/api/defects')
+expect(
+  defectList.body.items.length === 1 &&
+    defectList.body.counts.open === 1 &&
+    defectList.body.items[0].status === 'open',
+  `缺陷列表错误：${JSON.stringify(defectList.body)}`,
+)
+const defectInProgress = await api('/qa/api/defects/BUG-001', {
+  method: 'PATCH',
+  body: JSON.stringify({ status: 'in_progress' }),
+})
+expect(defectInProgress.body.item.status === 'in_progress', '缺陷进入处理中失败')
+const defectSkip = await api('/qa/api/defects/BUG-001', {
+  method: 'PATCH',
+  body: JSON.stringify({ status: 'closed' }),
+})
+expect(defectSkip.status === 422, `in_progress → closed 应 422，实际 ${defectSkip.status}`)
+const defectResolved = await api('/qa/api/defects/BUG-001', {
+  method: 'PATCH',
+  body: JSON.stringify({ status: 'resolved' }),
+})
+const defectClosed = await api('/qa/api/defects/BUG-001', {
+  method: 'PATCH',
+  body: JSON.stringify({ status: 'closed' }),
+})
+expect(defectResolved.body.item.status === 'resolved' && defectClosed.body.item.status === 'closed', '缺陷关闭失败')
+
+const toolDefect = await registeredTools.get('qa_create_defect').execute({ title: '人工登记缺陷', severity: 'minor' }, undefined)
+expect(toolDefect.item.id === 'BUG-002' && toolDefect.item.runId === null, `qa_create_defect 错误：${JSON.stringify(toolDefect)}`)
+const toolDefectList = await registeredTools.get('qa_list_defects').execute({ limit: 10 }, undefined)
+expect(toolDefectList.items.length === 2, `qa_list_defects 应返回 2 个：${JSON.stringify(toolDefectList)}`)
+const toolDefectMoved = await registeredTools.get('qa_update_defect_status').execute(
+  { defectId: 'BUG-002', status: 'resolved' },
+  undefined,
+)
+expect(toolDefectMoved.item.status === 'resolved', 'qa_update_defect_status 错误')
+
 const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.tools.count === 13 &&
+  health2.body.tools.count === 17 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.scenarios === 1 &&
     health2.body.storage.tables.functionModules === 1 &&
-    health2.body.storage.tables.businessRules === 1,
+    health2.body.storage.tables.businessRules === 1 &&
+    health2.body.storage.tables.defects === 2,
   `health 工具/preset 状态错误：${JSON.stringify({ tools: health2.body.tools, preset: health2.body.preset, tables: health2.body.storage.tables })}`,
 )
 
@@ -354,4 +452,5 @@ console.log(`- tools: ${registeredTools.size} 个 qa.* 工具；preset test-mode
 console.log(`- m4: 功能模块=${fm.body.item.id} 规则=${br.body.item.id} 用例=${funcCase.body.item.id} settings.web=${settingsPatch.body.settings.modules.web}`)
 console.log(`- deps: 接口=${dep.stats.registeredInterfaces} 关联=${dep.stats.linkedInterfaces} 映射=${dep.stats.mappingCount} 待验证=${dep.stats.pendingCount}`)
 console.log(`- m3: scenario=${scenario.body.item.id} steps=${scenarioRun.body.run.steps.length} status=${scenarioRun.body.run.status} 变量=${scenarioRun.body.run.extracted.domain}`)
+console.log(`- m4b: 归因=${analysis.body.analysis.rootCause.slice(0, 12)}… 缺陷=${defect.body.item.id}→${defectClosed.body.item.status} 工具建缺陷=${toolDefect.item.id}`)
 console.log(`- m2: import=${imported.body.imported} 环境=${env.body.item.id} runs=${runsList.body.items.length} 非回环被拒=${blocked.body.result.error ? 'yes' : 'no'} 5断言=${jp.body.result.assertions.length}/提取=${Object.keys(jp.body.run.extracted).join(',')}`)

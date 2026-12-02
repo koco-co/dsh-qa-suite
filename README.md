@@ -11,8 +11,9 @@
   （功能需求 / 业务规则 / 测试用例，MOD-/BR-/CASE- 数据模型与 host API 已就绪）。
   接口模块含 OpenAPI 导入、测试环境、5 种断言 + 变量提取调试执行与运行记录；节点流含编排与逐节点
   执行进度；接口依赖图谱按导入的参数/响应字段推断参数流向（参数流向/全局拓扑/映射清单，只读、待验证，
-  ADR-0018）；AI 通过「测试模式」preset 的 13 个 `qa.*` 工具读写资产（只能建草稿）。
-  Web 自动化与缺陷闭环在 M3–M4（v1 范围见 [docs/product/scope-v1.md](docs/product/scope-v1.md)）。
+  ADR-0018）；失败归因与缺陷闭环已落地（ADR-0019：运行详情 AI 归因、一键建缺陷、状态流转）；
+  AI 通过「测试模式」preset 的 17 个 `qa.*` 工具读写资产（只能建草稿）。
+  Web 自动化执行与证据在 M3 收尾（v1 范围见 [docs/product/scope-v1.md](docs/product/scope-v1.md)）。
 - **形态**：DSH bundle 插件（host + web client 单包双面），不引入独立服务端，
   v1 不依赖 MySQL / Redis / Docker 等外部服务。
 

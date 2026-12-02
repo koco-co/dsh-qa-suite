@@ -60,7 +60,7 @@ package.json         # name, exports {".": dist/host, "./client": dist/client, "
 cordis.patch.yml     # 向 DSH 组合树插入 qa-suite 插件
 src/shared/entities.ts   # 实体 + zod 输入契约 + 编号规则（host/client 单一来源）
 src/host/index.ts        # host 入口：name / inject / apply(ctx)、存储域、/qa/api 路由、preset 注册
-src/host/tools.ts        # qa.* 工具注册（13 个；薄 HTTP 客户端，复用 /qa/api 校验与编号）
+src/host/tools.ts        # qa.* 工具注册（17 个；薄 HTTP 客户端，复用 /qa/api 校验与编号）
 src/host/preset-agent.ts # 「测试模式」preset 子插件：systemPrompt 区段（测试工作流）
 src/host/domain.ts       # qa_suite 存储域定义（表 ↔ 实体，版本 6 → 兼容 v1–v5；表名强制小写 snake）
 src/host/openapi.ts      # OpenAPI 3 JSON/YAML 解析（接口草稿 + params/responseFields）
@@ -95,10 +95,12 @@ examples/target/         # 演示靶场（零依赖 Node http）
    用 `ctx.subprocess.spawn(node dist/runner/main.js)`，runner 读取任务 JSON、逐行 NDJSON
    事件，host 汇总为 SSE 与结果存储。
 6. **AI 层**：`ctx.llm.stream()` 做测试点/用例生成、失败归因；界面按钮调用 host 端点；
-   另为「测试模式」会话提供 13 个 `qa.*` 工具（文档/测试点/用例的查询与草稿创建、
+   另为「测试模式」会话提供 17 个 `qa.*` 工具（文档/测试点/用例/接口/环境/节点流的查询、草稿创建与执行，
    `qa_set_status`；M2 增加 `qa_list_interfaces`、`qa_create_interfaces`、`qa_run_interface`；
-   M4 增加 `qa_list_function_modules`、`qa_list_business_rules`、`qa_create_business_rules`，
-   均带 output schema）。工具注册在宿主全局作用域（v1 所有会话可见；
+   M4 增加 `qa_list_function_modules`、`qa_list_business_rules`、`qa_create_business_rules`、
+   `qa_analyze_run`、`qa_list_defects`、`qa_create_defect`、`qa_update_defect_status`，
+   均带 output schema）。归因走 `ctx.llm.stream` + `ctx.agentDefaultModel`（ADR-0019），
+   `health` 暴露 `tools`/`preset` 状态。工具注册在宿主全局作用域（v1 所有会话可见；
    scope 化留待 preset 隔离修订）；工具内部调 `/qa/api/*`（loopback + 令牌），不二次打开
    storageDomain。`test-mode` preset 由 host 通过 `ctx.agentPresets.register` 注册，
    子插件入口 `dsh-qa-suite/preset-agent` 仅 inject `systemPrompt` 并注册测试工作流区段；
@@ -120,6 +122,9 @@ examples/target/         # 演示靶场（零依赖 Node http）
 - 接口管理列表按视频截图用卡片行：名称 + 请求方法/路径 + 文档来源 + 更新时间 + 查看详情/调试。
 - 接口依赖图谱（M4）：4 KPI（已登记/已关联/参数映射/待验证）+ 接口目录 + 参数流向/全局拓扑/映射清单三个 tab；
   全局拓扑为自绘 SVG（拖拽平移、缩放、适应画布），映射来自 `GET /qa/api/dependencies`，不造假数据。
+- 运行详情（M4，ADR-0019）：失败运行可「AI 失败归因」（展示 summary/根因/证据/建议与模型脚注）、
+  「一键创建缺陷」，已有缺陷显示 `BUG-###` 与「开始处理/标记已解决/关闭缺陷/重新打开」状态动作；
+  运行列表行带缺陷徽标；缺陷状态来自 `GET /qa/api/defects`。
 - 已接真实数据：项目概览、知识库、测试点、测试用例、接口管理、测试环境、测试报告、
   接口测试概览（真实 KPI + 最近运行）、节点流「测试用例」页（接口模块 COMPOSE 分组：
   节点流列表 / 520px 编排抽屉（request/wait 步骤增删改排序）/ 选环境执行 / 逐节点执行进度与断言 /
@@ -152,7 +157,8 @@ examples/target/         # 演示靶场（零依赖 Node http）
 ## 7. 数据与安全
 
 - 实体：Project、RequirementDoc、TestPoint、TestCase、FunctionModule、BusinessRule、Interface、
-  Environment、Scenario、Run、RunResult、Defect、Setting；编号 TP-/CASE-/MOD-/BR-/API-/RUN-/BUG-
+  Environment、Scenario、Run、Defect、Setting；编号 TP-/CASE-/MOD-/BR-/API-/ENV-/SCN-/RUN-/BUG-；
+  域版本 v7（ADR-0019 增 defects 表与 Run.analysis/Run.defectId）
   （细则见数据契约文档）。
 - 密钥：只存 credentials 引用（DSH credentials 服务），渲染时掩码；日志与报告中不出现明文。
 - 路由：仅 127.0.0.1；client 启动时从 host 获取短期令牌，所有非 GET 请求校验令牌。
@@ -163,7 +169,7 @@ examples/target/         # 演示靶场（零依赖 Node http）
 > 2026-12-02 增补（ADR-0017）：工作台改为单入口「测试工作台」+ 顶部模块导航 + 设置页显隐配置；
 > 域升 v5 增加 `functionmodules` / `businessrules` 表与 `TestCase.moduleId/review`；
 > host 新增 `/qa/api/settings`、`/qa/api/function-modules`、`/qa/api/business-rules`；
-> qa.* 工具增至 13 个；`health` 版本 `0.4.0-m4`。
+> qa.* 工具增至 17 个；`health` 版本 `0.6.0-m4`；域 v7 增 `defects` 表与 `Run.analysis/Run.defectId`。
 
 
 - 数据契约：实体/字段/状态机/存储映射见 [data-model.md](data-model.md) 草案，评审后定稿。

@@ -27,7 +27,10 @@ import {
   interfaceImport,
   interfacePatch,
   nextCounter,
+  defectCreate,
+  defectPatch,
   projectCreate,
+  runAnalysisSchema,
   scenarioCreate,
   scenarioExecuteRequest,
   scenarioPatch,
@@ -40,6 +43,7 @@ import {
   testPointCreate,
   testPointPatch,
   type BusinessRule,
+  type Defect,
   type Doc,
   type Environment,
   type FunctionModule,
@@ -47,6 +51,7 @@ import {
   type Overview,
   type Project,
   type Run,
+  type RunAnalysis,
   type Scenario,
   type ScenarioStep,
   type ScenarioStepInput,
@@ -63,7 +68,7 @@ import { executeScenario } from './scenario.js'
 import { QA_TOOL_NAMES, registerQaTools } from './tools.js'
 
 export const name = 'qa-suite'
-export const inject = ['webServer', 'storageDomain', 'tools', 'agentPresets']
+export const inject = ['webServer', 'storageDomain', 'tools', 'agentPresets', 'llm', 'agentDefaultModel']
 
 interface KvTable<T> {
   get(key: string): Promise<T | undefined>
@@ -81,9 +86,9 @@ type DomainFacility = {
   open(spec: unknown): Promise<Domain>
 }
 
-type CounterKind = 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
+type CounterKind = 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run' | 'bug'
 
-const PREFIX: Record<CounterKind, 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN'> = {
+const PREFIX: Record<CounterKind, 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG'> = {
   doc: 'DOC',
   tp: 'TP',
   case: 'CASE',
@@ -93,11 +98,65 @@ const PREFIX: Record<CounterKind, 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' |
   env: 'ENV',
   scenario: 'SCN',
   run: 'RUN',
+  bug: 'BUG',
 }
 
 const nowIso = () => new Date().toISOString()
 
 const DEFAULT_PROJECT_ID = 'PROJ-001'
+
+/** 从模型输出里尽量提取一个 JSON 对象（容忍代码围栏与前后废话）。 */
+function extractJsonObject(text: string): unknown {
+  const trimmed = text.trim()
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)
+  const candidate = fenced ? fenced[1].trim() : trimmed
+  try {
+    return JSON.parse(candidate)
+  } catch {
+    const start = candidate.indexOf('{')
+    const end = candidate.lastIndexOf('}')
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(candidate.slice(start, end + 1))
+      } catch {
+        return null
+      }
+    }
+    return null
+  }
+}
+
+/** 汇总一次运行里失败的断言（接口调试看 assertions，节点流看各节点）。 */
+function failingAssertionEvidence(run: Run): Array<Record<string, unknown>> {
+  const pick = (item: { type: string; ok: boolean; expected: unknown; actual: unknown; message: string }, where?: string) =>
+    item.ok ? null : { ...(where ? { node: where } : {}), type: item.type, expected: item.expected, actual: item.actual, message: item.message }
+  if (run.kind === 'scenario') {
+    return run.steps.flatMap((step) => step.assertions.map((item) => pick(item, step.name)).filter((item) => item !== null))
+  }
+  return run.assertions.map((item) => pick(item)).filter((item) => item !== null)
+}
+
+/** 从失败运行派生缺陷默认字段；没有失败断言时退回运行错误与状态。 */
+function deriveDefectFromRun(
+  run: Run,
+  iface: Interface | null,
+): { title: string; expected: string; actual: string; steps: string[] } {
+  const failed = failingAssertionEvidence(run)
+  const first = failed[0] ?? null
+  const target = iface ? `${iface.method} ${iface.path}` : run.request.method + ' ' + run.request.url
+  const failedStep = run.kind === 'scenario' ? run.steps.find((step) => step.status !== 'passed') ?? null : null
+  const title =
+    run.kind === 'scenario'
+      ? `${run.id} 节点流${failedStep ? `第 ${failedStep.index + 1} 步「${failedStep.name}」` : ''}执行失败`
+      : `${run.id} ${target} 执行失败`
+  const expected = first ? JSON.stringify(first.expected) : '（无失败断言）'
+  const actual = first ? JSON.stringify(first.actual) : (run.error ?? '（无响应差异）')
+  const steps =
+    run.kind === 'scenario'
+      ? run.steps.map((step) => `N${step.index + 1} ${step.name} → ${step.status}${step.error ? `：${step.error}` : ''}`)
+      : [`1. ${run.request.method} ${run.request.url}`, `2. 响应状态 ${run.response?.status ?? '无'}，耗时 ${run.response?.ms ?? 0}ms`, run.error ? `3. 错误：${run.error}` : '3. 断言未通过']
+  return { title, expected, actual, steps }
+}
 
 async function collect<T>(table: KvTable<T>): Promise<T[]> {
   const out: T[] = []
@@ -114,7 +173,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     id: DEFAULT_PROJECT_ID,
     key: 'DEMO',
     name: '演示项目',
-    counters: { doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0, scenario: 0, run: 0 },
+    counters: { doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0, scenario: 0, run: 0, bug: 0 },
     createdAt: at,
     updatedAt: at,
     createdBy: 'human',
@@ -133,6 +192,13 @@ async function nextEntityId(domain: Domain, projectId: string, kind: CounterKind
   }
   await projects.put(project.id, updated)
   return formatId(PREFIX[kind], value)
+}
+
+const DEFECT_TRANSITIONS: Record<string, string[]> = {
+  open: ['in_progress', 'resolved'],
+  in_progress: ['resolved'],
+  resolved: ['closed', 'open'],
+  closed: [],
 }
 
 const DEFAULT_WORKSPACE_MODULES: Record<string, boolean> = {
@@ -262,11 +328,34 @@ interface ToolFacility {
   register(definition: unknown, options?: unknown): () => void
 }
 
+interface LlmStreamChunkLike {
+  type: string
+  text?: string
+  reason?: { kind?: string; failure?: { message?: string; code?: string } }
+}
+
+interface LlmFacility {
+  stream(options: {
+    provider: string
+    model: string
+    system?: string
+    messages: Array<{ role: 'user'; content: Array<{ type: 'text'; text: string }> }>
+    temperature?: number
+    signal?: AbortSignal
+  }): AsyncIterable<LlmStreamChunkLike>
+}
+
+interface AgentDefaultModelFacility {
+  currentSelection(): { provider: string; model: string }
+}
+
 export function apply(ctx: {
   webServer: { register(route: unknown): () => void; getOrigin?(): string }
   storageDomain: DomainFacility
   tools?: ToolFacility
   agentPresets?: PresetFacility
+  llm?: LlmFacility
+  agentDefaultModel?: AgentDefaultModelFacility
   effect(fn: () => void | (() => void)): void
 }): void {
   const token = randomBytes(24).toString('hex')
@@ -290,6 +379,83 @@ export function apply(ctx: {
   }
   const toolNames: string[] = []
   let toolError: string | null = null
+
+  /** 用当前默认模型做一次失败归因；只读执行证据，不修改运行记录。 */
+  const analyzeRun = async (run: Run): Promise<RunAnalysis> => {
+    if (!ctx.llm || !ctx.agentDefaultModel) {
+      throw new HttpError(503, '当前宿主未提供 llm/agentDefaultModel 服务，无法执行失败归因')
+    }
+    if (!domain) throw new HttpError(503, '测试资产存储尚未就绪，请稍后重试')
+    const selection = ctx.agentDefaultModel.currentSelection()
+    if (!selection?.provider || !selection?.model) {
+      throw new HttpError(503, '未配置默认模型，请先在 DSH 设置中选择模型后再试')
+    }
+    const iface = run.interfaceId ? await domain.table<Interface>('interfaces').get(run.interfaceId) : null
+    const env = run.environmentId ? await domain.table<Environment>('environments').get(run.environmentId) : null
+    const evidence = {
+      runId: run.id,
+      kind: run.kind,
+      status: run.status,
+      error: run.error,
+      interface: iface ? { id: iface.id, name: iface.name, method: iface.method, path: iface.path } : null,
+      environment: env ? { id: env.id, name: env.name, baseUrl: env.baseUrl } : null,
+      request: run.request,
+      response: run.response,
+      failingAssertions: failingAssertionEvidence(run),
+      steps: run.steps.map((step) => ({
+        nodeId: step.nodeId,
+        name: step.name,
+        kind: step.kind,
+        status: step.status,
+        statusCode: step.statusCode,
+        ms: step.ms,
+        error: step.error,
+        extracted: step.extracted,
+      })),
+      extracted: run.extracted,
+    }
+    const system =
+      '你是一名资深软件测试工程师，负责根据真实执行证据做失败归因。只输出一个 JSON 对象，不要 Markdown 代码围栏、不要额外解释；不要臆测证据里不存在的接口、字段或数据。'
+    const prompt = [
+      `请分析下面这次测试运行为什么失败，并给出可执行的排查建议。`,
+      `要求：`,
+      `1. summary：一句话概括失败现象；`,
+      `2. rootCause：最可能的根因，必须引用证据，无法确定时明确写「证据不足」；`,
+      `3. evidence：逐条引用关键证据（请求、响应、断言差异、步骤状态），不要编造；`,
+      `4. suggestions：1-4 条下一步动作，不得建议降低或删除断言；`,
+      `5. 只输出 JSON：{"summary":"...","rootCause":"...","evidence":["..."],"suggestions":["..."]}`,
+      ``,
+      `执行证据：`,
+      JSON.stringify(evidence, null, 2),
+    ].join('\n')
+
+    let text = ''
+    let finish: LlmStreamChunkLike['reason'] | null = null
+    try {
+      const stream = ctx.llm.stream({
+        provider: selection.provider,
+        model: selection.model,
+        system,
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+        temperature: 0,
+      })
+      for await (const chunk of stream) {
+        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+        if (chunk.type === 'finish') finish = chunk.reason ?? null
+      }
+    } catch (error) {
+      throw new HttpError(502, `模型调用失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (!finish || (finish.kind !== 'stop' && finish.kind !== 'tool-calls')) {
+      throw new HttpError(502, `模型调用失败：${finish?.failure?.message ?? finish?.kind ?? '未收到完成事件'}`)
+    }
+    const raw = extractJsonObject(text)
+    const parsed = runAnalysisSchema.omit({ model: true, at: true }).safeParse(raw)
+    if (!parsed.success) {
+      throw new HttpError(502, `模型输出无法解析为归因 JSON：${parsed.error.issues[0]?.message ?? '格式不符'}`)
+    }
+    return { ...parsed.data, model: `${selection.provider}/${selection.model}`, at: nowIso() }
+  }
 
   if (ctx.tools) {
     try {
@@ -357,13 +523,14 @@ export function apply(ctx: {
               environments: domain.table<Environment>('environments').size,
               scenarios: domain.table<Scenario>('scenarios').size,
               runs: domain.table<Run>('runs').size,
+              defects: domain.table<Defect>('defects').size,
               smoke: domain.table<unknown>('smoke').size,
             },
           }
       send(res, 200, {
         ok: true,
         name,
-        version: '0.5.0-m4',
+        version: '0.6.0-m4',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -393,6 +560,7 @@ export function apply(ctx: {
     const environments = domain.table<Environment>('environments')
     const scenarios = domain.table<Scenario>('scenarios')
     const runs = domain.table<Run>('runs')
+    const defects = domain.table<Defect>('defects')
     const smoke = domain.table<{ id: string; at: string; note: string }>('smoke')
 
     const idMatch = (base: string): string | null => {
@@ -432,6 +600,9 @@ export function apply(ctx: {
           'POST /qa/api/scenarios/:id/execute',
           'GET /qa/api/runs',
           'GET /qa/api/runs/:id',
+          'POST /qa/api/runs/:id/analyze',
+          'GET|POST /qa/api/defects',
+          'PATCH /qa/api/defects/:id',
           'POST /qa/api/smoke',
         ],
       })
@@ -443,6 +614,7 @@ export function apply(ctx: {
       const allProjects = await collect(projects)
       const project = allProjects.find((p) => p.id === DEFAULT_PROJECT_ID) ?? null
       const allRuns = (await collect(runs)).sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+      const allDefects = await collect(domain.table<Defect>('defects'))
       const overview: Overview = {
         project,
         counts: {
@@ -456,6 +628,8 @@ export function apply(ctx: {
           environments: (await collect(environments)).length,
           scenarios: (await collect(scenarios)).length,
           runs: allRuns.length,
+          defects: (await collect(domain.table<Defect>('defects'))).length,
+          openDefects: allDefects.filter((item) => item.status !== 'closed').length,
         },
         recentDocs: allDocs.slice(0, 3),
       }
@@ -478,7 +652,7 @@ export function apply(ctx: {
         id,
         key: input.data.key,
         name: input.data.name,
-        counters: { doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0, scenario: 0, run: 0 },
+        counters: { doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0, scenario: 0, run: 0, bug: 0 },
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
@@ -999,6 +1173,8 @@ export function apply(ctx: {
         assertions: [],
         extracted: outcome.extracted,
         steps: outcome.steps,
+        defectId: null,
+        analysis: null,
         status: outcome.status,
         error: outcome.error,
         startedAt,
@@ -1066,6 +1242,8 @@ export function apply(ctx: {
         assertions: outcome.assertions,
         extracted: outcome.extracted,
         steps: [],
+        defectId: null,
+        analysis: null,
         status: runStatus,
         error: outcome.error,
         startedAt,
@@ -1095,6 +1273,95 @@ export function apply(ctx: {
       const item = await runs.get(id)
       if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
       send(res, 200, { ok: true, item })
+      return
+    }
+
+    /* ---------- M4：AI 失败归因与缺陷闭环 ---------- */
+
+    const analyzeMatch = /^\/qa\/api\/runs\/(RUN-\d{3,})\/analyze$/.exec(path)
+    if (method === 'POST' && analyzeMatch) {
+      const id = analyzeMatch[1]
+      const run = await runs.get(id)
+      if (!run) throw new HttpError(404, `运行记录不存在：${id}`)
+      if (run.status === 'passed') throw new HttpError(422, '通过的运行不需要失败归因')
+      const analysis = await analyzeRun(run)
+      const updated: Run = { ...run, analysis, updatedAt: nowIso() }
+      await runs.put(id, updated)
+      send(res, 200, { ok: true, analysis, run: updated })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/defects') {
+      const status = url.searchParams.get('status')
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 50) || 50, 1), 100)
+      const all = await collect(defects)
+      const items = all
+        .filter((item) => !status || item.status === status)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, limit)
+      send(res, 200, {
+        ok: true,
+        items,
+        counts: { total: all.length, open: all.filter((item) => item.status !== 'closed').length },
+      })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/defects') {
+      const input = defectCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const runId = input.data.runId ?? null
+      let run: Run | null = null
+      if (runId) {
+        run = (await runs.get(runId)) ?? null
+        if (!run) throw new HttpError(404, `运行记录不存在：${runId}`)
+        if (run.defectId) throw new HttpError(409, `该运行已关联缺陷：${run.defectId}`)
+      }
+      const iface = run?.interfaceId ? (await interfaces.get(run.interfaceId)) ?? null : null
+      const derived = run ? deriveDefectFromRun(run, iface) : null
+      const at = nowIso()
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'bug')
+      const item: Defect = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        runId,
+        title: input.data.title?.trim() || derived?.title || '未命名缺陷',
+        severity: input.data.severity ?? 'normal',
+        status: 'open',
+        description: input.data.description ?? '',
+        expected: input.data.expected ?? derived?.expected ?? '',
+        actual: input.data.actual ?? derived?.actual ?? '',
+        steps: input.data.steps ?? derived?.steps ?? [],
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await defects.put(id, item)
+      let updatedRun: Run | null = null
+      if (run) {
+        updatedRun = { ...run, defectId: id, updatedAt: at }
+        await runs.put(run.id, updatedRun)
+      }
+      send(res, 201, { ok: true, item, run: updatedRun })
+      return
+    }
+
+    if (method === 'PATCH' && idMatch('/qa/api/defects')) {
+      const id = idMatch('/qa/api/defects') as string
+      const input = defectPatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const existing = await defects.get(id)
+      if (!existing) throw new HttpError(404, `缺陷不存在：${id}`)
+      const next = input.data.status
+      if (next && next !== existing.status) {
+        const allowed = DEFECT_TRANSITIONS[existing.status] ?? []
+        if (!allowed.includes(next)) {
+          throw new HttpError(422, `缺陷状态不能从 ${existing.status} 直接变为 ${next}`)
+        }
+      }
+      const updated: Defect = { ...existing, ...input.data, updatedAt: nowIso() }
+      await defects.put(id, updated)
+      send(res, 200, { ok: true, item: updated })
       return
     }
 
