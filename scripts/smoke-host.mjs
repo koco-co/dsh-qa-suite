@@ -877,11 +877,83 @@ for (const item of congestionRuns.slice(0, 3)) {
 }
 for (const item of congestionRuns.slice(0, 3)) await pollRun(item.body.run.id)
 
+// v1.2：测试夹具 / 待澄清事项 / 测试套件 / 执行计划
+const fixture = await api('/qa/api/fixtures', {
+  method: 'POST',
+  body: JSON.stringify({ name: '登录前置', description: '复用于需要登录的节点流', before: '调用 /api/auth/login 获取 token', after: '退出登录' }),
+})
+expect(fixture.status === 201, `创建测试夹具失败：${JSON.stringify(fixture.body)}`)
+const fixturePatched = await api(`/qa/api/fixtures/${fixture.body.item.id}`, {
+  method: 'PATCH',
+  body: JSON.stringify({ description: '更新后的说明' }),
+})
+expect(fixturePatched.body.item.description === '更新后的说明', '测试夹具更新失败')
+const fixtureList = await api('/qa/api/fixtures')
+expect(fixtureList.body.total === 1 && fixtureList.body.items[0].id === fixture.body.item.id, '测试夹具列表错误')
+
+const clarification = await api('/qa/api/clarifications', {
+  method: 'POST',
+  body: JSON.stringify({ moduleId: 'MOD-001', title: '密码错误次数上限？', detail: '需求未说明锁定策略' }),
+})
+expect(clarification.status === 201 && clarification.body.item.status === 'open', `创建待澄清失败：${JSON.stringify(clarification.body)}`)
+const clarList = await api('/qa/api/clarifications')
+expect(clarList.body.counts.open === 1 && clarList.body.items.length === 1, '待澄清列表错误')
+const clarResolved = await api(`/qa/api/clarifications/${clarification.body.item.id}`, {
+  method: 'PATCH',
+  body: JSON.stringify({ status: 'resolved' }),
+})
+expect(clarResolved.body.item.status === 'resolved', '待澄清关单失败')
+const clarMissingModule = await api('/qa/api/clarifications', {
+  method: 'POST',
+  body: JSON.stringify({ moduleId: 'MOD-999', title: '不存在的模块' }),
+})
+expect(clarMissingModule.status === 404, `待澄清模块校验错误：${JSON.stringify(clarMissingModule.body)}`)
+
+const suite = await api('/qa/api/suites', {
+  method: 'POST',
+  body: JSON.stringify({ name: '冒烟套件', description: '按顺序执行节点流', scenarioIds: [scenario.body.item.id] }),
+})
+expect(suite.status === 201 && suite.body.item.scenarioIds.length === 1, `创建测试套件失败：${JSON.stringify(suite.body)}`)
+const suiteNoEnv = await api(`/qa/api/suites/${suite.body.item.id}/run`, { method: 'POST', body: JSON.stringify({}) })
+expect(suiteNoEnv.status === 400, `套件缺环境应 400：${JSON.stringify(suiteNoEnv.body)}`)
+const suiteRun = await api(`/qa/api/suites/${suite.body.item.id}/run`, {
+  method: 'POST',
+  body: JSON.stringify({ environmentId: 'ENV-001' }),
+})
+expect(
+  suiteRun.body.results.length === 1 && suiteRun.body.results[0].status === 'passed',
+  `套件执行失败：${JSON.stringify(suiteRun.body)}`,
+)
+
+const plan = await api('/qa/api/plans', {
+  method: 'POST',
+  body: JSON.stringify({ name: '每日冒烟', suiteId: suite.body.item.id, cron: '0 9 * * 1-5', enabled: false }),
+})
+expect(plan.status === 201 && plan.body.item.suiteId === suite.body.item.id, `创建执行计划失败：${JSON.stringify(plan.body)}`)
+const planNoEnv = await api(`/qa/api/plans/${plan.body.item.id}/run`, { method: 'POST', body: JSON.stringify({}) })
+expect(planNoEnv.status === 400, '计划缺环境应 400')
+const planRun = await api(`/qa/api/plans/${plan.body.item.id}/run`, {
+  method: 'POST',
+  body: JSON.stringify({ environmentId: 'ENV-001' }),
+})
+expect(
+  planRun.body.results.length === 1 && planRun.body.plan.lastRunId === planRun.body.results[0].runId,
+  `计划执行失败：${JSON.stringify(planRun.body)}`,
+)
+const overviewV12 = await api('/qa/api/overview')
+expect(
+  overviewV12.body.counts.fixtures === 1 &&
+    overviewV12.body.counts.suites === 1 &&
+    overviewV12.body.counts.plans === 1 &&
+    overviewV12.body.counts.clarifications === 1,
+  `overview 资源计数错误：${JSON.stringify(overviewV12.body.counts)}`,
+)
+
 const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.1.6-dev.0' &&
+  health2.body.version === '1.2.0-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
@@ -890,7 +962,11 @@ expect(
     health2.body.storage.tables.environments === 2 &&
     health2.body.storage.tables.functionModules === 1 &&
     health2.body.storage.tables.businessRules === 1 &&
-    health2.body.storage.tables.defects === 2,
+    health2.body.storage.tables.defects === 2 &&
+    health2.body.storage.tables.fixtures === 1 &&
+    health2.body.storage.tables.suites === 1 &&
+    health2.body.storage.tables.plans === 1 &&
+    health2.body.storage.tables.clarifications === 1,
   `health 工具/preset 状态错误：${JSON.stringify({ tools: health2.body.tools, preset: health2.body.preset, tables: health2.body.storage.tables })}`,
 )
 expect(health2.body.activeRuns === 0, `health.activeRuns 应为 0，实际 ${health2.body.activeRuns}`)
@@ -912,4 +988,5 @@ console.log(`- m4b: 归因=${analysis.body.analysis.rootCause.slice(0, 12)}… �
 console.log(`- m3b: webscript=${ws.body.item.id} run=${webRunId} status=${webRun.body.run.status} artifacts=${webRun.body.run.artifacts.join(',')}`)
 console.log(`- m3c: 异步节点流=${asyncScenarioDone.id} 取消=${canceled.body.item.id} 异步Web=${webAsyncDone.id}`)
 console.log(`- f10: 密钥环境=${secretEnv.body.item.id} 掩码=${maskedVar.masked} 并发上限=${congestionRuns[3].body.error?.slice(0, 8)}… 脱敏=${secretRun.body.run.request.headers.token}`)
+console.log(`- v1.2: 夹具=${fixture.body.item.id} 待澄清=${clarification.body.item.id} 套件=${suite.body.item.id} 套件运行=${suiteRun.body.results[0].runId} 计划=${plan.body.item.id} 计划运行=${planRun.body.results[0].runId}`)
 console.log(`- m2: import=${imported.body.imported} 环境=${env.body.item.id} runs=${runsList.body.items.length} 非回环被拒=${blocked.body.result.error ? 'yes' : 'no'} 5断言=${jp.body.result.assertions.length}/提取=${Object.keys(jp.body.run.extracted).join(',')}`)

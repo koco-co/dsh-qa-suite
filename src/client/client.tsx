@@ -159,6 +159,18 @@ const CSS_TEXT = `
 .qa-legend-dot { width:8px; height:8px; border-radius:2px; display:inline-block; }
 .qa-legend-dot-pass { background:#34a86b; }
 .qa-legend-dot-fail { background:#ef4444; }
+/* v1.2：模块资产页（规范/业务流程/夹具/套件/计划/待澄清/覆盖审计）通用样式 */
+.qa-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:10px 12px; border:1px solid #eef0f3; border-radius:10px; background:#fff; }
+.qa-toolbar-info { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.qa-toolbar-actions { display:flex; align-items:center; gap:8px; }
+.qa-gap-list { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; font-size:12px; color:#4b5563; }
+.qa-check-list { display:flex; flex-direction:column; gap:6px; max-height:220px; overflow:auto; border:1px solid #eef0f3; border-radius:8px; padding:10px 12px; }
+.qa-check-item { font-size:12px; color:#374151; display:flex; align-items:center; gap:6px; }
+.qa-pill { display:inline-block; font-size:10px; font-weight:600; padding:1px 8px; border-radius:999px; border:1px solid transparent; }
+.qa-pill-green { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
+.qa-pill-amber { background:#fffbeb; color:#b45309; border-color:#fde68a; }
+.qa-pill-gray { background:#f3f4f6; color:#6b7280; border-color:#e5e7eb; }
+.qa-success { padding:8px 12px; border-radius:8px; font-size:12px; background:#ecfdf5; color:#047857; border:1px solid #b7ebd4; }
 .qa-legend-dot-idle { background:#d5d9e0; }
 .qa-bars { display:flex; align-items:stretch; gap:8px; padding:4px 2px 0; }
 .qa-bar-col { flex:1 1 0; min-width:0; display:flex; flex-direction:column; align-items:center; gap:4px; }
@@ -6622,6 +6634,790 @@ window.__ModuleLoader__.load({
     ]
 
     /** 已实现页面按 `<module>:<page>` 复用现有组件；其余走占位页。 */
+    /* ---------------- v1.2：接口模块资产（规范/业务流程/夹具/套件/计划）与功能测试补齐 ---------------- */
+
+    interface ClarificationItem {
+      id: string
+      moduleId: string | null
+      title: string
+      detail: string
+      status: 'open' | 'resolved'
+      updatedAt: string
+    }
+
+    interface FixtureItem {
+      id: string
+      name: string
+      description: string
+      before: string
+      after: string
+      updatedAt: string
+    }
+
+    interface SuiteItem {
+      id: string
+      name: string
+      description: string
+      scenarioIds: string[]
+      updatedAt: string
+    }
+
+    interface PlanItem {
+      id: string
+      name: string
+      suiteId: string | null
+      cron: string
+      enabled: boolean
+      lastRunId: string | null
+      updatedAt: string
+    }
+
+    /** 静态规范页：视频里「测试规范 / 公共规范 / 数据库设计」为文档型页面，v1.2 用固定条目落地。 */
+    function StaticGuidePage(props: {
+      title: string
+      subtitle: string
+      sections: Array<{ heading: string; items: string[] }>
+    }): JSX.Element {
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, props.title),
+            h('span', { className: 'qa-hint' }, props.subtitle),
+          ),
+          ...props.sections.map((section) =>
+            h(
+              'div',
+              { key: section.heading, className: 'qa-drawer-section' },
+              h('h4', null, section.heading),
+              h(
+                'ul',
+                { className: 'qa-gap-list' },
+                ...section.items.map((item, index) => h('li', { key: index }, item)),
+              ),
+            ),
+          ),
+        ),
+      )
+    }
+
+    function ApiStandardsPage(): JSX.Element {
+      return h(StaticGuidePage, {
+        title: '测试规范',
+        subtitle: '接口自动化的命名、断言与安全约定',
+        sections: [
+          { heading: '命名与结构', items: ['接口名称用「动词 + 业务对象」，如「创建订单」；', '接口按 tags 归入模块，模块名与功能模块保持一致；', '节点流按业务动作命名，如「下单主流程」「取消订单」。'] },
+          { heading: '断言约定', items: ['成功用例至少断言 HTTP 状态码与一个业务字段；', '失败用例必须断言错误码/错误信息，不依赖纯状态码；', '抽取变量用于后续步骤时，用 JSONPath 从响应读取，禁止硬编码。'] },
+          { heading: '执行与安全', items: ['只允许执行回环地址或白名单环境，默认仅本机；', '环境密钥用凭据引用，执行记录自动脱敏；', '批量与写操作有并发上限（3）与二次确认。'] },
+        ],
+      })
+    }
+
+    function TSuiteStandardsPage(): JSX.Element {
+      return h(StaticGuidePage, {
+        title: '公共规范',
+        subtitle: '测试设计、评审与追溯的统一约定',
+        sections: [
+          { heading: '需求与规则', items: ['每个业务规则必须能追溯到功能需求与测试点；', '规则编号 BR-xxx 与需求段号在描述中互相引用；', '歧义点先登记待澄清事项，澄清后再补用例。'] },
+          { heading: '测试设计', items: ['功能模块 → 业务规则 → 测试点 → 测试用例四级追溯；', '优先级 P0 覆盖主流程，P1 覆盖边界，P2/P3 覆盖异常组合；', 'AI 生成内容一律先草稿，人工评审通过后生效。'] },
+          { heading: '评审与效率', items: ['用例状态：草稿 → 已就绪 → 弃用；评审结论独立记录；', '覆盖审计按模块查看规则/测试点/用例的缺口与草稿比例。'] },
+        ],
+      })
+    }
+
+    function DbDesignPage(): JSX.Element {
+      return h(StaticGuidePage, {
+        title: '数据库设计',
+        subtitle: '数据库断言的数据设计约定（v1.2 仅登记设计，断言执行在后续版本）',
+        sections: [
+          { heading: '表结构映射', items: ['在「数据库连接」登记测试库后，按表建立字段映射与断言模板；', '表名/字段名变更必须同步更新映射与受影响接口。'] },
+          { heading: '断言约定', items: ['查询默认只读，禁止 UPDATE/DELETE（写操作仅限显式授权）；', '断言结果只保存字段级差异，敏感字段需脱敏；', '批量造数通过夹具登记，不直接写业务库。'] },
+        ],
+      })
+    }
+
+    /** 业务流程：从节点流（测试用例页）派生视图，按视频提供只读清单与步骤预览。 */
+    function BusinessFlowsPage(): JSX.Element {
+      const list = useLoad<{ items: ScenarioRecord[] }>(() => call('/qa/api/scenarios'), [])
+      const items = list.data?.items ?? []
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: list.error }),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, `业务流程（${items.length}）`),
+            h('span', { className: 'qa-hint' }, '由「测试用例 → 节点流」自动汇总，编辑请到节点流页面'),
+          ),
+          items.length === 0
+            ? h(Empty, { text: '还没有业务流程：先在「测试用例」创建节点流。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '步骤'), h('th', null, '状态'), h('th', null, '更新时间'))),
+                h(
+                  'tbody',
+                  null,
+                  items.map((item) =>
+                    h(
+                      'tr',
+                      { key: item.id },
+                      h('td', { className: 'qa-mono' }, item.id),
+                      h('td', null, item.name),
+                      h('td', { className: 'qa-hint' }, item.steps.map((step) => step.name).join(' → ')),
+                      h('td', null, h(Badge, { status: item.status })),
+                      h('td', { className: 'qa-hint' }, nowText(item.updatedAt)),
+                    ),
+                  ),
+                ),
+              ),
+        ),
+      )
+    }
+
+    function FixturesPage(): JSX.Element {
+      const list = useLoad<{ items: FixtureItem[] }>(() => call('/qa/api/fixtures'), [])
+      const [open, setOpen] = useState(false)
+      const [editing, setEditing] = useState<FixtureItem | null>(null)
+      const [name, setName] = useState('')
+      const [description, setDescription] = useState('')
+      const [before, setBefore] = useState('')
+      const [after, setAfter] = useState('')
+      const [error, setError] = useState<string | null>(null)
+      const [busy, setBusy] = useState(false)
+      const items = list.data?.items ?? []
+      const openCreate = (): void => {
+        setEditing(null)
+        setName('')
+        setDescription('')
+        setBefore('')
+        setAfter('')
+        setError(null)
+        setOpen(true)
+      }
+      const openEdit = (item: FixtureItem): void => {
+        setEditing(item)
+        setName(item.name)
+        setDescription(item.description)
+        setBefore(item.before)
+        setAfter(item.after)
+        setError(null)
+        setOpen(true)
+      }
+      const submit = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          const body = JSON.stringify({ name: name.trim(), description, before, after })
+          if (editing) await call(`/qa/api/fixtures/${editing.id}`, { method: 'PATCH', body })
+          else await call('/qa/api/fixtures', { method: 'POST', body })
+          setOpen(false)
+          await list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: list.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-toolbar' },
+          h('div', { className: 'qa-toolbar-info' }, h('strong', null, `测试夹具（${items.length}）`), h('span', { className: 'qa-hint' }, '登记前置/后置步骤，供节点流引用（v1.2 仅记录）')),
+          h('button', { className: 'qa-btn qa-btn-primary', onClick: openCreate }, '新建夹具'),
+        ),
+        items.length === 0
+          ? h(Empty, { text: '还没有测试夹具。' })
+          : h(
+              'table',
+              { className: 'qa-table' },
+              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '前置步骤'), h('th', null, '后置步骤'), h('th', null, '操作'))),
+              h(
+                'tbody',
+                null,
+                items.map((item) =>
+                  h(
+                    'tr',
+                    { key: item.id },
+                    h('td', { className: 'qa-mono' }, item.id),
+                    h('td', null, item.name, h('div', { className: 'qa-hint' }, item.description)),
+                    h('td', { className: 'qa-hint', style: { whiteSpace: 'pre-wrap' } }, item.before || '—'),
+                    h('td', { className: 'qa-hint', style: { whiteSpace: 'pre-wrap' } }, item.after || '—'),
+                    h('td', null, h('button', { className: 'qa-btn qa-btn-sm', onClick: () => openEdit(item) }, '编辑')),
+                  ),
+                ),
+              ),
+            ),
+        open
+          ? h(
+              Drawer,
+              { title: editing ? `编辑测试夹具 ${editing.id}` : '新建测试夹具', onClose: () => setOpen(false) },
+              h(
+                'form',
+                { onSubmit: submit },
+                h(Field, { label: '名称' }, h('input', { value: name, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value), required: true, className: 'qa-input' })),
+                h(Field, { label: '说明' }, h('textarea', { value: description, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value), rows: 2, className: 'qa-input' })),
+                h(Field, { label: '前置步骤（每行一条）' }, h('textarea', { value: before, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setBefore(e.target.value), rows: 4, className: 'qa-input' })),
+                h(Field, { label: '后置步骤（每行一条）' }, h('textarea', { value: after, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setAfter(e.target.value), rows: 4, className: 'qa-input' })),
+                h('div', { className: 'qa-form-actions' }, h('button', { className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
+              ),
+            )
+          : null,
+      )
+    }
+
+    function SuitesPage(): JSX.Element {
+      const list = useLoad<{ items: SuiteItem[] }>(() => call('/qa/api/suites'), [])
+      const scenarios = useLoad<{ items: ScenarioRecord[] }>(() => call('/qa/api/scenarios'), [])
+      const environments = useLoad<{ items: Array<{ id: string; name: string; baseUrl: string }> }>(() => call('/qa/api/environments'), [])
+      const [open, setOpen] = useState(false)
+      const [editing, setEditing] = useState<SuiteItem | null>(null)
+      const [name, setName] = useState('')
+      const [description, setDescription] = useState('')
+      const [picked, setPicked] = useState<string[]>([])
+      const [runId, setRunId] = useState<string | null>(null)
+      const [envId, setEnvId] = useState('')
+      const [result, setResult] = useState<string | null>(null)
+      const [error, setError] = useState<string | null>(null)
+      const [busy, setBusy] = useState(false)
+      const items = list.data?.items ?? []
+      const scenarioItems = scenarios.data?.items ?? []
+      const envItems = environments.data?.items ?? []
+      const openCreate = (): void => {
+        setEditing(null)
+        setName('')
+        setDescription('')
+        setPicked([])
+        setError(null)
+        setOpen(true)
+      }
+      const openEdit = (item: SuiteItem): void => {
+        setEditing(item)
+        setName(item.name)
+        setDescription(item.description)
+        setPicked([...item.scenarioIds])
+        setError(null)
+        setOpen(true)
+      }
+      const submit = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          const body = JSON.stringify({ name: name.trim(), description, scenarioIds: picked })
+          if (editing) await call(`/qa/api/suites/${editing.id}`, { method: 'PATCH', body })
+          else await call('/qa/api/suites', { method: 'POST', body })
+          setOpen(false)
+          await list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const runSuite = async (item: SuiteItem): Promise<void> => {
+        const environmentId = envId || envItems[0]?.id || ''
+        if (!environmentId) {
+          setError('先在「测试环境」创建一个环境再执行套件')
+          return
+        }
+        setBusy(true)
+        setError(null)
+        setResult(null)
+        try {
+          const res: { results: Array<{ scenarioId: string; runId: string; status: string }> } = await call(`/qa/api/suites/${item.id}/run`, {
+            method: 'POST',
+            body: JSON.stringify({ environmentId }),
+          })
+          setRunId(null)
+          setResult(`已执行 ${res.results.length} 个节点流：${res.results.map((entry) => `${entry.runId}(${entry.status})`).join('、')}`)
+          await list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: list.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-toolbar' },
+          h('div', { className: 'qa-toolbar-info' }, h('strong', null, `测试套件（${items.length}）`), h('span', { className: 'qa-hint' }, '把节点流组合成回归套件，按顺序执行')),
+          h(
+            'div',
+            { className: 'qa-toolbar-actions' },
+            h('select', { className: 'qa-select', value: envId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setEnvId(e.target.value), 'aria-label': '执行环境' },
+              h('option', { value: '' }, envItems.length > 0 ? '选择执行环境' : '无可用环境'),
+              ...envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} · ${env.name}`)),
+            ),
+            h('button', { className: 'qa-btn qa-btn-primary', onClick: openCreate }, '新建套件'),
+          ),
+        ),
+        result ? h('div', { className: 'qa-success' }, result) : null,
+        items.length === 0
+          ? h(Empty, { text: '还没有测试套件：新建后选择节点流组合执行。' })
+          : h(
+              'table',
+              { className: 'qa-table' },
+              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '节点流'), h('th', null, '操作'))),
+              h(
+                'tbody',
+                null,
+                items.map((item) =>
+                  h(
+                    'tr',
+                    { key: item.id },
+                    h('td', { className: 'qa-mono' }, item.id),
+                    h('td', null, item.name, h('div', { className: 'qa-hint' }, item.description)),
+                    h('td', { className: 'qa-hint' }, item.scenarioIds.length > 0 ? item.scenarioIds.join('、') : '—'),
+                    h(
+                      'td',
+                      null,
+                      h('button', { className: 'qa-btn qa-btn-sm', onClick: () => runSuite(item), disabled: busy }, busy ? '执行中…' : '执行'),
+                      ' ',
+                      h('button', { className: 'qa-btn qa-btn-sm', onClick: () => openEdit(item) }, '编辑'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        open
+          ? h(
+              Drawer,
+              { title: editing ? `编辑测试套件 ${editing.id}` : '新建测试套件', onClose: () => setOpen(false) },
+              h(
+                'form',
+                { onSubmit: submit },
+                h(Field, { label: '名称' }, h('input', { value: name, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value), required: true, className: 'qa-input' })),
+                h(Field, { label: '说明' }, h('textarea', { value: description, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value), rows: 2, className: 'qa-input' })),
+                h(
+                  Field,
+                  { label: '节点流（按勾选顺序执行）' },
+                  h(
+                    'div',
+                    { className: 'qa-check-list' },
+                    ...scenarioItems.map((scenario) =>
+                      h(
+                        'label',
+                        { key: scenario.id, className: 'qa-check-item' },
+                        h('input', {
+                          type: 'checkbox',
+                          checked: picked.includes(scenario.id),
+                          onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+                            setPicked((prev) => (e.target.checked ? [...prev, scenario.id] : prev.filter((id) => id !== scenario.id))),
+                        }),
+                        ` ${scenario.id} · ${scenario.name}`,
+                      ),
+                    ),
+                    scenarioItems.length === 0 ? h('span', { className: 'qa-hint' }, '还没有节点流，请先在「测试用例」创建。') : null,
+                  ),
+                ),
+                h('div', { className: 'qa-form-actions' }, h('button', { className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
+              ),
+            )
+          : null,
+      )
+    }
+
+    function PlansPage(): JSX.Element {
+      const list = useLoad<{ items: PlanItem[] }>(() => call('/qa/api/plans'), [])
+      const suites = useLoad<{ items: SuiteItem[] }>(() => call('/qa/api/suites'), [])
+      const environments = useLoad<{ items: Array<{ id: string; name: string }> }>(() => call('/qa/api/environments'), [])
+      const [open, setOpen] = useState(false)
+      const [name, setName] = useState('')
+      const [suiteId, setSuiteId] = useState('')
+      const [cron, setCron] = useState('0 9 * * 1-5')
+      const [enabled, setEnabled] = useState(false)
+      const [runEnv, setRunEnv] = useState('')
+      const [message, setMessage] = useState<string | null>(null)
+      const [error, setError] = useState<string | null>(null)
+      const [busy, setBusy] = useState(false)
+      const items = list.data?.items ?? []
+      const suiteItems = suites.data?.items ?? []
+      const envItems = environments.data?.items ?? []
+      const submit = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          await call('/qa/api/plans', {
+            method: 'POST',
+            body: JSON.stringify({ name: name.trim(), suiteId: suiteId || null, cron, enabled }),
+          })
+          setOpen(false)
+          setName('')
+          await list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const runPlan = async (item: PlanItem): Promise<void> => {
+        const environmentId = runEnv || envItems[0]?.id || ''
+        if (!environmentId) {
+          setError('先在「测试环境」创建一个环境再执行计划')
+          return
+        }
+        setBusy(true)
+        setError(null)
+        setMessage(null)
+        try {
+          const res: { results: Array<{ runId: string; status: string }> } = await call(`/qa/api/plans/${item.id}/run`, {
+            method: 'POST',
+            body: JSON.stringify({ environmentId }),
+          })
+          setMessage(`已执行 ${res.results.length} 个节点流：${res.results.map((entry) => `${entry.runId}(${entry.status})`).join('、')}`)
+          await list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const toggle = async (item: PlanItem): Promise<void> => {
+        try {
+          await call(`/qa/api/plans/${item.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: !item.enabled }) })
+          await list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      }
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: list.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-toolbar' },
+          h('div', { className: 'qa-toolbar-info' }, h('strong', null, `执行计划（${items.length}）`), h('span', { className: 'qa-hint' }, '保存套件与执行时间，支持立即执行；自动调度在后续版本')),
+          h(
+            'div',
+            { className: 'qa-toolbar-actions' },
+            h('select', { className: 'qa-select', value: runEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setRunEnv(e.target.value), 'aria-label': '立即执行环境' },
+              h('option', { value: '' }, envItems.length > 0 ? '选择执行环境' : '无可用环境'),
+              ...envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} · ${env.name}`)),
+            ),
+            h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpen(true) }, '新建计划'),
+          ),
+        ),
+        message ? h('div', { className: 'qa-success' }, message) : null,
+        items.length === 0
+          ? h(Empty, { text: '还没有执行计划。' })
+          : h(
+              'table',
+              { className: 'qa-table' },
+              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '套件'), h('th', null, '执行时间'), h('th', null, '状态'), h('th', null, '操作'))),
+              h(
+                'tbody',
+                null,
+                items.map((item) =>
+                  h(
+                    'tr',
+                    { key: item.id },
+                    h('td', { className: 'qa-mono' }, item.id),
+                    h('td', null, item.name),
+                    h('td', { className: 'qa-mono' }, item.suiteId ?? '—'),
+                    h('td', { className: 'qa-mono' }, item.cron),
+                    h('td', null, item.enabled ? h('span', { className: 'qa-pill qa-pill-green' }, '已启用') : h('span', { className: 'qa-pill qa-pill-gray' }, '未启用')),
+                    h(
+                      'td',
+                      null,
+                      h('button', { className: 'qa-btn qa-btn-sm', onClick: () => runPlan(item), disabled: busy }, '立即执行'),
+                      ' ',
+                      h('button', { className: 'qa-btn qa-btn-sm', onClick: () => toggle(item) }, item.enabled ? '停用' : '启用'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        open
+          ? h(
+              Drawer,
+              { title: '新建执行计划', onClose: () => setOpen(false) },
+              h(
+                'form',
+                { onSubmit: submit },
+                h(Field, { label: '名称' }, h('input', { value: name, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value), required: true, className: 'qa-input' })),
+                h(Field, { label: '测试套件' }, h('select', { value: suiteId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setSuiteId(e.target.value), className: 'qa-select' },
+                  h('option', { value: '' }, '选择测试套件'),
+                  ...suiteItems.map((suite) => h('option', { key: suite.id, value: suite.id }, `${suite.id} · ${suite.name}`)),
+                )),
+                h(Field, { label: '执行时间（cron 表达式，仅登记）' }, h('input', { value: cron, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setCron(e.target.value), className: 'qa-input' })),
+                h(Field, { label: '启用' }, h('input', { type: 'checkbox', checked: enabled, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setEnabled(e.target.checked) })),
+                h('div', { className: 'qa-form-actions' }, h('button', { className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
+              ),
+            )
+          : null,
+      )
+    }
+
+    function ClarificationsPage(): JSX.Element {
+      const list = useLoad<{ items: ClarificationItem[]; counts: { total: number; open: number } }>(() => call('/qa/api/clarifications'), [])
+      const modules = useLoad<{ items: FunctionModuleItem[] }>(() => call('/qa/api/function-modules'), [])
+      const [query, setQuery] = useState('')
+      const [status, setStatus] = useState('')
+      const [open, setOpen] = useState(false)
+      const [title, setTitle] = useState('')
+      const [moduleId, setModuleId] = useState('')
+      const [detail, setDetail] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const items = list.data?.items ?? []
+      const moduleItems = modules.data?.items ?? []
+      const counts = list.data?.counts ?? { total: 0, open: 0 }
+      const keyword = query.trim().toLowerCase()
+      const filtered = items.filter(
+        (item) =>
+          (!status || item.status === status) &&
+          (!keyword || item.title.toLowerCase().includes(keyword) || item.id.toLowerCase().includes(keyword)),
+      )
+      const submit = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          await call('/qa/api/clarifications', {
+            method: 'POST',
+            body: JSON.stringify({ title: title.trim(), moduleId: moduleId || null, detail }),
+          })
+          setOpen(false)
+          setTitle('')
+          setDetail('')
+          await list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const resolve = async (item: ClarificationItem): Promise<void> => {
+        try {
+          await call(`/qa/api/clarifications/${item.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: item.status === 'open' ? 'resolved' : 'open' }),
+          })
+          await list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      }
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: list.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-grid' },
+          h(StatCard, { label: '待澄清事项', value: counts.total, hint: '全部记录' }),
+          h(StatCard, { label: '待澄清', value: counts.open, hint: '尚未解决' }),
+          h(StatCard, { label: '已澄清', value: counts.total - counts.open, hint: '已解决' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-toolbar' },
+          h('div', { className: 'qa-toolbar-info' },
+            h('input', { className: 'qa-input qa-filter-search', value: query, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value), placeholder: '搜索事项编号或标题', 'aria-label': '搜索待澄清事项' }),
+            h('select', { className: 'qa-select', value: status, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setStatus(e.target.value) },
+              h('option', { value: '' }, '全部状态'),
+              h('option', { value: 'open' }, '待澄清'),
+              h('option', { value: 'resolved' }, '已澄清'),
+            ),
+          ),
+          h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpen(true) }, '新建待澄清'),
+        ),
+        filtered.length === 0
+          ? h(Empty, { text: items.length === 0 ? '还没有待澄清事项。' : '没有匹配的待澄清事项。' })
+          : h(
+              'table',
+              { className: 'qa-table' },
+              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '事项'), h('th', null, '功能模块'), h('th', null, '状态'), h('th', null, '操作'))),
+              h(
+                'tbody',
+                null,
+                filtered.map((item) =>
+                  h(
+                    'tr',
+                    { key: item.id },
+                    h('td', { className: 'qa-mono' }, item.id),
+                    h('td', null, item.title, item.detail ? h('div', { className: 'qa-hint' }, item.detail) : null),
+                    h('td', { className: 'qa-mono' }, item.moduleId ?? '—'),
+                    h('td', null, h(Badge, { status: item.status === 'open' ? 'draft' : 'confirmed' })),
+                    h('td', null, h('button', { className: 'qa-btn qa-btn-sm', onClick: () => resolve(item) }, item.status === 'open' ? '标记已澄清' : '重新打开')),
+                  ),
+                ),
+              ),
+            ),
+        open
+          ? h(
+              Drawer,
+              { title: '新建待澄清事项', onClose: () => setOpen(false) },
+              h(
+                'form',
+                { onSubmit: submit },
+                h(Field, { label: '事项' }, h('input', { value: title, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setTitle(e.target.value), required: true, className: 'qa-input' })),
+                h(Field, { label: '功能模块' }, h('select', { value: moduleId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setModuleId(e.target.value), className: 'qa-select' },
+                  h('option', { value: '' }, '不关联模块'),
+                  ...moduleItems.map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} · ${mod.name}`)),
+                )),
+                h(Field, { label: '说明' }, h('textarea', { value: detail, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setDetail(e.target.value), rows: 3, className: 'qa-input' })),
+                h('div', { className: 'qa-form-actions' }, h('button', { className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
+              ),
+            )
+          : null,
+      )
+    }
+
+    /** 覆盖审计：按功能模块聚合业务规则/测试点/用例，列出缺口（只读派生）。 */
+    function CoverageAuditPage(): JSX.Element {
+      const modules = useLoad<{ items: FunctionModuleItem[] }>(() => call('/qa/api/function-modules'), [])
+      const rules = useLoad<{ items: BusinessRuleItem[] }>(() => call('/qa/api/business-rules'), [])
+      const testpoints = useLoad<{ items: TpItem[] }>(() => call('/qa/api/testpoints'), [])
+      const cases = useLoad<{ items: CaseItem[] }>(() => call('/qa/api/cases'), [])
+      const moduleItems = modules.data?.items ?? []
+      const ruleItems = rules.data?.items ?? []
+      const tpItems = testpoints.data?.items ?? []
+      const caseItems = cases.data?.items ?? []
+      const ruleByModule = new Map<string, number>()
+      for (const rule of ruleItems) if (rule.moduleId) ruleByModule.set(rule.moduleId, (ruleByModule.get(rule.moduleId) ?? 0) + 1)
+      const caseByModule = new Map<string, CaseItem[]>()
+      for (const item of caseItems) {
+        if (!item.moduleId) continue
+        caseByModule.set(item.moduleId, [...(caseByModule.get(item.moduleId) ?? []), item])
+      }
+      const rulesWithoutCase = ruleItems.filter((rule) => {
+        const moduleCases = rule.moduleId ? caseByModule.get(rule.moduleId) ?? [] : []
+        return moduleCases.length === 0
+      })
+      const pendingCases = caseItems.filter((item) => item.status === 'draft')
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: modules.error ?? rules.error ?? testpoints.error ?? cases.error }),
+        h(
+          'div',
+          { className: 'qa-grid' },
+          h(StatCard, { label: '业务规则', value: ruleItems.length, hint: '已登记规则总数' }),
+          h(StatCard, { label: '测试点', value: tpItems.length, hint: '功能测试点' }),
+          h(StatCard, { label: '测试用例', value: caseItems.length, hint: '含草稿与已就绪' }),
+          h(StatCard, { label: '草稿用例', value: pendingCases.length, hint: '待评审' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '模块覆盖'), h('span', { className: 'qa-hint' }, '按功能模块聚合规则与用例')),
+          moduleItems.length === 0
+            ? h(Empty, { text: '还没有功能模块。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '功能模块'), h('th', null, '业务规则'), h('th', null, '测试用例'), h('th', null, '覆盖状态'))),
+                h(
+                  'tbody',
+                  null,
+                  moduleItems.map((mod) => {
+                    const ruleCount = ruleByModule.get(mod.id) ?? 0
+                    const moduleCases = caseByModule.get(mod.id) ?? []
+                    const state = ruleCount === 0 ? '待补规则' : moduleCases.length === 0 ? '待补用例' : '已覆盖'
+                    return h(
+                      'tr',
+                      { key: mod.id },
+                      h('td', null, h('span', { className: 'qa-mono' }, mod.id), h('span', { className: 'qa-hint', style: { marginLeft: 6 } }, mod.name)),
+                      h('td', { className: 'qa-mono' }, ruleCount),
+                      h('td', { className: 'qa-mono' }, moduleCases.length),
+                      h('td', null, h('span', { className: state === '已覆盖' ? 'qa-pill qa-pill-green' : 'qa-pill qa-pill-amber' }, state)),
+                    )
+                  }),
+                ),
+              ),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, `缺口清单（${rulesWithoutCase.length}）`), h('span', { className: 'qa-hint' }, '尚无对应用例的业务规则（按模块聚合判断）')),
+          rulesWithoutCase.length === 0
+            ? h(Empty, { text: '没有明显缺口。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '规则'), h('th', null, '功能模块'), h('th', null, '状态'))),
+                h(
+                  'tbody',
+                  null,
+                  rulesWithoutCase.slice(0, 20).map((rule) =>
+                    h(
+                      'tr',
+                      { key: rule.id },
+                      h('td', null, h('span', { className: 'qa-mono' }, rule.id), h('span', { className: 'qa-hint', style: { marginLeft: 6 } }, rule.title)),
+                      h('td', { className: 'qa-mono' }, rule.moduleId ?? '—'),
+                      h('td', null, h(Badge, { status: rule.status })),
+                    ),
+                  ),
+                ),
+              ),
+        ),
+      )
+    }
+
+    /** 数据与知识库：展示已导入的项目文档（只读索引）。 */
+    function KnowledgeDataPage(): JSX.Element {
+      const docs = useLoad<{ items: DocItem[] }>(() => call('/qa/api/docs'), [])
+      const items = docs.data?.items ?? []
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: docs.error }),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, `数据与知识库（${items.length}）`),
+            h('span', { className: 'qa-hint' }, '需求文档索引；导入与编辑在「项目文档」页'),
+          ),
+          items.length === 0
+            ? h(Empty, { text: '还没有文档：在「项目文档」粘贴 PRD 或 OpenAPI 文档。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '标题'), h('th', null, '格式'), h('th', null, '状态'), h('th', null, '更新时间'))),
+                h(
+                  'tbody',
+                  null,
+                  items.map((item) =>
+                    h(
+                      'tr',
+                      { key: item.id },
+                      h('td', { className: 'qa-mono' }, item.id),
+                      h('td', null, item.title),
+                      h('td', { className: 'qa-mono' }, item.format),
+                      h('td', null, h(Badge, { status: item.status })),
+                      h('td', { className: 'qa-hint' }, nowText(item.updatedAt)),
+                    ),
+                  ),
+                ),
+              ),
+        ),
+      )
+    }
+
     const PAGE_RENDERERS: Record<string, () => JSX.Element> = {
       'testsuite:overview': OverviewTab,
       'testsuite:docs': DocsTab,
@@ -6629,11 +7425,21 @@ window.__ModuleLoader__.load({
       'testsuite:function-modules': FunctionModulesPage,
       'testsuite:business-rules': BusinessRulesPage,
       'testsuite:cases': FunctionalCasesPage,
+      'testsuite:standards': TSuiteStandardsPage,
+      'testsuite:db-design': DbDesignPage,
+      'testsuite:clarifications': ClarificationsPage,
+      'testsuite:coverage': CoverageAuditPage,
+      'testsuite:data': KnowledgeDataPage,
       'api:overview': ApiOverviewPage,
       'api:interfaces': InterfacesTab,
       'api:interface-coverage': CoveragePage,
       'api:dependency-graph': DependencyGraphPage,
       'api:cases': ScenarioPage,
+      'api:standards': ApiStandardsPage,
+      'api:business-flows': BusinessFlowsPage,
+      'api:fixtures': FixturesPage,
+      'api:suites': SuitesPage,
+      'api:plans': PlansPage,
       'api:environments': EnvironmentsTab,
       'api:reports': RunsTab,
       'web:cases': WebCasesPage,

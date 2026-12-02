@@ -470,3 +470,23 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
   `daily` 为逐日 `{date,total,passed,failed,error,canceled}`；`failures` 取 failed/error/canceled 前 10 条（含 defectId/error）。
 - Client：测试报告页工具栏新增格式下拉（Markdown/JSON/HTML）+「导出汇总报告」按钮，Blob 下载。
 
+
+## 18. 增补（2026-12-03，v1.2 模块资产与功能测试补齐）
+
+- 域升 v10（compatibleVersions 1–9），新增四张表：
+
+| 表 | 实体 | 编号 | 说明 |
+|---|---|---|---|
+| fixtures | Fixture | FIX-### | 测试夹具：name/description/before/after（文字步骤，v1.2 仅记录） |
+| suites | Suite | SUITE-### | 测试套件：name/description/scenarioIds[]（≤20，按顺序执行） |
+| plans | Plan | PLAN-### | 执行计划：name/suiteId/cron/enabled/lastRunId（立即执行，自动调度推迟） |
+| clarifications | Clarification | CLAR-### | 待澄清事项：moduleId/title/detail/status(open|resolved) |
+
+- `Project.counters` 增加 `fixture/suite/plan/clar`；`Overview.counts` 增加 `fixtures/suites/plans/clarifications/openClarifications`。
+- 接口：
+  - `GET|POST /qa/api/fixtures`、`PATCH /qa/api/fixtures/:id`
+  - `GET|POST /qa/api/suites`、`PATCH /qa/api/suites/:id`、`POST /qa/api/suites/:id/run`（批量顺序执行节点流，每个节点流落一条 RUN）
+  - `GET|POST /qa/api/plans`、`PATCH /qa/api/plans/:id`、`POST /qa/api/plans/:id/run`（立即执行；`lastRunId` 回填）
+  - `GET|POST /qa/api/clarifications`（支持 moduleId/status 过滤）、`PATCH /qa/api/clarifications/:id`
+- 页面：接口模块「测试规范/业务流程/测试夹具/测试套件/执行计划」，功能测试「公共规范/数据库设计/待澄清事项/覆盖审计/数据与知识库」；规范与设计为固定文档页，业务流程为节点流派生，覆盖审计为规则/测试点/用例聚合的只读派生。
+- 安全：套件/计划执行复用节点流执行链（环境解析、密钥脱敏、并发上限）；路由与其它 `/qa/api/*` 一致（loopback + 本机令牌）。

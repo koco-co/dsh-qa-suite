@@ -2,21 +2,25 @@
  * qa_suite 存储域定义（host 侧唯一真相，M1）。
  *
  * 表与 docs/architecture/data-model.md §5 一一对应；M0 的 smoke 表保留用于
- * 安装/存储自检。域版本 9：TestCase 增加 interfaceId/scenarioId 回链，
- * 兼容读取 v1–v8 数据。
+ * 安装/存储自检。域版本 10：新增测试夹具/测试套件/执行计划/待澄清事项四张表，
+ * 兼容读取 v1–v9 数据。
  */
 
 import { z } from 'zod'
 import {
   businessRuleSchema,
+  clarificationSchema,
   defectSchema,
   docSchema,
   environmentSchema,
+  fixtureSchema,
   functionModuleSchema,
   interfaceSchema,
+  planSchema,
   projectSchema,
   runSchema,
   scenarioSchema,
+  suiteSchema,
   testCaseSchema,
   testPointSchema,
   webScriptSchema,
@@ -35,8 +39,8 @@ export const settingSchema = z.object({
 
 export const domainSpec = {
   name: 'qa_suite',
-  version: 9,
-  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8],
+  version: 10,
+  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9],
   layout: 'per-record' as const,
   tables: {
     projects: { valueSchema: projectSchema },
@@ -51,6 +55,10 @@ export const domainSpec = {
     defects: { valueSchema: defectSchema },
     webscripts: { valueSchema: webScriptSchema },
     scenarios: { valueSchema: scenarioSchema },
+    fixtures: { valueSchema: fixtureSchema },
+    suites: { valueSchema: suiteSchema },
+    plans: { valueSchema: planSchema },
+    clarifications: { valueSchema: clarificationSchema },
     settings: { valueSchema: settingSchema },
     smoke: { valueSchema: smokeSchema },
   },

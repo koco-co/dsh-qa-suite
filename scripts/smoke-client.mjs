@@ -469,6 +469,28 @@ for (const expected of ['接口数量', '执行次数', '执行通过率', '测�
 }
 assert(!apiOverviewHtml.includes('undefined'), 'api:overview leaked undefined values')
 
+// v1.2 模块资产页：测试规范 / 业务流程 / 夹具 / 套件 / 计划
+const pageCases = [
+  ['api', 'standards', ['测试规范', '断言约定', '命名与结构']],
+  ['api', 'business-flows', ['业务流程', '由「测试用例 → 节点流」自动汇总']],
+  ['api', 'fixtures', ['测试夹具', '新建夹具']],
+  ['api', 'suites', ['测试套件', '新建套件']],
+  ['api', 'plans', ['执行计划', '新建计划']],
+  ['testsuite', 'standards', ['公共规范', '需求与规则']],
+  ['testsuite', 'db-design', ['数据库设计', '表结构映射']],
+  ['testsuite', 'clarifications', ['待澄清事项', '新建待澄清']],
+  ['testsuite', 'coverage', ['业务规则', '模块覆盖', '缺口清单']],
+  ['testsuite', 'data', ['数据与知识库', '需求文档索引']],
+]
+for (const [moduleId, pageId, expectedList] of pageCases) {
+  const html = renderInitialView({ moduleId, pageId })
+  for (const expected of expectedList) {
+    assert(html.includes(expected), `${moduleId}:${pageId} render is missing ${JSON.stringify(expected)}`)
+  }
+  assert(!html.includes('这个页面还没有实现'), `${moduleId}:${pageId} must render a real page`)
+  assert(!html.includes('undefined'), `${moduleId}:${pageId} leaked undefined values`)
+}
+
 // 接口覆盖率（api:interface-coverage）：KPI、覆盖分布、模块覆盖、待补接口。
 const coverageHtml = renderInitialView({ moduleId: 'api', pageId: 'interface-coverage' })
 for (const expected of ['接口覆盖率', '接口总数', '已执行接口', '待补接口', '覆盖分布', '模块覆盖', '待补接口']) {

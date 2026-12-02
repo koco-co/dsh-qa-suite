@@ -48,6 +48,10 @@ export const projectSchema = z.object({
     run: z.number().int().nonnegative().default(0),
     bug: z.number().int().nonnegative().default(0),
     web: z.number().int().nonnegative().default(0),
+    fixture: z.number().int().nonnegative().default(0),
+    suite: z.number().int().nonnegative().default(0),
+    plan: z.number().int().nonnegative().default(0),
+    clar: z.number().int().nonnegative().default(0),
   }),
   ...meta,
 })
@@ -597,6 +601,109 @@ export type Environment = z.infer<typeof environmentSchema>
 export type Run = z.infer<typeof runSchema>
 export type WebScript = z.infer<typeof webScriptSchema>
 export type RunAnalysis = z.infer<typeof runAnalysisSchema>
+/* ---------------- 接口模块资产（v1.2）：测试夹具 / 测试套件 / 执行计划 ---------------- */
+
+export const fixtureSchema = z.object({
+  id: z.string().regex(/^FIX-\d{3,}$/),
+  projectId: z.string(),
+  name: z.string().min(1).max(120),
+  description: z.string().max(2_000).default(''),
+  /** 前置步骤（每行一条，v1.2 仅记录，尚未接入节点流执行）。 */
+  before: z.string().max(20_000).default(''),
+  /** 后置/清理步骤（每行一条，v1.2 仅记录）。 */
+  after: z.string().max(20_000).default(''),
+  ...meta,
+})
+
+export const fixtureCreate = z.object({
+  name: z.string().min(1).max(120),
+  description: z.string().max(2_000).optional(),
+  before: z.string().max(20_000).optional(),
+  after: z.string().max(20_000).optional(),
+})
+
+export const fixturePatch = z.object({
+  name: z.string().min(1).max(120).optional(),
+  description: z.string().max(2_000).optional(),
+  before: z.string().max(20_000).optional(),
+  after: z.string().max(20_000).optional(),
+})
+
+export const suiteSchema = z.object({
+  id: z.string().regex(/^SUITE-\d{3,}$/),
+  projectId: z.string(),
+  name: z.string().min(1).max(120),
+  description: z.string().max(2_000).default(''),
+  /** 组合的节点流（按顺序执行）。 */
+  scenarioIds: z.array(z.string().regex(/^SCN-\d{3,}$/)).max(20).default([]),
+  ...meta,
+})
+
+export const suiteCreate = z.object({
+  name: z.string().min(1).max(120),
+  description: z.string().max(2_000).optional(),
+  scenarioIds: z.array(z.string().regex(/^SCN-\d{3,}$/)).max(20).optional(),
+})
+
+export const suitePatch = z.object({
+  name: z.string().min(1).max(120).optional(),
+  description: z.string().max(2_000).optional(),
+  scenarioIds: z.array(z.string().regex(/^SCN-\d{3,}$/)).max(20).optional(),
+})
+
+export const planSchema = z.object({
+  id: z.string().regex(/^PLAN-\d{3,}$/),
+  projectId: z.string(),
+  name: z.string().min(1).max(120),
+  suiteId: z.string().regex(/^SUITE-\d{3,}$/).nullable(),
+  /** 计划执行时间（cron 表达式，v1.2 仅记录，自动调度推迟到后续版本）。 */
+  cron: z.string().max(120).default('0 9 * * 1-5'),
+  enabled: z.boolean().default(false),
+  lastRunId: z.string().nullable().default(null),
+  ...meta,
+})
+
+export const planCreate = z.object({
+  name: z.string().min(1).max(120),
+  suiteId: z.string().regex(/^SUITE-\d{3,}$/).nullable().optional(),
+  cron: z.string().max(120).optional(),
+  enabled: z.boolean().optional(),
+})
+
+export const planPatch = z.object({
+  name: z.string().min(1).max(120).optional(),
+  suiteId: z.string().regex(/^SUITE-\d{3,}$/).nullable().optional(),
+  cron: z.string().max(120).optional(),
+  enabled: z.boolean().optional(),
+})
+
+/* ---------------- 功能测试：待澄清事项 ---------------- */
+
+export const CLARIFICATION_STATUS = z.enum(['open', 'resolved'])
+
+export const clarificationSchema = z.object({
+  id: z.string().regex(/^CLAR-\d{3,}$/),
+  projectId: z.string(),
+  moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable(),
+  title: z.string().min(1).max(200),
+  detail: z.string().max(20_000).default(''),
+  status: CLARIFICATION_STATUS.default('open'),
+  ...meta,
+})
+
+export const clarificationCreate = z.object({
+  moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().optional(),
+  title: z.string().min(1).max(200),
+  detail: z.string().max(20_000).optional(),
+})
+
+export const clarificationPatch = z.object({
+  moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().optional(),
+  title: z.string().min(1).max(200).optional(),
+  detail: z.string().max(20_000).optional(),
+  status: CLARIFICATION_STATUS.optional(),
+})
+
 export type Defect = z.infer<typeof defectSchema>
 export type DefectSeverity = z.infer<typeof DEFECT_SEVERITY>
 export type DefectStatus = z.infer<typeof DEFECT_STATUS>
@@ -606,6 +713,11 @@ export type Scenario = z.infer<typeof scenarioSchema>
 export type ScenarioStep = z.infer<typeof scenarioStepSchema>
 export type ScenarioStepInput = z.infer<typeof scenarioStepInput>
 export type ScenarioExecuteRequest = z.infer<typeof scenarioExecuteRequest>
+export type Fixture = z.infer<typeof fixtureSchema>
+export type Suite = z.infer<typeof suiteSchema>
+export type Plan = z.infer<typeof planSchema>
+export type Clarification = z.infer<typeof clarificationSchema>
+export type ClarificationStatus = z.infer<typeof CLARIFICATION_STATUS>
 
 export type Overview = {
   project: Project | null
@@ -623,6 +735,11 @@ export type Overview = {
     defects: number
     openDefects: number
     webScripts: number
+    fixtures: number
+    suites: number
+    plans: number
+    clarifications: number
+    openClarifications: number
   }
   recentDocs: Doc[]
   /** 测试设计进度（确认数 / 总数），依据当前资产状态即时计算。 */
@@ -646,7 +763,10 @@ export type Overview = {
 export const ID_WIDTH = 3
 
 export function formatId(
-  prefix: 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB', n: number): string {
+  prefix:
+    | 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN'
+    | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR',
+  n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }
 

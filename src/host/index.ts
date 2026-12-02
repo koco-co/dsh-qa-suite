@@ -16,6 +16,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   businessRuleCreate,
   businessRulePatch,
+  clarificationCreate,
+  clarificationPatch,
+  fixtureCreate,
+  fixturePatch,
+  planCreate,
+  planPatch,
+  suiteCreate,
+  suitePatch,
   docCreate,
   docPatch,
   environmentCreate,
@@ -47,11 +55,15 @@ import {
   testPointCreate,
   testPointPatch,
   type BusinessRule,
+  type Clarification,
   type Defect,
   type Doc,
   type Environment,
+  type Fixture,
   type FunctionModule,
   type Interface,
+  type Plan,
+  type Suite,
   type Overview,
   type Project,
   type Run,
@@ -104,9 +116,15 @@ type DomainFacility = {
   open(spec: unknown): Promise<Domain>
 }
 
-type CounterKind = 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run' | 'bug' | 'web'
+type CounterKind =
+  | 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
+  | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar'
 
-const PREFIX: Record<CounterKind, 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'> = {
+const PREFIX: Record<
+  CounterKind,
+  'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'
+  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR'
+> = {
   doc: 'DOC',
   tp: 'TP',
   case: 'CASE',
@@ -118,6 +136,10 @@ const PREFIX: Record<CounterKind, 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' |
   run: 'RUN',
   bug: 'BUG',
   web: 'WEB',
+  fixture: 'FIX',
+  suite: 'SUITE',
+  plan: 'PLAN',
+  clar: 'CLAR',
 }
 
 const nowIso = () => new Date().toISOString()
@@ -370,7 +392,10 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     id: DEFAULT_PROJECT_ID,
     key: 'DEMO',
     name: '演示项目',
-    counters: { doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0, scenario: 0, run: 0, bug: 0, web: 0 },
+    counters: {
+      doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
+      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0,
+    },
     createdAt: at,
     updatedAt: at,
     createdBy: 'human',
@@ -1082,13 +1107,17 @@ export function apply(ctx: {
               runs: domain.table<Run>('runs').size,
               defects: domain.table<Defect>('defects').size,
               webScripts: domain.table<WebScript>('webscripts').size,
+              fixtures: domain.table<Fixture>('fixtures').size,
+              suites: domain.table<Suite>('suites').size,
+              plans: domain.table<Plan>('plans').size,
+              clarifications: domain.table<Clarification>('clarifications').size,
               smoke: domain.table<unknown>('smoke').size,
             },
           }
       send(res, 200, {
         ok: true,
         name,
-        version: '1.1.6-dev.0',
+        version: '1.2.0-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1142,6 +1171,10 @@ export function apply(ctx: {
   const webscripts = domain.table<WebScript>('webscripts')
     const scenarios = domain.table<Scenario>('scenarios')
     const runs = domain.table<Run>('runs')
+    const fixtures = domain.table<Fixture>('fixtures')
+    const suites = domain.table<Suite>('suites')
+    const plans = domain.table<Plan>('plans')
+    const clarifications = domain.table<Clarification>('clarifications')
     const defects = domain.table<Defect>('defects')
     const smoke = domain.table<{ id: string; at: string; note: string }>('smoke')
 
@@ -1186,6 +1219,16 @@ export function apply(ctx: {
           'GET /qa/api/runs/:id/report?format=md|json|html',
           'POST /qa/api/runs/:id/analyze',
           'POST /qa/api/runs/:id/cancel',
+          'GET|POST /qa/api/fixtures',
+          'PATCH /qa/api/fixtures/:id',
+          'GET|POST /qa/api/suites',
+          'PATCH /qa/api/suites/:id',
+          'POST /qa/api/suites/:id/run',
+          'GET|POST /qa/api/plans',
+          'PATCH /qa/api/plans/:id',
+          'POST /qa/api/plans/:id/run',
+          'GET|POST /qa/api/clarifications',
+          'PATCH /qa/api/clarifications/:id',
           'GET|POST /qa/api/defects',
           'PATCH /qa/api/defects/:id',
           'GET|POST /qa/api/webscripts',
@@ -1224,6 +1267,11 @@ export function apply(ctx: {
           defects: allDefects.length,
           openDefects: allDefects.filter((item) => item.status !== 'closed').length,
           webScripts: (await collect(webscripts)).length,
+          fixtures: (await collect(fixtures)).length,
+          suites: (await collect(suites)).length,
+          plans: (await collect(plans)).length,
+          clarifications: (await collect(clarifications)).length,
+          openClarifications: (await collect(clarifications)).filter((item) => item.status === 'open').length,
         },
         progress: {
           rules: {
@@ -1272,7 +1320,10 @@ export function apply(ctx: {
         id,
         key: input.data.key,
         name: input.data.name,
-        counters: { doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0, scenario: 0, run: 0, bug: 0, web: 0 },
+        counters: {
+          doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
+          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0,
+        },
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
@@ -2151,6 +2202,259 @@ export function apply(ctx: {
       const updated: Run = { ...run, analysis, updatedAt: nowIso() }
       await runs.put(id, updated)
       send(res, 200, { ok: true, analysis, run: updated })
+      return
+    }
+
+    /** 套件/计划执行：按顺序逐个执行节点流，每个节点流落一条 RUN（同步）。 */
+    const runSuiteScenarios = async (
+      scenarioIds: string[],
+      environmentId: string,
+      variables?: Record<string, string>,
+      timeoutMs?: number,
+    ): Promise<Array<{ scenarioId: string; runId: string; status: string }>> => {
+      if (!environmentId) throw new HttpError(400, '执行套件需要提供环境 environmentId')
+      const env = (await environments.get(environmentId)) ?? null
+      if (!env) throw new HttpError(404, `测试环境不存在：${environmentId}`)
+      const resolved = await resolveEnvironment(env)
+      const results: Array<{ scenarioId: string; runId: string; status: string }> = []
+      for (const scenarioId of scenarioIds) {
+        const scenario = (await scenarios.get(scenarioId)) ?? null
+        if (!scenario) throw new HttpError(404, `节点流不存在：${scenarioId}`)
+        const executed = await executeScenarioAndRecord(scenario, resolved, { variables, timeoutMs })
+        results.push({ scenarioId, runId: executed.run.id, status: executed.run.status })
+      }
+      return results
+    }
+
+    /* ---------------- 测试夹具（v1.2） ---------------- */
+
+    if (method === 'GET' && path === '/qa/api/fixtures') {
+      const items = (await collect(fixtures)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      send(res, 200, { ok: true, items, total: items.length })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/fixtures') {
+      const input = fixtureCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const at = nowIso()
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'fixture')
+      const item: Fixture = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        name: input.data.name,
+        description: input.data.description ?? '',
+        before: input.data.before ?? '',
+        after: input.data.after ?? '',
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await fixtures.put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    if (method === 'PATCH' && /^\/qa\/api\/fixtures\/[^/]+$/.test(path)) {
+      const id = decodeURIComponent(path.slice('/qa/api/fixtures/'.length))
+      const current = (await fixtures.get(id)) ?? null
+      if (!current) throw new HttpError(404, `测试夹具不存在：${id}`)
+      const input = fixturePatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const item: Fixture = { ...current, ...input.data, updatedAt: nowIso() }
+      await fixtures.put(id, item)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    /* ---------------- 测试套件（v1.2）：组合节点流并执行 ---------------- */
+
+    if (method === 'GET' && path === '/qa/api/suites') {
+      const items = (await collect(suites)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      send(res, 200, { ok: true, items, total: items.length })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/suites') {
+      const input = suiteCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const at = nowIso()
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'suite')
+      const item: Suite = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        name: input.data.name,
+        description: input.data.description ?? '',
+        scenarioIds: input.data.scenarioIds ?? [],
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await suites.put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    if (method === 'PATCH' && /^\/qa\/api\/suites\/[^/]+$/.test(path)) {
+      const id = decodeURIComponent(path.slice('/qa/api/suites/'.length))
+      const current = (await suites.get(id)) ?? null
+      if (!current) throw new HttpError(404, `测试套件不存在：${id}`)
+      const input = suitePatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const item: Suite = { ...current, ...input.data, updatedAt: nowIso() }
+      await suites.put(id, item)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'POST' && /^\/qa\/api\/suites\/[^/]+\/run$/.test(path)) {
+      const id = decodeURIComponent(path.slice('/qa/api/suites/'.length, path.length - '/run'.length))
+      const suite = (await suites.get(id)) ?? null
+      if (!suite) throw new HttpError(404, `测试套件不存在：${id}`)
+      const body = (await readJson(req)) as {
+        environmentId?: unknown
+        variables?: unknown
+        timeoutMs?: unknown
+      }
+      if (typeof body.environmentId !== 'string' || body.environmentId.length === 0) {
+        throw new HttpError(400, '执行套件需要提供环境 environmentId')
+      }
+      if (suite.scenarioIds.length === 0) throw new HttpError(422, '该测试套件还没有节点流')
+      const variables =
+        body.variables && typeof body.variables === 'object' && !Array.isArray(body.variables)
+          ? (body.variables as Record<string, string>)
+          : undefined
+      const timeoutMs = typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined
+      const results = await runSuiteScenarios(suite.scenarioIds, body.environmentId, variables, timeoutMs)
+      send(res, 200, { ok: true, suite, results })
+      return
+    }
+
+    /* ---------------- 执行计划（v1.2）：保存套件与执行时间，支持立即执行 ---------------- */
+
+    if (method === 'GET' && path === '/qa/api/plans') {
+      const items = (await collect(plans)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      send(res, 200, { ok: true, items, total: items.length })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/plans') {
+      const input = planCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const at = nowIso()
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'plan')
+      const item: Plan = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        name: input.data.name,
+        suiteId: input.data.suiteId ?? null,
+        cron: input.data.cron ?? '0 9 * * 1-5',
+        enabled: input.data.enabled ?? false,
+        lastRunId: null,
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await plans.put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    if (method === 'PATCH' && /^\/qa\/api\/plans\/[^/]+$/.test(path)) {
+      const id = decodeURIComponent(path.slice('/qa/api/plans/'.length))
+      const current = (await plans.get(id)) ?? null
+      if (!current) throw new HttpError(404, `执行计划不存在：${id}`)
+      const input = planPatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const item: Plan = { ...current, ...input.data, updatedAt: nowIso() }
+      await plans.put(id, item)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'POST' && /^\/qa\/api\/plans\/[^/]+\/run$/.test(path)) {
+      const id = decodeURIComponent(path.slice('/qa/api/plans/'.length, path.length - '/run'.length))
+      const plan = (await plans.get(id)) ?? null
+      if (!plan) throw new HttpError(404, `执行计划不存在：${id}`)
+      if (!plan.suiteId) throw new HttpError(422, '执行计划尚未绑定测试套件')
+      const suite = (await suites.get(plan.suiteId)) ?? null
+      if (!suite) throw new HttpError(404, `测试套件不存在：${plan.suiteId}`)
+      if (suite.scenarioIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有节点流')
+      const body = (await readJson(req)) as { environmentId?: unknown; timeoutMs?: unknown }
+      if (typeof body.environmentId !== 'string' || body.environmentId.length === 0) {
+        throw new HttpError(400, '立即执行需要提供环境 environmentId')
+      }
+      const results = await runSuiteScenarios(
+        suite.scenarioIds,
+        body.environmentId,
+        undefined,
+        typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined,
+      )
+      const updated: Plan = {
+        ...plan,
+        lastRunId: results.at(-1)?.runId ?? null,
+        updatedAt: nowIso(),
+      }
+      await plans.put(plan.id, updated)
+      send(res, 200, { ok: true, plan: updated, results })
+      return
+    }
+
+    /* ---------------- 待澄清事项（v1.2，功能测试） ---------------- */
+
+    if (method === 'GET' && path === '/qa/api/clarifications') {
+      const moduleId = url.searchParams.get('moduleId')
+      const status = url.searchParams.get('status')
+      const all = await collect(clarifications)
+      const items = all
+        .filter((item) => (!moduleId || item.moduleId === moduleId) && (!status || item.status === status))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      send(res, 200, {
+        ok: true,
+        items,
+        counts: { total: all.length, open: all.filter((item) => item.status === 'open').length },
+      })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/clarifications') {
+      const input = clarificationCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      if (input.data.moduleId) {
+        const mod = (await functionModules.get(input.data.moduleId)) ?? null
+        if (!mod) throw new HttpError(404, `功能模块不存在：${input.data.moduleId}`)
+      }
+      const at = nowIso()
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'clar')
+      const item: Clarification = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        moduleId: input.data.moduleId ?? null,
+        title: input.data.title,
+        detail: input.data.detail ?? '',
+        status: 'open',
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await clarifications.put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    if (method === 'PATCH' && /^\/qa\/api\/clarifications\/[^/]+$/.test(path)) {
+      const id = decodeURIComponent(path.slice('/qa/api/clarifications/'.length))
+      const current = (await clarifications.get(id)) ?? null
+      if (!current) throw new HttpError(404, `待澄清事项不存在：${id}`)
+      const input = clarificationPatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      if (input.data.moduleId) {
+        const mod = (await functionModules.get(input.data.moduleId)) ?? null
+        if (!mod) throw new HttpError(404, `功能模块不存在：${input.data.moduleId}`)
+      }
+      const item: Clarification = { ...current, ...input.data, updatedAt: nowIso() }
+      await clarifications.put(id, item)
+      send(res, 200, { ok: true, item })
       return
     }
 
