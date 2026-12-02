@@ -271,8 +271,13 @@ export const webScriptPatch = z.object({
 export const DEFECT_SEVERITY = z.enum(['blocker', 'critical', 'normal', 'minor'])
 export const DEFECT_STATUS = z.enum(['open', 'in_progress', 'resolved', 'closed'])
 
+/** 失败三因归类：用例问题 / 环境问题 / 产品缺陷。 */
+export const ANALYSIS_CAUSE = z.enum(['case', 'env', 'product'])
+
 /** AI 失败归因结果：必须引用执行证据，只给建议，不改用例/断言。 */
 export const runAnalysisSchema = z.object({
+  /** 三因归类（v1.2.6）：用例问题 / 环境问题 / 产品缺陷。 */
+  cause: ANALYSIS_CAUSE.default('product'),
   summary: z.string().max(2000),
   rootCause: z.string().max(2000),
   evidence: z.array(z.string().max(1000)).max(10).default([]),

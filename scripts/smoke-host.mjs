@@ -128,6 +128,7 @@ const ctx = {
       }
       const text = JSON.stringify({
         summary: '健康检查返回 200，但断言期望 201',
+        cause: 'product',
         rootCause: '断言期望值与接口实际状态码不一致，属于用例编写错误而非被测系统缺陷',
         evidence: ['响应状态码 200 与断言期望 201 不一致', '接口 /health 行为符合其文档'],
         suggestions: ['确认断言期望值改为 200', '重新执行该用例确认通过'],
@@ -1104,7 +1105,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.2.5-dev.0' &&
+  health2.body.version === '1.2.6-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&

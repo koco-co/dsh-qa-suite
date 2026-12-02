@@ -122,6 +122,11 @@ const CSS_TEXT = `
 .qa-analysis-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .qa-analysis-panel { border:1px solid #e3eef9; border-radius:9px; background:#f8fbff; padding:12px 14px; display:flex; flex-direction:column; gap:10px; }
 .qa-analysis-title { font-size:12px; font-weight:600; color:#247bbf; }
+.qa-analysis-cause { display:flex; align-items:center; gap:6px; font-size:12px; color:#475569; }
+.qa-cause { padding:1px 8px; border-radius:999px; background:#eef2f7; color:#334155; font-weight:600; }
+.qa-cause-case { background:#fef3c7; color:#92400e; }
+.qa-cause-env { background:#dbeafe; color:#1d4ed8; }
+.qa-cause-product { background:#fee2e2; color:#991b1b; }
 .qa-analysis-summary { margin:0; font-size:12px; line-height:1.7; color:#1f2328; }
 .qa-analysis-block { display:flex; flex-direction:column; gap:4px; }
 .qa-analysis-block h5 { margin:0; font-size:11px; font-weight:600; color:#6b7280; }
@@ -619,6 +624,7 @@ window.__ModuleLoader__.load({
 
     /** AI 失败归因结果：只引用执行证据，不修改用例与断言。 */
     interface RunAnalysis {
+      cause?: 'case' | 'env' | 'product' | string
       summary: string
       rootCause: string
       evidence: string[]
@@ -3027,10 +3033,13 @@ window.__ModuleLoader__.load({
     function AnalysisPanel({ analysis }: { analysis: RunAnalysis }): JSX.Element {
       const evidence = analysis.evidence ?? []
       const suggestions = analysis.suggestions ?? []
+      const cause = analysis.cause ?? 'product'
+      const causeLabel = cause === 'case' ? '用例问题' : cause === 'env' ? '环境问题' : '产品缺陷'
       return h(
         'div',
         { className: 'qa-analysis-panel' },
         h('div', { className: 'qa-analysis-title' }, '失败归因'),
+        h('div', { className: 'qa-analysis-cause' }, '归类：', h('span', { className: `qa-cause qa-cause-${cause}` }, causeLabel)),
         analysis.summary ? h('p', { className: 'qa-analysis-summary' }, analysis.summary) : null,
         h(
           'div',

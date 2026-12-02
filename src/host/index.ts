@@ -89,6 +89,13 @@ import { executeScenario } from './scenario.js'
 import { QA_TOOL_NAMES, registerQaTools } from './tools.js'
 import { resolveArtifact, runWebScript, type WebOutcome, type WebSpawnFn } from './web.js'
 
+/** 失败三因归类展示名（运行报告/页面共用）。 */
+const ANALYSIS_CAUSE_LABEL: Record<string, string> = {
+  case: '用例问题',
+  env: '环境问题',
+  product: '产品缺陷',
+}
+
 /* ---------------- 定时调度（v1.2.1）：5 段 cron，进程内调度 ---------------- */
 
 const CRON_RANGES: Array<[number, number]> = [
@@ -322,7 +329,7 @@ function buildRunReport(
       )
       .join('')
     const analysis = run.analysis
-      ? `<h2>AI 失败归因</h2><p>${escapeHtmlText(run.analysis.summary)}</p><h3>根因</h3><p>${escapeHtmlText(run.analysis.rootCause)}</p><h3>证据</h3><ul>${run.analysis.evidence.map((item) => `<li>${escapeHtmlText(item)}</li>`).join('')}</ul><h3>建议</h3><ul>${run.analysis.suggestions.map((item) => `<li>${escapeHtmlText(item)}</li>`).join('')}</ul><p class="muted">由 ${escapeHtmlText(run.analysis.model)} 生成，仅基于执行证据</p>`
+      ? `<h2>AI 失败归因</h2><p>归类：${escapeHtmlText(ANALYSIS_CAUSE_LABEL[run.analysis.cause ?? 'product'] ?? '产品缺陷')}</p><p>${escapeHtmlText(run.analysis.summary)}</p><h3>根因</h3><p>${escapeHtmlText(run.analysis.rootCause)}</p><h3>证据</h3><ul>${run.analysis.evidence.map((item) => `<li>${escapeHtmlText(item)}</li>`).join('')}</ul><h3>建议</h3><ul>${run.analysis.suggestions.map((item) => `<li>${escapeHtmlText(item)}</li>`).join('')}</ul><p class="muted">由 ${escapeHtmlText(run.analysis.model)} 生成，仅基于执行证据</p>`
       : ''
     const defectHtml = defect
       ? `<h2>关联缺陷</h2><p>${escapeHtmlText(defect.id)} · ${escapeHtmlText(defect.status)} · ${escapeHtmlText(defect.severity)} · ${escapeHtmlText(defect.title)}</p>`
@@ -360,7 +367,7 @@ ${run.error ? `<h2>错误</h2><p>${escapeHtmlText(run.error)}</p>` : ''}
     })
   }
   if (run.analysis) {
-    lines.push('', '## AI 失败归因', '', `- 摘要：${run.analysis.summary}`, `- 根因：${run.analysis.rootCause}`, '- 证据：', ...run.analysis.evidence.map((item) => `  - ${item}`), '- 建议：', ...run.analysis.suggestions.map((item) => `  - ${item}`), `- 模型：${run.analysis.model}`)
+    lines.push('', '## AI 失败归因', '', `- 归类：${ANALYSIS_CAUSE_LABEL[run.analysis.cause ?? 'product'] ?? '产品缺陷'}`, `- 摘要：${run.analysis.summary}`, `- 根因：${run.analysis.rootCause}`, '- 证据：', ...run.analysis.evidence.map((item) => `  - ${item}`), '- 建议：', ...run.analysis.suggestions.map((item) => `  - ${item}`), `- 模型：${run.analysis.model}`)
   }
   if (defect) lines.push('', '## 关联缺陷', '', `- ${defect.id}（${defect.status} / ${defect.severity}）：${defect.title}`)
   lines.push('', '## 提取变量', '', '```json', JSON.stringify(run.extracted ?? {}, null, 2), '```')
@@ -813,11 +820,12 @@ export function apply(ctx: {
     const prompt = [
       `请分析下面这次测试运行为什么失败，并给出可执行的排查建议。`,
       `要求：`,
-      `1. summary：一句话概括失败现象；`,
-      `2. rootCause：最可能的根因，必须引用证据，无法确定时明确写「证据不足」；`,
-      `3. evidence：逐条引用关键证据（请求、响应、断言差异、步骤状态），不要编造；`,
-      `4. suggestions：1-4 条下一步动作，不得建议降低或删除断言；`,
-      `5. 只输出 JSON：{"summary":"...","rootCause":"...","evidence":["..."],"suggestions":["..."]}`,
+      `1. cause：失败三因归类，只能是 "case"（用例/断言本身写错）、"env"（环境、数据、网络、配置问题）、"product"（被测系统缺陷）；`,
+      `2. summary：一句话概括失败现象；`,
+      `3. rootCause：最可能的根因，必须引用证据，无法确定时明确写「证据不足」；`,
+      `4. evidence：逐条引用关键证据（请求、响应、断言差异、步骤状态），不要编造；`,
+      `5. suggestions：1-4 条下一步动作，不得建议降低或删除断言；`,
+      `6. 只输出 JSON：{"cause":"case|env|product","summary":"...","rootCause":"...","evidence":["..."],"suggestions":["..."]}`,
       ``,
       `执行证据：`,
       JSON.stringify(evidence, null, 2),
@@ -1315,7 +1323,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.2.5-dev.0',
+        version: '1.2.6-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
