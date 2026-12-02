@@ -547,3 +547,17 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - 执行语义：逐行把该行 `variables` 合并进环境变量后执行同一接口（沿用调试执行的 URL 拼接、`{{变量}}` 替换、断言、提取、脱敏与超时）；每行落一条 `kind='debug'` 的 RUN，`Run.dataRow = { name, index }` 标记行号与行名；全部行执行完返回 `{ ok, summary: { total, passed, failed }, rows: [{ index, name, runId, status, statusCode, ms, assertions, extracted, error }] }`。
 - 空数据行 422；接口/环境不存在 404；仍只允许回环地址与单请求超时上限。
 - 前端：接口详情抽屉「调试」区下方新增「数据行（JSON 数组）」输入与「数据驱动执行」，结果表逐行显示状态/状态码/耗时/运行编号。
+
+## 27. 增补（2026-12-03，v1.4 数据库测试：本机 SQLite 只读）
+
+- 新增实体 `DbConnection`（编号 `DB-###`，域表 `dbconnections`）：`{ id, name, kind:'sqlite', path（绝对路径，创建时展开 ~）, note, meta }`；创建时校验文件存在、大小 ≥100 字节、文件头为 `SQLite format 3\0`，同一路径不允许重复登记（409）。
+- 只读实现：host 通过系统 `sqlite3` CLI 的 `-readonly -json` 模式执行（可用 `QA_SUITE_SQLITE3` 覆盖路径），不引入原生模块、不连接远程数据库；执行超时 10s、返回体上限 8MB、最多 200 行。
+- 路由：`GET|POST /qa/api/db/connections`、`DELETE /qa/api/db/connections/:id`、`GET .../:id/tables`（sqlite_master 中 table/view，排除 sqlite_*）、`GET .../:id/tables/:table`（PRAGMA table_info + 前 5 行样例 + COUNT）、`POST /qa/api/db/query { connectionId, sql, limit≤200 }`。
+- SQL 守卫：仅允许 `SELECT / WITH / EXPLAIN / PRAGMA` 开头、单条语句；写操作即使绕过守卫也会被 CLI `-readonly` 拒绝；错误统一 422。
+- 范围：v1.4 仅 SQLite；MySQL/PostgreSQL、表字段映射与断言节点、公共 SQL 推迟（见 roadmap）。
+
+## 28. 增补（2026-12-03，v1.5 Web 公共流程与状态）
+
+- 新增实体 `WebFlow`（编号 `FLOW-###`，域表 `webflows`）：`{ id, name, description, content（≤200k）, meta }`；用于登记登录、准备数据、清理现场等可复用步骤片段。
+- 路由：`GET|POST /qa/api/weflows`、`GET|PATCH|DELETE /qa/api/weflows/:id`；counter 新增 `flow`。
+- 范围：v1.5 只做资产登记、编辑、复制（复制到剪贴板后粘贴进自动化用例脚本）；不引入脚本级引用/注入/变量作用域，避免与 Playwright 执行模型耦合（见 roadmap）。

@@ -7841,6 +7841,308 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /* ---------- 数据库测试（v1.4）：本机 SQLite 只读 ---------- */
+
+    interface DbConnectionItem {
+      id: string
+      name: string
+      path: string
+      note: string
+      meta: { createdAt: string }
+    }
+
+    interface DbTableRow {
+      name: string
+      type: string
+    }
+
+    interface DbTableDetail {
+      name: string
+      columns: Array<Record<string, unknown>>
+      rows: Array<Record<string, unknown>>
+      rowCount: number
+    }
+
+    function DbConnectionsPage(): JSX.Element {
+      const list = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
+      const [name, setName] = useState('')
+      const [dbPath, setDbPath] = useState('')
+      const [note, setNote] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const [message, setMessage] = useState<string | null>(null)
+      const items = list.data?.items ?? []
+
+      async function create(): Promise<void> {
+        setBusy(true)
+        setError(null)
+        setMessage(null)
+        try {
+          await call('/qa/api/db/connections', {
+            method: 'POST',
+            body: JSON.stringify({ name, path: dbPath, note }),
+          })
+          setName('')
+          setDbPath('')
+          setNote('')
+          setMessage('数据库连接已创建（只读）')
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      async function remove(item: DbConnectionItem): Promise<void> {
+        if (!window.confirm(`删除数据库连接「${item.name}」？`)) return
+        try {
+          await call(`/qa/api/db/connections/${item.id}`, { method: 'DELETE' })
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      }
+
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: list.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, '新建数据库连接'),
+            h('span', { className: 'qa-hint' }, 'v1 仅支持本机 SQLite 文件（只读，禁止写操作与远程数据库）'),
+          ),
+          h(
+            'div',
+            { className: 'qa-form' },
+            h(Field, { label: '连接别名' }, h('input', { className: 'qa-input', value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如 shop（本地演示库）' })),
+            h(Field, { label: '数据库文件路径' }, h('input', { className: 'qa-input', value: dbPath, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDbPath(event.target.value), placeholder: '例如 ~/data/demo.db' })),
+            h(Field, { label: '备注（可选）' }, h('input', { className: 'qa-input', value: note, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setNote(event.target.value) })),
+            h(
+              'div',
+              { className: 'qa-form-actions' },
+              h('button', { type: 'button', className: 'qa-btn qa-btn-primary', onClick: () => { void create() }, disabled: busy || name.trim() === '' || dbPath.trim() === '' }, busy ? '保存中…' : '保存连接'),
+            ),
+          ),
+          message ? h('div', { className: 'qa-hint' }, message) : null,
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, `已登记连接（${items.length}）`)),
+          items.length === 0
+            ? h(Empty, { text: '还没有数据库连接。先登记一个本机 SQLite 文件。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '别名'), h('th', null, '文件路径'), h('th', null, '备注'), h('th', null, '登记时间'), h('th', null, '操作'))),
+                h(
+                  'tbody',
+                  null,
+                  items.map((item) =>
+                    h(
+                      'tr',
+                      { key: item.id },
+                      h('td', { className: 'qa-mono' }, item.id),
+                      h('td', null, item.name),
+                      h('td', { className: 'qa-mono' }, item.path),
+                      h('td', null, item.note || '—'),
+                      h('td', { className: 'qa-hint' }, nowText(item.meta.createdAt)),
+                      h('td', null, h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => { void remove(item) } }, '删除')),
+                    ),
+                  ),
+                ),
+              ),
+        ),
+      )
+    }
+
+    function DbSchemaPage(): JSX.Element {
+      const connections = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
+      const [connectionId, setConnectionId] = useState('')
+      const [tableName, setTableName] = useState('')
+      const items = connections.data?.items ?? []
+      const selectedId = connectionId || items[0]?.id || ''
+      const tables = useLoad<{ tables: DbTableRow[] }>(
+        () => (selectedId ? call(`/qa/api/db/connections/${selectedId}/tables`) : Promise.resolve({ tables: [] as DbTableRow[] })),
+        [selectedId],
+      )
+      const tableRows = tables.data?.tables ?? []
+      const selectedTable = tableRows.some((item) => item.name === tableName) ? tableName : tableRows[0]?.name ?? ''
+      const detail = useLoad<DbTableDetail>(
+        () =>
+          selectedId && selectedTable
+            ? call(`/qa/api/db/connections/${selectedId}/tables/${encodeURIComponent(selectedTable)}`)
+            : Promise.resolve({ name: '', columns: [], rows: [], rowCount: 0 }),
+        [selectedId, selectedTable],
+      )
+      const sample = detail.data?.rows ?? []
+      const sampleColumns = sample.length > 0 ? Object.keys(sample[0]) : []
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: connections.error ?? tables.error ?? detail.error }),
+        h(
+          'div',
+          { className: 'qa-row' },
+          h(Field, { label: '数据库连接' }, h('select', { className: 'qa-input', value: selectedId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { setConnectionId(event.target.value); setTableName('') } }, items.map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)))),
+        ),
+        items.length === 0
+          ? h(Empty, { text: '还没有数据库连接，请先在「数据库连接」登记本机 SQLite 文件。' })
+          : h(
+              'div',
+              { className: 'qa-dash-grid', style: { alignItems: 'start' } },
+              h(
+                'div',
+                { className: 'qa-panel' },
+                h('div', { className: 'qa-panel-head' }, h('h3', null, `表与视图（${tableRows.length}）`)),
+                tableRows.length === 0
+                  ? h('div', { className: 'qa-hint' }, tables.loading ? '加载中…' : '数据库中没有可读取的表。')
+                  : h(
+                      'div',
+                      { className: 'qa-stack' },
+                      tableRows.map((row) =>
+                        h(
+                          'button',
+                          {
+                            key: row.name,
+                            type: 'button',
+                            className: `qa-btn qa-btn-sm${row.name === selectedTable ? ' qa-btn-primary' : ''}`,
+                            onClick: () => setTableName(row.name),
+                          },
+                          `${row.name}（${row.type === 'view' ? '视图' : '表'}）`,
+                        ),
+                      ),
+                    ),
+              ),
+              h(
+                'div',
+                { className: 'qa-panel' },
+                h('div', { className: 'qa-panel-head' }, h('h3', null, selectedTable ? `表结构：${selectedTable}` : '表结构'), h('span', { className: 'qa-hint' }, detail.data ? `共 ${detail.data.rowCount} 行` : '')),
+                detail.data && detail.data.columns.length > 0
+                  ? h(
+                      'div',
+                      { className: 'qa-stack' },
+                      h(
+                        'table',
+                        { className: 'qa-table' },
+                        h('thead', null, h('tr', null, h('th', null, '字段'), h('th', null, '类型'), h('th', null, '非空'), h('th', null, '主键'), h('th', null, '默认值'))),
+                        h(
+                          'tbody',
+                          null,
+                          detail.data.columns.map((column, index) =>
+                            h(
+                              'tr',
+                              { key: index },
+                              h('td', { className: 'qa-mono' }, String(column.name ?? '')),
+                              h('td', null, String(column.type ?? '')),
+                              h('td', null, Number(column.notnull ?? 0) === 1 ? '是' : '否'),
+                              h('td', null, Number(column.pk ?? 0) > 0 ? '是' : '否'),
+                              h('td', { className: 'qa-hint' }, column.dflt_value === null || column.dflt_value === undefined ? '—' : String(column.dflt_value)),
+                            ),
+                          ),
+                        ),
+                      ),
+                      h('div', { className: 'qa-hint' }, '示例数据（前 5 行）'),
+                      sample.length === 0
+                        ? h('div', { className: 'qa-hint' }, '该表暂无数据。')
+                        : h(
+                            'div',
+                            { style: { overflowX: 'auto' } },
+                            h(
+                              'table',
+                              { className: 'qa-table' },
+                              h('thead', null, h('tr', null, sampleColumns.map((column) => h('th', { key: column }, column)))),
+                              h('tbody', null, sample.map((row, index) => h('tr', { key: index }, sampleColumns.map((column) => h('td', { key: column, className: 'qa-mono' }, renderDbValue(row[column])))))),
+                            ),
+                          ),
+                    )
+                  : h('div', { className: 'qa-hint' }, tables.loading ? '加载中…' : '选择左侧的表查看结构。'),
+              ),
+            ),
+      )
+    }
+
+    function renderDbValue(value: unknown): string {
+      if (value === null || value === undefined) return 'NULL'
+      if (typeof value === 'object') return JSON.stringify(value)
+      return String(value)
+    }
+
+    function DbQueryPage(): JSX.Element {
+      const connections = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
+      const [connectionId, setConnectionId] = useState('')
+      const [sql, setSql] = useState("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const [result, setResult] = useState<{ rows: Array<Record<string, unknown>>; rowCount: number; ms: number } | null>(null)
+      const items = connections.data?.items ?? []
+      const selectedId = connectionId || items[0]?.id || ''
+      const columns = result && result.rows.length > 0 ? Object.keys(result.rows[0]) : []
+      async function run(): Promise<void> {
+        setBusy(true)
+        setError(null)
+        setResult(null)
+        try {
+          const data = await call('/qa/api/db/query', {
+            method: 'POST',
+            body: JSON.stringify({ connectionId: selectedId, sql }),
+          })
+          setResult(data as typeof result)
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: connections.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, 'SQL 查询'),
+            h('span', { className: 'qa-hint' }, '只读执行（SELECT / WITH / EXPLAIN / PRAGMA），单条语句，最多返回 200 行'),
+          ),
+          h(
+            'div',
+            { className: 'qa-row' },
+            h(Field, { label: '数据库连接' }, h('select', { className: 'qa-input', value: selectedId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setConnectionId(event.target.value) }, items.map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)))),
+          ),
+          h(Field, { label: 'SQL' }, h('textarea', { style: { minHeight: 120 }, value: sql, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSql(event.target.value), placeholder: 'SELECT * FROM users LIMIT 20' })),
+          h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn qa-btn-primary', onClick: () => { void run() }, disabled: busy || !selectedId || sql.trim() === '' }, busy ? '执行中…' : '执行查询')),
+        ),
+        result
+          ? h(
+              'div',
+              { className: 'qa-panel' },
+              h('div', { className: 'qa-panel-head' }, h('h3', null, '查询结果'), h('span', { className: 'qa-hint' }, `返回 ${result.rowCount} 行 · ${result.ms}ms`)),
+              result.rows.length === 0
+                ? h('div', { className: 'qa-hint' }, '查询没有返回数据。')
+                : h(
+                    'div',
+                    { style: { overflowX: 'auto' } },
+                    h(
+                      'table',
+                      { className: 'qa-table' },
+                      h('thead', null, h('tr', null, columns.map((column) => h('th', { key: column }, column)))),
+                      h('tbody', null, result.rows.map((row, index) => h('tr', { key: index }, columns.map((column) => h('td', { key: column, className: 'qa-mono' }, renderDbValue(row[column])))))),
+                    ),
+                  ),
+            )
+          : null,
+      )
+    }
+
     /* ---------- Web 自动化（v1.2.2）：测试概览 / 环境配置 / 覆盖率分析 ---------- */
 
     function WebOverviewPage(): JSX.Element {
@@ -7927,6 +8229,166 @@ window.__ModuleLoader__.load({
           h('p', { className: 'qa-hint' }, props.hint),
           h('p', { className: 'qa-hint' }, '当前版本可直接使用：自动化用例（Playwright 脚本）、测试报告（含截图/trace 证据）、测试概览与覆盖率分析。'),
         ),
+      )
+    }
+
+    /* ---------- Web 自动化（v1.5）：公共流程与状态 ---------- */
+
+    interface WebFlowItem {
+      id: string
+      name: string
+      description: string
+      content: string
+      meta: { createdAt: string; updatedAt: string }
+    }
+
+    function WebFlowsPage(): JSX.Element {
+      const list = useLoad<{ items: WebFlowItem[] }>(() => call('/qa/api/weflows'), [])
+      const [open, setOpen] = useState(false)
+      const [name, setName] = useState('')
+      const [description, setDescription] = useState('')
+      const [content, setContent] = useState('')
+      const [message, setMessage] = useState<string | null>(null)
+      const [error, setError] = useState<string | null>(null)
+      const [busy, setBusy] = useState(false)
+      const [editingId, setEditingId] = useState<string | null>(null)
+      const [editContent, setEditContent] = useState('')
+      const items = list.data?.items ?? []
+
+      function startCreate(): void {
+        setOpen(true)
+        setEditingId(null)
+        setName('')
+        setDescription('')
+        setContent('')
+        setMessage(null)
+        setError(null)
+      }
+
+      function startEdit(flow: WebFlowItem): void {
+        setOpen(true)
+        setEditingId(flow.id)
+        setName(flow.name)
+        setDescription(flow.description)
+        setContent(flow.content)
+        setEditContent(flow.content)
+        setMessage(null)
+        setError(null)
+      }
+
+      async function save(event: React.FormEvent): Promise<void> {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        setMessage(null)
+        try {
+          if (editingId) {
+            await call(`/qa/api/weflows/${editingId}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ name, description, content }),
+            })
+            setMessage(`公共流程 ${editingId} 已更新`)
+          } else {
+            const data = await call('/qa/api/weflows', {
+              method: 'POST',
+              body: JSON.stringify({ name, description, content }),
+            })
+            setMessage(`公共流程已创建：${(data as { item?: { id?: string } }).item?.id ?? ''}`)
+          }
+          setOpen(false)
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      async function remove(flow: WebFlowItem): Promise<void> {
+        if (!window.confirm(`删除公共流程「${flow.name}」？`)) return
+        try {
+          await call(`/qa/api/weflows/${flow.id}`, { method: 'DELETE' })
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      }
+
+      async function copy(flow: WebFlowItem): Promise<void> {
+        try {
+          await navigator.clipboard.writeText(flow.content)
+          setMessage(`已复制「${flow.name}」的内容，可粘贴到自动化用例脚本中`)
+        } catch {
+          setMessage('复制失败，请打开编辑后手动复制内容')
+        }
+      }
+
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: list.error ?? error }),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, '公共流程与状态'),
+            h('button', { type: 'button', className: 'qa-btn qa-btn-primary', onClick: startCreate }, '新建公共流程'),
+          ),
+          h('p', { className: 'qa-hint' }, '登记可复用的步骤片段（登录、准备数据、清理现场等）。v1.5 仅做资产登记与复制，执行时由用例脚本直接引用步骤内容。'),
+          items.length === 0
+            ? h(Empty, { text: '还没有公共流程。把常用的登录/准备数据步骤沉淀到这里，避免每个脚本重复编写。' })
+            : h(
+                'div',
+                { style: { overflowX: 'auto' } },
+                h(
+                  'table',
+                  { className: 'qa-table' },
+                  h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '说明'), h('th', null, '字符数'), h('th', null, '更新时间'), h('th', null, '操作'))),
+                  h(
+                    'tbody',
+                    null,
+                    items.map((flow) =>
+                      h(
+                        'tr',
+                        { key: flow.id },
+                        h('td', { className: 'qa-mono' }, flow.id),
+                        h('td', null, flow.name),
+                        h('td', { className: 'qa-hint' }, flow.description || '—'),
+                        h('td', null, String(flow.content.length)),
+                        h('td', { className: 'qa-hint' }, nowText(flow.meta.updatedAt)),
+                        h(
+                          'td',
+                          null,
+                          h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => startEdit(flow) }, '编辑'),
+                          h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => { void copy(flow) } }, '复制'),
+                          h('button', { type: 'button', className: 'qa-btn qa-btn-sm qa-btn-danger', onClick: () => { void remove(flow) } }, '删除'),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          message ? h('div', { className: 'qa-hint' }, message) : null,
+        ),
+        open
+          ? h(
+              'form',
+              { className: 'qa-panel', onSubmit: (event: React.FormEvent) => { void save(event) } },
+              h('div', { className: 'qa-panel-head' }, h('h3', null, editingId ? `编辑 ${editingId}` : '新建公共流程')),
+              h(Field, { label: '名称' }, h('input', { className: 'qa-input', value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如 登录准备数据', required: true })),
+              h(Field, { label: '说明（可选）' }, h('input', { className: 'qa-input', value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value) })),
+              h(Field, { label: '步骤内容' }, h('textarea', { style: { minHeight: 200 }, value: content, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setContent(event.target.value), placeholder: '1. 打开 /login\n2. 输入 demo / demo123\n3. 等待跳转到 /', required: true })),
+              h(
+                'div',
+                { className: 'qa-form-actions' },
+                h('button', { type: 'button', className: 'qa-btn', onClick: () => setOpen(false) }, '取消'),
+                h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存'),
+              ),
+              editingId && editContent !== content ? h('div', { className: 'qa-hint' }, '内容已修改') : null,
+            )
+          : null,
       )
     }
 
@@ -8085,9 +8547,12 @@ window.__ModuleLoader__.load({
       'web:coverage': WebCoveragePage,
       'web:explore': () => h(WebDeferredPage, { title: '探索测试', hint: 'AI 探索测试需要浏览器视觉理解与自主操作，规划在 v1.1 之后评估；当前可先用脚本用例覆盖主流程。' }),
       'web:suite': WebSuitesPage,
-      'web:flow': () => h(WebDeferredPage, { title: '公共流程与状态', hint: '公共流程（登录/准备数据等可复用片段）规划在后续版本；当前请在脚本内直接封装。' }),
+      'web:flow': WebFlowsPage,
       'web:report': WebReportPage,
       'defect:defects': DefectPage,
+      'db:connections': DbConnectionsPage,
+      'db:schema': DbSchemaPage,
+      'db:sql-query': DbQueryPage,
     }
 
     /** 设置页：顶部菜单与左侧子菜单开关，修改即 PATCH /qa/api/settings。 */

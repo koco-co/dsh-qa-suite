@@ -30,6 +30,10 @@ import {
   environmentPatch,
   executeRequest,
   dataDrivenRequest,
+  dbConnectionCreate,
+  dbQueryRequest,
+  webFlowCreate,
+  webFlowPatch,
   type Assertion,
   type ExtractRule,
   formatId,
@@ -60,6 +64,8 @@ import {
   type BusinessRule,
   type Clarification,
   type Defect,
+  type DbConnection,
+  type WebFlow,
   type Doc,
   type Environment,
   type Fixture,
@@ -92,6 +98,7 @@ import { executeScenario } from './scenario.js'
 import { QA_TOOL_NAMES, registerQaTools } from './tools.js'
 import { resolveArtifact, runWebScript, type WebOutcome, type WebSpawnFn } from './web.js'
 import { extractDocxText, isDocxFileName } from './docx.js'
+import { assertReadOnlySql, checkSqliteFile, describeSqliteTable, listSqliteTables, runSqlite } from './sqlite.js'
 
 /** 失败三因归类展示名（运行报告/页面共用）。 */
 const ANALYSIS_CAUSE_LABEL: Record<string, string> = {
@@ -193,12 +200,12 @@ type DomainFacility = {
 
 type CounterKind =
   | 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
-  | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar'
+  | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow'
 
 const PREFIX: Record<
   CounterKind,
   'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'
-  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR'
+  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW'
 > = {
   doc: 'DOC',
   tp: 'TP',
@@ -215,6 +222,8 @@ const PREFIX: Record<
   suite: 'SUITE',
   plan: 'PLAN',
   clar: 'CLAR',
+  db: 'DB',
+  flow: 'FLOW',
 }
 
 const nowIso = () => new Date().toISOString()
@@ -469,7 +478,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     name: '演示项目',
     counters: {
       doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0,
+      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0,
     },
     createdAt: at,
     updatedAt: at,
@@ -1322,13 +1331,15 @@ export function apply(ctx: {
               suites: domain.table<Suite>('suites').size,
               plans: domain.table<Plan>('plans').size,
               clarifications: domain.table<Clarification>('clarifications').size,
+              dbConnections: domain.table<DbConnection>('dbconnections').size,
+              webFlows: domain.table<WebFlow>('webflows').size,
               smoke: domain.table<unknown>('smoke').size,
             },
           }
       send(res, 200, {
         ok: true,
         name,
-        version: '1.3.0-dev.0',
+        version: '1.5.0-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1534,6 +1545,13 @@ export function apply(ctx: {
           'GET|PATCH /qa/api/webscripts/:id',
           'POST /qa/api/webscripts/:id/execute',
           'GET /qa/api/artifacts/:runId/*',
+          'GET|POST /qa/api/db/connections',
+          'DELETE /qa/api/db/connections/:id',
+          'GET /qa/api/db/connections/:id/tables',
+          'GET /qa/api/db/connections/:id/tables/:table',
+          'POST /qa/api/db/query',
+          'GET|POST /qa/api/weflows',
+          'GET|PATCH|DELETE /qa/api/weflows/:id',
           'POST /qa/api/smoke',
         ],
       })
@@ -1566,6 +1584,8 @@ export function apply(ctx: {
           defects: allDefects.length,
           openDefects: allDefects.filter((item) => item.status !== 'closed').length,
           webScripts: (await collect(webscripts)).length,
+          dbConnections: (await collect(tableOf<DbConnection>('dbconnections'))).length,
+          webFlows: (await collect(tableOf<WebFlow>('webflows'))).length,
           fixtures: (await collect(fixtures)).length,
           suites: (await collect(suites)).length,
           plans: (await collect(plans)).length,
@@ -1621,7 +1641,7 @@ export function apply(ctx: {
         name: input.data.name,
         counters: {
           doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0,
+          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0,
         },
         createdAt: at,
         updatedAt: at,
@@ -2482,6 +2502,153 @@ export function apply(ctx: {
         rows,
       })
       return
+    }
+
+    /* ---------------- 数据库测试（v1.4）：本机 SQLite 只读 ---------------- */
+
+    const dbConnections = async (): Promise<DbConnection[]> => {
+      const rows: DbConnection[] = []
+      for await (const [, connection] of tableOf<DbConnection>('dbconnections').entries()) rows.push(connection)
+      return rows.sort((a, b) => a.id.localeCompare(b.id))
+    }
+    const requireDbConnection = async (id: string): Promise<DbConnection> => {
+      const connection = (await tableOf<DbConnection>('dbconnections').get(id)) ?? null
+      if (!connection) throw new HttpError(404, `数据库连接不存在：${id}`)
+      return connection
+    }
+
+    if (method === 'GET' && path === '/qa/api/db/connections') {
+      send(res, 200, { ok: true, items: await dbConnections() })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/db/connections') {
+      const input = dbConnectionCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      let fullPath = ''
+      try {
+        fullPath = checkSqliteFile(input.data.path)
+      } catch (error) {
+        throw new HttpError(422, error instanceof Error ? error.message : '数据库文件无效')
+      }
+      const existing = await dbConnections()
+      const duplicate = existing.find((item) => item.path === fullPath)
+      if (duplicate) throw new HttpError(409, `该数据库已登记：${duplicate.id}`)
+      const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'db')
+      const at = nowIso()
+      const connection: DbConnection = {
+        id,
+        name: input.data.name,
+        kind: 'sqlite',
+        path: fullPath,
+        note: input.data.note ?? '',
+        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+      }
+      await tableOf<DbConnection>('dbconnections').put(id, connection)
+      send(res, 201, { ok: true, item: connection })
+      return
+    }
+
+    const dbMatch = /^\/qa\/api\/db\/connections\/([^/]+)(?:\/(.*))?$/.exec(path)
+    if (dbMatch) {
+      const connection = await requireDbConnection(decodeURIComponent(dbMatch[1]))
+      const segments = dbMatch[2] ? dbMatch[2].split('/').map((part) => decodeURIComponent(part)) : []
+      try {
+        if (method === 'DELETE' && segments.length === 0) {
+          await tableOf<DbConnection>('dbconnections').delete?.(connection.id)
+          send(res, 200, { ok: true })
+          return
+        }
+        if (method === 'GET' && segments[0] === 'tables' && segments.length === 1) {
+          send(res, 200, { ok: true, ...(await listSqliteTables(connection.path)) })
+          return
+        }
+        if (method === 'GET' && segments[0] === 'tables' && segments.length === 2) {
+          send(res, 200, { ok: true, ...(await describeSqliteTable(connection.path, segments[1])) })
+          return
+        }
+      } catch (error) {
+        throw new HttpError(422, error instanceof Error ? error.message : '数据库读取失败')
+      }
+      throw new HttpError(404, '未知的数据库测试路由')
+    }
+
+    if (method === 'POST' && path === '/qa/api/db/query') {
+      const input = dbQueryRequest.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const connection = await requireDbConnection(input.data.connectionId)
+      try {
+        assertReadOnlySql(input.data.sql)
+        const result = await runSqlite(connection.path, input.data.sql, input.data.limit)
+        send(res, 200, { ok: true, ...result })
+      } catch (error) {
+        throw new HttpError(422, error instanceof Error ? error.message : 'SQL 执行失败')
+      }
+      return
+    }
+
+    /* ---------------- Web 公共流程（v1.5）：可复用步骤片段 ---------------- */
+
+    const webFlows = async (): Promise<WebFlow[]> => {
+      const rows: WebFlow[] = []
+      for await (const [, flow] of tableOf<WebFlow>('webflows').entries()) rows.push(flow)
+      return rows.sort((a, b) => a.id.localeCompare(b.id))
+    }
+
+    if (method === 'GET' && path === '/qa/api/weflows') {
+      send(res, 200, { ok: true, items: await webFlows() })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/weflows') {
+      const input = webFlowCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'flow')
+      const at = nowIso()
+      const flow: WebFlow = {
+        id,
+        name: input.data.name,
+        description: input.data.description ?? '',
+        content: input.data.content,
+        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+      }
+      await tableOf<WebFlow>('webflows').put(id, flow)
+      send(res, 201, { ok: true, item: flow })
+      return
+    }
+
+    {
+      const flowMatch = /^\/qa\/api\/weflows\/([^/]+)$/.exec(path)
+      if (flowMatch) {
+        const flowId = decodeURIComponent(flowMatch[1])
+        const table = tableOf<WebFlow>('webflows')
+        const existing = (await table.get(flowId)) ?? null
+        if (!existing) throw new HttpError(404, `公共流程不存在：${flowId}`)
+        if (method === 'GET') {
+          send(res, 200, { ok: true, item: existing })
+          return
+        }
+        if (method === 'PATCH') {
+          const input = webFlowPatch.safeParse(await readJson(req))
+          if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+          const updated: WebFlow = {
+            ...existing,
+            ...(input.data.name !== undefined ? { name: input.data.name } : {}),
+            ...(input.data.description !== undefined ? { description: input.data.description } : {}),
+            ...(input.data.content !== undefined ? { content: input.data.content } : {}),
+            meta: { ...existing.meta, updatedAt: nowIso() },
+          }
+          await table.put(flowId, updated)
+          send(res, 200, { ok: true, item: updated })
+          return
+        }
+        if (method === 'DELETE') {
+          await table.delete?.(flowId)
+          send(res, 200, { ok: true })
+          return
+        }
+        throw new HttpError(404, '未知的公共流程路由')
+      }
     }
 
     if (method === 'GET' && path === '/qa/api/reports/summary') {

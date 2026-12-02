@@ -4,6 +4,8 @@
 > 简化流程：小决策直接加行；大决策（涉及推翻已接受决策、引入新依赖、改变范围）另开编号文件。
 | ADR-0026 | v1.2 接口模块资产与功能测试补齐：新增测试夹具/测试套件/执行计划/待澄清事项四类实体（域 v10），规范类页面用固定文档落地 | Accepted | m03170 | 2026-12-03 |
 | ADR-0027 | v1.2.1 执行计划定时调度：插件进程内 cron（5 段）调度器，仅在插件存活期间生效；启用需绑定套件与执行环境，DSH 重启后自动恢复 | Accepted | m03316 | 2026-12-03 |
+| ADR-0034 | v1.5 Web 公共流程作为独立资产（`FLOW-###`）登记步骤片段，v1 只支持编辑/复制粘贴到脚本，不做脚本级 import 或运行时注入；不进入执行链路 | 视频的「公共流程与状态」在 v1 语境下是复用需求，但真正的脚本引用需要变量作用域、依赖解析与执行记录，属于 runner 级设计；先做低风险资产沉淀，避免过早耦合 Playwright 执行模型 | Accepted | 2026-12-03 |
+| ADR-0033 | v1.4 数据库测试用系统 `sqlite3` CLI `-readonly -json` 访问本机 SQLite 文件，不引入原生模块、不支持远程数据库；SQL 守卫仅允许查询类单语句 | 宿主运行在 Electron Node 中，原生模块（better-sqlite3）为硬约束禁区；Electron 对 `node:sqlite` 支持不可依赖；macOS 自带 sqlite3 CLI 且 `-readonly` 能在进程层面兜底只读。代价是需本机安装 sqlite3，且 MySQL/PG 后续需另做连接器 | Accepted | 2026-12-03 |
 | ADR-0032 | v1.3 接口数据驱动：`POST /qa/api/execute/data-driven` 按行合并变量顺序执行同一接口，逐行落 RUN 并记 `dataRow`；不新增存储表，复用调试执行链路 | 同一接口多组数据（正常/边界/异常）是测试高频诉求，视频「数据驱动」在 v1.2+ 清单内；复用既有执行器保证断言/脱敏语义一致，比新增 runner 风险低 | Accepted | 2026-12-03 |
 | ADR-0031 | v1.3 知识库文档导入：新增 `POST /qa/api/docs/import`（base64），`.docx` 由 host 内纯 Node 解析（手写 ZIP 中央目录 + `word/document.xml` 转文本，零第三方依赖），`.md/.txt/.json/.yaml` 直接解码；`Doc.format` 增 `docx` | 让现成 Word PRD 直接进入知识库；不引入 mammoth 等新依赖、不写磁盘临时文件，保持 host 可移植与安全边界 | Accepted | 2026-12-03 |
 | ADR-0030 | v1.3 项目设置与数据：存储域整体导出/恢复（JSON 信封 + RESTORE 确认 + 未知表 422 + 清表重写），恢复为整体替换而非合并；密钥不进入备份 | 让用户可迁移/备份本机测试资产（v1.0 起数据只在 DSH storageDomain，无导出手段）；复用 storageDomain entries/put，不引入文件系统写权限与原生模块 | Accepted | 2026-12-03 |

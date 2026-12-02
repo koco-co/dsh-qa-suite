@@ -6,6 +6,7 @@
  * 非回环拒绝）、运行记录、qa.* 接口工具。运行：node scripts/smoke-host.mjs
  */
 
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -1108,7 +1109,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.3.0-dev.0' &&
+  health2.body.version === '1.5.0-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
@@ -1250,6 +1251,78 @@ const dataDrivenEmpty = await api('/qa/api/execute/data-driven', {
 })
 expect(dataDrivenEmpty.status === 422, `空数据行应 422，实际 ${dataDrivenEmpty.status}`)
 console.log(`- v1.3: 数据驱动=${dataDriven.body.summary.passed}/${dataDriven.body.summary.total} 运行=${dataDriven.body.rows[0].runId}`)
+
+// v1.4：数据库测试（本机 SQLite 只读）
+const sqliteFile = join(tmpdir(), `qa-suite-smoke-${Date.now()}.db`)
+execFileSync('sqlite3', [
+  sqliteFile,
+  "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, role TEXT); INSERT INTO users (name, role) VALUES ('alice','admin'),('bob','member'); CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, total REAL); INSERT INTO orders (user_id, total) VALUES (1, 9.9);",
+])
+const notSqliteFile = join(tmpdir(), `qa-suite-smoke-not-sqlite-${Date.now()}.bin`)
+writeFileSync(notSqliteFile, 'this is not a sqlite database file, just some text content for the smoke test.')
+
+const dbCreated = await api('/qa/api/db/connections', {
+  method: 'POST',
+  body: JSON.stringify({ name: '冒烟数据库', path: sqliteFile, note: 'smoke' }),
+})
+expect(dbCreated.status === 201 && dbCreated.body.item.id === 'DB-001', `数据库连接创建失败：${JSON.stringify(dbCreated.body).slice(0, 200)}`)
+const dbList = await api('/qa/api/db/connections')
+expect(dbList.body.items.length === 1 && dbList.body.items[0].path === sqliteFile, '数据库连接列表异常')
+const dbTables = await api('/qa/api/db/connections/DB-001/tables')
+expect(
+  dbTables.status === 200 && dbTables.body.tables.some((t) => t.name === 'users') && dbTables.body.tables.some((t) => t.name === 'orders'),
+  `表清单异常：${JSON.stringify(dbTables.body).slice(0, 200)}`,
+)
+const dbTable = await api('/qa/api/db/connections/DB-001/tables/users')
+expect(dbTable.status === 200 && dbTable.body.columns.length === 3 && dbTable.body.rows.length === 2 && dbTable.body.rowCount === 2, '表结构/示例数据异常')
+const dbQuery = await api('/qa/api/db/query', {
+  method: 'POST',
+  body: JSON.stringify({ connectionId: 'DB-001', sql: 'SELECT name, role FROM users ORDER BY id', limit: 10 }),
+})
+expect(dbQuery.status === 200 && dbQuery.body.rows.length === 2 && dbQuery.body.rows[0].name === 'alice', `SQL 查询异常：${JSON.stringify(dbQuery.body).slice(0, 200)}`)
+const dbWrite = await api('/qa/api/db/query', {
+  method: 'POST',
+  body: JSON.stringify({ connectionId: 'DB-001', sql: "DELETE FROM users" }),
+})
+expect(dbWrite.status === 422, `写操作应被拒绝，实际 ${dbWrite.status}`)
+const dbMulti = await api('/qa/api/db/query', {
+  method: 'POST',
+  body: JSON.stringify({ connectionId: 'DB-001', sql: 'SELECT 1; SELECT 2' }),
+})
+expect(dbMulti.status === 422, `多语句应被拒绝，实际 ${dbMulti.status}`)
+const dbNotSqlite = await api('/qa/api/db/connections', {
+  method: 'POST',
+  body: JSON.stringify({ name: '坏文件', path: notSqliteFile }),
+})
+expect(dbNotSqlite.status === 422, `非 SQLite 文件应 422，实际 ${dbNotSqlite.status}`)
+const dbMissing = await api('/qa/api/db/connections', {
+  method: 'POST',
+  body: JSON.stringify({ name: '不存在', path: '/tmp/qa-suite-missing-db.sqlite' }),
+})
+expect(dbMissing.status === 422, `不存在的文件应 422，实际 ${dbMissing.status}`)
+console.log(`- v1.4: 数据库表=${dbTables.body.tables.length} 查询行=${dbQuery.body.rows.length} 写操作拒绝=yes`)
+await api('/qa/api/db/connections/DB-001', { method: 'DELETE' })
+const dbListAfter = await api('/qa/api/db/connections')
+expect(dbListAfter.body.items.length === 0, '数据库连接删除失败')
+rmSync(sqliteFile, { force: true })
+rmSync(notSqliteFile, { force: true })
+
+// v1.5：Web 公共流程（可复用步骤片段）
+const flowCreated = await api('/qa/api/weflows', {
+  method: 'POST',
+  body: JSON.stringify({ name: '登录准备数据', description: 'smoke', content: '1. 打开 /login\n2. 输入 demo / demo123\n3. 等待跳转' }),
+})
+expect(flowCreated.status === 201 && flowCreated.body.item.id === 'FLOW-001', `公共流程创建失败：${JSON.stringify(flowCreated.body).slice(0, 200)}`)
+const flowList = await api('/qa/api/weflows')
+expect(flowList.body.items.length === 1 && flowList.body.items[0].name === '登录准备数据', '公共流程列表异常')
+const flowPatched = await api('/qa/api/weflows/FLOW-001', { method: 'PATCH', body: JSON.stringify({ name: '登录准备数据（改）' }) })
+expect(flowPatched.status === 200 && flowPatched.body.item.name === '登录准备数据（改）', '公共流程更新失败')
+const flowGet = await api('/qa/api/weflows/FLOW-001')
+expect(flowGet.body.item.content.includes('demo'), '公共流程详情内容丢失')
+await api('/qa/api/weflows/FLOW-001', { method: 'DELETE' })
+const flowAfter = await api('/qa/api/weflows')
+expect(flowAfter.body.items.length === 0, '公共流程删除失败')
+console.log(`- v1.5: 公共流程=FLOW-001 更新/删除=ok`)
 
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })

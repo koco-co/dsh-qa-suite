@@ -48,6 +48,8 @@ export const projectSchema = z.object({
     run: z.number().int().nonnegative().default(0),
     bug: z.number().int().nonnegative().default(0),
     web: z.number().int().nonnegative().default(0),
+    db: z.number().int().nonnegative().default(0),
+    flow: z.number().int().nonnegative().default(0),
     fixture: z.number().int().nonnegative().default(0),
     suite: z.number().int().nonnegative().default(0),
     plan: z.number().int().nonnegative().default(0),
@@ -513,6 +515,48 @@ export const interfaceImport = z.object({
   fileName: z.string().max(200).optional(),
 })
 
+
+/** 数据库连接（数据库测试模块）：v1 仅本机 SQLite 文件，只读访问。 */
+export const DB_CONNECTION_KIND = z.enum(['sqlite'])
+export const dbConnectionSchema = z.object({
+  id: z.string().regex(/^DB-\d{3,}$/),
+  name: z.string().trim().min(1).max(120),
+  kind: DB_CONNECTION_KIND,
+  path: z.string().trim().min(1).max(500),
+  note: z.string().max(500).default(''),
+  meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
+})
+export const dbConnectionCreate = z.object({
+  name: z.string().trim().min(1).max(120),
+  path: z.string().trim().min(1).max(500),
+  note: z.string().max(500).optional(),
+})
+export const dbQueryRequest = z.object({
+  connectionId: z.string().regex(/^DB-\d{3,}$/),
+  sql: z.string().trim().min(1).max(20_000),
+  limit: z.number().int().min(1).max(200).default(100),
+})
+
+
+/** Web 公共流程（v1.5）：可复用的步骤片段，v1 仅做资产登记与复制使用。 */
+export const webFlowSchema = z.object({
+  id: z.string().regex(/^FLOW-\d{3,}$/),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).default(''),
+  content: z.string().max(200_000),
+  meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
+})
+export const webFlowCreate = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).optional(),
+  content: z.string().max(200_000).default(''),
+})
+export const webFlowPatch = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().max(500).optional(),
+  content: z.string().max(200_000).optional(),
+})
+
 export const runCreate = z.object({
   interfaceId: z.string().regex(/^API-\d{3,}$/),
   environmentId: z.string().regex(/^ENV-\d{3,}$/).nullable().optional(),
@@ -759,6 +803,10 @@ export type DefectStatus = z.infer<typeof DEFECT_STATUS>
 export type RunStep = z.infer<typeof runStepSchema>
 export type ExecuteRequest = z.infer<typeof executeRequest>
 export type DataDrivenRequest = z.infer<typeof dataDrivenRequest>
+export type WebFlow = z.infer<typeof webFlowSchema>
+export type DbConnection = z.infer<typeof dbConnectionSchema>
+export type DbConnectionCreate = z.infer<typeof dbConnectionCreate>
+export type DbQueryRequest = z.infer<typeof dbQueryRequest>
 export type Scenario = z.infer<typeof scenarioSchema>
 export type ScenarioStep = z.infer<typeof scenarioStepSchema>
 export type ScenarioStepInput = z.infer<typeof scenarioStepInput>
@@ -790,6 +838,8 @@ export type Overview = {
     plans: number
     clarifications: number
     openClarifications: number
+    dbConnections: number
+    webFlows: number
   }
   recentDocs: Doc[]
   /** 测试设计进度（确认数 / 总数），依据当前资产状态即时计算。 */
@@ -815,7 +865,7 @@ export const ID_WIDTH = 3
 export function formatId(
   prefix:
     | 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN'
-    | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR',
+    | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW',
   n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }

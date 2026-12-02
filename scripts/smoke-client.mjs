@@ -348,6 +348,41 @@ for (const expected of ['上传文档', '导入中…', '已导入', '.docx']) {
   assert(clientBundleText.includes(expected), `docs import UI is missing ${JSON.stringify(expected)}`)
 }
 
+// v1.4：数据库测试（本机 SQLite 只读）页面与文案。
+for (const expected of ['新建数据库连接', '数据库文件路径', 'v1 仅支持本机 SQLite 文件', '表结构', 'SQL 查询', '执行查询', '只读执行（SELECT / WITH / EXPLAIN / PRAGMA）']) {
+  assert(clientBundleText.includes(expected), `db UI is missing ${JSON.stringify(expected)}`)
+}
+const renderDbView = (pageId) =>
+  renderToStaticMarkup(
+    React.createElement(mains[0].component, {
+      initialView: { moduleId: 'db', pageId, settings: { modules: { db: true }, submenus: {} } },
+    }),
+  )
+for (const [pageId, expectedList] of [
+  ['connections', ['数据库测试', '数据库连接', '新建数据库连接', '已登记连接']],
+  ['schema', ['表结构与映射', '数据库连接', '表结构']],
+  ['sql-query', ['SQL 查询', '执行查询', '只读执行']],
+]) {
+  const html = renderDbView(pageId)
+  for (const expected of expectedList) {
+    assert(html.includes(expected), `db:${pageId} render is missing ${JSON.stringify(expected)}`)
+  }
+  assert(!html.includes('undefined'), `db:${pageId} leaked undefined values`)
+}
+
+// v1.5：Web 公共流程与状态。
+for (const expected of ['新建公共流程', '公共流程与状态', '登记可复用的步骤片段']) {
+  assert(clientBundleText.includes(expected), `web flow UI is missing ${JSON.stringify(expected)}`)
+}
+const webFlowHtml = renderToStaticMarkup(
+  React.createElement(mains[0].component, {
+    initialView: { moduleId: 'web', pageId: 'flow', settings: { modules: { web: true }, submenus: {} } },
+  }),
+)
+for (const expected of ['公共流程与状态', '新建公共流程', '还没有公共流程']) {
+  assert(webFlowHtml.includes(expected), `web:flow render is missing ${JSON.stringify(expected)}`)
+}
+
 // Web 模块默认关闭，默认 SSR 视图到不了；用 initialView 显式启用 web 并渲染子页。
 const renderView = (pageId) =>
   renderToStaticMarkup(
@@ -412,10 +447,10 @@ const webCoverageHtml = renderView('coverage')
 for (const expected of ['覆盖率分析', '脚本覆盖率', '未覆盖用例']) {
   assert(webCoverageHtml.includes(expected), `web:coverage render is missing ${JSON.stringify(expected)}`)
 }
-for (const [pageId, expected] of [['explore', '探索测试'], ['flow', '公共流程与状态']]) {
-  const html = renderView(pageId)
-  assert(html.includes(expected), `web:${pageId} deferred page is missing ${JSON.stringify(expected)}`)
-  assert(html.includes('当前版本可直接使用'), `web:${pageId} should explain capability boundaries`)
+{
+  const html = renderView('explore')
+  assert(html.includes('探索测试'), 'web:explore deferred page is missing 探索测试')
+  assert(html.includes('当前版本可直接使用'), 'web:explore should explain capability boundaries')
 }
 
 const webSuiteHtml = renderView('suite')
