@@ -656,16 +656,21 @@ export const planSchema = z.object({
   projectId: z.string(),
   name: z.string().min(1).max(120),
   suiteId: z.string().regex(/^SUITE-\d{3,}$/).nullable(),
-  /** 计划执行时间（cron 表达式，v1.2 仅记录，自动调度推迟到后续版本）。 */
+  /** 定时执行时使用的测试环境（v1.2.1 起启用调度必须绑定）。 */
+  environmentId: z.string().regex(/^ENV-\d{3,}$/).nullable().default(null),
+  /** 计划执行时间（cron 表达式，宿主进程内调度器在插件存活期间触发）。 */
   cron: z.string().max(120).default('0 9 * * 1-5'),
   enabled: z.boolean().default(false),
   lastRunId: z.string().nullable().default(null),
+  lastRunAt: z.string().nullable().default(null),
+  lastError: z.string().max(2_000).nullable().default(null),
   ...meta,
 })
 
 export const planCreate = z.object({
   name: z.string().min(1).max(120),
   suiteId: z.string().regex(/^SUITE-\d{3,}$/).nullable().optional(),
+  environmentId: z.string().regex(/^ENV-\d{3,}$/).nullable().optional(),
   cron: z.string().max(120).optional(),
   enabled: z.boolean().optional(),
 })
@@ -673,6 +678,7 @@ export const planCreate = z.object({
 export const planPatch = z.object({
   name: z.string().min(1).max(120).optional(),
   suiteId: z.string().regex(/^SUITE-\d{3,}$/).nullable().optional(),
+  environmentId: z.string().regex(/^ENV-\d{3,}$/).nullable().optional(),
   cron: z.string().max(120).optional(),
   enabled: z.boolean().optional(),
 })

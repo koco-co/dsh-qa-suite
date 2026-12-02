@@ -88,6 +88,68 @@ import { executeScenario } from './scenario.js'
 import { QA_TOOL_NAMES, registerQaTools } from './tools.js'
 import { resolveArtifact, runWebScript, type WebOutcome, type WebSpawnFn } from './web.js'
 
+/* ---------------- 定时调度（v1.2.1）：5 段 cron，进程内调度 ---------------- */
+
+const CRON_RANGES: Array<[number, number]> = [
+  [0, 59],
+  [0, 23],
+  [1, 31],
+  [1, 12],
+  [0, 6],
+]
+
+function expandCronRange(part: string, min: number, max: number): [number, number] {
+  if (part === '*') return [min, max]
+  const range = /^(\d+)(?:-(\d+))?$/.exec(part)
+  if (!range) throw new Error(`cron 字段不合法：${part}`)
+  const from = Number(range[1])
+  const to = range[2] === undefined ? from : Number(range[2])
+  if (from < min || to > max || from > to) throw new Error(`cron 数值超出范围（${min}-${max}）：${part}`)
+  return [from, to]
+}
+
+function parseCronField(text: string, min: number, max: number): Set<number> {
+  const values = new Set<number>()
+  for (const part of text.split(',')) {
+    const stepMatch = /^(\*|\d+(?:-\d+)?)\/(\d+)$/.exec(part)
+    if (stepMatch) {
+      const step = Number(stepMatch[2])
+      if (!Number.isInteger(step) || step <= 0) throw new Error(`cron 步长不合法：${part}`)
+      const [from, to] = expandCronRange(stepMatch[1], min, max)
+      for (let value = from; value <= to; value += step) values.add(value)
+      continue
+    }
+    const [from, to] = expandCronRange(part, min, max)
+    for (let value = from; value <= to; value += 1) values.add(value)
+  }
+  return values
+}
+
+/** 计算严格晚于 from 的下一个匹配时间（本地时区，最多向后搜索一年）。 */
+export function cronNext(cron: string, from: Date = new Date()): Date {
+  const parts = cron.trim().split(/\s+/)
+  if (parts.length !== 5) throw new Error(`cron 表达式需要 5 段（分 时 日 月 周）：${cron}`)
+  const sets = parts.map((part, index) => parseCronField(part, CRON_RANGES[index][0], CRON_RANGES[index][1]))
+  const cursor = new Date(from.getTime())
+  cursor.setSeconds(0, 0)
+  cursor.setMinutes(cursor.getMinutes() + 1)
+  for (let index = 0; index < 527_040; index += 1) {
+    if (
+      sets[0].has(cursor.getMinutes()) &&
+      sets[1].has(cursor.getHours()) &&
+      sets[2].has(cursor.getDate()) &&
+      sets[3].has(cursor.getMonth() + 1) &&
+      sets[4].has(cursor.getDay())
+    ) {
+      return new Date(cursor)
+    }
+    cursor.setMinutes(cursor.getMinutes() + 1)
+  }
+  throw new Error(`cron 表达式在未来一年内没有可执行时间：${cron}`)
+}
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
 export const name = 'qa-suite'
 export const inject = [
   'webServer',
@@ -614,6 +676,7 @@ export function apply(ctx: {
 }): void {
   const token = randomBytes(24).toString('hex')
   let domain: Domain | null = null
+  let schedulerInfo: () => { scheduledTimers: number } = () => ({ scheduledTimers: 0 })
   let openError: Error | null = null
   let presetDispose: (() => Promise<void>) | null = null
   let disposeTools: (() => void) | null = null
@@ -1034,6 +1097,124 @@ export function apply(ctx: {
     return { run, result: outcome }
   }
 
+  const tableOf = <T>(tableName: string): KvTable<T> => {
+    if (!domain) throw new HttpError(503, '测试资产存储尚未就绪')
+    return domain.table<T>(tableName)
+  }
+
+  const runSuiteScenariosShared = async (
+    scenarioIds: string[],
+    environmentId: string,
+    variables?: Record<string, string>,
+    timeoutMs?: number,
+  ): Promise<Array<{ scenarioId: string; runId: string; status: string }>> => {
+    if (!environmentId) throw new HttpError(400, '执行套件需要提供环境 environmentId')
+    const env = (await tableOf<Environment>('environments').get(environmentId)) ?? null
+    if (!env) throw new HttpError(404, `测试环境不存在：${environmentId}`)
+    const resolved = await resolveEnvironment(env)
+    const results: Array<{ scenarioId: string; runId: string; status: string }> = []
+    for (const scenarioId of scenarioIds) {
+      const scenario = (await tableOf<Scenario>('scenarios').get(scenarioId)) ?? null
+      if (!scenario) throw new HttpError(404, `节点流不存在：${scenarioId}`)
+      const executed = await executeScenarioAndRecord(scenario, resolved, { variables, timeoutMs })
+      results.push({ scenarioId, runId: executed.run.id, status: executed.run.status })
+    }
+    return results
+  }
+
+    /* ---------------- 执行计划调度（v1.2.1）：进程内定时触发 ---------------- */
+
+    const planTimers = new Map<string, ReturnType<typeof setTimeout>>()
+    const MAX_PLAN_TIMER_DELAY = 24 * 60 * 60 * 1000
+
+    const planScheduleError = (plan: Plan): string | null => {
+      if (!plan.enabled) return null
+      if (!plan.suiteId) return '尚未绑定测试套件'
+      if (!plan.environmentId) return '尚未选择执行环境'
+      try {
+        cronNext(plan.cron)
+        return null
+      } catch (error) {
+        return errorText(error)
+      }
+    }
+
+    const planNextRunAt = (plan: Plan): Date | null => {
+      if (!plan.enabled) return null
+      if (planScheduleError(plan)) return null
+      try {
+        return cronNext(plan.cron)
+      } catch {
+        return null
+      }
+    }
+
+    const clearPlanTimer = (planId: string): void => {
+      const timer = planTimers.get(planId)
+      if (timer) {
+        clearTimeout(timer)
+        planTimers.delete(planId)
+      }
+    }
+
+    const schedulePlan = (plan: Plan): void => {
+      clearPlanTimer(plan.id)
+      const nextAt = planNextRunAt(plan)
+      if (!nextAt) return
+      const delay = Math.max(1_000, Math.min(nextAt.getTime() - Date.now(), MAX_PLAN_TIMER_DELAY))
+      const timer = setTimeout(() => {
+        void tickPlan(plan.id)
+      }, delay)
+      timer.unref?.()
+      planTimers.set(plan.id, timer)
+    }
+
+    const tickPlan = async (planId: string): Promise<void> => {
+      planTimers.delete(planId)
+      const plan = (await tableOf<Plan>('plans').get(planId)) ?? null
+      if (!plan || !plan.enabled) return
+      const error = planScheduleError(plan)
+      if (error) {
+        await tableOf<Plan>('plans').put(planId, { ...plan, lastError: error, updatedAt: nowIso() })
+        return
+      }
+      const nextAt = planNextRunAt(plan)
+      if (nextAt && Date.now() + 2_000 < nextAt.getTime()) {
+        schedulePlan(plan)
+        return
+      }
+      try {
+        const suite = plan.suiteId ? (await tableOf<Suite>('suites').get(plan.suiteId)) ?? null : null
+        if (!suite) throw new HttpError(422, `测试套件不存在：${plan.suiteId}？`)
+        if (suite.scenarioIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有节点流')
+        const results = await runSuiteScenariosShared(suite.scenarioIds, plan.environmentId as string)
+        await tableOf<Plan>('plans').put(planId, {
+          ...plan,
+          lastRunId: results.at(-1)?.runId ?? null,
+          lastRunAt: nowIso(),
+          lastError: null,
+          updatedAt: nowIso(),
+        })
+      } catch (tickError) {
+        await tableOf<Plan>('plans').put(planId, {
+          ...plan,
+          lastRunAt: nowIso(),
+          lastError: errorText(tickError),
+          updatedAt: nowIso(),
+        })
+      }
+      const fresh = (await tableOf<Plan>('plans').get(planId)) ?? null
+      if (fresh) schedulePlan(fresh)
+    }
+
+    const startScheduler = async (): Promise<void> => {
+      schedulerInfo = () => ({ scheduledTimers: planTimers.size })
+      if (!domain) return
+      for (const plan of await collect(tableOf<Plan>('plans'))) {
+        if (plan.enabled) schedulePlan(plan)
+      }
+    }
+
   if (ctx.tools) {
     try {
       disposeTools = registerQaTools(ctx.tools, { token, getOrigin: origin })
@@ -1050,6 +1231,7 @@ export function apply(ctx: {
     try {
       domain = await ctx.storageDomain.open(domainSpec)
       await ensureDefaultProject(domain)
+      await startScheduler()
     } catch (error) {
       openError = error instanceof Error ? error : new Error(String(error))
     }
@@ -1076,6 +1258,7 @@ export function apply(ctx: {
   ctx.effect(() => () => {
     for (const controller of activeRuns.values()) controller.abort()
     activeRuns.clear()
+    for (const planId of [...planTimers.keys()]) clearPlanTimer(planId)
     disposeTools?.()
     void presetDispose?.()
     void domain?.close?.()
@@ -1117,12 +1300,13 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.2.0-dev.0',
+        version: '1.2.1-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
         preset: presetState,
         activeRuns: activeRuns.size,
+        scheduler: schedulerInfo(),
         limits: { maxActiveRuns: MAX_ACTIVE_RUNS },
       })
       return
@@ -2206,25 +2390,8 @@ export function apply(ctx: {
     }
 
     /** 套件/计划执行：按顺序逐个执行节点流，每个节点流落一条 RUN（同步）。 */
-    const runSuiteScenarios = async (
-      scenarioIds: string[],
-      environmentId: string,
-      variables?: Record<string, string>,
-      timeoutMs?: number,
-    ): Promise<Array<{ scenarioId: string; runId: string; status: string }>> => {
-      if (!environmentId) throw new HttpError(400, '执行套件需要提供环境 environmentId')
-      const env = (await environments.get(environmentId)) ?? null
-      if (!env) throw new HttpError(404, `测试环境不存在：${environmentId}`)
-      const resolved = await resolveEnvironment(env)
-      const results: Array<{ scenarioId: string; runId: string; status: string }> = []
-      for (const scenarioId of scenarioIds) {
-        const scenario = (await scenarios.get(scenarioId)) ?? null
-        if (!scenario) throw new HttpError(404, `节点流不存在：${scenarioId}`)
-        const executed = await executeScenarioAndRecord(scenario, resolved, { variables, timeoutMs })
-        results.push({ scenarioId, runId: executed.run.id, status: executed.run.status })
-      }
-      return results
-    }
+    const runSuiteScenarios = runSuiteScenariosShared
+
 
     /* ---------------- 测试夹具（v1.2） ---------------- */
 
@@ -2333,7 +2500,13 @@ export function apply(ctx: {
     /* ---------------- 执行计划（v1.2）：保存套件与执行时间，支持立即执行 ---------------- */
 
     if (method === 'GET' && path === '/qa/api/plans') {
-      const items = (await collect(plans)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      const items = (await collect(plans))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .map((plan) => ({
+          ...plan,
+          nextRunAt: planNextRunAt(plan)?.toISOString() ?? null,
+          scheduleError: planScheduleError(plan),
+        }))
       send(res, 200, { ok: true, items, total: items.length })
       return
     }
@@ -2348,15 +2521,36 @@ export function apply(ctx: {
         projectId: DEFAULT_PROJECT_ID,
         name: input.data.name,
         suiteId: input.data.suiteId ?? null,
+        environmentId: input.data.environmentId ?? null,
         cron: input.data.cron ?? '0 9 * * 1-5',
         enabled: input.data.enabled ?? false,
         lastRunId: null,
+        lastRunAt: null,
+        lastError: null,
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
       }
+      if (item.environmentId && !(await environments.get(item.environmentId))) {
+        throw new HttpError(404, `测试环境不存在：${item.environmentId}`)
+      }
+      try {
+        cronNext(item.cron)
+      } catch (cronError) {
+        throw new HttpError(422, errorText(cronError))
+      }
+      const createError = planScheduleError(item)
+      if (item.enabled && createError) throw new HttpError(422, `启用定时执行前需先完善计划：${createError}`)
       await plans.put(id, item)
-      send(res, 201, { ok: true, item })
+      schedulePlan(item)
+      send(res, 201, {
+        ok: true,
+        item: {
+          ...item,
+          nextRunAt: planNextRunAt(item)?.toISOString() ?? null,
+          scheduleError: planScheduleError(item),
+        },
+      })
       return
     }
 
@@ -2367,8 +2561,31 @@ export function apply(ctx: {
       const input = planPatch.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       const item: Plan = { ...current, ...input.data, updatedAt: nowIso() }
+      if (item.environmentId && !(await environments.get(item.environmentId))) {
+        throw new HttpError(404, `测试环境不存在：${item.environmentId}`)
+      }
+      try {
+        cronNext(item.cron)
+      } catch (cronError) {
+        throw new HttpError(422, errorText(cronError))
+      }
+      const patchError = planScheduleError(item)
+      if (item.enabled && patchError) throw new HttpError(422, `启用定时执行前需先完善计划：${patchError}`)
       await plans.put(id, item)
-      send(res, 200, { ok: true, item })
+      if (item.enabled) {
+        schedulePlan(item)
+      } else {
+        clearPlanTimer(item.id)
+        await plans.put(id, { ...item, lastError: null })
+      }
+      send(res, 200, {
+        ok: true,
+        item: {
+          ...item,
+          nextRunAt: planNextRunAt(item)?.toISOString() ?? null,
+          scheduleError: planScheduleError(item),
+        },
+      })
       return
     }
 
@@ -2393,9 +2610,12 @@ export function apply(ctx: {
       const updated: Plan = {
         ...plan,
         lastRunId: results.at(-1)?.runId ?? null,
+        lastRunAt: nowIso(),
+        lastError: null,
         updatedAt: nowIso(),
       }
       await plans.put(plan.id, updated)
+      schedulePlan(updated)
       send(res, 200, { ok: true, plan: updated, results })
       return
     }

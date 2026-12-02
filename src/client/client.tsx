@@ -6666,9 +6666,14 @@ window.__ModuleLoader__.load({
       id: string
       name: string
       suiteId: string | null
+      environmentId: string | null
       cron: string
       enabled: boolean
       lastRunId: string | null
+      lastRunAt: string | null
+      lastError: string | null
+      nextRunAt: string | null
+      scheduleError: string | null
       updatedAt: string
     }
 
@@ -7044,6 +7049,7 @@ window.__ModuleLoader__.load({
       const [suiteId, setSuiteId] = useState('')
       const [cron, setCron] = useState('0 9 * * 1-5')
       const [enabled, setEnabled] = useState(false)
+      const [scheduleEnv, setScheduleEnv] = useState('')
       const [runEnv, setRunEnv] = useState('')
       const [message, setMessage] = useState<string | null>(null)
       const [error, setError] = useState<string | null>(null)
@@ -7058,7 +7064,7 @@ window.__ModuleLoader__.load({
         try {
           await call('/qa/api/plans', {
             method: 'POST',
-            body: JSON.stringify({ name: name.trim(), suiteId: suiteId || null, cron, enabled }),
+            body: JSON.stringify({ name: name.trim(), suiteId: suiteId || null, environmentId: scheduleEnv || null, cron, enabled }),
           })
           setOpen(false)
           setName('')
@@ -7092,8 +7098,12 @@ window.__ModuleLoader__.load({
         }
       }
       const toggle = async (item: PlanItem): Promise<void> => {
+        setError(null)
         try {
-          await call(`/qa/api/plans/${item.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: !item.enabled }) })
+          await call(`/qa/api/plans/${item.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ enabled: !item.enabled, environmentId: item.environmentId ?? (runEnv || null) }),
+          })
           await list.reload()
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err))
@@ -7106,7 +7116,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'qa-toolbar' },
-          h('div', { className: 'qa-toolbar-info' }, h('strong', null, `执行计划（${items.length}）`), h('span', { className: 'qa-hint' }, '保存套件与执行时间，支持立即执行；自动调度在后续版本')),
+          h('div', { className: 'qa-toolbar-info' }, h('strong', null, `执行计划（${items.length}）`), h('span', { className: 'qa-hint' }, '绑定套件与执行环境后按 cron 定时执行（插件存活期间生效），也可立即执行' )),
           h(
             'div',
             { className: 'qa-toolbar-actions' },
@@ -7119,11 +7129,11 @@ window.__ModuleLoader__.load({
         ),
         message ? h('div', { className: 'qa-success' }, message) : null,
         items.length === 0
-          ? h(Empty, { text: '还没有执行计划。' })
+          ? h(Empty, { text: '还没有执行计划。启用后按 cron 定时执行，列表会显示下次执行时间。' })
           : h(
               'table',
               { className: 'qa-table' },
-              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '套件'), h('th', null, '执行时间'), h('th', null, '状态'), h('th', null, '操作'))),
+              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '套件'), h('th', null, '环境'), h('th', null, '执行时间'), h('th', null, '下次执行'), h('th', null, '状态'), h('th', null, '操作'))),
               h(
                 'tbody',
                 null,
@@ -7134,8 +7144,13 @@ window.__ModuleLoader__.load({
                     h('td', { className: 'qa-mono' }, item.id),
                     h('td', null, item.name),
                     h('td', { className: 'qa-mono' }, item.suiteId ?? '—'),
+                    h('td', { className: 'qa-mono' }, item.environmentId ?? '—'),
                     h('td', { className: 'qa-mono' }, item.cron),
-                    h('td', null, item.enabled ? h('span', { className: 'qa-pill qa-pill-green' }, '已启用') : h('span', { className: 'qa-pill qa-pill-gray' }, '未启用')),
+                    h('td', { className: 'qa-mono' }, item.nextRunAt ? nowText(item.nextRunAt) : '—'),
+                    h('td', null,
+                      item.enabled ? h('span', { className: 'qa-pill qa-pill-green' }, '已启用') : h('span', { className: 'qa-pill qa-pill-gray' }, '未启用'),
+                      item.lastError ? h('div', { className: 'qa-hint', title: item.lastError }, `上次失败：${item.lastError.slice(0, 60)}`) : null,
+                    ),
                     h(
                       'td',
                       null,
@@ -7159,7 +7174,11 @@ window.__ModuleLoader__.load({
                   h('option', { value: '' }, '选择测试套件'),
                   ...suiteItems.map((suite) => h('option', { key: suite.id, value: suite.id }, `${suite.id} · ${suite.name}`)),
                 )),
-                h(Field, { label: '执行时间（cron 表达式，仅登记）' }, h('input', { value: cron, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setCron(e.target.value), className: 'qa-input' })),
+                h(Field, { label: '执行环境（定时执行必选）' }, h('select', { value: scheduleEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setScheduleEnv(e.target.value), className: 'qa-select' },
+                  h('option', { value: '' }, '选择执行环境'),
+                  ...envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} · ${env.name}`)),
+                )),
+                h(Field, { label: '执行时间（5 段 cron，如 0 9 * * 1-5）' }, h('input', { value: cron, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setCron(e.target.value), className: 'qa-input' })),
                 h(Field, { label: '启用' }, h('input', { type: 'checkbox', checked: enabled, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setEnabled(e.target.checked) })),
                 h('div', { className: 'qa-form-actions' }, h('button', { className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
               ),

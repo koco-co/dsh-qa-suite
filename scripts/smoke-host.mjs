@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { apply, inject, name } from '../dist/host/index.js'
+import { apply, cronNext, inject, name } from '../dist/host/index.js'
 
 const tables = new Map()
 
@@ -940,6 +940,42 @@ expect(
   planRun.body.results.length === 1 && planRun.body.plan.lastRunId === planRun.body.results[0].runId,
   `计划执行失败：${JSON.stringify(planRun.body)}`,
 )
+const planEnableMissingEnv = await api(`/qa/api/plans/${plan.body.item.id}`, {
+  method: 'PATCH',
+  body: JSON.stringify({ enabled: true }),
+})
+expect(planEnableMissingEnv.status === 422, `启用缺环境应 422：${JSON.stringify(planEnableMissingEnv.body)}`)
+const planBadCron = await api(`/qa/api/plans/${plan.body.item.id}`, {
+  method: 'PATCH',
+  body: JSON.stringify({ cron: 'bad cron' }),
+})
+expect(planBadCron.status === 422, `非法 cron 应 422：${JSON.stringify(planBadCron.body)}`)
+const planEnable = await api(`/qa/api/plans/${plan.body.item.id}`, {
+  method: 'PATCH',
+  body: JSON.stringify({ enabled: true, environmentId: 'ENV-001' }),
+})
+expect(
+  planEnable.status === 200 && planEnable.body.item.enabled === true && typeof planEnable.body.item.nextRunAt === 'string',
+  `启用计划失败：${JSON.stringify(planEnable.body)}`,
+)
+const planDisable = await api(`/qa/api/plans/${plan.body.item.id}`, {
+  method: 'PATCH',
+  body: JSON.stringify({ enabled: false }),
+})
+expect(planDisable.body.item.nextRunAt === null, '停用计划后 nextRunAt 应为 null')
+const planList = await api('/qa/api/plans')
+expect(planList.body.items[0].nextRunAt === null, '停用计划不应有 nextRunAt')
+const cronFrom = new Date(2026, 11, 3, 10, 0, 0)
+const cronNextAt = cronNext('0 9 * * 1-5', cronFrom)
+expect(
+  cronNextAt.getTime() > cronFrom.getTime() &&
+    cronNextAt.getHours() === 9 &&
+    cronNextAt.getMinutes() === 0 &&
+    cronNextAt.getDay() >= 1 &&
+    cronNextAt.getDay() <= 5,
+  `cronNext 结果错误：${cronNextAt.toISOString()}`,
+)
+
 const overviewV12 = await api('/qa/api/overview')
 expect(
   overviewV12.body.counts.fixtures === 1 &&
@@ -953,7 +989,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.2.0-dev.0' &&
+  health2.body.version === '1.2.1-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&

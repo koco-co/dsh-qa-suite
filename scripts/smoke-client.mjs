@@ -475,7 +475,7 @@ const pageCases = [
   ['api', 'business-flows', ['业务流程', '由「测试用例 → 节点流」自动汇总']],
   ['api', 'fixtures', ['测试夹具', '新建夹具']],
   ['api', 'suites', ['测试套件', '新建套件']],
-  ['api', 'plans', ['执行计划', '新建计划']],
+  ['api', 'plans', ['执行计划', '新建计划', '下次执行', '绑定套件与执行环境']],
   ['testsuite', 'standards', ['公共规范', '需求与规则']],
   ['testsuite', 'db-design', ['数据库设计', '表结构映射']],
   ['testsuite', 'clarifications', ['待澄清事项', '新建待澄清']],

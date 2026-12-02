@@ -490,3 +490,11 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
   - `GET|POST /qa/api/clarifications`（支持 moduleId/status 过滤）、`PATCH /qa/api/clarifications/:id`
 - 页面：接口模块「测试规范/业务流程/测试夹具/测试套件/执行计划」，功能测试「公共规范/数据库设计/待澄清事项/覆盖审计/数据与知识库」；规范与设计为固定文档页，业务流程为节点流派生，覆盖审计为规则/测试点/用例聚合的只读派生。
 - 安全：套件/计划执行复用节点流执行链（环境解析、密钥脱敏、并发上限）；路由与其它 `/qa/api/*` 一致（loopback + 本机令牌）。
+
+## 19. 增补（2026-12-03，v1.2.1 执行计划定时调度）
+
+- Plan 增加 `environmentId`、`lastRunAt`、`lastError` 字段（域 11，兼容 1–10）。
+- `GET /qa/api/plans`、`POST`、`PATCH` 返回 `nextRunAt`（启用的计划按 cron 计算）与 `scheduleError`（未绑定套件/环境或 cron 非法时的原因）。
+- 调度语义：宿主插件进程内 `setTimeout` 调度，5 段 cron（分 时 日 月 周，支持 `*`、`n`、`a-b`、`*/n`、`a,b`）；插件卸载/DSH 退出即停止；启用计划在插件 ready 后自动恢复。触发时顺序执行套件内节点流（每个节点流落一条 RUN），结果写入 `lastRunId/lastRunAt/lastError`。
+- 安全：调度执行复用节点流执行链（环境密钥解析、脱敏、并发上限）；`cron` 在创建/更新时校验，启用必须绑定 `suiteId` 与 `environmentId`。
+- 已知限制：调度仅在 QA 插件存活期间生效；复杂 cron（L/W/#）与跨重启补偿未实现（见 roadmap）。
