@@ -2942,7 +2942,7 @@ window.__ModuleLoader__.load({
                   ),
                   h('button', { className: 'qa-btn qa-btn-primary', disabled: running, onClick: execute }, running ? '执行中…' : '执行'),
                 ),
-                h('div', { className: 'qa-hint' }, '接口 path 拼到环境 baseUrl 后，变量以 {{name}} 替换；执行结果写入运行记录。'),
+                h('div', { className: 'qa-hint' }, '接口 path 拼到环境 baseUrl 后，变量以 {{name}} 替换；路径参数 {name} 可用同名变量填充；执行结果写入运行记录。'),
                 h(
                   Field,
                   { label: '请求头（JSON，覆盖接口定义）' },

@@ -24,5 +24,14 @@ export const substituteVars = (template: string, variables: Record<string, strin
   return out
 }
 
+/**
+ * 替换 OpenAPI 风格的路径参数 {name}（单花括号）。
+ *
+ * 接口定义里路径参数是 /api/orders/{order_no} 形式，而变量表用 {{name}}；
+ * 调试与节点流允许调用方用变量直接填路径参数，未提供时保留占位符原样发送。
+ */
+export const substitutePathParams = (template: string, variables: Record<string, string>): string =>
+  template.replace(/\{([A-Za-z_][A-Za-z0-9_]{0,40})\}/g, (raw, name: string) => (variables[name] === undefined ? raw : variables[name]))
+
 /** 变量缺失（HTTP 层映射为 422）。 */
 export class MissingVariablesError extends Error {}

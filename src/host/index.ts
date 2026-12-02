@@ -125,7 +125,7 @@ function repoDir(): string {
   if (configured) return configured
   return pluginRoot()
 }
-import { MissingVariablesError, joinUrl, substituteVars } from './http-util.js'
+import { MissingVariablesError, joinUrl, substitutePathParams, substituteVars } from './http-util.js'
 import { parseOpenApi } from './openapi.js'
 import { isPostmanCollection, parsePostmanCollection } from './postman.js'
 import { executeScenario } from './scenario.js'
@@ -1528,7 +1528,7 @@ export function apply(ctx: {
       const variables: Record<string, string> = {}
       for (const item of env?.variables ?? []) variables[item.key] = item.value
       Object.assign(variables, data.variables ?? {})
-      urlText = substitute(urlText, variables)
+      urlText = substitutePathParams(substitute(urlText, variables), variables)
       const headers: Record<string, string> = { ...(iface?.headers ?? {}), ...(data.headers ?? {}) }
       for (const key of Object.keys(headers)) headers[key] = substitute(headers[key], variables)
       const body = data.body === undefined ? null : data.body === null ? null : substitute(data.body, variables)

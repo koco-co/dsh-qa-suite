@@ -11,7 +11,7 @@
 
 import type { Environment, Interface, RunStep, Scenario } from '../shared/entities.js'
 import { executeApi } from './executor.js'
-import { joinUrl, substituteVars } from './http-util.js'
+import { joinUrl, substitutePathParams, substituteVars } from './http-util.js'
 
 export interface ScenarioOutcome {
   steps: RunStep[]
@@ -96,7 +96,7 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
     let urlText: string
     let headers: Record<string, string>
     try {
-      urlText = substituteVars(joinUrl(environment.baseUrl, iface.path), variables)
+      urlText = substitutePathParams(substituteVars(joinUrl(environment.baseUrl, iface.path), variables), variables)
       headers = { ...iface.headers }
       for (const key of Object.keys(headers)) headers[key] = substituteVars(headers[key], variables)
     } catch (err) {
