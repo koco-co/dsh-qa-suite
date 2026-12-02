@@ -450,3 +450,12 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - 工具总数 17→19；两个抽屉共用 `GenerateCasesDrawer`（target=interface|scenario），可只生成或生成并运行
   （两工具均支持可选 `environmentId`，提供时走后端 generate-and-run）。早期模型提案中的
   `type/bindings/TestStep` 仍未落地。
+
+## 16. 增补（2026-12-03，v1.1.3-dev.0 / 运行报告导出）
+
+- 只读派生数据，不新增实体/表；输入为已脱敏的 `Run`（含 steps/assertions/extracted/analysis/artifacts/error）与关联 `Defect`。
+- 接口：`GET /qa/api/runs/:id/report?format=md|json|html`（默认 `md`；非法 format 回退 `md`；运行不存在 404）。
+  返回 JSON 信封 `{ ok, format, filename, contentType, content }`，`content` 为字符串：Markdown 文档 / 序列化 JSON（`{reportVersion:1, generatedAt, run, defect}`）/ 单文件 HTML（内联样式）。
+- Client：运行详情抽屉新增「导出报告」区（Markdown/JSON/HTML 三个按钮），用 Blob + `URL.createObjectURL` 触发下载，不经过宿主文件系统。
+- 报告内容：运行元信息、请求、响应、断言明细（期望/实际/说明/通过数）、执行步骤（节点流/Web）、AI 失败归因、关联缺陷、提取变量、证据清单、错误信息；内容已由运行记录脱敏，不再额外处理密钥。
+- 安全：路由与其他 `/qa/api/*` 一致（仅 loopback + 本机令牌），JSON 信封由 client 主动拉取，无外部 URL 访问。

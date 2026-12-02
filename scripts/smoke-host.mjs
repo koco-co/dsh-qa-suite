@@ -628,6 +628,52 @@ const defectClosed = await api('/qa/api/defects/BUG-001', {
 })
 expect(defectResolved.body.item.status === 'resolved' && defectClosed.body.item.status === 'closed', '缺陷关闭失败')
 
+/* ---------- v1.1：运行报告导出（Markdown / JSON / HTML） ---------- */
+const reportMd = await api(`/qa/api/runs/${failRun.body.run.id}/report?format=md`)
+expect(
+  reportMd.status === 200 &&
+    reportMd.body.format === 'md' &&
+    reportMd.body.filename === `${failRun.body.run.id}.md` &&
+    String(reportMd.body.contentType).startsWith('text/markdown'),
+  `报告导出（md）错误：${JSON.stringify({ status: reportMd.status, body: reportMd.body && reportMd.body.filename })}`,
+)
+const reportMdText = String(reportMd.body.content)
+for (const expected of ['# 运行报告', failRun.body.run.id, '## 断言（0/1 通过）', '## AI 失败归因', '## 关联缺陷', 'BUG-001', '## 提取变量']) {
+  expect(reportMdText.includes(expected), `Markdown 报告缺少 ${JSON.stringify(expected)}`)
+}
+const reportJson = await api(`/qa/api/runs/${failRun.body.run.id}/report?format=json`)
+const reportJsonText = String(reportJson.body.content)
+let reportParsed = null
+try {
+  reportParsed = JSON.parse(reportJsonText)
+} catch {
+  reportParsed = null
+}
+expect(
+  reportJson.status === 200 &&
+    reportJson.body.filename === `${failRun.body.run.id}.json` &&
+    String(reportJson.body.contentType).startsWith('application/json') &&
+    reportParsed !== null &&
+    reportParsed.run.id === failRun.body.run.id &&
+    reportParsed.defect.id === 'BUG-001',
+  'JSON 报告导出错误',
+)
+const reportHtml = await api(`/qa/api/runs/${failRun.body.run.id}/report?format=html`)
+const reportHtmlText = String(reportHtml.body.content)
+expect(
+  reportHtml.status === 200 &&
+    reportHtml.body.filename === `${failRun.body.run.id}.html` &&
+    reportHtmlText.includes('<!doctype html>') === reportHtmlText.toLowerCase().includes('<!doctype html>') &&
+    reportHtmlText.includes('运行报告') &&
+    reportHtmlText.includes('BUG-001') &&
+    !reportHtmlText.includes('undefined'),
+  'HTML 报告导出错误',
+)
+const reportDefault = await api(`/qa/api/runs/${failRun.body.run.id}/report?format=pdf`)
+expect(reportDefault.status === 200 && reportDefault.body.format === 'md', '非法 format 应回退为 Markdown')
+const reportMissing = await api('/qa/api/runs/RUN-999/report')
+expect(reportMissing.status === 404, `不存在的运行导出应 404，实际 ${reportMissing.status}`)
+
 const toolGenerateScenario = await registeredTools.get('qa_generate_cases_for_scenario').execute({ scenarioId: 'SCN-001', count: 1 }, undefined)
 expect(
   toolGenerateScenario.created.length === 1 && toolGenerateScenario.created[0].scenarioId === 'SCN-001',
@@ -797,7 +843,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.1.2-dev.0' &&
+  health2.body.version === '1.1.3-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&

@@ -177,6 +177,113 @@ function deriveDefectFromRun(
   return { title, expected, actual, steps }
 }
 
+/** 把任意值转成适合放进 Markdown/HTML 的文本。 */
+function reportValue(value: unknown): string {
+  if (value === undefined || value === null) return '—'
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
+function escapeHtmlText(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char)
+}
+
+/** 汇总运行中的所有断言（节点流按步骤展开）。 */
+function reportAssertions(run: Run): Array<{ where: string; type: string; ok: boolean; expected: unknown; actual: unknown; message: string }> {
+  if (run.kind === 'scenario') {
+    return run.steps.flatMap((step) =>
+      step.assertions.map((item) => ({ where: `N${step.index + 1} ${step.name}`, ...item })),
+    )
+  }
+  return run.assertions.map((item) => ({ where: '调试请求', ...item }))
+}
+
+/** 生成运行报告：Markdown（默认）/ JSON / 单文件 HTML。 */
+function buildRunReport(
+  run: Run,
+  defect: Defect | null,
+  format: 'md' | 'json' | 'html',
+): { format: string; filename: string; contentType: string; content: string } {
+  const generatedAt = nowIso()
+  const assertions = reportAssertions(run)
+  const meta = [
+    ['运行状态', run.status],
+    ['运行类型', run.kind],
+    ['开始时间', run.startedAt],
+    ['结束时间', run.finishedAt ?? '—'],
+    ['生成时间', generatedAt],
+  ]
+  if (format === 'json') {
+    const content = JSON.stringify({ reportVersion: 1, generatedAt, run, defect }, null, 2)
+    return { format, filename: `${run.id}.json`, contentType: 'application/json; charset=utf-8', content }
+  }
+  if (format === 'html') {
+    const row = (label: string, value: string) =>
+      `<tr><th>${escapeHtmlText(label)}</th><td>${escapeHtmlText(value)}</td></tr>`
+    const assertionRows = assertions
+      .map(
+        (item, index) =>
+          `<tr><td>${index + 1}</td><td>${item.ok ? '✅ 通过' : '❌ 失败'}</td><td>${escapeHtmlText(item.where)}</td><td>${escapeHtmlText(item.type)}</td><td>${escapeHtmlText(reportValue(item.expected))}</td><td>${escapeHtmlText(reportValue(item.actual))}</td><td>${escapeHtmlText(item.message)}</td></tr>`,
+      )
+      .join('')
+    const stepRows = run.steps
+      .map(
+        (step) =>
+          `<tr><td>N${step.index + 1}</td><td>${escapeHtmlText(step.name)}</td><td>${escapeHtmlText(step.kind)}</td><td>${escapeHtmlText(step.status)}</td><td>${step.statusCode ?? '—'}</td><td>${step.ms ?? '—'}ms</td><td>${escapeHtmlText(step.error ?? '')}</td></tr>`,
+      )
+      .join('')
+    const analysis = run.analysis
+      ? `<h2>AI 失败归因</h2><p>${escapeHtmlText(run.analysis.summary)}</p><h3>根因</h3><p>${escapeHtmlText(run.analysis.rootCause)}</p><h3>证据</h3><ul>${run.analysis.evidence.map((item) => `<li>${escapeHtmlText(item)}</li>`).join('')}</ul><h3>建议</h3><ul>${run.analysis.suggestions.map((item) => `<li>${escapeHtmlText(item)}</li>`).join('')}</ul><p class="muted">由 ${escapeHtmlText(run.analysis.model)} 生成，仅基于执行证据</p>`
+      : ''
+    const defectHtml = defect
+      ? `<h2>关联缺陷</h2><p>${escapeHtmlText(defect.id)} · ${escapeHtmlText(defect.status)} · ${escapeHtmlText(defect.severity)} · ${escapeHtmlText(defect.title)}</p>`
+      : ''
+    const content = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtmlText(run.id)} 运行报告</title>
+<style>body{font:13px/1.7 -apple-system,"PingFang SC",sans-serif;color:#1f2328;max-width:960px;margin:32px auto;padding:0 20px}h1{font-size:20px}h2{font-size:15px;margin-top:24px;border-bottom:1px solid #e5e7eb;padding-bottom:6px}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #e5e7eb;padding:6px 8px;text-align:left;vertical-align:top}th{background:#f8fafc}.muted{color:#9ca3af;font-size:12px}</style></head>
+<body><h1>运行报告 ${escapeHtmlText(run.id)}</h1>
+<table>${meta.map(([label, value]) => row(label, value)).join('')}</table>
+<h2>请求</h2><table>${row('方法', run.request.method)}${row('地址', run.request.url)}${row('请求头', JSON.stringify(run.request.headers ?? {}, null, 2))}${row('请求体', run.request.body ?? '无')}</table>
+<h2>响应</h2><table>${row('状态码', String(run.response?.status ?? '—'))}${row('耗时', `${run.response?.ms ?? 0}ms`)}${row('响应体', run.response?.bodyPreview ?? '（无响应）')}</table>
+${assertions.length > 0 ? `<h2>断言（${assertions.filter((item) => item.ok).length}/${assertions.length} 通过）</h2><table><tr><th>#</th><th>结果</th><th>位置</th><th>类型</th><th>期望</th><th>实际</th><th>说明</th></tr>${assertionRows}</table>` : ''}
+${stepRows ? `<h2>执行步骤</h2><table><tr><th>#</th><th>步骤</th><th>类型</th><th>状态</th><th>状态码</th><th>耗时</th><th>错误</th></tr>${stepRows}</table>` : ''}
+${analysis}${defectHtml}
+<h2>提取变量</h2><pre>${escapeHtmlText(JSON.stringify(run.extracted ?? {}, null, 2))}</pre>
+${run.artifacts.length > 0 ? `<h2>证据</h2><ul>${run.artifacts.map((item) => `<li>${escapeHtmlText(item)}</li>`).join('')}</ul>` : ''}
+${run.error ? `<h2>错误</h2><p>${escapeHtmlText(run.error)}</p>` : ''}
+</body></html>`
+    return { format, filename: `${run.id}.html`, contentType: 'text/html; charset=utf-8', content }
+  }
+  const lines: string[] = [`# 运行报告 ${run.id}`, '']
+  lines.push(`- 运行状态：${run.status}`, `- 运行类型：${run.kind}`, `- 开始时间：${run.startedAt}`, `- 结束时间：${run.finishedAt ?? '—'}`, `- 生成时间：${generatedAt}`)
+  lines.push('', '## 请求', '', `- 方法：${run.request.method}`, `- 地址：${run.request.url}`, `- 请求头：\`${JSON.stringify(run.request.headers ?? {})}\``, `- 请求体：${run.request.body ?? '无'}`)
+  lines.push('', '## 响应', '', `- 状态码：${run.response?.status ?? '—'}`, `- 耗时：${run.response?.ms ?? 0}ms`, '', '```json', run.response?.bodyPreview ?? '（无响应）', '```')
+  if (assertions.length > 0) {
+    lines.push('', `## 断言（${assertions.filter((item) => item.ok).length}/${assertions.length} 通过）`, '', '| # | 结果 | 位置 | 类型 | 期望 | 实际 | 说明 |', '| --- | --- | --- | --- | --- | --- | --- |')
+    assertions.forEach((item, index) => {
+      lines.push(`| ${index + 1} | ${item.ok ? '✅' : '❌'} | ${item.where} | ${item.type} | ${reportValue(item.expected)} | ${reportValue(item.actual)} | ${item.message} |`)
+    })
+  }
+  if (run.steps.length > 0) {
+    lines.push('', '## 执行步骤', '', '| # | 步骤 | 类型 | 状态 | 状态码 | 耗时 | 错误 |', '| --- | --- | --- | --- | --- | --- | --- |')
+    run.steps.forEach((step) => {
+      lines.push(`| N${step.index + 1} | ${step.name} | ${step.kind} | ${step.status} | ${step.statusCode ?? '—'} | ${step.ms ?? '—'}ms | ${step.error ?? ''} |`)
+    })
+  }
+  if (run.analysis) {
+    lines.push('', '## AI 失败归因', '', `- 摘要：${run.analysis.summary}`, `- 根因：${run.analysis.rootCause}`, '- 证据：', ...run.analysis.evidence.map((item) => `  - ${item}`), '- 建议：', ...run.analysis.suggestions.map((item) => `  - ${item}`), `- 模型：${run.analysis.model}`)
+  }
+  if (defect) lines.push('', '## 关联缺陷', '', `- ${defect.id}（${defect.status} / ${defect.severity}）：${defect.title}`)
+  lines.push('', '## 提取变量', '', '```json', JSON.stringify(run.extracted ?? {}, null, 2), '```')
+  if (run.artifacts.length > 0) lines.push('', '## 证据', '', ...run.artifacts.map((item) => `- ${item}`))
+  if (run.error) lines.push('', '## 错误', '', run.error)
+  return { format, filename: `${run.id}.md`, contentType: 'text/markdown; charset=utf-8', content: lines.join('\n') }
+}
+
 async function collect<T>(table: KvTable<T>): Promise<T[]> {
   const out: T[] = []
   for await (const [, value] of table.entries()) out.push(value)
@@ -910,7 +1017,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.1.2-dev.0',
+        version: '1.1.3-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1004,6 +1111,7 @@ export function apply(ctx: {
           'POST /qa/api/scenarios/:id/execute',
           'GET /qa/api/runs',
           'GET /qa/api/runs/:id',
+          'GET /qa/api/runs/:id/report?format=md|json|html',
           'POST /qa/api/runs/:id/analyze',
           'POST /qa/api/runs/:id/cancel',
           'GET|POST /qa/api/defects',
@@ -1935,6 +2043,18 @@ export function apply(ctx: {
       const item = await runs.get(id)
       if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
       send(res, 200, { ok: true, item })
+      return
+    }
+
+    const reportMatch = /^\/qa\/api\/runs\/(RUN-\d{3,})\/report$/.exec(path)
+    if (method === 'GET' && reportMatch) {
+      const id = reportMatch[1]
+      const item = await runs.get(id)
+      if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
+      const requested = (url.searchParams.get('format') ?? 'md').toLowerCase()
+      const format = requested === 'json' || requested === 'html' ? requested : 'md'
+      const linked = item.defectId ? ((await defects.get(item.defectId)) ?? null) : null
+      send(res, 200, { ok: true, ...buildRunReport(item, linked, format) })
       return
     }
 

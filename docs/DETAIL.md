@@ -77,3 +77,7 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - 路线图与推迟项：`docs/product/roadmap.md`
 - 架构：`docs/architecture/overview.md`
 - 关键决策：`docs/adr/README.md`
+
+### 运行报告导出（v1.1.3）
+
+运行详情抽屉「导出报告」支持 Markdown / JSON / HTML 三种格式，由 host `GET /qa/api/runs/:id/report` 生成，client 直接下载；报告含请求/响应、断言、步骤、AI 归因与关联缺陷。PDF 待 v1.1 后续。

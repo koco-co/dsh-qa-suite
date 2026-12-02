@@ -3138,6 +3138,59 @@ window.__ModuleLoader__.load({
     }
 
     /** 运行记录详情抽屉：请求 / 响应 / 断言明细 / 提取变量 / 错误 + AI 失败归因 + 缺陷闭环。 */
+    /** 触发浏览器下载（运行报告导出：Markdown / JSON / HTML）。 */
+    function downloadFile(filename: string, content: string, mime: string): void {
+      const blob = new Blob([content], { type: mime })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = filename
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      URL.revokeObjectURL(url)
+    }
+
+    /** 运行报告导出区：按格式请求 host 生成报告并下载，不依赖宿主文件系统。 */
+    function ReportExportSection({ run }: { run: RunRecord }): JSX.Element {
+      const [busy, setBusy] = useState<string | null>(null)
+      const [error, setError] = useState<string | null>(null)
+      const formats: Array<{ value: 'md' | 'json' | 'html'; label: string }> = [
+        { value: 'md', label: '导出 Markdown' },
+        { value: 'json', label: '导出 JSON' },
+        { value: 'html', label: '导出 HTML' },
+      ]
+      const exportAs = async (format: 'md' | 'json' | 'html'): Promise<void> => {
+        setBusy(format)
+        setError(null)
+        try {
+          const data = await call(`/qa/api/runs/${encodeURIComponent(run.id)}/report?format=${format}`)
+          downloadFile(String(data.filename ?? `${run.id}.${format}`), String(data.content ?? ''), String(data.contentType ?? 'text/plain'))
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(null)
+        }
+      }
+      return h(
+        DrawerSection,
+        { title: '导出报告' },
+        h(
+          'div',
+          { className: 'qa-row', style: { gap: 8, flexWrap: 'wrap' } },
+          formats.map((item) =>
+            h(
+              'button',
+              { key: item.value, className: 'qa-btn', disabled: busy !== null, onClick: () => exportAs(item.value) },
+              busy === item.value ? '生成中…' : item.label,
+            ),
+          ),
+        ),
+        h('div', { className: 'qa-hint' }, '报告包含请求/响应、断言明细、执行步骤、AI 归因与关联缺陷；PDF 导出在 v1.1 后续版本提供。'),
+        h(ErrorBanner, { error }),
+      )
+    }
+
     function RunDrawer(props: { runId: string; onClose: () => void; onRunChange?: () => void }): JSX.Element {
       const detail = useLoad<{ item: RunRecord }>(() => call(`/qa/api/runs/${props.runId}`), [props.runId])
       const serverRun = detail.data?.item ?? null
@@ -3215,6 +3268,7 @@ window.__ModuleLoader__.load({
               run.error ? h(DrawerSection, { title: '错误信息' }, h('div', { className: 'qa-error' }, run.error)) : null,
               h(AnalysisSection, { run, onChange: applyRun }),
               h(DefectSection, { run, onChange: applyRun }),
+              h(ReportExportSection, { run }),
               h('div', { className: 'qa-hint' }, `开始于 ${nowText(run.startedAt)}${run.finishedAt ? ` · 结束于 ${nowText(run.finishedAt)}` : ''}`),
             ),
       )
