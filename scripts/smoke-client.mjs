@@ -41,7 +41,9 @@ const requireShim = (id) => {
 
 const client = captured.factory(requireShim)
 
+let assertionCount = 0
 const assert = (condition, message) => {
+  assertionCount += 1
   if (!condition) throw new Error(message)
 }
 
@@ -426,9 +428,89 @@ for (const expected of [
   assert(clientBundleText.includes(expected), `web automation UI is missing ${JSON.stringify(expected)}`)
 }
 
+// ── 运行中心：后台执行 / 轮询 / 取消 / 状态筛选 ────────────────────────────
+// 6 种运行状态文案与徽标配色统一由 __qaTest.statusMeta 导出，UI 各处禁止硬编码。
+assert(client.__qaTest && typeof client.__qaTest.statusMeta === 'function', 'client.__qaTest.statusMeta export is missing')
+assert(typeof client.__qaTest.runStatusLabel === 'function', 'client.__qaTest.runStatusLabel export is missing')
+const RUN_STATUS_EXPECT = {
+  queued: '排队中',
+  running: '执行中',
+  passed: '通过',
+  failed: '失败',
+  error: '错误',
+  canceled: '已取消',
+}
+const RUN_STATUS_CLASS_EXPECT = {
+  queued: 'qa-badge-queued',
+  running: 'qa-badge-running',
+  passed: 'qa-badge-confirmed',
+  failed: 'qa-badge-failed',
+  error: 'qa-badge-failed',
+  canceled: 'qa-badge-canceled',
+}
+const badgeClasses = new Set()
+for (const [status, label] of Object.entries(RUN_STATUS_EXPECT)) {
+  const meta = client.__qaTest.statusMeta(status)
+  assert(meta && typeof meta === 'object', `statusMeta(${status}) must return an object`)
+  assert(meta.label === label, `statusMeta(${status}).label expected ${JSON.stringify(label)}, got ${JSON.stringify(meta.label)}`)
+  assert(meta.className === `qa-badge ${RUN_STATUS_CLASS_EXPECT[status]}`, `statusMeta(${status}).className mismatch: ${JSON.stringify(meta.className)}`)
+  assert(client.__qaTest.runStatusLabel(status) === label, `runStatusLabel(${status}) expected ${JSON.stringify(label)}, got ${JSON.stringify(client.__qaTest.runStatusLabel(status))}`)
+  badgeClasses.add(meta.className)
+}
+// 通过 / 失败 / 错误 / 已取消 / 执行中 / 排队中 → 绿 / 红 / 红 / 灰 / 蓝 / 灰蓝，共 5 个不同徽标样式。
+assert(badgeClasses.size === 5, `six statuses should share 5 badge styles (failed/error share red), got ${badgeClasses.size}: ${JSON.stringify([...badgeClasses])}`)
+
+// 「测试报告」页（api:reports）SSR：状态筛选下拉与后台执行入口必须直接可见。
+const renderInitialView = (initialView) => renderToStaticMarkup(React.createElement(mains[0].component, { initialView }))
+const apiReportsHtml = renderInitialView({ moduleId: 'api', pageId: 'reports' })
+for (const expected of [
+  '测试报告',
+  '运行记录',
+  '全部状态',
+  '排队中',
+  '执行中',
+  '通过',
+  '失败',
+  '错误',
+  '已取消',
+  '后台执行',
+  '取消',
+  '刷新',
+  '接口调试',
+]) {
+  assert(apiReportsHtml.includes(expected), `api:reports render is missing ${JSON.stringify(expected)}`)
+}
+assert(!apiReportsHtml.includes('这个页面还没有实现'), 'api:reports must render the real RunsTab')
+assert(!apiReportsHtml.includes('undefined'), 'api:reports leaked undefined values')
+
+// web:report 同样渲染后台执行/取消提示（运行列表可取消、active 时 2s 轮询）。
+for (const expected of ['后台执行', '取消']) {
+  assert(webReportHtml.includes(expected), `web:report render is missing ${JSON.stringify(expected)}`)
+}
+
+// 交互路径 SSR 到不了（勾选后台执行、取消按钮、轮询超时提示），用构建产物断言文案与端点。
+for (const expected of [
+  '后台执行（可离开此页）',
+  '后台执行（',
+  '?async=1',
+  '/cancel',
+  '取消中…',
+  '轮询超时，可到测试报告查看结果',
+  '自动刷新中…',
+  '按运行状态筛选',
+  '&status=',
+  '/qa/api/runs?kind=web&limit=100',
+  '已在后台开始执行',
+  '每 1.5 秒刷新状态',
+  '每 2 秒自动刷新，可取消',
+]) {
+  assert(clientBundleText.includes(expected), `run-center async/cancel UI is missing ${JSON.stringify(expected)}`)
+}
+
 console.log('client smoke ok')
 console.log(`module id: ${captured.id}`)
 console.log(`slots (${registeredSlots.length}): ${registeredSlots.map((slot) => (slot.meta.name === 'main' ? `main:${slot.meta.key}` : `sidebar:${slot.meta.id}`)).join(', ')}`)
 console.log(`sidebar entries: ${sidebars.map((slot) => `${slot.meta.id}@${slot.meta.order}=${slot.meta.label()}`).join(' | ')}`)
-console.log(`rendered bytes: main=${mainHtml.length} icon=${iconMarkup.length}`)
+console.log(`assertions: ${assertionCount}`)
+console.log(`rendered bytes: main=${mainHtml.length} icon=${iconMarkup.length} apiReports=${apiReportsHtml.length}`)
 console.log(`rendered web pages: cases=${webCasesHtml.length} reports=${webReportHtml.length} overview=${webOverviewHtml.length}`)

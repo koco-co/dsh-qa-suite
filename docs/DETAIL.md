@@ -18,14 +18,16 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 
 ## 当前状态（M4 进行中：单入口测试工作台 + 功能测试 + 依赖图谱 + 失败归因/缺陷闭环）
 
-- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v6，JSON per-record），已建
+- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v8，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
-  scenarios/runs/settings/smoke` 表。
+  scenarios/runs/defects/webscripts/settings/smoke` 表。
 - 本地 API：`/qa/api/health`、`/qa/api/bootstrap`、`/qa/api/overview`，M1 资产 CRUD，
   M2 的 `interfaces`（含 `/import` OpenAPI 3 导入去重）、`environments`、
   `/execute`（5 种断言 + JSONPath/Regex 变量提取，仅回环地址）、`runs` 运行记录，
   M3 节点流 `scenarios` CRUD 与 `/qa/api/scenarios/:id/execute`（串行步骤、变量传递、失败即停，
-  逐节点结果写 `Run.steps[]`），M4 功能测试 `function-modules` / `business-rules` 与工作台
+  逐节点结果写 `Run.steps[]`），Web 脚本 `webscripts` 与 `/qa/api/webscripts/:id/execute`（runner 子进程、
+  截图/trace 证据回看），运行中心 `?async=1` 后台执行与 `POST /runs/:id/cancel`（轮询进度/取消/状态筛选，
+  ADR-0021），M4 功能测试 `function-modules` / `business-rules` 与工作台
   显隐配置 `/qa/api/settings`，M4 接口依赖图谱 `/qa/api/dependencies`（由导入的
   `params`/`responseFields` 推断参数流向，只读、待验证；全部 loopback + `X-QA-Token`）。
 - 工作台：单一 sidebar 入口「测试工作台」，顶部模块菜单 + 左侧动态子菜单；设置页管理

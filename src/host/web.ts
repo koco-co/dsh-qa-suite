@@ -19,7 +19,7 @@ export interface WebStepOutcome {
 }
 
 export interface WebOutcome {
-  status: 'passed' | 'failed' | 'error'
+  status: 'passed' | 'failed' | 'error' | 'canceled'
   steps: WebStepOutcome[]
   error: string | null
   artifacts: string[]
@@ -28,6 +28,7 @@ export interface WebOutcome {
 }
 
 export interface WebSpawnSpecLike {
+  signal?: AbortSignal
   argv: readonly string[]
   cwd: string
   stdio: unknown
@@ -53,6 +54,7 @@ export interface RunWebOptions {
   runId: string
   spawn: WebSpawnFn
   resolveExecutable: (command: string) => Promise<string>
+  signal?: AbortSignal
 }
 
 const RUN_ID_RE = /^RUN-\d{3,}$/
@@ -121,6 +123,7 @@ export async function runWebScript(options: RunWebOptions): Promise<WebOutcome> 
   try {
     const nodeExe = await options.resolveExecutable('node')
     const handle = options.spawn({
+      signal: options.signal,
       argv: [nodeExe, runnerPath(), jobPath],
       cwd: pluginRoot(),
       stdio: {
@@ -131,6 +134,9 @@ export async function runWebScript(options: RunWebOptions): Promise<WebOutcome> 
       graceMs: 5000,
     })
     const outcome = await handle.done
+    if (options.signal?.aborted) {
+      return { status: 'canceled', steps: [], error: '执行已取消', artifacts: [], durationMs: Date.now() - startedAt, browser: 'unknown' }
+    }
     const resultPath = join(jobDir, 'result.json')
 
     if (!existsSync(resultPath)) {

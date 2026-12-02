@@ -15,7 +15,7 @@ import { joinUrl, substituteVars } from './http-util.js'
 
 export interface ScenarioOutcome {
   steps: RunStep[]
-  status: 'passed' | 'failed' | 'error'
+  status: 'passed' | 'failed' | 'error' | 'canceled'
   error: string | null
   /** 执行后的完整变量表（环境变量 + 步骤提取），便于排障。 */
   extracted: Record<string, string>
@@ -32,7 +32,7 @@ export interface ScenarioExecRequest {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-export async function executeScenario(spec: ScenarioExecRequest): Promise<ScenarioOutcome> {
+export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortSignal): Promise<ScenarioOutcome> {
   const { scenario, environment, lookupInterface } = spec
   const variables: Record<string, string> = {}
   for (const item of environment.variables) variables[item.key] = item.value
@@ -44,9 +44,19 @@ export async function executeScenario(spec: ScenarioExecRequest): Promise<Scenar
   let totalMs = 0
 
   for (let index = 0; index < scenario.steps.length; index += 1) {
+    if (signal?.aborted) {
+      status = 'canceled'
+      error = '执行已取消'
+      break
+    }
     const step = scenario.steps[index]
     if (step.kind === 'wait') {
       const waitMs = Math.min(step.waitMs, 10_000)
+      if (signal?.aborted) {
+        status = 'canceled'
+        error = '执行已取消'
+        break
+      }
       await sleep(waitMs)
       totalMs += waitMs
       steps.push({
@@ -115,7 +125,24 @@ export async function executeScenario(spec: ScenarioExecRequest): Promise<Scenar
       assertions: step.assertions.length > 0 ? step.assertions : iface.assertions,
       extracts: step.extracts.length > 0 ? step.extracts : iface.extracts,
       timeoutMs: spec.timeoutMs,
-    })
+    }, signal)
+    if (signal?.aborted) {
+      status = 'canceled'
+      error = '执行已取消'
+      steps.push({
+        index,
+        nodeId: step.nodeId,
+        name: step.name,
+        kind: step.kind,
+        status: 'error',
+        statusCode: outcome.status,
+        ms: outcome.ms,
+        assertions: outcome.assertions,
+        extracted: outcome.extracted,
+        error: '执行已取消',
+      })
+      break
+    }
     totalMs += outcome.ms
     for (const [key, value] of Object.entries(outcome.extracted)) variables[key] = value
 

@@ -170,18 +170,32 @@ assertions[], extracts[] }`。`request` 必须给 `interfaceId`，断言/提取�
 |---|---|---|
 | `id` | string | `RUN-001`（实现以 id 为准，旧稿 `number` 字段已废弃） |
 | `projectId` | string | 所属项目 |
-| `environmentId` | string | 使用的环境（快照环境变量） |
-| `kind` | `'case' \| 'batch'` | 单用例 / 批量 |
-| `status` | `'queued' \| 'running' \| 'passed' \| 'failed' \| 'canceled' \| 'error'` | 运行状态 |
-| `startedAt` / `finishedAt` | string? | 时间 |
-| `trigger` | `'manual' \| 'retry'` | 触发方式 |
-| `steps` | array | 节点流/Web 逐节点结果（`index/nodeId/name/kind/status/ms/error` 等） |
+| `kind` | `'debug' \| 'scenario' \| 'web'` | 接口调试 / 节点流 / Web 脚本 |
+| `interfaceId` / `environmentId` | string \| null | 关联接口与执行环境（环境变量运行期展开） |
+| `request` | object | `{ method, url, headers, body }`（scenario 为 `scenario://SCN-###`，web 为 `web://WEB-###`） |
+| `response` | object \| null | `{ status, ms, bodyPreview }`（节点流/Web 为 null，细节在 steps） |
+| `assertions` / `extracted` | array / object | 断言结果明细与提取变量 |
+| `steps` | array | 节点流/Web 逐节点结果（`index/nodeId/name/kind/status/statusCode/ms/assertions/extracted/error`） |
 | `artifacts` | string[] | Web 执行证据相对路径（`screenshots/final.png`、`trace.zip`） |
-| `caseSnapshot` | object | 冻结的用例/场景快照（只读） |
-| `envSnapshot` | object | 冻结的环境（密钥仍为引用） |
-| `stats` | `{ total: number; passed: number; failed: number; durationMs: number }` | 汇总 |
+| `defectId` / `analysis` | string \| null / object \| null | 关联缺陷与 AI 失败归因（ADR-0019） |
+| `status` | `'queued' \| 'running' \| 'passed' \| 'failed' \| 'canceled' \| 'error'` | 运行状态（异步执行见 §3.8.1） |
+| `error` | string \| null | 失败/取消/超时摘要 |
+| `startedAt` / `finishedAt` | string | 时间 |
+| `createdAt` / `updatedAt` / `createdBy` | string | 审计字段 |
 
-### 3.8.1 FunctionModule（功能需求，M4）
+### 3.8.1 运行中心：后台执行、取消与进度
+
+v1.0 提供单次后台执行，不做并发队列（并发队列与 SSE 实时进度推迟 v1.1，见 roadmap）：
+
+- `POST /qa/api/scenarios/:id/execute?async=1`、`POST /qa/api/webscripts/:id/execute?async=1`
+  立即返回 `202 { run }`，`run.status='queued'`；host 在后台把状态推进为 `running`，结束后写终态。
+- `GET /qa/api/runs/:id` 轮询进度；`GET /qa/api/runs?status=&kind=&limit=` 按状态/类型筛选历史。
+- `POST /qa/api/runs/:id/cancel`：`queued`/`running` 可取消，写入 `canceled` 并中断执行
+  （接口/节点流通过 `AbortSignal`，Web 通过 runner 子进程 signal）；已结束的运行返回 422。
+- 接口调试 `/qa/api/execute` 保持同步（调试场景需要立即看结果）；节点流/Web 页面可选择「后台执行」，
+  client 每 1.5–2s 轮询直至终态，期间可取消。重启 DSH 后运行记录仍在（storageDomain per-record）。
+
+### 3.9 FunctionModule（功能需求，M4）
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -192,7 +206,7 @@ assertions[], extracts[] }`。`request` 必须给 `interfaceId`，断言/提取�
 
 列表 DTO 附带 `ruleCount`、`caseCount`（按 `BusinessRule.moduleId` / `TestCase.moduleId` 统计）。
 
-### 3.8.2 BusinessRule（业务规则，M4）
+### 3.10 BusinessRule（业务规则，M4）
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -202,7 +216,7 @@ assertions[], extracts[] }`。`request` 必须给 `interfaceId`，断言/提取�
 | `content` | string | 规则细节、边界与异常说明 |
 | `status` | `'draft' \| 'confirmed'` | 草稿 / 已确认 |
 
-### 3.9 RunResult
+### 3.11 RunResult
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -217,7 +231,7 @@ assertions[], extracts[] }`。`request` 必须给 `interfaceId`，断言/提取�
 `defectId: string | null`（建缺陷后回填）、`analysis: { summary, rootCause, evidence[], suggestions[], model, at } | null`
 （AI 失败归因，见 ADR-0019）。`results` 表在 v1 不建，节点流逐节点结果存 `Run.steps[]`。
 
-### 3.10 Defect
+### 3.12 Defect
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -229,13 +243,13 @@ assertions[], extracts[] }`。`request` 必须给 `interfaceId`，断言/提取�
 状态机 `open→in_progress|resolved`、`in_progress→resolved`、`resolved→closed|open`、`closed` 为终态（ADR-0019）。
 `RunResult.defectId` 回填即 `Run.defectId`。
 
-### 3.11 Setting
+### 3.13 Setting
 
 单条记录（id 固定为 `global`），字段：`ai: { endpoint?: string; model?: string; credentialRef?: string }`、
 `executor: { apiTimeoutMs: number; maxSteps: number }`、`web: { playwrightChannel: 'chrome'; headless: boolean }`、
 `ui: { locale: 'zh' | 'en' }`。密钥同样只存引用。
 
-### 3.12 WebScript
+### 3.14 WebScript
 
 | 字段 | 类型 | 说明 |
 |---|---|---|

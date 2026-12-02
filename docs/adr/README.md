@@ -28,6 +28,7 @@
 | ADR-0019 | 失败归因与缺陷闭环：归因用宿主默认模型（`agentDefaultModel` + `ctx.llm.stream`，temperature 0）在 host 内完成，只输出 JSON 且根因必须引用执行证据、不得建议删/降断言；结果存 `Run.analysis`，不新增表/密钥。缺陷由失败运行派生（同运行仅一个，重复 409），存 `defects` 表（域 v7）并回填 `Run.defectId`；状态机 open→in_progress/resolved、in_progress→resolved、resolved→closed/open，closed 终态。 | 复用用户 DSH 已配置模型可零配置演示；归因必须可追溯才有价值；缺陷与运行强关联才能支撑 F7 闭环；独立 AI key 与独立归因表在 v1 属过度设计 | Accepted（M4 实现） | 2026-12-03 |
 
 | ADR-0020 | Web 执行与证据：host 通过 `ctx.subprocess.spawn` 拉起独立 runner 子进程（`dist/runner/web.cjs`），runner 内用 esbuild 转译 TS 脚本、playwright-core `channel:'chrome'` 无头执行系统 Chrome，开启 tracing、成功/失败截图，结果写 `result.json`；host 复制证据到 `~/.cache/dsh-qa-suite/artifacts/runs/<RUN>/` 并以 `GET /qa/api/artifacts/:runId/<path>?token=` 只读暴露；v1 仅回环地址。 | 隔离浏览器进程避免拖垮 host；证据必须可回看才支撑 F8；复用系统 Chrome 无需下载浏览器；独立 runner 也为后续批量/并行执行留位 | Accepted（M3 实现） | 2026-12-03 |
+| ADR-0021 | 运行中心：节点流/Web 支持 `?async=1` 后台执行，运行先落 `queued` 再由 host 后台推进 `running`→终态；`GET /runs/:id` 轮询进度、`GET /runs?status=&kind=` 筛选历史、`POST /runs/:id/cancel` 用 AbortController（接口/节点流）与 runner 子进程 signal（Web）取消并写 `canceled`；接口调试保持同步执行。并发队列与 SSE 实时进度推迟 v1.1 | F6 要求后台执行/进度刷新/取消且重启后可见；单次后台+轮询是满足验收的最小实现，避免在 v1 引入 jobs 队列的调度/持久化复杂度；接口调试需要即时结果，保持同步 | Accepted（M3 实现） | 2026-12-03 |
 ## 模板（新增大决策时复制）
 
 ```markdown

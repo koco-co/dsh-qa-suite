@@ -164,7 +164,7 @@ export function applyExtracts(extracts: ExtractRule[], input: { bodyText: string
   return out
 }
 
-export async function executeApi(spec: ExecRequest): Promise<ExecOutcome> {
+export async function executeApi(spec: ExecRequest, signal?: AbortSignal): Promise<ExecOutcome> {
   const started = performance.now()
   let url: URL
   try {
@@ -187,11 +187,12 @@ export async function executeApi(spec: ExecRequest): Promise<ExecOutcome> {
   let bodyText = ''
   let error: string | null = null
   try {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs)
     const res = await fetch(url, {
       method,
       headers: spec.headers ?? {},
       body: method === 'GET' || method === 'HEAD' ? undefined : (spec.body ?? undefined),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal,
       redirect: 'follow',
     })
     status = res.status
@@ -202,7 +203,8 @@ export async function executeApi(spec: ExecRequest): Promise<ExecOutcome> {
     }
   } catch (err) {
     const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
-    error = message.includes('aborted') || message.includes('TimeoutError') ? `请求超时（${timeoutMs}ms）` : message
+    if (signal?.aborted) error = '执行已取消'
+    else error = message.includes('aborted') || message.includes('TimeoutError') ? `请求超时（${timeoutMs}ms）` : message
   }
   const ms = performance.now() - started
 

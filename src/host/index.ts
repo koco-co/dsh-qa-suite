@@ -498,6 +498,9 @@ export function apply(ctx: {
     }
   }
 
+  /** 后台运行中的取消控制器：runId -> controller */
+  const activeRuns = new Map<string, AbortController>()
+
   const ready = (async () => {
     try {
       domain = await ctx.storageDomain.open(domainSpec)
@@ -526,6 +529,8 @@ export function apply(ctx: {
   })()
 
   ctx.effect(() => () => {
+    for (const controller of activeRuns.values()) controller.abort()
+    activeRuns.clear()
     disposeTools?.()
     void presetDispose?.()
     void domain?.close?.()
@@ -563,11 +568,12 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '0.7.0-m3',
+        version: '0.7.1-m3',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
         preset: presetState,
+        activeRuns: activeRuns.size,
       })
       return
     }
@@ -656,6 +662,7 @@ export function apply(ctx: {
           'GET /qa/api/runs',
           'GET /qa/api/runs/:id',
           'POST /qa/api/runs/:id/analyze',
+          'POST /qa/api/runs/:id/cancel',
           'GET|POST /qa/api/defects',
           'PATCH /qa/api/defects/:id',
           'GET|POST /qa/api/webscripts',
@@ -1212,6 +1219,77 @@ export function apply(ctx: {
       const env = await environments.get(input.data.environmentId)
       if (!env) throw new HttpError(404, `环境不存在：${input.data.environmentId}`)
 
+      if (url.searchParams.get('async') === '1') {
+        const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+        const createdAt = nowIso()
+        const controller = new AbortController()
+        const stub: Run = {
+          id: runId,
+          projectId: DEFAULT_PROJECT_ID,
+          kind: 'scenario',
+          interfaceId: null,
+          environmentId: env.id,
+          request: { method: 'GET', url: `scenario://${scenario.id}`, headers: {}, body: null },
+          response: null,
+          assertions: [],
+          extracted: {},
+          steps: [],
+          artifacts: [],
+          defectId: null,
+          analysis: null,
+          status: 'queued',
+          error: null,
+          startedAt: createdAt,
+          finishedAt: createdAt,
+          createdAt,
+          updatedAt: createdAt,
+          createdBy: 'human',
+        }
+        await runs.put(runId, stub)
+        activeRuns.set(runId, controller)
+        send(res, 202, { ok: true, run: stub, async: true })
+        void (async () => {
+          const startedAt = nowIso()
+          try {
+            await runs.put(runId, { ...stub, status: 'running', startedAt, updatedAt: startedAt })
+            const outcome = await executeScenario(
+              {
+                scenario,
+                environment: env,
+                lookupInterface: (key) => interfaces.get(key).then((v) => v ?? null),
+                variables: input.data.variables,
+                timeoutMs: input.data.timeoutMs,
+              },
+              controller.signal,
+            )
+            const finishedAt = nowIso()
+            await runs.put(runId, {
+              ...stub,
+              status: outcome.status,
+              error: outcome.error,
+              extracted: outcome.extracted,
+              steps: outcome.steps,
+              startedAt,
+              finishedAt,
+              updatedAt: finishedAt,
+            })
+          } catch (error) {
+            const finishedAt = nowIso()
+            await runs.put(runId, {
+              ...stub,
+              status: controller.signal.aborted ? 'canceled' : 'error',
+              error: controller.signal.aborted ? '执行已取消' : error instanceof Error ? error.message : String(error),
+              startedAt,
+              finishedAt,
+              updatedAt: finishedAt,
+            })
+          } finally {
+            activeRuns.delete(runId)
+          }
+        })()
+        return
+      }
+
       const startedAt = nowIso()
       const outcome = await executeScenario({
         scenario,
@@ -1321,12 +1399,33 @@ export function apply(ctx: {
 
     if (method === 'GET' && path === '/qa/api/runs') {
       const kind = url.searchParams.get('kind')
+      const status = url.searchParams.get('status')
       const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 20) || 20, 1), 100)
       const items = (await collect(runs))
         .filter((item) => !kind || item.kind === kind)
+        .filter((item) => !status || item.status === status)
         .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
         .slice(0, limit)
       send(res, 200, { ok: true, items })
+      return
+    }
+
+    const cancelMatch = /^\/qa\/api\/runs\/(RUN-\d{3,})\/cancel$/.exec(path)
+    if (method === 'POST' && cancelMatch) {
+      const id = cancelMatch[1]
+      const item = await runs.get(id)
+      if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
+      if (item.status !== 'queued' && item.status !== 'running') {
+        throw new HttpError(422, `运行已结束（${item.status}），无法取消`)
+      }
+      const controller = activeRuns.get(id)
+      const canceled: Run = { ...item, status: 'canceled', error: '执行已取消', finishedAt: nowIso(), updatedAt: nowIso() }
+      await runs.put(id, canceled)
+      if (controller) {
+        activeRuns.delete(id)
+        controller.abort()
+      }
+      send(res, 200, { ok: true, item: canceled, canceled: true })
       return
     }
 
@@ -1514,6 +1613,91 @@ export function apply(ctx: {
         for (const [key, value] of Object.entries(body.variables as Record<string, unknown>)) {
           if (typeof value === 'string') variables[key] = value
         }
+      }
+
+      if (url.searchParams.get('async') === '1') {
+        const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+        const createdAt = nowIso()
+        const controller = new AbortController()
+        const stub: Run = {
+          id: runId,
+          projectId: DEFAULT_PROJECT_ID,
+          kind: 'web',
+          interfaceId: null,
+          environmentId,
+          request: { method: 'GET', url: `web://${script.id}`, headers: {}, body: null },
+          response: null,
+          assertions: [],
+          extracted: {},
+          steps: [],
+          artifacts: [],
+          defectId: null,
+          analysis: null,
+          status: 'queued',
+          error: null,
+          startedAt: createdAt,
+          finishedAt: createdAt,
+          createdAt,
+          updatedAt: createdAt,
+          createdBy: 'human',
+        }
+        await runs.put(runId, stub)
+        activeRuns.set(runId, controller)
+        send(res, 202, { ok: true, run: stub, async: true })
+        void (async () => {
+          const startedAt = nowIso()
+          try {
+            await runs.put(runId, { ...stub, status: 'running', startedAt, updatedAt: startedAt })
+            const outcome = await runWebScript({
+              script: script.source,
+              baseUrl,
+              variables,
+              headless: script.headless,
+              timeoutMs: typeof body.timeoutMs === 'number' ? body.timeoutMs : 60_000,
+              runId,
+              spawn: ctx.subprocess!.spawn.bind(ctx.subprocess) as unknown as WebSpawnFn,
+              resolveExecutable: (command) => ctx.subprocess!.resolveExecutable(command),
+              signal: controller.signal,
+            })
+            const finishedAt = nowIso()
+            const status = controller.signal.aborted ? 'canceled' : outcome.status
+            await runs.put(runId, {
+              ...stub,
+              steps: outcome.steps.map((step, index) => ({
+                index,
+                nodeId: `N${index + 1}`,
+                name: step.name,
+                kind: 'web' as const,
+                status: step.status,
+                statusCode: null,
+                ms: step.ms,
+                assertions: [],
+                extracted: {},
+                error: step.error,
+              })),
+              artifacts: outcome.artifacts,
+              status,
+              error: controller.signal.aborted ? '执行已取消' : outcome.error,
+              startedAt,
+              finishedAt,
+              updatedAt: finishedAt,
+            })
+            await webscripts.put(script.id, { ...script, lastRunId: runId, updatedAt: finishedAt })
+          } catch (error) {
+            const finishedAt = nowIso()
+            await runs.put(runId, {
+              ...stub,
+              status: controller.signal.aborted ? 'canceled' : 'error',
+              error: controller.signal.aborted ? '执行已取消' : error instanceof Error ? error.message : String(error),
+              startedAt,
+              finishedAt,
+              updatedAt: finishedAt,
+            })
+          } finally {
+            activeRuns.delete(runId)
+          }
+        })()
+        return
       }
 
       const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')

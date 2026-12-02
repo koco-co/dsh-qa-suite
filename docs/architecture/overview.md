@@ -87,10 +87,11 @@ examples/target/         # 演示靶场（零依赖 Node http）
    interfaces / environments / scenarios / runs / results / defects / webscripts / settings），运行记录用 per-record。
 2. **契约层**：`src/shared/` 定义实体类型、状态机、API DTO、断言 DSL；host/client/runner 共用。
 3. **API 层**：`ctx.webServer.register({ kind: 'prefix', path: '/qa/api' })` 提供 REST；
-   所有非 health/bootstrap 请求带 `X-QA-Token`；`/execute` 同步执行并写 RUN 记录。
-   事件的实时推送（SSE）随 M3 运行中心引入。
-4. **编排层**：M2 的接口调试同步执行（ADR-0014）；M3 起节点流/批量运行写入队列，
-   经 `ctx.jobs` 后台执行，取消/超时由 jobs 管理；定时回归留 v1.1（`ctx.schedule`）。
+   所有非 health/bootstrap 请求带 `X-QA-Token`；接口调试 `/execute` 同步执行并写 RUN 记录；
+   节点流/Web 的 `/execute?async=1` 先落 `queued` 运行再后台推进，`GET /runs/:id` 轮询、
+   `POST /runs/:id/cancel` 取消（ADR-0021）。SSE 实时进度留 v1.1。
+4. **编排层**：v1.0 用 host 内 `AbortController` 管理单次后台运行与取消（ADR-0021），
+   不做并发队列，也暂不接 `ctx.jobs`；批量/并发与定时回归留 v1.1（`ctx.jobs`/`ctx.schedule`）。
 5. **执行层**：接口请求在 host 内 `fetch`（ADR-0014，仅回环地址）；Web 执行（M3，ADR-0020）
    用 `ctx.subprocess.spawn(node dist/runner/web.cjs <job.json>)`，runner 写回 `result.json`
    与截图/trace，host 复制为可回看的证据文件（`/qa/api/artifacts`）。

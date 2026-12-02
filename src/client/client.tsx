@@ -304,6 +304,20 @@ const CSS_TEXT = `
 .qa-evidence-item { border:1px solid #eef0f3; border-radius:9px; background:#fbfcfe; overflow:hidden; display:flex; flex-direction:column; }
 .qa-evidence-img { display:block; width:100%; height:auto; background:#fff; }
 .qa-evidence-caption { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; font-size:11px; color:#6b7280; border-top:1px solid #eef0f3; }
+/* 运行中心：异步执行状态 / 取消 / 后台执行 */
+.qa-badge-queued { background:#eef2ff; color:#4338ca; border-color:#c7d2fe; }
+.qa-badge-running { background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe; }
+.qa-badge-canceled { background:#f3f4f6; color:#6b7280; border-color:#e5e7eb; }
+.qa-btn-danger { color:#b91c1c; border-color:#fecaca; background:#fff; }
+.qa-btn-danger:hover:not(:disabled) { background:#fef2f2; border-color:#fca5a5; }
+.qa-table-actions .qa-btn-danger { color:#b91c1c; }
+.qa-run-live { display:flex; flex-direction:column; gap:8px; padding:12px 16px; }
+.qa-run-live-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 10px; border:1px solid #eef0f3; border-radius:8px; background:#fbfcfe; }
+.qa-run-live-id { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; color:#374151; }
+.qa-run-live-name { flex:1 1 auto; min-width:120px; font-size:12px; color:#374151; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.qa-run-live-time { font-size:11px; color:#8a94a6; }
+.qa-run-live-notice { margin:0 16px 12px; font-size:12px; color:#9a3412; background:#fff7ed; border:1px solid #fed7aa; border-radius:8px; padding:8px 10px; }
+.qa-run-poll-note { font-size:11px; color:#8a94a6; }
 @media (max-width: 980px) {
   .qa-chart-grid { grid-template-columns:1fr; }
   .qa-drawer, .qa-drawer-wide, .qa-drawer-flow { width:100vw; }
@@ -400,7 +414,43 @@ window.__ModuleLoader__.load({
       passed: '通过',
       failed: '失败',
       error: '错误',
+      queued: '排队中',
+      running: '执行中',
+      canceled: '已取消',
     }
+    /** 运行状态徽标配色：排队灰蓝、执行中蓝、通过绿、失败/错误红、已取消灰。 */
+    const RUN_STATUS_CLASS: Record<string, string> = {
+      queued: 'qa-badge-queued',
+      running: 'qa-badge-running',
+      passed: 'qa-badge-confirmed',
+      failed: 'qa-badge-failed',
+      error: 'qa-badge-failed',
+      canceled: 'qa-badge-canceled',
+    }
+    /** 运行中心统一状态映射：所有 run.status 文案与配色都必须经由此函数，禁止各处硬编码。 */
+    function statusMeta(status: string): { label: string; className: string } {
+      const cls =
+        RUN_STATUS_CLASS[status] ??
+        (status === 'draft' ? 'qa-badge-draft' : status === 'confirmed' ? 'qa-badge-confirmed' : 'qa-badge-deprecated')
+      return { label: STATUS_LABEL[status] ?? status, className: `qa-badge ${cls}` }
+    }
+    /** 运行状态文案（表格 / 统计 / 抽屉标题等非徽标场景复用同一映射）。 */
+    function runStatusLabel(status: string): string {
+      return statusMeta(status).label
+    }
+    /** 仍需轮询、可取消的运行状态。 */
+    function isRunActive(status: string | undefined | null): boolean {
+      return status === 'queued' || status === 'running'
+    }
+    /** 测试报告状态筛选下拉：空串代表全部状态，其余标签复用统一映射。 */
+    const RUN_STATUS_FILTERS: Array<{ value: string; label: string }> = [
+      { value: '', label: '全部状态' },
+      ...(['queued', 'running', 'passed', 'failed', 'error', 'canceled'] as const).map((status) => ({
+        value: status,
+        label: runStatusLabel(status),
+      })),
+    ]
+
     const SOURCE_LABEL: Record<string, string> = { openapi: 'OpenAPI', manual: '手工' }
     const CATEGORY_LABEL: Record<string, string> = {
       functional: '功能',
@@ -413,15 +463,99 @@ window.__ModuleLoader__.load({
     const KIND_LABEL: Record<string, string> = { manual: '手工', api: '接口', web: 'Web' }
 
     function Badge({ status }: { status: string }): JSX.Element {
-      const cls =
-        status === 'confirmed' || status === 'passed'
-          ? 'qa-badge-confirmed'
-          : status === 'draft'
-            ? 'qa-badge-draft'
-            : status === 'failed' || status === 'error'
-              ? 'qa-badge-failed'
-              : 'qa-badge-deprecated'
-      return h('span', { className: `qa-badge ${cls}` }, STATUS_LABEL[status] ?? status)
+      const meta = statusMeta(status)
+      return h('span', { className: meta.className }, meta.label)
+    }
+
+    /** 列表里存在未结束运行时按固定间隔重新拉取，结束后自动停止。 */
+    function useAutoRefresh(active: boolean, reload: () => void, intervalMs: number): void {
+      const reloadRef = React.useRef(reload)
+      reloadRef.current = reload
+      useEffect(() => {
+        if (!active) return
+        const timer = setInterval(() => reloadRef.current(), intervalMs)
+        return () => clearInterval(timer)
+      }, [active, intervalMs])
+    }
+
+    interface RunPollingOptions {
+      intervalMs?: number
+      timeoutMs?: number
+      onTimeout?: () => void
+      onError?: (message: string) => void
+    }
+
+    /**
+     * 轮询未结束的运行：每 1.5s 拉取一次 run 详情，直到上层把 id 移出列表（终态）或超时。
+     * 轮询只在 useEffect 内启动，组件卸载/切换页面即清理。
+     */
+    function useRunPolling<T extends RunRecord = RunRecord>(runIds: string[], onUpdate: (run: T) => void, options?: RunPollingOptions): void {
+      const onUpdateRef = React.useRef(onUpdate)
+      onUpdateRef.current = onUpdate
+      const onTimeoutRef = React.useRef(options?.onTimeout)
+      onTimeoutRef.current = options?.onTimeout
+      const onErrorRef = React.useRef(options?.onError)
+      onErrorRef.current = options?.onError
+      const intervalMs = options?.intervalMs ?? 1500
+      const timeoutMs = options?.timeoutMs ?? 300000
+      const idsKey = Array.from(new Set(runIds.filter((id) => Boolean(id)))).join(',')
+      useEffect(() => {
+        if (!idsKey) return
+        const ids = idsKey.split(',')
+        let alive = true
+        let stopped = false
+        const startedAt = Date.now()
+        let timer: ReturnType<typeof setInterval> | null = null
+        const tick = async (): Promise<void> => {
+          if (!alive || stopped) return
+          if (Date.now() - startedAt >= timeoutMs) {
+            stopped = true
+            if (timer) clearInterval(timer)
+            onTimeoutRef.current?.()
+            return
+          }
+          for (const id of ids) {
+            try {
+              const data = await call(`/qa/api/runs/${encodeURIComponent(id)}`)
+              if (!alive || stopped) return
+              const item = data.item as T | undefined
+              if (item) onUpdateRef.current(item)
+            } catch (err) {
+              if (!alive || stopped) return
+              onErrorRef.current?.(err instanceof Error ? err.message : String(err))
+            }
+          }
+        }
+        void tick()
+        timer = setInterval(() => {
+          void tick()
+        }, intervalMs)
+        return () => {
+          alive = false
+          clearInterval(timer)
+        }
+      }, [idsKey, intervalMs, timeoutMs])
+    }
+
+    /** 取消按钮：仅用于 queued/running 行；成功后把终态回传上层，立即停止轮询。 */
+    function RunCancelButton(props: { runId: string; onCanceled: (run: RunRecord) => void; onError?: (message: string) => void }): JSX.Element {
+      const [busy, setBusy] = useState(false)
+      const cancel = async (): Promise<void> => {
+        setBusy(true)
+        try {
+          const data = await call(`/qa/api/runs/${encodeURIComponent(props.runId)}/cancel`, { method: 'POST' })
+          props.onCanceled(data.item as RunRecord)
+        } catch (err) {
+          props.onError?.(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h(
+        'button',
+        { type: 'button', className: 'qa-btn qa-btn-danger', disabled: busy, onClick: () => { void cancel() } },
+        busy ? '取消中…' : '取消',
+      )
     }
 
     function Empty({ text }: { text: string }): JSX.Element {
@@ -1914,7 +2048,11 @@ window.__ModuleLoader__.load({
     type RunItem = RunRecord
 
     function RunsTab(): JSX.Element {
-      const list = useLoad<{ items: RunItem[] }>(() => call('/qa/api/runs?limit=30'), [])
+      const [statusFilter, setStatusFilter] = useState('')
+      const list = useLoad<{ items: RunItem[] }>(
+        () => call(`/qa/api/runs?limit=50${statusFilter ? `&status=${encodeURIComponent(statusFilter)}` : ''}`),
+        [statusFilter],
+      )
       const apis = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
       const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
       const [interfaceId, setInterfaceId] = useState('')
@@ -1924,6 +2062,9 @@ window.__ModuleLoader__.load({
       const [result, setResult] = useState<{ run: RunItem; result: any } | null>(null)
       const [error, setError] = useState<string | null>(null)
       const [detailRunId, setDetailRunId] = useState<string | null>(null)
+      /** 取消后的即时终态：不等下一次拉取就先把该行更新为已取消。 */
+      const [runOverrides, setRunOverrides] = useState<Record<string, RunItem>>({})
+      const [cancelError, setCancelError] = useState<string | null>(null)
 
       const execute = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault()
@@ -1958,12 +2099,18 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const items = list.data?.items ?? []
-      const runStatusLabel: Record<string, string> = { passed: '通过', failed: '失败', error: '错误' }
+      const items = (list.data?.items ?? []).map((item) => runOverrides[item.id] ?? item)
+      /** 存在排队中/执行中的行时每 2s 自动刷新；全部结束后自动停止。 */
+      useAutoRefresh(items.some((item) => isRunActive(item.status)), list.reload, 2000)
+      const applyCanceled = (run: RunItem): void => {
+        setCancelError(null)
+        setRunOverrides((prev) => ({ ...prev, [run.id]: run }))
+        list.reload()
+      }
       return h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
-        h(ErrorBanner, { error: list.error ?? error }),
+        h(ErrorBanner, { error: list.error ?? cancelError ?? error }),
         h(
           'div',
           { className: 'qa-panel' },
@@ -1990,7 +2137,7 @@ window.__ModuleLoader__.load({
                 'div',
                 { className: 'qa-panel-head' },
                 h('h3', null, `执行结果 ${result.run.id}`),
-                h('span', { className: 'qa-badge ' + (result.run.status === 'passed' ? 'qa-badge-confirmed' : 'qa-badge-draft') }, runStatusLabel[result.run.status] ?? result.run.status),
+                h(Badge, { status: result.run.status }),
               ),
               h(
                 'div',
@@ -2007,7 +2154,28 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, `运行记录（${items.length}）`), h('button', { className: 'qa-btn', onClick: () => list.reload() }, '刷新')),
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, `运行记录（${items.length}）`),
+            h(
+              'div',
+              { className: 'qa-table-actions' },
+              h('span', { className: 'qa-hint' }, '节点流 / Web 用例支持「后台执行」，完成后同样出现在此；未结束运行每 2 秒自动刷新，可取消。'),
+              h(
+                'select',
+                {
+                  className: 'qa-select',
+                  value: statusFilter,
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setStatusFilter(event.target.value),
+                  'aria-label': '按运行状态筛选',
+                },
+                RUN_STATUS_FILTERS.map((option) => h('option', { key: option.value, value: option.value }, option.label)),
+              ),
+              items.some((item) => isRunActive(item.status)) ? h('span', { className: 'qa-run-poll-note' }, '自动刷新中…') : null,
+              h('button', { className: 'qa-btn', onClick: () => list.reload() }, '刷新'),
+            ),
+          ),
           items.length > 0
             ? h(
                 'table',
@@ -2026,12 +2194,21 @@ window.__ModuleLoader__.load({
                       h('td', { className: 'qa-mono' }, item.response?.status ?? '—'),
                       h('td', { className: 'qa-mono' }, item.response ? `${item.response.ms}ms` : '—'),
                       h('td', { className: 'qa-hint' }, nowText(item.startedAt)),
-                      h('td', null, h('button', { className: 'qa-btn', onClick: () => setDetailRunId(item.id) }, '查看')),
+                      h(
+                        'td',
+                        null,
+                        h(
+                          'div',
+                          { className: 'qa-table-actions' },
+                          h('button', { className: 'qa-btn', onClick: () => setDetailRunId(item.id) }, '查看'),
+                          isRunActive(item.status) ? h(RunCancelButton, { runId: item.id, onCanceled: applyCanceled, onError: setCancelError }) : null,
+                        ),
+                      ),
                     ),
                   ),
                 ),
               )
-            : h(Empty, { text: '暂无运行记录：选择接口与环境执行一次。' }),
+            : h(Empty, { text: statusFilter ? `没有状态为「${runStatusLabel(statusFilter)}」的运行记录。` : '暂无运行记录：选择接口与环境执行一次。' }),
         ),
         detailRunId ? h(RunDrawer, { runId: detailRunId, onClose: () => setDetailRunId(null), onRunChange: () => list.reload() }) : null,
       )
@@ -2634,9 +2811,16 @@ window.__ModuleLoader__.load({
     }
 
     /** 列表「执行」：选环境执行节点流，展示逐节点执行进度。 */
-    function ScenarioExecuteDrawer(props: { scenario: ScenarioRecord; onClose: () => void; onChanged: () => void }): JSX.Element {
+    function ScenarioExecuteDrawer(props: {
+      scenario: ScenarioRecord
+      onClose: () => void
+      onChanged: () => void
+      /** 后台执行 202 返回后把新 run 交给页面运行列表并关闭抽屉。 */
+      onAsyncStarted: (run: ScenarioRunRecord) => void
+    }): JSX.Element {
       const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
       const [environmentId, setEnvironmentId] = useState('')
+      const [background, setBackground] = useState(false)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
       const [outcome, setOutcome] = useState<ScenarioRunRecord | null>(null)
@@ -2650,10 +2834,16 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setError(null)
         try {
-          const data = await call(`/qa/api/scenarios/${props.scenario.id}/execute`, {
+          const data = await call(`/qa/api/scenarios/${props.scenario.id}/execute${background ? '?async=1' : ''}`, {
             method: 'POST',
             body: JSON.stringify({ environmentId }),
           })
+          if (background) {
+            // 202 立即返回 queued 运行：插入页面后台执行列表，轮询交给页面统一处理。
+            props.onAsyncStarted(data.run as ScenarioRunRecord)
+            props.onClose()
+            return
+          }
           setOutcome(data.run as ScenarioRunRecord)
           props.onChanged()
         } catch (err) {
@@ -2692,10 +2882,23 @@ window.__ModuleLoader__.load({
             h(
               'button',
               { className: 'qa-btn qa-btn-primary', disabled: busy || !environmentId, onClick: () => { void execute() } },
-              busy ? '执行中…' : outcome ? '再次执行' : '执行',
+              busy ? (background ? '启动中…' : '执行中…') : background ? '后台执行' : outcome ? '再次执行' : '执行',
             ),
           ),
+          h(
+            'label',
+            { className: 'qa-check' },
+            h('input', {
+              type: 'checkbox',
+              checked: background,
+              onChange: (event: React.ChangeEvent<HTMLInputElement>) => setBackground(event.target.checked),
+            }),
+            '后台执行（可离开此页）',
+          ),
           h('div', { className: 'qa-hint' }, `${props.scenario.steps.length} 个步骤按顺序执行，遇到失败停止；变量以 {{name}} 替换。`),
+          background
+            ? h('div', { className: 'qa-hint' }, '勾选后立即返回页面，运行在后台排队/执行；可在节点流页「后台执行」中查看状态或取消。')
+            : h('div', { className: 'qa-hint' }, '不勾选为同步执行：需要停留在此抽屉等待结果。'),
         ),
         outcome ? h(DrawerSection, { title: '执行结果' }, h(ScenarioResultView, { data: runToResultData(outcome), envName: envName(outcome.environmentId) })) : null,
       )
@@ -3078,9 +3281,40 @@ window.__ModuleLoader__.load({
       const [executeTarget, setExecuteTarget] = useState<ScenarioRecord | null>(null)
       const [resultTarget, setResultTarget] = useState<ScenarioRecord | null>(null)
       const [error, setError] = useState<string | null>(null)
+      /** 后台执行：本页会话内启动的 run 即时列表；服务端 active 运行在下方合并展示。 */
+      const [bgRuns, setBgRuns] = useState<Record<string, ScenarioRunRecord>>({})
+      const [bgNotice, setBgNotice] = useState<string | null>(null)
 
       const items = list.data?.items ?? []
       const allRuns = runs.data?.items ?? []
+      // 后台执行面板：服务端未结束的节点流运行 + 本页刚启动的运行（保留已取消/完成行做即时反馈）。
+      const liveById = new Map<string, ScenarioRunRecord>()
+      for (const run of allRuns) if (isRunActive(run.status)) liveById.set(run.id, run)
+      for (const run of Object.values(bgRuns)) liveById.set(run.id, run)
+      const liveRuns = Array.from(liveById.values()).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))
+      const liveIds = liveRuns.filter((run) => isRunActive(run.status)).map((run) => run.id)
+      useRunPolling<ScenarioRunRecord>(
+        liveIds,
+        (run) => {
+          setBgRuns((prev) => ({ ...prev, [run.id]: run }))
+          if (!isRunActive(run.status)) runs.reload()
+        },
+        {
+          intervalMs: 1500,
+          timeoutMs: 300000,
+          onTimeout: () => setBgNotice('轮询超时，可到测试报告查看结果'),
+        },
+      )
+      const onAsyncStarted = (run: ScenarioRunRecord): void => {
+        setBgRuns((prev) => ({ ...prev, [run.id]: run }))
+        setBgNotice(null)
+        runs.reload()
+      }
+      const onCanceledRun = (run: ScenarioRunRecord): void => {
+        setBgRuns((prev) => ({ ...prev, [run.id]: run }))
+        setBgNotice(null)
+        runs.reload()
+      }
       const confirmed = items.filter((item) => item.status === 'confirmed').length
       const weekStart = Date.now() - 7 * 24 * 60 * 60 * 1000
       const weekRuns = allRuns.filter((run) => {
@@ -3130,6 +3364,45 @@ window.__ModuleLoader__.load({
           h(StatCard, { label: '已确认', value: confirmed, hint: '草稿确认后生效' }),
           h(StatCard, { label: '近 7 天执行次数', value: weekRuns.length, hint: '按开始时间统计' }),
         ),
+        liveRuns.length > 0
+          ? h(
+              'div',
+              { className: 'qa-panel' },
+              h(
+                'div',
+                { className: 'qa-panel-head' },
+                h('h3', null, `后台执行（${liveRuns.length}）`),
+                h('span', { className: 'qa-run-poll-note' }, liveIds.length > 0 ? '每 1.5 秒刷新状态' : '已结束'),
+              ),
+              bgNotice ? h('div', { className: 'qa-run-live-notice' }, bgNotice) : null,
+              h(
+                'div',
+                { className: 'qa-run-live' },
+                liveRuns.map((run) => {
+                  const url = run.request?.url ?? ''
+                  const scenarioId = url.startsWith('scenario://') ? url.slice('scenario://'.length) : ''
+                  const scenarioName = items.find((item) => item.id === scenarioId)?.name ?? scenarioId
+                  return h(
+                    'div',
+                    { key: run.id, className: 'qa-run-live-row' },
+                    h('span', { className: 'qa-run-live-id' }, run.id),
+                    h('span', { className: 'qa-run-live-name' }, scenarioName || '—'),
+                    h(Badge, { status: run.status }),
+                    h('span', { className: 'qa-run-live-time' }, `开始于 ${nowText(run.startedAt)}`),
+                    isRunActive(run.status)
+                      ? h(RunCancelButton, {
+                          runId: run.id,
+                          onCanceled: (canceled) => onCanceledRun(canceled as ScenarioRunRecord),
+                          onError: setBgNotice,
+                        })
+                      : null,
+                  )
+                }),
+              ),
+            )
+          : bgNotice
+            ? h('div', { className: 'qa-run-live-notice' }, bgNotice)
+            : null,
         h(
           'div',
           { className: 'qa-panel' },
@@ -3184,7 +3457,14 @@ window.__ModuleLoader__.load({
               onChanged: reloadAll,
             })
           : null,
-        executeTarget ? h(ScenarioExecuteDrawer, { scenario: executeTarget, onClose: () => setExecuteTarget(null), onChanged: reloadAll }) : null,
+        executeTarget
+          ? h(ScenarioExecuteDrawer, {
+              scenario: executeTarget,
+              onClose: () => setExecuteTarget(null),
+              onChanged: reloadAll,
+              onAsyncStarted,
+            })
+          : null,
         resultTarget
           ? h(ScenarioResultDrawer, {
               scenario: resultTarget,
@@ -3325,7 +3605,7 @@ window.__ModuleLoader__.load({
       return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`
     }
 
-    const webStatusText = (status: string | null | undefined): string => (status ? STATUS_LABEL[status] ?? status : '未执行')
+    const webStatusText = (status: string | null | undefined): string => (status ? runStatusLabel(status) : '未执行')
 
     const webRunMs = (run: RunRecord): number | null => {
       if (!run.finishedAt) return null
@@ -3663,10 +3943,13 @@ window.__ModuleLoader__.load({
       environments: EnvItem[]
       onClose: () => void
       onFinished: () => void
+      /** 后台执行 202 返回后把新 run 交给报告页运行列表并关闭抽屉。 */
+      onAsyncStarted: (run: WebRun) => void
     }): JSX.Element {
       const token = useArtifactToken()
       const [environmentId, setEnvironmentId] = useState(props.environments[0]?.id ?? '')
       const [baseUrl, setBaseUrl] = useState(props.environments.length === 0 ? WEB_DEFAULT_BASE_URL : '')
+      const [background, setBackground] = useState(false)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
       const [run, setRun] = useState<WebRun | null>(null)
@@ -3680,10 +3963,16 @@ window.__ModuleLoader__.load({
           const body: Record<string, unknown> = { timeoutMs: 60_000 }
           if (environmentId) body.environmentId = environmentId
           if (!environmentId) body.baseUrl = baseUrl.trim() || WEB_DEFAULT_BASE_URL
-          const data = await call(`/qa/api/webscripts/${props.script.id}/execute`, {
+          const data = await call(`/qa/api/webscripts/${props.script.id}/execute${background ? '?async=1' : ''}`, {
             method: 'POST',
             body: JSON.stringify(body),
           })
+          if (background) {
+            // 202 立即返回 queued 运行：交给「测试报告」后台列表统一轮询 / 取消。
+            props.onAsyncStarted((data?.run ?? null) as WebRun)
+            props.onClose()
+            return
+          }
           setRun((data?.run ?? null) as WebRun | null)
           setResult((data?.result ?? null) as WebExecuteResult | null)
           props.onFinished()
@@ -3731,12 +4020,25 @@ window.__ModuleLoader__.load({
               `将使用环境 ${selectedEnv ? selectedEnv.name : ''} 的 baseUrl：${selectedEnv ? selectedEnv.baseUrl : ''}`,
             ),
         h(
+          'label',
+          { className: 'qa-check' },
+          h('input', {
+            type: 'checkbox',
+            checked: background,
+            onChange: (event: React.ChangeEvent<HTMLInputElement>) => setBackground(event.target.checked),
+          }),
+          '后台执行（可离开此页）',
+        ),
+        background
+          ? h('div', { className: 'qa-hint' }, '勾选后立即返回「自动化用例」，运行在后台排队/执行；可在「测试报告」查看进度或取消。')
+          : h('div', { className: 'qa-hint' }, '不勾选为同步执行：需要停留在此抽屉等待 Playwright 结果。'),
+        h(
           'div',
           { className: 'qa-form-actions' },
           h(
             'button',
             { type: 'button', className: 'qa-btn qa-btn-primary', onClick: () => void execute(), disabled: busy },
-            busy ? '执行中…' : '开始执行',
+            busy ? (background ? '启动中…' : '执行中…') : background ? '后台执行' : '开始执行',
           ),
         ),
       )
@@ -3791,13 +4093,15 @@ window.__ModuleLoader__.load({
     /** 「自动化用例」页：脚本列表 + 新建/查看/编辑 + 执行抽屉。 */
     function WebCasesPage(): JSX.Element {
       const scriptsQuery = useLoad<{ items: WebScript[] }>(() => call('/qa/api/webscripts?limit=100'), [])
-      const runsQuery = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?limit=100'), [])
+      const runsQuery = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?kind=web&limit=100'), [])
       const envsQuery = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
       const [editor, setEditor] = useState<{ scriptId: string | null; readOnly: boolean } | null>(null)
       const [execScript, setExecScript] = useState<WebScript | null>(null)
+      /** 后台执行启动后的提示：报告页会轮询同一运行，这里只提示入口。 */
+      const [bgNotice, setBgNotice] = useState<string | null>(null)
       const scripts = scriptsQuery.data?.items ?? []
       const environments = envsQuery.data?.items ?? []
-      // host 的 /runs?kind= 目前会忽略参数，统一取 100 条后在前端过滤，兼容两种实现。
+      // host 已支持 kind 过滤；再在前端兜底过滤，兼容旧 host。
       const webRuns = (runsQuery.data?.items ?? []).filter((item) => item.kind === 'web')
       const refresh = (): void => {
         scriptsQuery.reload()
@@ -3808,6 +4112,8 @@ window.__ModuleLoader__.load({
         webRuns.find((item) => item.id === script.lastRunId) ??
         webRuns.find((item) => webRunScriptId(item) === script.id) ??
         null
+      /** 列表里有排队/执行中的 Web 运行就每 2s 刷新，结束后自动停止。 */
+      useAutoRefresh(webRuns.some((item) => isRunActive(item.status)), runsQuery.reload, 2000)
 
       const list = scriptsQuery.loading
         ? h('div', { className: 'qa-empty' }, '加载中…')
@@ -3906,6 +4212,7 @@ window.__ModuleLoader__.load({
           ),
         ),
         h(ErrorBanner, { error: runsQuery.error || envsQuery.error }),
+        bgNotice ? h('div', { className: 'qa-run-live-notice', style: { margin: '0 0 12px' } }, bgNotice) : null,
         h(
           'div',
           { className: 'qa-panel' },
@@ -3936,6 +4243,10 @@ window.__ModuleLoader__.load({
               environments,
               onClose: () => setExecScript(null),
               onFinished: refresh,
+              onAsyncStarted: (run) => {
+                setBgNotice(`已在后台开始执行 ${run.id}，可到「测试报告」查看进度或取消。`)
+                refresh()
+              },
             })
           : null,
       )
@@ -3987,16 +4298,38 @@ window.__ModuleLoader__.load({
 
     /** 「测试报告」页：kind=web 运行列表 + 通过率 KPI + 运行详情抽屉。 */
     function WebReportPage(): JSX.Element {
-      const runsQuery = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?limit=100'), [])
+      const runsQuery = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?kind=web&limit=100'), [])
       const scriptsQuery = useLoad<{ items: WebScript[] }>(() => call('/qa/api/webscripts?limit=100'), [])
       const token = useArtifactToken()
       const [detailId, setDetailId] = useState<string | null>(null)
-      const runs = (runsQuery.data?.items ?? []).filter((item) => item.kind === 'web')
+      /** 取消后的即时终态，先更新行再等列表刷新。 */
+      const [runOverrides, setRunOverrides] = useState<Record<string, RunRecord>>({})
+      const [cancelError, setCancelError] = useState<string | null>(null)
+      const runs = (runsQuery.data?.items ?? [])
+        .filter((item) => item.kind === 'web')
+        .map((item) => runOverrides[item.id] ?? item)
       const scripts = scriptsQuery.data?.items ?? []
-      const passed = runs.filter((item) => item.status === 'passed').length
-      const failed = runs.filter((item) => item.status === 'failed' || item.status === 'error').length
-      const passRate = runs.length > 0 ? `${Math.round((passed / runs.length) * 100)}%` : '—'
+      const settled = runs.filter((item) => item.status === 'passed' || item.status === 'failed' || item.status === 'error')
+      const passed = settled.filter((item) => item.status === 'passed').length
+      const failed = settled.filter((item) => item.status === 'failed' || item.status === 'error').length
+      const passRate = settled.length > 0 ? `${Math.round((passed / settled.length) * 100)}%` : '—'
       const lastRun = runs[0] ?? null
+      /** 存在排队中/执行中的 Web 运行，每 2s 自动刷新列表；全部结束后停止。 */
+      useAutoRefresh(runs.some((item) => isRunActive(item.status)), runsQuery.reload, 2000)
+      /** 同时在 1.5s 粒度轮询单条运行，逐步骤结果填充后立即反映到列表和详情。 */
+      const activeRunIds = runs.filter((item) => isRunActive(item.status)).map((item) => item.id)
+      const [pollNotice, setPollNotice] = useState<string | null>(null)
+      useRunPolling(activeRunIds, (run) => setRunOverrides((prev) => ({ ...prev, [run.id]: run })), {
+        intervalMs: 1500,
+        timeoutMs: 300000,
+        onTimeout: () => setPollNotice('轮询超时，可点击「刷新」查看最新结果'),
+      })
+      const applyCanceled = (run: RunRecord): void => {
+        setCancelError(null)
+        setPollNotice(null)
+        setRunOverrides((prev) => ({ ...prev, [run.id]: run }))
+        runsQuery.reload()
+      }
 
       const table = runsQuery.loading
         ? h('div', { className: 'qa-empty' }, '加载中…')
@@ -4037,9 +4370,14 @@ window.__ModuleLoader__.load({
                         'td',
                         null,
                         h(
-                          'button',
-                          { type: 'button', className: 'qa-link', onClick: () => setDetailId(run.id) },
-                          '查看',
+                          'div',
+                          { className: 'qa-table-actions' },
+                          h(
+                            'button',
+                            { type: 'button', className: 'qa-link', onClick: () => setDetailId(run.id) },
+                            '查看',
+                          ),
+                          isRunActive(run.status) ? h(RunCancelButton, { runId: run.id, onCanceled: applyCanceled, onError: setCancelError }) : null,
                         ),
                       ),
                     ),
@@ -4064,10 +4402,11 @@ window.__ModuleLoader__.load({
           h(StatCard, { label: '失败与错误', value: failed, hint: '打开详情查看步骤与证据' }),
           h(StatCard, {
             label: '最近执行',
-            value: lastRun ? (lastRun.status === 'passed' ? '通过' : '未通过') : '—',
+            value: lastRun ? runStatusLabel(lastRun.status) : '—',
             hint: lastRun ? nowText(lastRun.startedAt) : '暂无运行',
           }),
         ),
+        cancelError ? h(ErrorBanner, { error: cancelError }) : null,
         h(
           'div',
           { className: 'qa-panel' },
@@ -4075,8 +4414,19 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'qa-panel-head' },
             h('h3', null, 'Web 运行记录'),
-            h('span', { className: 'qa-hint' }, `共 ${runs.length} 条`),
+            h(
+              'div',
+              { className: 'qa-table-actions' },
+              runs.some((item) => isRunActive(item.status)) ? h('span', { className: 'qa-run-poll-note' }, '自动刷新中…') : null,
+              h('span', { className: 'qa-hint' }, `共 ${runs.length} 条 · 支持后台执行与取消`),
+              h(
+                'button',
+                { className: 'qa-btn', onClick: () => { setPollNotice(null); runsQuery.reload() } },
+                '刷新',
+              ),
+            ),
           ),
+          pollNotice ? h('div', { className: 'qa-hint', style: { padding: '0 16px 10px' } }, pollNotice) : null,
           table,
         ),
         detailId ? h(WebRunDrawer, { runId: detailId, token, onClose: () => setDetailId(null) }) : null,
@@ -4110,7 +4460,7 @@ window.__ModuleLoader__.load({
         const bucket = days.find((day) => day.key === dayKey(date))
         if (!bucket) continue
         if (item.status === 'passed') bucket.passed += 1
-        else bucket.failed += 1
+        else if (item.status === 'failed' || item.status === 'error') bucket.failed += 1
       }
       return days
     }
@@ -4121,22 +4471,31 @@ window.__ModuleLoader__.load({
       const apis = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
       const counts = overview.data?.counts
       const items = runs.data?.items ?? []
-      const passed = items.filter((item) => item.status === 'passed').length
-      const failed = items.length - passed
-      const passRate = items.length > 0 ? `${((passed / items.length) * 100).toFixed(1)}%` : '—'
-      const days = buildWeekTrend(items)
+      // 排队中/执行中还没有最终结果、已取消没有结论，都不参与通过率、趋势与环形图的统计。
+      const finished = items.filter((item) => !isRunActive(item.status))
+      const settled = finished.filter((item) => item.status === 'passed' || item.status === 'failed' || item.status === 'error')
+      const passed = settled.filter((item) => item.status === 'passed').length
+      const failed = settled.length - passed
+      const passRate = settled.length > 0 ? `${((passed / settled.length) * 100).toFixed(1)}%` : '—'
+      const days = buildWeekTrend(settled)
       const trendTotal = days.reduce((sum, day) => sum + day.passed + day.failed, 0)
       const trendMax = Math.max(1, ...days.map((day) => day.passed + day.failed))
-      const passRatio = items.length > 0 ? passed / items.length : 0
-      const failRatio = items.length > 0 ? failed / items.length : 0
+      const passRatio = settled.length > 0 ? passed / settled.length : 0
+      const failRatio = settled.length > 0 ? failed / settled.length : 0
       const donutRadius = 44
       const donutCircumference = 2 * Math.PI * donutRadius
       const apiMap = new Map((apis.data?.items ?? []).map((api) => [api.id, api]))
       const activity = items.slice(0, 10)
+      useAutoRefresh(items.some((item) => isRunActive(item.status)), runs.reload, 3000)
       const runName = (run: RunItem): string => {
         const api = run.interfaceId ? apiMap.get(run.interfaceId) : undefined
-        return api ? `${api.id} ${api.method} ${api.path}` : `${run.id} ${run.request.method} ${run.request.url}`
+        if (api) return `${api.id} ${api.method} ${api.path}`
+        const url = run.request?.url ?? ''
+        if (url.startsWith('scenario://')) return `${run.id} 节点流 ${url.slice('scenario://'.length)}`
+        if (url.startsWith('web://')) return `${run.id} Web 用例 ${url.slice('web://'.length)}`
+        return url ? `${run.id} ${run.request?.method ?? ''} ${url}`.trim() : run.id
       }
+      const runKindLabel = (run: RunItem): string => (run.kind === 'scenario' ? '节点流' : run.kind === 'web' ? 'Web 用例' : '接口调试')
       return h(
         'div',
         { className: 'qa-stack' },
@@ -4146,7 +4505,7 @@ window.__ModuleLoader__.load({
           { className: 'qa-grid' },
           h(StatCard, { label: '接口数量', value: counts ? counts.interfaces : '—', hint: '已登记的接口' }),
           h(StatCard, { label: '执行次数', value: counts ? counts.runs : '—', hint: '累计执行记录' }),
-          h(StatCard, { label: '执行通过率', value: passRate, hint: items.length > 0 ? `最近 ${items.length} 次运行` : '暂无执行记录' }),
+          h(StatCard, { label: '执行通过率', value: passRate, hint: settled.length > 0 ? `最近 ${settled.length} 次运行` : '暂无执行记录' }),
           h(StatCard, { label: '测试环境数', value: counts ? counts.environments : '—', hint: '已配置的测试环境' }),
         ),
         h(
@@ -4158,8 +4517,8 @@ window.__ModuleLoader__.load({
             h('div', { className: 'qa-panel-head' }, h('h3', null, '回放执行趋势'), h('span', { className: 'qa-hint' }, '最近 7 天 · 按开始日期统计')),
             runs.loading
               ? h(Empty, { text: '加载中…' })
-              : items.length === 0
-                ? h(Empty, { text: '暂无回放数据' })
+              : finished.length === 0
+                ? h(Empty, { text: items.length > 0 ? '排队中/执行中的运行结束后会出现在趋势中' : '暂无回放数据' })
                 : trendTotal === 0
                   ? h(Empty, { text: '最近 7 天暂无回放数据' })
                   : h(
@@ -4240,8 +4599,8 @@ window.__ModuleLoader__.load({
                             transform: 'rotate(-90 66 66)',
                           })
                         : null,
-                      h('text', { x: 66, y: 64, textAnchor: 'middle', fontSize: 22, fontWeight: 600, fill: '#1f2328' }, String(items.length)),
-                      h('text', { x: 66, y: 82, textAnchor: 'middle', fontSize: 11, fill: '#6b7280' }, '回放次数'),
+                      h('text', { x: 66, y: 64, textAnchor: 'middle', fontSize: 22, fontWeight: 600, fill: '#1f2328' }, String(settled.length)),
+                      h('text', { x: 66, y: 82, textAnchor: 'middle', fontSize: 11, fill: '#6b7280' }, '已完成回放'),
                     ),
                     h(
                       'div',
@@ -4276,7 +4635,7 @@ window.__ModuleLoader__.load({
                       'tr',
                       { key: run.id },
                       h('td', null, h('span', { className: 'qa-mono' }, runName(run))),
-                      h('td', { className: 'qa-hint' }, '接口调试'),
+                      h('td', { className: 'qa-hint' }, runKindLabel(run)),
                       h('td', null, h(Badge, { status: run.status })),
                       h('td', { className: 'qa-hint' }, nowText(run.startedAt)),
                     ),
@@ -5601,6 +5960,8 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots', 'locale'],
+      /** 仅用于脚本冒烟：无副作用地导出运行状态文案/样式映射，便于断言 6 种状态覆盖。 */
+      __qaTest: { statusMeta, runStatusLabel },
       apply(ctx: any): void {
         ensureStyle(document)
         ctx.effect(() => ctx.locale.register('qa-suite', dictionaries))

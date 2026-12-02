@@ -334,8 +334,62 @@ expect(
   `节点流逐节点结果错误：${JSON.stringify(scenarioRun.body.run.steps)}`,
 )
 expect(scenarioRun.body.run.extracted.domain === 'qa_suite', `节点流变量传递错误：${JSON.stringify(scenarioRun.body.run.extracted)}`)
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const pollRun = async (runId) => {
+  for (let i = 0; i < 50; i += 1) {
+    const got = await api(`/qa/api/runs/${runId}`)
+    if (got.body.item && !['queued', 'running'].includes(got.body.item.status)) return got.body.item
+    await sleep(100)
+  }
+  throw new Error(`运行 ${runId} 轮询超时`)
+}
+const asyncScenario = await api('/qa/api/scenarios/SCN-001/execute?async=1', {
+  method: 'POST',
+  body: JSON.stringify({ environmentId: 'ENV-001' }),
+})
+expect(
+  asyncScenario.status === 202 && asyncScenario.body.run.status === 'queued',
+  `异步节点流应 202 queued：${JSON.stringify(asyncScenario.body)}`,
+)
+const asyncScenarioDone = await pollRun(asyncScenario.body.run.id)
+expect(asyncScenarioDone.status === 'passed' && asyncScenarioDone.steps.length === 3, `异步节点流未通过：${JSON.stringify(asyncScenarioDone)}`)
+
+const slowScenario = await api('/qa/api/scenarios', {
+  method: 'POST',
+  body: JSON.stringify({
+    name: '可取消节点流',
+    steps: [
+      { kind: 'wait', waitMs: 1500, name: '等待 1.5s' },
+      { kind: 'request', interfaceId: 'API-005', name: '健康检查' },
+    ],
+  }),
+})
+expect(slowScenario.status === 200 && slowScenario.body.item.id === 'SCN-002', `可取消节点流创建失败：${JSON.stringify(slowScenario.body)}`)
+const cancelTarget = await api('/qa/api/scenarios/SCN-002/execute?async=1', {
+  method: 'POST',
+  body: JSON.stringify({ environmentId: 'ENV-001' }),
+})
+expect(cancelTarget.status === 202, `可取消节点流异步启动失败：${JSON.stringify(cancelTarget.body)}`)
+const canceled = await api(`/qa/api/runs/${cancelTarget.body.run.id}/cancel`, { method: 'POST' })
+expect(
+  canceled.status === 200 && canceled.body.item.status === 'canceled',
+  `取消运行失败：${JSON.stringify(canceled.body)}`,
+)
+const canceledAgain = await api(`/qa/api/runs/${cancelTarget.body.run.id}/cancel`, { method: 'POST' })
+expect(canceledAgain.status === 422, `重复取消应 422，实际 ${canceledAgain.status}`)
+const canceledList = await api('/qa/api/runs?status=canceled&limit=10')
+expect(
+  canceledList.body.items.some((item) => item.id === cancelTarget.body.run.id),
+  `按状态筛选未返回取消运行：${JSON.stringify(canceledList.body.items.map((item) => item.id))}`,
+)
 const scenarioList = await api('/qa/api/scenarios?limit=10')
-expect(scenarioList.body.items.length === 1, `节点流列表错误：${JSON.stringify(scenarioList.body)}`)
+expect(
+  scenarioList.body.items.length === 2 &&
+    scenarioList.body.items.some((item) => item.id === 'SCN-001') &&
+    scenarioList.body.items.some((item) => item.id === 'SCN-002'),
+  `节点流列表错误：${JSON.stringify(scenarioList.body)}`,
+)
 const badScenario = await api('/qa/api/scenarios', {
   method: 'POST',
   body: JSON.stringify({ name: '坏节点流', steps: [{ kind: 'request' }] }),
@@ -514,21 +568,33 @@ const artifactTraversal = await fetch(
 )
 expect(artifactTraversal.status >= 400, `路径穿越应被拒绝，实际 ${artifactTraversal.status}`)
 
+const webAsync = await api('/qa/api/webscripts/WEB-001/execute?async=1', {
+  method: 'POST',
+  body: JSON.stringify({ baseUrl: 'http://127.0.0.1:4173' }),
+})
+expect(webAsync.status === 202 && webAsync.body.run.status === 'queued', `异步 Web 执行应 202 queued：${JSON.stringify(webAsync.body)}`)
+const webAsyncDone = await pollRun(webAsync.body.run.id)
+expect(
+  webAsyncDone.status === 'passed' && webAsyncDone.artifacts.length === 2,
+  `异步 Web 执行未通过：${JSON.stringify(webAsyncDone)}`,
+)
+
 const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '0.7.0-m3' &&
+  health2.body.version === '0.7.1-m3' &&
     health2.body.tools.count === 17 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
     health2.body.storage.tables.runs >= 2 &&
-    health2.body.storage.tables.scenarios === 1 &&
+    health2.body.storage.tables.scenarios === 2 &&
     health2.body.storage.tables.functionModules === 1 &&
     health2.body.storage.tables.businessRules === 1 &&
     health2.body.storage.tables.defects === 2,
   `health 工具/preset 状态错误：${JSON.stringify({ tools: health2.body.tools, preset: health2.body.preset, tables: health2.body.storage.tables })}`,
 )
+expect(health2.body.activeRuns === 0, `health.activeRuns 应为 0，实际 ${health2.body.activeRuns}`)
 
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })
@@ -544,4 +610,5 @@ console.log(`- deps: 接口=${dep.stats.registeredInterfaces} 关联=${dep.stats
 console.log(`- m3: scenario=${scenario.body.item.id} steps=${scenarioRun.body.run.steps.length} status=${scenarioRun.body.run.status} 变量=${scenarioRun.body.run.extracted.domain}`)
 console.log(`- m4b: 归因=${analysis.body.analysis.rootCause.slice(0, 12)}… 缺陷=${defect.body.item.id}→${defectClosed.body.item.status} 工具建缺陷=${toolDefect.item.id}`)
 console.log(`- m3b: webscript=${ws.body.item.id} run=${webRunId} status=${webRun.body.run.status} artifacts=${webRun.body.run.artifacts.join(',')}`)
+console.log(`- m3c: 异步节点流=${asyncScenarioDone.id} 取消=${canceled.body.item.id} 异步Web=${webAsyncDone.id}`)
 console.log(`- m2: import=${imported.body.imported} 环境=${env.body.item.id} runs=${runsList.body.items.length} 非回环被拒=${blocked.body.result.error ? 'yes' : 'no'} 5断言=${jp.body.result.assertions.length}/提取=${Object.keys(jp.body.run.extracted).join(',')}`)
