@@ -1,12 +1,12 @@
 /**
  * Client render smoke test (no browser, no DOM).
  *
- * Loads the real `src/client/client.js` module through a fake ModuleLoader,
- * applies it to a fake client context, captures the registered page and
- * renders it with React's server renderer. This catches module-evaluation and
+ * Loads the built `dist/client/client.js` module through a fake ModuleLoader,
+ * applies it to a fake client context, captures the registered page and renders
+ * it with React's server renderer. This catches module-evaluation and
  * render-path mistakes without needing the authenticated DSH web GUI.
  *
- * Run: node scripts/smoke-client.mjs
+ * Run: pnpm build && node scripts/smoke-client.mjs
  */
 
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -22,13 +22,18 @@ globalThis.window = {
   },
 }
 
-await import('../src/client/client.js')
+// 极简 document 桩：样式注入只用到这三个方法。
+globalThis.document = {
+  getElementById: () => null,
+  createElement: () => ({ id: '', textContent: '' }),
+  head: { appendChild: () => undefined },
+}
 
-class ExportSymbol extends Error {}
+await import('../dist/client/client.js')
 
 const requireShim = (id) => {
   if (id === 'react') return React
-  throw new ExportSymbol(`unexpected require(${JSON.stringify(id)}) in client factory`)
+  throw new Error(`unexpected require(${JSON.stringify(id)}) in client factory`)
 }
 
 const exports = captured.factory(requireShim)
@@ -88,10 +93,9 @@ if (!page) throw new Error('main panel component was not registered')
 
 const html = renderToStaticMarkup(React.createElement(page, { t: ctx.locale.bind() }))
 
-for (const expected of ['AI 测试平台', 'M0 骨架', '本地 API', '存储域 qa_suite', '运行存储冒烟']) {
+for (const expected of ['AI 测试平台', '概览', '知识库', '测试点', '用例', 'v0.1.0-dev · M1']) {
   if (!html.includes(expected)) throw new Error(`rendered HTML is missing ${JSON.stringify(expected)}`)
 }
-if (!html.includes('M0')) throw new Error('rendered HTML is missing the M0 note')
 
 console.log('client smoke ok')
 console.log(`module id: ${captured.id}`)

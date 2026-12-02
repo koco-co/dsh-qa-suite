@@ -1,6 +1,6 @@
-# 数据模型（v1 草案）
+# 数据模型（v1）
 
-> 状态：草案，待评审（2026-12-02）｜适用版本：v1.0｜依据：ADR-0004、ADR-0011，Round 3 Q23–Q26 已确认原则
+> 状态：已确认（2026-12-02 评审通过）｜适用版本：v1.0｜依据：ADR-0004、ADR-0011，Round 3 Q23–Q26 已确认原则
 > 存储实现：DSH `storageDomain('qa_suite')`，`layout: 'per-record'`（ADR-0004）；本文件只定义契约，
 > 代码契约放 `src/shared/`，host 侧用 zod schema 校验。
 
@@ -237,3 +237,16 @@ Defect: open ──▶ in_progress ──▶ resolved ──▶ closed
 3. `RunResult` 证据文件放 `artifacts/` 还是域内 JSON（建议大文件放磁盘、记录相对路径）。
 4. `Setting` 单例用固定 id `global` 是否可接受（备选：`settings` 表按 key 存）。
 5. 编号计数器放在 `Project.counters` 会带来并发写冲突（host 单进程可接受；导入时需重排）。
+
+## 8. 评审结论（2026-12-02）
+
+五个待评审点按推荐值定稿：
+
+1. `Scenario` v1 保留多节点但串行（前置 → 主接口 → 后置），分支/循环推迟 v1.2。
+2. `TestCase.type` 与 `bindings` 不合并：类型定「怎么执行」，bindings 定「节点与变量」。
+3. 证据文件（trace/截图/日志）写 `artifacts/`，域内记录只存相对路径。
+4. `Setting` 用固定 id `global` 的单例记录。
+5. 编号计数器放 `Project.counters`；host 单进程可接受，导入时重排编号。
+
+实现进度（M1）：`projects/docs/testpoints/cases/settings` 表与 CRUD API 已按本模型实现；
+`Scenario/Run/RunResult/Defect/WebScript` 表在 M2–M4 落地。

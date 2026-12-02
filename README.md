@@ -6,7 +6,8 @@
 收进 DSH 的一个整页插件里。AI 只做**生成与归因**，执行与断言始终可复现、可追溯。
 
 - **定位**：个人自用（单机、localhost）；架构与文档按「后续可开源」的标准建设。
-- **当前阶段**：Phase 1 — M0 骨架已可安装：侧栏入口 + 整页工作台 + 存储域 + 本地 API + 演示靶场骨架
+- **当前阶段**：Phase 1 — M1 进行中：本地工作台已接入「知识库 / 测试点 / 用例」CRUD（draft→确认门控），
+  执行引擎与 AI 生成在 M2/M3
   （v1 范围见 [docs/product/scope-v1.md](docs/product/scope-v1.md)）。
 - **形态**：DSH bundle 插件（host + web client 单包双面），不引入独立服务端，
   v1 不依赖 MySQL / Redis / Docker 等外部服务。
@@ -14,9 +15,10 @@
 ## 快速开始（M0）
 
 ```bash
-pnpm install                       # 仅开发依赖（React 用于 client 渲染冒烟测试）
+pnpm install                       # 安装开发依赖（esbuild / TypeScript / React 冒烟测试）
+pnpm build                         # src → dist（host 打包、client 转译；dist/ 不入库）
 node examples/target/server.mjs &  # 可选：启动演示靶场（127.0.0.1:4173）
-plugin_manager install_bundle /Users/poco/Projects/ai/dsh-qa-suite   # 在 DSH 插件管理中安装本目录
+plugin_manager install_bundle /Users/poco/Projects/ai/dsh-qa-suite   # 在 DSH 插件管理中安装本目录（先 build）
 ```
 
 安装后刷新 DSH 页面，左侧栏出现「AI 测试平台」，面板内可看到本地 API 与存储域状态。
@@ -24,11 +26,11 @@ plugin_manager install_bundle /Users/poco/Projects/ai/dsh-qa-suite   # 在 DSH �
 
 ```bash
 curl -s http://127.0.0.1:49784/qa/api/health          # GUI 端口以实际为准
+node scripts/smoke-host.mjs                            # host API 集成冒烟（真实 HTTP）
 node scripts/smoke-client.mjs                          # client 渲染冒烟（无需浏览器）
 ```
 
-开发循环：改 host 代码后重新安装/重启生效；改 client 代码后重装并刷新页面。
-M1 引入 TS 构建后改为 `pnpm build && plugin_manager install_bundle <目录>`。
+开发循环：改代码后 `pnpm build`，再重新安装 bundle 并刷新页面；替换已安装包后需重启 DSH 宿主。
 
 ## 文档入口
 

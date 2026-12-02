@@ -50,24 +50,29 @@ flowchart LR
 
 ## 3. 单包双面 bundle
 
-M0 用纯 JS 直出版本（不引入构建链，ADR-0013）；M1 起切换为 TS 构建到 `dist/`
-（同时更新 `exports` 与文件放置规范）。
+M0 用纯 JS 直出版本（ADR-0013）；M1 起切换为 TS 构建到 `dist/`，由 `scripts/build.mjs`
+（esbuild）完成：host 打包为单文件 ESM（`node:*` 外部化，zod 打进产物），client 只转译
+不打包（ModuleLoader factory 内 `require('react')`，React 外部化）。
 
 ```text
-package.json         # name, exports {".": host, "./client": client, "./locale/*", "./icon"},
+package.json         # name, exports {".": dist/host, "./client": dist/client, "./locale/*", "./icon"},
                      # dsh.bundle.patch, dsh.client{platform:web, immediately:true}
 cordis.patch.yml     # 向 DSH 组合树插入 qa-suite 插件
-src/host/index.js    # host 入口：export name / inject / apply(ctx) + 存储域 + /qa/api 路由
-src/client/client.js # client 产物：window.__ModuleLoader__.load({ id, factory })
-locale/{en,zh}.json  # meta.title/description/detail（注册表显示元数据）
-icon.svg             # 侧栏与注册表图标
-scripts/             # smoke-client.mjs 等开发脚本
-skills/*/SKILL.md    # QA Skill（可选，随 bundle 分发，M1 起）
-examples/target/     # 演示靶场
+src/shared/entities.ts   # 实体 + zod 输入契约 + 编号规则（host/client 单一来源）
+src/host/index.ts        # host 入口：name / inject / apply(ctx)、存储域、/qa/api 路由
+src/host/domain.ts       # qa_suite 存储域定义（表 ↔ 实体，版本 2）
+src/client/client.tsx    # client 页面：ModuleLoader.load({id, factory})
+scripts/build.mjs        # src → dist（esbuild）
+scripts/smoke-host.mjs   # host API 集成冒烟（假 ctx + 真实 HTTP）
+scripts/smoke-client.mjs # client 渲染冒烟（React server render）
+locale/{en,zh}.json      # meta.title/description/detail（注册表显示元数据）
+icon.svg                 # 侧栏与注册表图标
+skills/*/SKILL.md        # QA Skill（可选，随 bundle 分发，M1 起）
+examples/target/         # 演示靶场（零依赖 Node http）
 ```
 
-构建由 `scripts/` 驱动（M1：host/client 用 tsdown 打包并外部化 React），
-本地安装通过 `plugin_manager install_bundle` 指向本目录绝对路径（先 build）。
+本地安装通过 `plugin_manager install_bundle` 指向本目录绝对路径（先 `pnpm build`）；
+替换已安装包后需重启 DSH 宿主，client 改动刷新页面即可。
 
 ## 4. host 分层
 

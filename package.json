@@ -1,32 +1,37 @@
 {
   "name": "dsh-qa-suite",
-  "version": "0.0.0",
+  "version": "0.1.0-dev.0",
   "private": true,
   "description": "AI-powered QA workbench as a DeepSeek Harness plugin (host + web client bundle).",
   "type": "module",
   "scripts": {
-    "check": "node --check src/host/index.js && node --check src/client/client.js",
+    "build": "node scripts/build.mjs",
+    "check": "pnpm build && node --check dist/host/index.js && node --check dist/client/client.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node scripts/smoke-host.mjs && node scripts/smoke-client.mjs",
+    "test:host": "node scripts/smoke-host.mjs",
     "test:smoke": "node scripts/smoke-client.mjs",
     "target": "node examples/target/server.mjs"
   },
-  "main": "./src/host/index.js",
+  "main": "./dist/host/index.js",
   "engines": {
     "node": ">=22"
   },
   "packageManager": "pnpm@10.33.0",
   "exports": {
-    ".": "./src/host/index.js",
-    "./client": "./src/client/client.js",
+    ".": "./dist/host/index.js",
+    "./client": "./dist/client/client.js",
     "./icon": "./icon.svg",
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "files": [
-    "src",
+    "dist",
     "locale",
     "docs/DETAIL.md",
     "cordis.patch.yml",
-    "icon.svg"
+    "icon.svg",
+    "skills"
   ],
   "dsh": {
     "bundle": {
@@ -41,7 +46,12 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@types/node": "24.10.1",
+    "@types/react": "18.3.27",
+    "@types/react-dom": "18.3.7",
+    "esbuild": "0.25.10",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "typescript": "5.9.3"
   }
 }
