@@ -251,8 +251,8 @@ v5（M4 功能模块/业务规则/用例评审字段），`compatibleVersions` �
 | `docs` | RequirementDoc | M1 |
 | `testpoints` | TestPoint | M1 |
 | `cases` | TestCase | M1；M4 增 `moduleId/review` |
-| `functionModules` | FunctionModule | M4（域 v5） |
-| `businessRules` | BusinessRule | M4（域 v5） |
+| `functionmodules` | FunctionModule | M4（域 v5） |
+| `businessrules` | BusinessRule | M4（域 v5） |
 | `interfaces` | Interface | M2 |
 | `environments` | Environment | M2 |
 | `scenarios` | Scenario | M3（节点流地基） |
@@ -300,7 +300,7 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 
 - 新增 `FunctionModule`（`MOD-###`）与 `BusinessRule`（`BR-###`）实体，`Project.counters` 增
   `mod`、`br` 计数；`TestCase` 增 `moduleId` 与 `review`；`Overview.counts` 增
-  `functionModules`、`businessRules`。
+  `functionmodules`、`businessrules`。
 - 工作台设置（非资产）：`settings` 表 key `workspace`，值
   `{ modules: Record<moduleId, boolean>, submenus: Record<"<module>:<page>", boolean> }`；
   默认 `modules.functional/api=true`（服务端强制，不可关闭），其余 false；`submenus` 缺省 true。

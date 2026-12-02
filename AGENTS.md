@@ -9,8 +9,8 @@ Phase 0（设计定稿）。v1 范围见 `docs/product/scope-v1.md`；推迟项�
 
 ## 语言与提交
 
-- 文档用中文；代码标识符、接口字段、commit message 用英文。
-- Commit 使用 Conventional Commits（`feat:` / `fix:` / `docs:` / `refactor:` / `test:` / `chore:`）。
+- 文档用中文；代码标识符、接口字段用英文；commit 前缀用英文、描述用中文。
+- Commit 使用 Conventional Commits：前缀用英文（`feat:` / `fix:` / `docs:` / `refactor:` / `test:` / `chore:`），冒号后的描述用中文（例：`fix: 修复存储表名不合法导致域打开失败`）。
 - 一次提交只做一件事；文档更新与代码变更同步提交。
 
 ## 文件放置规范（强制）

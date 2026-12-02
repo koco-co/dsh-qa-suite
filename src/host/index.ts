@@ -349,8 +349,8 @@ export function apply(ctx: {
               docs: domain.table<Doc>('docs').size,
               testpoints: domain.table<TestPoint>('testpoints').size,
               cases: domain.table<TestCase>('cases').size,
-              functionModules: domain.table<FunctionModule>('functionModules').size,
-              businessRules: domain.table<BusinessRule>('businessRules').size,
+              functionModules: domain.table<FunctionModule>('functionmodules').size,
+              businessRules: domain.table<BusinessRule>('businessrules').size,
               interfaces: domain.table<Interface>('interfaces').size,
               environments: domain.table<Environment>('environments').size,
               scenarios: domain.table<Scenario>('scenarios').size,
@@ -385,8 +385,8 @@ export function apply(ctx: {
     const docs = domain.table<Doc>('docs')
     const testpoints = domain.table<TestPoint>('testpoints')
     const cases = domain.table<TestCase>('cases')
-    const functionModules = domain.table<FunctionModule>('functionModules')
-    const businessRules = domain.table<BusinessRule>('businessRules')
+    const functionModules = domain.table<FunctionModule>('functionmodules')
+    const businessRules = domain.table<BusinessRule>('businessrules')
     const interfaces = domain.table<Interface>('interfaces')
     const environments = domain.table<Environment>('environments')
     const scenarios = domain.table<Scenario>('scenarios')

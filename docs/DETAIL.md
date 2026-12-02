@@ -19,7 +19,7 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 ## 当前状态（M4 进行中：单入口测试工作台 + 功能测试模块）
 
 - 宿主侧打开 `qa_suite` 存储域（`storageDomain` v5，JSON per-record），已建
-  `projects/docs/testpoints/cases/functionModules/businessRules/interfaces/environments/
+  `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
   scenarios/runs/settings/smoke` 表。
 - 本地 API：`/qa/api/health`、`/qa/api/bootstrap`、`/qa/api/overview`，M1 资产 CRUD，
   M2 的 `interfaces`（含 `/import` OpenAPI 3 导入去重）、`environments`、

@@ -158,7 +158,7 @@ examples/target/         # 演示靶场（零依赖 Node http）
 ## 8. Round 3 结论（2026-12-02 已确认）
 
 > 2026-12-02 增补（ADR-0017）：工作台改为单入口「测试工作台」+ 顶部模块导航 + 设置页显隐配置；
-> 域升 v5 增加 `functionModules` / `businessRules` 表与 `TestCase.moduleId/review`；
+> 域升 v5 增加 `functionmodules` / `businessrules` 表与 `TestCase.moduleId/review`；
 > host 新增 `/qa/api/settings`、`/qa/api/function-modules`、`/qa/api/business-rules`；
 > qa.* 工具增至 13 个；`health` 版本 `0.4.0-m4`。
 
