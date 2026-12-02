@@ -219,11 +219,51 @@ const targetSpec = readFileSync(new URL('../examples/target/openapi.json', impor
 const targetImport = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: targetSpec }) })
 expect(targetImport.status === 200 && targetImport.body.imported === 4 && targetImport.body.items[0].id === 'API-006', `靶场 OpenAPI 导入失败：${JSON.stringify(targetImport.body)}`)
 
+const scenario = await api('/qa/api/scenarios', {
+  method: 'POST',
+  body: JSON.stringify({
+    name: '健康检查节点流',
+    description: '冒烟：请求 → 等待 → 再请求',
+    steps: [
+      { kind: 'request', interfaceId: 'API-005', name: '健康检查' },
+      { kind: 'wait', waitMs: 20, name: '等待 20ms' },
+      { kind: 'request', interfaceId: 'API-005', name: '再查一次' },
+    ],
+  }),
+})
+expect(scenario.status === 200 && scenario.body.item.id === 'SCN-001', `节点流创建失败：${JSON.stringify(scenario.body)}`)
+expect(
+  scenario.body.item.steps.length === 3 && scenario.body.item.steps[0].nodeId === 'N1',
+  `节点流步骤规范化错误：${JSON.stringify(scenario.body.item.steps)}`,
+)
+const scenarioRun = await api('/qa/api/scenarios/SCN-001/execute', {
+  method: 'POST',
+  body: JSON.stringify({ environmentId: 'ENV-001' }),
+})
+expect(scenarioRun.status === 200 && /^RUN-\d{3,}$/.test(scenarioRun.body.run.id), `节点流执行失败：${JSON.stringify(scenarioRun.body)}`)
+expect(
+  scenarioRun.body.run.status === 'passed' &&
+    scenarioRun.body.run.steps.length === 3 &&
+    scenarioRun.body.run.steps.every((item) => item.status === 'passed') &&
+    scenarioRun.body.run.steps[0].statusCode === 200,
+  `节点流逐节点结果错误：${JSON.stringify(scenarioRun.body.run.steps)}`,
+)
+expect(scenarioRun.body.run.extracted.domain === 'qa_suite', `节点流变量传递错误：${JSON.stringify(scenarioRun.body.run.extracted)}`)
+const scenarioList = await api('/qa/api/scenarios?limit=10')
+expect(scenarioList.body.items.length === 1, `节点流列表错误：${JSON.stringify(scenarioList.body)}`)
+const badScenario = await api('/qa/api/scenarios', {
+  method: 'POST',
+  body: JSON.stringify({ name: '坏节点流', steps: [{ kind: 'request' }] }),
+})
+expect(badScenario.status === 422, `缺少 interfaceId 应 422，实际 ${badScenario.status}`)
+
 const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.tools.count === 10 && health2.body.preset.state === 'ok',
+  health2.body.tools.count === 10 &&
+    health2.body.preset.state === 'ok' &&
+    health2.body.storage.tables.scenarios === 1,
   `health 工具/preset 状态错误：${JSON.stringify({ tools: health2.body.tools, preset: health2.body.preset })}`,
 )
 
@@ -235,4 +275,5 @@ console.log(`- routes: ${['bootstrap', 'health', 'overview', 'docs', 'testpoints
 console.log(`- ids: ${doc.body.item.id}, ${tp.body.item.id}, ${cs.body.item.id}`)
 console.log(`- overview: docs=${overview.body.counts.docs} tp=${overview.body.counts.testpoints} cases=${overview.body.counts.cases}`)
 console.log(`- tools: ${registeredTools.size} 个 qa.* 工具；preset test-mode ${preset ? 'ok' : 'missing'}`)
+console.log(`- m3: scenario=${scenario.body.item.id} steps=${scenarioRun.body.run.steps.length} status=${scenarioRun.body.run.status} 变量=${scenarioRun.body.run.extracted.domain}`)
 console.log(`- m2: import=${imported.body.imported} 环境=${env.body.item.id} runs=${runsList.body.items.length} 非回环被拒=${blocked.body.result.error ? 'yes' : 'no'} 5断言=${jp.body.result.assertions.length}/提取=${Object.keys(jp.body.run.extracted).join(',')}`)

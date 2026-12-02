@@ -119,18 +119,24 @@
 | `variables` | Record<string, string> | 普通变量 |
 | `secretRefs` | Record<string, string> | **DSH credentials 引用**，不存明文 |
 
-### 3.7 Scenario（接口节点流）
+### 3.7 Scenario（接口节点流，编号 `SCN-`）
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
+| `id` | string | `SCN-001` |
 | `projectId` | string | 所属项目 |
-| `name` | string | 场景名 |
-| `interfaceId` | string | 主接口（阶段二；v1 简化为单主接口） |
-| `nodes` | ScenarioNode[] | 串行节点 |
+| `name` | string | 节点流名称 |
+| `description` | string | 说明（可为空） |
+| `steps` | ScenarioStep[] | 串行节点，最多 30 个 |
+| `status` | `draft` \| `confirmed` | 草稿/已确认（AI 只能建草稿） |
 
-`ScenarioNode`：`{ id, kind: 'request' | 'extract' | 'wait', ... }`；`request` 含 `interfaceId`、
-`overrides`（覆盖请求参数）、`assertions`；`extract` 含 `variable`、`source: 'jsonpath' | 'regex'`、`expression`；
-`wait` 含 `ms`。v1 只允许串行，分支/循环推迟（roadmap）。
+`ScenarioStep`：`{ nodeId: 'N1'.., name, kind: 'request' | 'wait', interfaceId | null, waitMs: 0–10000,
+assertions[], extracts[] }`。`request` 必须给 `interfaceId`，断言/提取留空时继承接口默认；`wait` 只等
+`waitMs`。v1 只允许串行执行，分支/循环推迟（roadmap）。
+
+执行语义（ADR-0016）：按 `steps` 顺序串行；变量 = 环境变量 + 执行时覆盖，某步 `extracted` 的变量自动
+注入后续步骤的 `{{name}}`；遇到第一个失败/错误步骤即停止，剩余步骤不执行；整体状态 passed/failed/error；
+每个节点结果写入 `Run.steps[]`。
 
 ### 3.8 Run
 
@@ -214,8 +220,8 @@ Defect: open ──▶ in_progress ──▶ resolved ──▶ closed
 | `cases` | TestCase | M1 |
 | `interfaces` | Interface | M2 |
 | `environments` | Environment | M2 |
-| `scenarios` | Scenario | M2 |
-| `runs` | Run | M2 |
+| `scenarios` | Scenario | M3（节点流地基） |
+| `runs` | Run | M2；M3 起 `steps[]` 记录节点流逐节点结果 |
 | `results` | RunResult | M2 |
 | `defects` | Defect | M3 |
 | `settings` | Setting | M1 |
@@ -229,6 +235,9 @@ Defect: open ──▶ in_progress ──▶ resolved ──▶ closed
 - API DTO 与实体分离：`GET /qa/api/cases` 返回列表 DTO（含 join 后的 `testPointTitles` 等展示字段），
   写请求只接受白名单字段，服务端忽略未知字段。
 - `schemaVersion`：整库导出与域 spec `version` 同步递增；迁移逻辑写入 `src/host/migrations/`。
+- 节点流执行（M3 起）：`POST /qa/api/scenarios/:id/execute { environmentId, variables?, timeoutMs? }`，
+  host 内串行调用 M2 执行器；返回 `{ run, result: { steps, status, error, extracted, ms } }`，并写入
+  `RUN-###` 记录（`kind: 'scenario'`）。
 
 ## 7. 待评审点
 
@@ -248,5 +257,6 @@ Defect: open ──▶ in_progress ──▶ resolved ──▶ closed
 4. `Setting` 用固定 id `global` 的单例记录。
 5. 编号计数器放 `Project.counters`；host 单进程可接受，导入时重排编号。
 
-实现进度（M1）：`projects/docs/testpoints/cases/settings` 表与 CRUD API 已按本模型实现；
-`Scenario/Run/RunResult/Defect/WebScript` 表在 M2–M4 落地。
+实现进度：M1 `projects/docs/testpoints/cases/settings`、M2 `interfaces/environments/runs` 已按本模型实现；
+M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点流执行器与 API 已落地，节点流页面待做；
+`RunResult/Defect/WebScript` 在 M3–M4 落地。

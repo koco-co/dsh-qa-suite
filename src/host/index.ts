@@ -23,6 +23,9 @@ import {
   interfacePatch,
   nextCounter,
   projectCreate,
+  scenarioCreate,
+  scenarioExecuteRequest,
+  scenarioPatch,
   testCaseCreate,
   testCasePatch,
   testPointCreate,
@@ -33,12 +36,17 @@ import {
   type Overview,
   type Project,
   type Run,
+  type Scenario,
+  type ScenarioStep,
+  type ScenarioStepInput,
   type TestCase,
   type TestPoint,
 } from '../shared/entities.js'
 import { domainSpec } from './domain.js'
 import { executeApi } from './executor.js'
+import { MissingVariablesError, joinUrl, substituteVars } from './http-util.js'
 import { parseOpenApi } from './openapi.js'
+import { executeScenario } from './scenario.js'
 import { QA_TOOL_NAMES, registerQaTools } from './tools.js'
 
 export const name = 'qa-suite'
@@ -60,14 +68,15 @@ type DomainFacility = {
   open(spec: unknown): Promise<Domain>
 }
 
-type CounterKind = 'doc' | 'tp' | 'case' | 'api' | 'env' | 'run'
+type CounterKind = 'doc' | 'tp' | 'case' | 'api' | 'env' | 'scenario' | 'run'
 
-const PREFIX: Record<CounterKind, 'DOC' | 'TP' | 'CASE' | 'API' | 'ENV' | 'RUN'> = {
+const PREFIX: Record<CounterKind, 'DOC' | 'TP' | 'CASE' | 'API' | 'ENV' | 'SCN' | 'RUN'> = {
   doc: 'DOC',
   tp: 'TP',
   case: 'CASE',
   api: 'API',
   env: 'ENV',
+  scenario: 'SCN',
   run: 'RUN',
 }
 
@@ -90,7 +99,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     id: DEFAULT_PROJECT_ID,
     key: 'DEMO',
     name: '演示项目',
-    counters: { doc: 0, tp: 0, case: 0, api: 0, env: 0, run: 0 },
+    counters: { doc: 0, tp: 0, case: 0, api: 0, env: 0, scenario: 0, run: 0 },
     createdAt: at,
     updatedAt: at,
     createdBy: 'human',
@@ -149,23 +158,49 @@ const isLoopback = (req: IncomingMessage): boolean => {
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
 }
 
-const joinUrl = (baseUrl: string, path: string): string => {
-  if (/^https?:\/\//i.test(path)) return path
-  return `${baseUrl.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`
+/** 用变量表替换 {{name}}；有未定义变量时报 422（与节点流共用 http-util 语义）。 */
+const substitute = (template: string, variables: Record<string, string>): string => {
+  try {
+    return substituteVars(template, variables)
+  } catch (err) {
+    if (err instanceof MissingVariablesError) throw new HttpError(422, err.message)
+    throw err
+  }
 }
 
-/** 用变量表替换 {{name}}；有未定义变量时报 422。 */
-const substitute = (template: string, variables: Record<string, string>): string => {
-  const missing = new Set<string>()
-  const out = template.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]{0,40})\s*\}\}/g, (_, name: string) => {
-    if (variables[name] === undefined) {
-      missing.add(name)
-      return ''
+/**
+ * 把节点流输入步骤规范化为实体步骤：分配 nodeId N1..、补默认名、校验接口存在。
+ * 与执行器约定一致：request 必须有 interfaceId，wait 只看 waitMs。
+ */
+async function normalizeScenarioSteps(
+  inputs: ScenarioStepInput[],
+  getInterface: (id: string) => Promise<Interface | null>,
+): Promise<ScenarioStep[]> {
+  const steps: ScenarioStep[] = []
+  for (let index = 0; index < inputs.length; index += 1) {
+    const input = inputs[index]
+    const interfaceId = input.interfaceId ?? null
+    if (interfaceId) {
+      const iface = await getInterface(interfaceId)
+      if (!iface) throw new HttpError(422, `接口不存在：${interfaceId}`)
     }
-    return variables[name]
-  })
-  if (missing.size > 0) throw new HttpError(422, `缺少变量：${[...missing].join(', ')}`)
-  return out
+    if (input.kind === 'request' && !interfaceId) {
+      throw new HttpError(422, `第 ${index + 1} 步 request 缺少 interfaceId`)
+    }
+    const name =
+      input.name?.trim() ||
+      (input.kind === 'wait' ? `等待 ${input.waitMs ?? 0}ms` : `步骤 ${index + 1}`)
+    steps.push({
+      nodeId: `N${index + 1}`,
+      name,
+      kind: input.kind,
+      interfaceId,
+      waitMs: input.kind === 'wait' ? (input.waitMs ?? 0) : 0,
+      assertions: input.assertions ?? [],
+      extracts: input.extracts ?? [],
+    })
+  }
+  return steps
 }
 
 interface PresetDefinition {
@@ -275,6 +310,7 @@ export function apply(ctx: {
               cases: domain.table<TestCase>('cases').size,
               interfaces: domain.table<Interface>('interfaces').size,
               environments: domain.table<Environment>('environments').size,
+              scenarios: domain.table<Scenario>('scenarios').size,
               runs: domain.table<Run>('runs').size,
               smoke: domain.table<unknown>('smoke').size,
             },
@@ -282,7 +318,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '0.2.0-m2',
+        version: '0.3.0-m3',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -308,6 +344,7 @@ export function apply(ctx: {
     const cases = domain.table<TestCase>('cases')
     const interfaces = domain.table<Interface>('interfaces')
     const environments = domain.table<Environment>('environments')
+    const scenarios = domain.table<Scenario>('scenarios')
     const runs = domain.table<Run>('runs')
     const smoke = domain.table<{ id: string; at: string; note: string }>('smoke')
 
@@ -337,6 +374,9 @@ export function apply(ctx: {
           'GET|POST /qa/api/environments',
           'PATCH /qa/api/environments/:id',
           'POST /qa/api/execute',
+          'GET|POST /qa/api/scenarios',
+          'GET|PATCH /qa/api/scenarios/:id',
+          'POST /qa/api/scenarios/:id/execute',
           'GET /qa/api/runs',
           'GET /qa/api/runs/:id',
           'POST /qa/api/smoke',
@@ -359,6 +399,7 @@ export function apply(ctx: {
           cases: (await collect(cases)).length,
           interfaces: (await collect(interfaces)).length,
           environments: (await collect(environments)).length,
+          scenarios: (await collect(scenarios)).length,
           runs: allRuns.length,
         },
         recentDocs: allDocs.slice(0, 3),
@@ -382,7 +423,7 @@ export function apply(ctx: {
         id,
         key: input.data.key,
         name: input.data.name,
-        counters: { doc: 0, tp: 0, case: 0, api: 0, env: 0, run: 0 },
+        counters: { doc: 0, tp: 0, case: 0, api: 0, env: 0, scenario: 0, run: 0 },
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
@@ -667,6 +708,112 @@ export function apply(ctx: {
       return
     }
 
+    /* ---------- M3：用例编排（节点流） ---------- */
+
+    if (method === 'GET' && path === '/qa/api/scenarios') {
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 50) || 50, 1), 100)
+      const items = (await collect(scenarios))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, limit)
+      send(res, 200, { ok: true, items })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/scenarios') {
+      const input = scenarioCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const steps = await normalizeScenarioSteps(input.data.steps ?? [], (id) => interfaces.get(id).then((v) => v ?? null))
+      const at = nowIso()
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'scenario')
+      const item: Scenario = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        name: input.data.name,
+        description: input.data.description ?? '',
+        steps,
+        status: 'draft',
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await scenarios.put(id, item)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    const scenarioMatch = /^\/qa\/api\/scenarios\/([^/]+)(\/execute)?$/.exec(path)
+    if (method === 'GET' && scenarioMatch && !scenarioMatch[2]) {
+      const id = decodeURIComponent(scenarioMatch[1])
+      const item = await scenarios.get(id)
+      if (!item) throw new HttpError(404, `节点流不存在：${id}`)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'PATCH' && scenarioMatch && !scenarioMatch[2]) {
+      const id = decodeURIComponent(scenarioMatch[1])
+      const existing = await scenarios.get(id)
+      if (!existing) throw new HttpError(404, `节点流不存在：${id}`)
+      const input = scenarioPatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const steps =
+        input.data.steps === undefined
+          ? existing.steps
+          : await normalizeScenarioSteps(input.data.steps, (key) => interfaces.get(key).then((v) => v ?? null))
+      const item: Scenario = {
+        ...existing,
+        ...input.data,
+        steps,
+        updatedAt: nowIso(),
+      }
+      await scenarios.put(id, item)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'POST' && scenarioMatch && scenarioMatch[2]) {
+      const id = decodeURIComponent(scenarioMatch[1])
+      const scenario = await scenarios.get(id)
+      if (!scenario) throw new HttpError(404, `节点流不存在：${id}`)
+      const input = scenarioExecuteRequest.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const env = await environments.get(input.data.environmentId)
+      if (!env) throw new HttpError(404, `环境不存在：${input.data.environmentId}`)
+
+      const startedAt = nowIso()
+      const outcome = await executeScenario({
+        scenario,
+        environment: env,
+        lookupInterface: (key) => interfaces.get(key).then((v) => v ?? null),
+        variables: input.data.variables,
+        timeoutMs: input.data.timeoutMs,
+      })
+      const finishedAt = nowIso()
+      const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+      const run: Run = {
+        id: runId,
+        projectId: DEFAULT_PROJECT_ID,
+        kind: 'scenario',
+        interfaceId: null,
+        environmentId: env.id,
+        request: { method: 'GET', url: `scenario://${scenario.id}`, headers: {}, body: null },
+        response: null,
+        assertions: [],
+        extracted: outcome.extracted,
+        steps: outcome.steps,
+        status: outcome.status,
+        error: outcome.error,
+        startedAt,
+        finishedAt,
+        createdAt: startedAt,
+        updatedAt: finishedAt,
+        createdBy: 'human',
+      }
+      await runs.put(runId, run)
+      send(res, 200, { ok: true, run, result: outcome })
+      return
+    }
+
     /* ---------- M2：调试执行与运行记录 ---------- */
 
     if (method === 'POST' && path === '/qa/api/execute') {
@@ -720,6 +867,7 @@ export function apply(ctx: {
         response: outcome.status === null ? null : { status: outcome.status, ms: outcome.ms, bodyPreview: outcome.bodyPreview },
         assertions: outcome.assertions,
         extracted: outcome.extracted,
+        steps: [],
         status: runStatus,
         error: outcome.error,
         startedAt,

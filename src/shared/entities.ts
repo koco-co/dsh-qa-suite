@@ -41,6 +41,7 @@ export const projectSchema = z.object({
     case: z.number().int().nonnegative(),
     api: z.number().int().nonnegative().default(0),
     env: z.number().int().nonnegative().default(0),
+    scenario: z.number().int().nonnegative().default(0),
     run: z.number().int().nonnegative().default(0),
   }),
   ...meta,
@@ -129,10 +130,58 @@ export const environmentSchema = z.object({
   ...meta,
 })
 
+/** 节点流（用例编排）步骤：request 调接口，wait 等待。 */
+export const SCENARIO_STEP_KIND = z.enum(['request', 'wait'])
+
+export const scenarioStepSchema = z.object({
+  nodeId: z.string().regex(/^N\d{1,3}$/),
+  name: z.string().min(1).max(120),
+  kind: SCENARIO_STEP_KIND,
+  interfaceId: z.string().regex(/^API-\d{3,}$/).nullable().default(null),
+  waitMs: z.number().int().min(0).max(10_000).default(0),
+  assertions: z.array(assertionSchema).max(20).default([]),
+  extracts: z.array(extractRuleSchema).max(20).default([]),
+})
+
+export const scenarioSchema = z.object({
+  id: z.string().regex(/^SCN-\d{3,}$/),
+  projectId: z.string(),
+  name: z.string().min(1).max(120),
+  description: z.string().max(2000).default(''),
+  steps: z.array(scenarioStepSchema).max(30).default([]),
+  status: z.enum(['draft', 'confirmed']).default('draft'),
+  ...meta,
+})
+
+/** 节点流执行后写入 Run 的单节点结果。 */
+export const runStepSchema = z.object({
+  index: z.number().int().min(0),
+  nodeId: z.string(),
+  name: z.string(),
+  kind: SCENARIO_STEP_KIND,
+  status: RUN_STATUS,
+  statusCode: z.number().int().nullable(),
+  ms: z.number(),
+  assertions: z
+    .array(
+      z.object({
+        type: ASSERTION_TYPE,
+        ok: z.boolean(),
+        expected: z.unknown(),
+        actual: z.unknown(),
+        message: z.string(),
+      }),
+    )
+    .max(30)
+    .default([]),
+  extracted: z.record(z.string(), z.string()).default({}),
+  error: z.string().nullable().default(null),
+})
+
 export const runSchema = z.object({
   id: z.string().regex(/^RUN-\d{3,}$/),
   projectId: z.string(),
-  kind: z.enum(['debug', 'interface']),
+  kind: z.enum(['debug', 'interface', 'scenario']),
   interfaceId: z.string().nullable(),
   environmentId: z.string().nullable(),
   request: z.object({
@@ -160,6 +209,8 @@ export const runSchema = z.object({
     )
     .max(30),
   extracted: z.record(z.string(), z.string()),
+  /** 节点流执行时逐节点结果；接口调试为空数组。 */
+  steps: z.array(runStepSchema).max(30).default([]),
   status: RUN_STATUS,
   error: z.string().nullable(),
   startedAt: z.string(),
@@ -282,6 +333,36 @@ export const runCreate = z.object({
   variables: z.record(z.string(), z.string()).optional(),
 })
 
+/** 节点流输入步骤（nodeId 由 host 按顺序分配 N1、N2…）。 */
+export const scenarioStepInput = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  kind: SCENARIO_STEP_KIND,
+  interfaceId: z.string().regex(/^API-\d{3,}$/).nullable().optional(),
+  waitMs: z.number().int().min(0).max(10_000).optional(),
+  assertions: z.array(assertionSchema).max(20).optional(),
+  extracts: z.array(extractRuleSchema).max(20).optional(),
+})
+
+export const scenarioCreate = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(2000).optional(),
+  steps: z.array(scenarioStepInput).max(30).optional(),
+})
+
+export const scenarioPatch = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().max(2000).optional(),
+  steps: z.array(scenarioStepInput).max(30).optional(),
+  status: z.enum(['draft', 'confirmed']).optional(),
+})
+
+/** 执行节点流：选环境（必填，用于 baseUrl/变量），可覆盖变量与超时。 */
+export const scenarioExecuteRequest = z.object({
+  environmentId: z.string().regex(/^ENV-\d{3,}$/),
+  variables: z.record(z.string(), z.string()).optional(),
+  timeoutMs: z.number().int().min(1000).max(60_000).optional(),
+})
+
 export const testCasePatch = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   kind: CASE_KIND.optional(),
@@ -299,17 +380,31 @@ export type ExtractRule = z.infer<typeof extractRuleSchema>
 export type Interface = z.infer<typeof interfaceSchema>
 export type Environment = z.infer<typeof environmentSchema>
 export type Run = z.infer<typeof runSchema>
+export type RunStep = z.infer<typeof runStepSchema>
 export type ExecuteRequest = z.infer<typeof executeRequest>
+export type Scenario = z.infer<typeof scenarioSchema>
+export type ScenarioStep = z.infer<typeof scenarioStepSchema>
+export type ScenarioStepInput = z.infer<typeof scenarioStepInput>
+export type ScenarioExecuteRequest = z.infer<typeof scenarioExecuteRequest>
 
 export type Overview = {
   project: Project | null
-  counts: { docs: number; testpoints: number; cases: number; projects: number; interfaces: number; environments: number; runs: number }
+  counts: {
+    docs: number
+    testpoints: number
+    cases: number
+    projects: number
+    interfaces: number
+    environments: number
+    scenarios: number
+    runs: number
+  }
   recentDocs: Doc[]
 }
 
 export const ID_WIDTH = 3
 
-export function formatId(prefix: 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'API' | 'ENV' | 'RUN' | 'BUG', n: number): string {
+export function formatId(prefix: 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG', n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }
 

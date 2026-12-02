@@ -15,14 +15,15 @@ v1 覆盖 **需求 → 测试点 → 用例 → 接口 / Web 执行 → 报告 �
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（M2 完成，信息架构按演示视频复刻）
+## 当前状态（M3 进行中：节点流地基已落地，信息架构按演示视频复刻）
 
-- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v3，JSON per-record），已建
-  `projects/docs/testpoints/cases/interfaces/environments/runs/settings/smoke` 表。
+- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v4，JSON per-record），已建
+  `projects/docs/testpoints/cases/interfaces/environments/scenarios/runs/settings/smoke` 表。
 - 本地 API：`/qa/api/health`、`/qa/api/bootstrap`、`/qa/api/overview`，M1 资产 CRUD，
   M2 的 `interfaces`（含 `/import` OpenAPI 3 导入去重）、`environments`、
-  `/execute`（5 种断言 + JSONPath/Regex 变量提取，仅回环地址）、`runs` 运行记录
-  （全部 loopback + `X-QA-Token`）。
+  `/execute`（5 种断言 + JSONPath/Regex 变量提取，仅回环地址）、`runs` 运行记录，
+  M3 节点流 `scenarios` CRUD 与 `/qa/api/scenarios/:id/execute`（串行步骤、变量传递、失败即停，
+  逐节点结果写 `Run.steps[]`）（全部 loopback + `X-QA-Token`）。
 - 项目测试管理：项目概览 / 知识库 / 测试点 / 测试用例（已实现，其余页面占位）；
   接口自动化测试：测试概览（真实 KPI）/ 接口管理 / 测试环境 / 测试报告（已实现，其余占位）；
   web / APP / 性能 / 数据库模块只保留视频页面骨架与空态，缺陷管理按视频留白。
@@ -36,6 +37,7 @@ v1 覆盖 **需求 → 测试点 → 用例 → 接口 / Web 执行 → 报告 �
 
 1. `pnpm build` 后，在 DSH 插件管理中安装本 bundle（本地路径指向本仓库根目录）。
 2. 重启 DSH（替换已装包必须重启宿主），左侧栏出现 7 个模块入口，点击任一模块进入。
+   接口模块的「测试报告」页可做接口调试；AI 会话选「测试模式」后用 `qa.*` 工具生成草稿。
 3. 在「知识库」粘贴 PRD，在「测试点 / 用例」建资产；草稿确认后进入已生效状态。
 
 数据落在 DSH 自己的存储域（`qa_suite`），不写系统数据库；密钥只以 DSH

@@ -62,9 +62,11 @@ src/shared/entities.ts   # 实体 + zod 输入契约 + 编号规则（host/clien
 src/host/index.ts        # host 入口：name / inject / apply(ctx)、存储域、/qa/api 路由、preset 注册
 src/host/tools.ts        # qa.* 工具注册（10 个；薄 HTTP 客户端，复用 /qa/api 校验与编号）
 src/host/preset-agent.ts # 「测试模式」preset 子插件：systemPrompt 区段（测试工作流）
-src/host/domain.ts       # qa_suite 存储域定义（表 ↔ 实体，版本 3 → 兼容 v1/v2）
+src/host/domain.ts       # qa_suite 存储域定义（表 ↔ 实体，版本 4 → 兼容 v1–v3）
 src/host/openapi.ts      # OpenAPI 3 JSON/YAML 解析（导入为接口草稿）
 src/host/executor.ts     # 接口执行器：fetch + 超时 + 5 种断言 + JSONPath/Regex 提取（仅回环）
+src/host/http-util.ts    # joinUrl + {{变量}} 替换（调试执行与节点流共用）
+src/host/scenario.ts     # 节点流执行器：串行步骤、变量传递、失败即停（写 Run.steps）
 src/client/client.tsx    # client 页面：ModuleLoader.load({id, factory})
 scripts/build.mjs        # src → dist（esbuild，host 入口 index + preset-agent）
 scripts/smoke-host.mjs   # host API 集成冒烟（假 ctx + 真实 HTTP）
@@ -127,6 +129,10 @@ examples/target/         # 演示靶场（零依赖 Node http）
   - `web`：Playwright（`channel:'chrome'`，系统 Chrome）执行 TS 脚本，开启 trace/截图。
 - 任务协议：stdin/文件读 `JobSpec`，stdout 逐行 NDJSON 事件（started/step/finished/metrics），
   结束写 `JobResult`；host 负责校验与落库。
+- 节点流（M3 地基）：`src/host/scenario.ts` 串行执行 Scenario.steps（request 调 M2 执行器、wait 等待），
+  变量从环境带出并在步骤间传递，遇到首个失败/错误即停；`POST /qa/api/scenarios/:id/execute`
+  写入 `RUN-###`（kind `scenario`，逐节点结果在 `run.steps[]`）；页面由 client 渲染，执行进度/SSE
+  随 M3 运行中心补齐（ADR-0016）。
 - 隔离：子进程崩溃不影响 DSH；环境变量需显式传入（DSH 会 scrub 敏感变量）。
 - 上限：并发数、单任务超时、最大步数、响应体上限；超限终止并标记 failed。
 

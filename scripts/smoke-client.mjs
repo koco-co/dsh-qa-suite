@@ -167,7 +167,7 @@ for (const expected of [
   if (!projectHtml.includes(expected)) throw new Error(`project-testing render is missing ${JSON.stringify(expected)}`)
 }
 
-// 接口自动化测试：分组 eyebrow 逐字照抄 + 真实数据卡片 + 最近运行记录。
+// 接口自动化测试：分组 eyebrow 逐字照抄 + 真实数据卡片 + 回放图表 + 最近测试活动。
 const apiHtml = renderPanel('api-testing')
 for (const expected of [
   '接口自动化测试',
@@ -194,7 +194,9 @@ for (const expected of [
   '执行次数',
   '执行通过率',
   '测试环境数',
-  '最近运行记录',
+  '回放执行趋势',
+  '回放结果分布',
+  '最近测试活动',
 ]) {
   if (!apiHtml.includes(expected)) throw new Error(`api-testing render is missing ${JSON.stringify(expected)}`)
 }
