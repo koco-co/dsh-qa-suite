@@ -1787,7 +1787,7 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'qa-row', style: { alignItems: 'center' } },
               h('button', { className: 'qa-btn', onClick: () => list.reload() }, '刷新接口'),
-              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setShowImport((value) => !value) }, showImport ? '收起' : '导入 OpenAPI'),
+              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setShowImport((value) => !value) }, showImport ? '收起' : '导入接口'),
             ),
           ),
           h(
@@ -1821,7 +1821,7 @@ window.__ModuleLoader__.load({
             hasFilter ? h('button', { className: 'qa-btn', onClick: resetFilters }, '清空筛选') : null,
           ),
           items.length === 0
-            ? h(Empty, { text: '暂无接口：粘贴 OpenAPI 3 JSON/YAML 导入，或手动登记后调试。' })
+            ? h(Empty, { text: '暂无接口：粘贴 OpenAPI 3 或 Postman Collection 导入，或手动登记后调试。' })
             : filtered.length === 0
               ? h(Empty, { text: '没有匹配的接口，试试调整搜索或筛选条件。' })
               : h(
@@ -1883,7 +1883,7 @@ window.__ModuleLoader__.load({
             ? h(
                 'form',
                 { className: 'qa-form', onSubmit: doImport },
-                h(Field, { label: 'OpenAPI 3 文档（JSON 或 YAML，粘贴原文）' }, h('textarea', { style: { minHeight: 160 }, value: content, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setContent(e.target.value), placeholder: '{"openapi":"3.0.0","paths":{…}}', required: true })),
+                h(Field, { label: 'OpenAPI 3 或 Postman Collection（JSON/YAML，粘贴原文）' }, h('textarea', { style: { minHeight: 160 }, value: content, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setContent(e.target.value), placeholder: '{"openapi":"3.0.0","paths":{…}}', required: true })),
                 h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setShowImport(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '解析中…' : '解析并导入草稿')),
               )
             : null,

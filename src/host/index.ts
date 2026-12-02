@@ -84,6 +84,7 @@ import { executeApi } from './executor.js'
 import { buildDependencyGraph } from './dependency.js'
 import { MissingVariablesError, joinUrl, substituteVars } from './http-util.js'
 import { parseOpenApi } from './openapi.js'
+import { isPostmanCollection, parsePostmanCollection } from './postman.js'
 import { executeScenario } from './scenario.js'
 import { QA_TOOL_NAMES, registerQaTools } from './tools.js'
 import { resolveArtifact, runWebScript, type WebOutcome, type WebSpawnFn } from './web.js'
@@ -1300,7 +1301,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.2.3-dev.0',
+        version: '1.2.4-dev.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1774,7 +1775,9 @@ export function apply(ctx: {
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       let parsed: ReturnType<typeof parseOpenApi>
       try {
-        parsed = parseOpenApi(input.data.content)
+        parsed = isPostmanCollection(input.data.content)
+          ? parsePostmanCollection(input.data.content)
+          : parseOpenApi(input.data.content)
       } catch (error) {
         throw new HttpError(422, error instanceof Error ? error.message : String(error))
       }

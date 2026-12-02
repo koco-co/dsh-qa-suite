@@ -507,3 +507,10 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - 空套件执行返回 422（「该测试套件还没有 Web 用例」/「该测试套件还没有节点流」）；缺环境 400。
 - 页面：Web 自动化 → 测试套件（新建/用例多选/批量执行）；接口自动化的测试套件仍为节点流套件（默认 scenario）。
 - 安全：批量执行沿用宿主并发上限与 loopback 限制。
+
+## 21. 增补（2026-12-03，v1.2.4 Postman Collection 导入）
+
+- 接口导入支持两种文档：OpenAPI 3（JSON/YAML）与 Postman Collection v2/v2.1（JSON）。按 `info.schema` 含 `collection` 自动识别。
+- Collection 解析：递归 `item`/`item.item`（文件夹名作 module）、`request.method`、`request.url`（字符串或 `{raw}`）→ path（URL 解析后 decode，路径占位生成 path 参数）、`request.body.mode='raw'` 的 JSON 字段生成 body 参数；不读取 tests/pre-request 脚本，不推断 responseFields；≤500 请求。
+- 导入结果与 OpenAPI 导入同形（`imported/enriched/skippedExisting/items`），落库 `source='openapi'`（来源仍标记 OpenAPI 文档导入，页面显示「OpenAPI 导入」；后续如需区分来源可加字段，已登记 roadmap）。
+- 安全：沿用导入大小上限（2MB 请求体、1.5MB 文档）与去重（method+path）。

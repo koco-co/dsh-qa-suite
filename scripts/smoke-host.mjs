@@ -1015,11 +1015,55 @@ const webSuiteEmptyRun = await api(`/qa/api/suites/${webSuiteEmpty.body.item.id}
 })
 expect(webSuiteEmptyRun.status === 422, `空 Web 套件应 422：${JSON.stringify(webSuiteEmptyRun.body)}`)
 
+// v1.2.4：Postman Collection 导入
+const postmanCollection = {
+  info: { name: 'Postman Demo', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
+  item: [
+    {
+      name: '认证',
+      item: [
+        {
+          name: '登录',
+          request: {
+            method: 'POST',
+            url: { raw: 'http://127.0.0.1:4173/api/third-party/login' },
+            body: { mode: 'raw', raw: JSON.stringify({ username: 'demo', password: 'demo123' }) },
+          },
+        },
+      ],
+    },
+    {
+      name: '商品详情',
+      request: { method: 'GET', url: { raw: '/api/reports/{report_id}' } },
+    },
+  ],
+}
+const postmanImport = await api('/qa/api/interfaces/import', {
+  method: 'POST',
+  body: JSON.stringify({ content: JSON.stringify(postmanCollection) }),
+})
+expect(
+  postmanImport.status === 200 &&
+    postmanImport.body.imported === 2 &&
+    postmanImport.body.items[0].module === '认证' &&
+    postmanImport.body.items[0].path === '/api/third-party/login' &&
+    postmanImport.body.items[0].method === 'POST' &&
+    postmanImport.body.items[0].params.some((param) => param.name === 'username' && param.in === 'body') &&
+    postmanImport.body.items[1].path === '/api/reports/{report_id}' &&
+    postmanImport.body.items[1].params.some((param) => param.name === 'report_id' && param.in === 'path'),
+  `Postman 导入失败：${JSON.stringify(postmanImport.body)}`,
+)
+const postmanAgain = await api('/qa/api/interfaces/import', {
+  method: 'POST',
+  body: JSON.stringify({ content: JSON.stringify(postmanCollection) }),
+})
+expect(postmanAgain.body.imported === 0 && postmanAgain.body.skippedExisting === 2, `Postman 重复导入应跳过：${JSON.stringify(postmanAgain.body)}`)
+
 const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.2.3-dev.0' &&
+  health2.body.version === '1.2.4-dev.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&

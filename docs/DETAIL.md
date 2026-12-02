@@ -117,3 +117,7 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 
 - Web 模块「测试套件」：把多个自动化用例按顺序批量执行，每个用例落一条 RUN；选择执行环境后一键运行。
 - 与接口模块的节点流套件共用 suites 表，通过 `kind` 区分。
+
+### Postman 导入（v1.2.4）
+
+- 接口管理「导入接口」支持粘贴 OpenAPI 3（JSON/YAML）或 Postman Collection v2/v2.1（JSON），自动识别并导入为接口草稿。
