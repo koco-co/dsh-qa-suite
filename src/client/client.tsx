@@ -506,6 +506,15 @@ window.__ModuleLoader__.load({
     .qa-flow-step-desc { font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); line-height:1.6; }
     .qa-flow-step-value { font-size:20px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); line-height:1.2; }
     @media (max-width: 1100px) { .qa-flow-steps { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    /* 推迟页（视频有、外部依赖未就绪）：诚实说明原因与当前可用替代 */
+    .qa-planned { display:flex; flex-direction:column; gap:14px; padding:20px 22px; }
+    .qa-planned-head { display:flex; align-items:center; gap:10px; }
+    .qa-planned-kicker { font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); }
+    .qa-planned-reason { margin:0; font-size:13px; line-height:1.8; color:var(--dsw-alias-label-secondary,#70696b); }
+    .qa-planned-now { border:1px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:12px; background:var(--dsw-alias-card-fill,#fafafa); padding:12px 14px; }
+    .qa-planned-now strong { display:block; font-size:12px; font-weight:500; color:var(--dsw-alias-label-secondary,#70696b); margin-bottom:6px; }
+    .qa-planned-now ul { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; }
+    .qa-planned-now li { font-size:12px; line-height:1.7; color:var(--dsw-alias-label-primary,#161616); }
     .qa-content::-webkit-scrollbar { width:10px; height:10px; }
     .qa-content::-webkit-scrollbar-thumb { background:var(--dsw-alias-scrollbar-bg-l1,#e5e5e5); border-radius:999px; border:3px solid transparent; background-clip:content-box; }
     .qa-content::-webkit-scrollbar-track { background:transparent; }
@@ -10014,14 +10023,28 @@ window.__ModuleLoader__.load({
     }
 
     /** Web 模块推迟页：说明能力边界与后续版本，避免误导为已实现。 */
-    function WebDeferredPage(props: { title: string; hint: string }): JSX.Element {
+    /**
+     * 推迟页：视频里有、当前版本因外部依赖未接入的页面统一用这个组件。
+     *
+     * 目的不是「藏起来」，而是明确告诉用户：为什么没做、现在能用什么替代、roadmap 登记在哪；
+     * 避免出现「点了没反应 / 空白占位」的观感。
+     */
+    function PlannedPage(props: { title: string; reason: string; now: string[] }): JSX.Element {
       return h(
         'div',
         { className: 'qa-stack' },
-        h('div', { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('strong', null, props.title)),
-          h('p', { className: 'qa-hint' }, props.hint),
-          h('p', { className: 'qa-hint' }, '当前版本可直接使用：自动化用例（Playwright 脚本）、测试报告（含截图/trace 证据）、测试概览与覆盖率分析。'),
+        h(
+          'div',
+          { className: 'qa-panel qa-planned', 'aria-label': props.title + '（规划中）' },
+          h('div', { className: 'qa-planned-head' }, h('span', { className: 'qa-badge qa-badge-draft' }, '规划中'), h('span', { className: 'qa-planned-kicker' }, props.title + ' · 尚未实现')),
+          h('p', { className: 'qa-planned-reason' }, props.reason),
+          h(
+            'div',
+            { className: 'qa-planned-now' },
+            h('strong', null, '当前版本可直接使用'),
+            h('ul', null, props.now.map((line, index) => h('li', { key: index }, line))),
+          ),
+          h('p', { className: 'qa-hint' }, '该页面的推迟原因与后续计划登记在 docs/product/roadmap.md；外部依赖就绪后再评估实现。'),
         ),
       )
     }
@@ -11088,7 +11111,11 @@ window.__ModuleLoader__.load({
       'web:overview': WebOverviewPage,
       'web:env': EnvironmentsTab,
       'web:coverage': WebCoveragePage,
-      'web:explore': () => h(WebDeferredPage, { title: '探索测试', hint: 'AI 探索测试需要浏览器视觉理解与自主操作，规划在 v1.1 之后评估；当前可先用脚本用例覆盖主流程。' }),
+      'web:explore': () => h(PlannedPage, {
+        title: '探索测试',
+        reason: 'AI 探索测试需要浏览器视觉理解与自主操作能力，属于计划中的外部能力（视频中的视觉探索）。当前版本不内置视觉模型，因此不提供可能误导的「自动探索」按钮。',
+        now: ['自动化用例（Playwright 脚本）可执行，并留存截图与 trace 证据', '覆盖率分析与测试报告可查看每次回放结果', '公共流程与状态可沉淀可复用的页面步骤'],
+      }),
       'web:suite': WebSuitesPage,
       'web:flow': WebFlowsPage,
       'web:report': WebReportPage,
@@ -11102,6 +11129,63 @@ window.__ModuleLoader__.load({
       'db:connections': DbConnectionsPage,
       'db:schema': DbSchemaPage,
       'db:sql-query': DbQueryPage,
+      // 视频里存在、但依赖外部能力（adb/模拟器、Prometheus/JMeter、MySQL/PG）的页面：
+      // 统一渲染「规划中」说明页，给出推迟原因与当前替代能力，不给不可用的假入口。
+      'db:shared-sql': () => h(PlannedPage, {
+        title: '公共 SQL',
+        reason: '公共 SQL 需要保存与复用查询模板。按 ADR-0033，v1 数据库测试只做 SQLite 只读查询，模板库与多数据库方言要等 MySQL/PostgreSQL 支持后再设计。',
+        now: ['SQL 查询页可对已登记的 SQLite 连接执行只读单条 SELECT（支持绑定参数）', '数据库连接页可登记连接并测试连通性', '表结构与映射页可浏览 SQLite 表结构'],
+      }),
+      'app:device-workbench': () => h(PlannedPage, {
+        title: '设备工作台',
+        reason: '设备投屏、自由操控与视觉识别依赖 adb + 设备镜像流（scrcpy 类链路），宿主与 v1 插件都不内置该链路；因此不做无法操作的「黑屏投屏」。',
+        now: ['设备管理页可登记设备，并探测本机 adb 是否可用', '自动化用例页可登记/编辑 APP 脚本资产（步骤脚本与说明）', '公共流程与套件数据已入库，待真机执行接入后直接复用'],
+      }),
+      'app:env-simulator': () => h(PlannedPage, {
+        title: '环境与模拟',
+        reason: '模拟器/环境管理需要 Android SDK、emulator 或 iOS 模拟器与端口转发能力，属于计划中的外部依赖。',
+        now: ['设备管理页可登记真机或模拟器的名称、平台、分辨率与状态', 'APP 脚本资产可标注目标设备与环境说明', '接口与 Web 的测试环境（baseUrl、变量、密钥）已可管理'],
+      }),
+      'app:flows': () => h(PlannedPage, {
+        title: '公共流程',
+        reason: 'APP 公共流程的复用依赖真机脚本执行器（v2 执行链路）；没有执行器时，流程只能是不可验证的文本。',
+        now: ['自动化用例页可登记脚本资产（含步骤脚本）', 'Web 自动化测试的「公共流程与状态」页可用（Playwright 步骤复用）', '接口自动化的节点流支持多步骤串联执行'],
+      }),
+      'app:serial-suites': () => h(PlannedPage, {
+        title: '串行套件',
+        reason: '串行套件要在真机/模拟器上按顺序跑多个脚本，依赖 APP 执行链路与设备调度。',
+        now: ['接口自动化测试的「测试套件」已支持节点流批量执行并出报告', 'Web 自动化测试的「测试套件」可回放脚本并留存证据', 'APP 脚本资产可先登记，待执行链路接入后编排'],
+      }),
+      'app:regressions': () => h(PlannedPage, {
+        title: '批量回归',
+        reason: '批量回归需要真机批量执行 + 设备队列调度，属于计划中的外部依赖；视频中的 APP 回归也依赖真实设备。',
+        now: ['接口自动化测试「执行计划」可定时执行并保留历史', 'Web 自动化测试可按套件回放并查看通过率', '缺陷管理支持回归关闭闭环'],
+      }),
+      'app:reports': () => h(PlannedPage, {
+        title: '测试报告',
+        reason: 'APP 测试报告要有真实的真机执行运行记录才能可信；当前没有 APP 运行数据，先不生成空报告。',
+        now: ['Web 自动化测试报告可查看截图、trace 与断言明细', '接口自动化测试报告支持导出 md/json/html/pdf', '运行详情支持 AI 失败归因与一键建缺陷'],
+      }),
+      'app:coverage': () => h(PlannedPage, {
+        title: '功能覆盖',
+        reason: 'APP 功能覆盖需要从真机执行结果反推页面/控件覆盖，依赖 APP 执行与页面结构采集。',
+        now: ['接口覆盖率页可看模块/接口覆盖与用例数', 'Web 覆盖率分析可看用例执行覆盖', 'APP 脚本资产可先登记，覆盖统计待执行链路就绪'],
+      }),
+      'perf:collectors': () => h(PlannedPage, {
+        title: '服务器数据采集',
+        reason: '服务器数据采集要对接 Prometheus 等外部监控系统（视频中为 PromQL 查询面板），本机不内置监控数据源。',
+        now: ['性能测试内置 HTTP 压测可出请求数、成功率、P95 与 RPS', '压测记录页可查看每次压测的统计明细', '压测场景支持并发数与时长配置'],
+      }),
+      'perf:datasets': () => h(PlannedPage, {
+        title: '压测数据集',
+        reason: '压测数据集需要按参数文件驱动多轮压测，v1 内置压测引擎只支持单 URL；接入 JMeter/Locust 后再设计数据集模型。',
+        now: ['压测场景可配置并发与时长并直接运行', '接口自动化支持数据驱动执行（JSON 数据行）', '压测记录保留每次运行的统计结果'],
+      }),
+      'perf:plans': () => h(PlannedPage, {
+        title: '压测计划',
+        reason: '压测计划要把场景、数据集、监控与 SLA 串成定时任务，依赖外部压测引擎与监控数据源。',
+        now: ['压测场景可手动运行并写入压测记录', '接口自动化测试的「执行计划」已支持定时回归', '测试报告可导出压测统计'],
+      }),
     }
 
     /** 设置页：顶部菜单与左侧子菜单开关，修改即 PATCH /qa/api/settings。 */
