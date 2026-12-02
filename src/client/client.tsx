@@ -24,6 +24,9 @@ window.__ModuleLoader__.load({
     const React = req('react') as typeof import('react')
     const { useEffect, useState, useCallback } = React
     const h = React.createElement
+    // AI 会话联动：apply 阶段从宿主 ctx（sessions / uiWorkspace）装配；面板里的 AI 按钮
+    // 调用 startTestModeAiTask 即可“新开测试模式会话 + 自动发送内置上下文 + 切到会话页”。
+    let aiSessionBridge: ((task: AiSessionTask) => Promise<string>) | null = null
     // 样式与 CSS 必须留在 factory 内：DSH 的 client bundle 契约是脚本执行只注册 factory，
     // 所有副作用（含 CSS 注入）都在 materialize 时发生；顶层 lexical 声明会污染 combo
     // 脚本的全局作用域（bundle 被重复执行时报 Identifier already declared）。
@@ -488,6 +491,21 @@ window.__ModuleLoader__.load({
     .qa-tag { display:inline-flex; align-items:center; gap:4px; height:22px; padding:0 8px; border-radius:999px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 6%, transparent); color:var(--dsw-alias-label-secondary,#70696b); font-size:11px; }
     .qa-kpi-note { font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); line-height:1.6; }
     .qa-ellipsis { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+    .qa-seg { display:inline-flex; gap:2px; padding:2px; border-radius:12px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 5%, transparent); }
+    .qa-seg-item { height:28px; padding:0 12px; border:0; border-radius:10px; background:transparent; color:var(--dsw-alias-label-secondary,#70696b); font-size:12px; cursor:pointer; }
+    .qa-seg-item:hover { color:var(--dsw-alias-label-primary,#161616); }
+    .qa-seg-item-active { background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-primary,#161616); box-shadow:0 0 0 .5px rgba(0,0,0,.08); font-weight:500; }
+    .qa-tabs { display:flex; gap:4px; align-items:center; padding:2px; border-radius:12px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 5%, transparent); width:max-content; }
+    .qa-table td:last-child { white-space:nowrap; }
+    .qa-table td .qa-row { flex-wrap:nowrap; }
+    .qa-table td.qa-mono { white-space:nowrap; }
+    .qa-flow-steps { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+    .qa-flow-step { display:flex; flex-direction:column; gap:6px; padding:14px 16px; border:1px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:16px; background:var(--dsw-alias-card-fill,#fafafa); }
+    .qa-flow-step-no { width:22px; height:22px; border-radius:999px; background:var(--dsw-alias-state-business-tertiary,#f6ded7); color:var(--dsw-alias-state-business-primary,#d97757); font-size:12px; font-weight:600; display:inline-flex; align-items:center; justify-content:center; }
+    .qa-flow-step-title { font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-flow-step-desc { font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); line-height:1.6; }
+    .qa-flow-step-value { font-size:20px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); line-height:1.2; }
+    @media (max-width: 1100px) { .qa-flow-steps { grid-template-columns:repeat(2,minmax(0,1fr)); } }
     .qa-content::-webkit-scrollbar { width:10px; height:10px; }
     .qa-content::-webkit-scrollbar-thumb { background:var(--dsw-alias-scrollbar-bg-l1,#e5e5e5); border-radius:999px; border:3px solid transparent; background-clip:content-box; }
     .qa-content::-webkit-scrollbar-track { background:transparent; }
@@ -723,6 +741,182 @@ window.__ModuleLoader__.load({
 
     function Field(props: { label: string; children?: React.ReactNode }): JSX.Element {
       return h('div', { className: 'qa-field' }, h('label', null, props.label), props.children)
+    }
+
+    /** 组件层：按钮（primary / 默认描边 / 危险），统一几何与禁用态。 */
+    function QaButton(props: {
+      children?: React.ReactNode
+      variant?: 'primary' | 'default' | 'danger'
+      size?: 'sm' | 'md'
+      disabled?: boolean
+      onClick?: () => void
+      type?: 'button' | 'submit'
+      title?: string
+    }): JSX.Element {
+      const cls = ['qa-btn', props.variant === 'primary' ? 'qa-btn-primary' : '', props.variant === 'danger' ? 'qa-btn-danger' : '', props.size === 'sm' ? 'qa-btn-sm' : '']
+        .filter(Boolean)
+        .join(' ')
+      return h('button', { type: props.type ?? 'button', className: cls, disabled: props.disabled, title: props.title, onClick: props.onClick }, props.children)
+    }
+
+    /** 组件层：分段选择（时间范围等），选项不超过 4 个时使用。 */
+    function QaSeg<T extends string>(props: { value: T; items: Array<{ value: T; label: string }>; onChange: (value: T) => void }): JSX.Element {
+      return h(
+        'div',
+        { className: 'qa-seg', role: 'tablist' },
+        props.items.map((item) =>
+          h(
+            'button',
+            {
+              key: item.value,
+              type: 'button',
+              role: 'tab',
+              'aria-selected': props.value === item.value,
+              className: `qa-seg-item${props.value === item.value ? ' qa-seg-item-active' : ''}`,
+              onClick: () => props.onChange(item.value),
+            },
+            item.label,
+          ),
+        ),
+      )
+    }
+
+    /** 组件层：模态框（点遮罩 / ESC 关闭，与原生 DSH 模态同几何）。 */
+    function QaModal(props: { title: string; description?: string; onClose: () => void; footer?: React.ReactNode; children?: React.ReactNode }): JSX.Element {
+      useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent): void => {
+          if (event.key === 'Escape') props.onClose()
+        }
+        document.addEventListener('keydown', onKeyDown)
+        return () => document.removeEventListener('keydown', onKeyDown)
+      }, [props.onClose])
+      return h(
+        'div',
+        { className: 'qa-modal-mask', onClick: props.onClose },
+        h(
+          'div',
+          { className: 'qa-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': props.title, onClick: (event: React.MouseEvent) => event.stopPropagation() },
+          h('h3', { className: 'qa-modal-title' }, props.title),
+          props.description ? h('p', { className: 'qa-modal-desc' }, props.description) : null,
+          props.children,
+          props.footer ? h('div', { className: 'qa-modal-foot' }, props.footer) : null,
+        ),
+      )
+    }
+
+    /** 组件层：加载态（spinner + 文案），供异步面板统一使用。 */
+    function QaLoading(props: { text?: string }): JSX.Element {
+      return h('div', { className: 'qa-loading' }, h('span', { className: 'qa-spinner' }), props.text ?? '加载中…')
+    }
+
+    /** AI 会话联动的任务载荷：标题、发给模型的指令、内置上下文（Markdown 纯文本）。 */
+    interface AiSessionTask {
+      title: string
+      instruction: string
+      context: string
+    }
+
+    /** 把任务拼成一条提示词：指令在前，内置上下文在后，便于模型先看要求再看证据。 */
+    function aiTaskPrompt(task: AiSessionTask): string {
+      return ['# ' + task.title, '', task.instruction, '', '## 内置上下文', task.context].join('\n')
+    }
+
+    /** 新开「测试模式」会话并自动发送；返回会话 id。宿主未提供会话服务时抛出可读错误。 */
+    async function startTestModeAiTask(task: AiSessionTask): Promise<string> {
+      if (!aiSessionBridge) {
+        throw new Error('当前宿主未提供会话服务（ctx.sessions / ctx.uiWorkspace），无法自动新开测试模式会话；可改用「生成用例」按钮由宿主内置 AI 直接生成。')
+      }
+      return aiSessionBridge(task)
+    }
+
+    /** 构造接口生成用例的内置上下文：接口定义 + 已关联用例，避免模型重复造轮子。 */
+    async function buildInterfaceAiTask(interfaceId: string, name?: string): Promise<AiSessionTask> {
+      const detail = await call(`/qa/api/interfaces/${encodeURIComponent(interfaceId)}`)
+      const item = (detail?.item ?? {}) as Record<string, any>
+      const cases = await call('/qa/api/cases')
+      const linked = ((cases?.items ?? []) as Array<Record<string, any>>).filter((entry) => entry.interfaceId === interfaceId)
+      const context = [
+        '### 接口定义',
+        '- 编号：' + String(item.id ?? interfaceId),
+        '- 名称：' + String(item.name ?? name ?? '—'),
+        '- 方法与路径：' + String(item.method ?? '?') + ' ' + String(item.path ?? ''),
+        '- 模块：' + String(item.module ?? '未归属'),
+        '- 状态：' + String(item.status ?? 'draft'),
+        '- 文档来源：' + String(item.source ?? '—'),
+        '- 请求头：' + JSON.stringify(item.headers ?? {}),
+        '- 断言：' + JSON.stringify(item.assertions ?? []),
+        '- 变量提取：' + JSON.stringify(item.extracts ?? []),
+        '',
+        '### 已关联用例（' + linked.length + ' 条）',
+        linked.length === 0 ? '（无）' : linked.map((entry) => '- ' + String(entry.id) + ' ' + String(entry.title) + '（' + String(entry.priority ?? 'P2') + '）').join('\n'),
+      ].join('\n')
+      return {
+        title: '为接口 ' + String(item.id ?? interfaceId) + ' ' + String(item.name ?? name ?? '') + ' 生成测试用例',
+        instruction:
+          '请基于上面的接口定义与已关联用例，设计覆盖正常 / 边界 / 异常 / 安全的接口测试用例，' +
+          '用 qa_create_test_cases 写成草稿，必须传 interfaceId=' + String(item.id ?? interfaceId) + '（kind 选择 api，标题写清场景与预期），' +
+          '这样用例会自动挂到该接口下；完成后汇总本次新增的用例编号与覆盖点；' +
+          '不要修改既有接口定义，也不要直接确认草稿，等待人工评审。',
+        context,
+      }
+    }
+
+    /** 构造节点流生成用例的内置上下文：步骤、接口、断言与已关联用例。 */
+    async function buildScenarioAiTask(scenarioId: string, name?: string): Promise<AiSessionTask> {
+      const detail = await call(`/qa/api/scenarios/${encodeURIComponent(scenarioId)}`)
+      const item = (detail?.item ?? {}) as Record<string, any>
+      const steps = Array.isArray(item.steps) ? (item.steps as Array<Record<string, any>>) : []
+      const stepLines = steps.map((step, index) => {
+        const parts = ['- ' + (index + 1) + '. ' + String(step.name ?? step.title ?? '步骤 ' + (index + 1))]
+        if (step.method || step.path) parts.push('接口：' + String(step.method ?? '') + ' ' + String(step.path ?? ''))
+        if (step.interfaceId) parts.push('接口编号：' + String(step.interfaceId))
+        if (Array.isArray(step.assertions) && step.assertions.length > 0) parts.push('断言：' + JSON.stringify(step.assertions))
+        return parts.join('；')
+      })
+      const context = [
+        '### 节点流',
+        '- 编号：' + String(item.id ?? scenarioId),
+        '- 名称：' + String(item.name ?? name ?? '—'),
+        '- 状态：' + String(item.status ?? 'draft'),
+        '- 步骤数：' + steps.length,
+        '',
+        '### 步骤',
+        stepLines.length === 0 ? '（无）' : stepLines.join('\n'),
+      ].join('\n')
+      return {
+        title: '为节点流 ' + String(item.id ?? scenarioId) + ' 生成端到端用例',
+        instruction:
+          '请基于上面的节点流步骤与断言，设计覆盖主流程 / 失败中断 / 边界条件的端到端测试用例，' +
+          '用 qa_create_test_cases 写成草稿，必须传 scenarioId=' + String(item.id ?? scenarioId) + '（kind 选择 api，标题写清场景与预期），' +
+          '这样用例会自动挂到该节点流下；完成后汇总新增用例编号；' +
+          '不要改节点流定义，也不要直接确认草稿。',
+        context,
+      }
+    }
+
+    /** 构造源码变更分析的内置上下文：仓库/分支/最近提交。 */
+    async function buildSourceAiTask(): Promise<AiSessionTask> {
+      const data = await call('/qa/api/source/overview')
+      const commits = Array.isArray(data?.commits) ? (data.commits as Array<Record<string, any>>) : []
+      const context = [
+        '### 源码版本',
+        '- 仓库：' + String(data?.repo ?? '—'),
+        '- 分支：' + String(data?.branch ?? '—'),
+        '- 工作区变更文件：' + (Array.isArray(data?.status) ? (data.status as string[]).length : 0),
+        '',
+        '### 最近提交',
+        commits.length === 0 ? '（无）' : commits.slice(0, 8).map((commit) => '- ' + String(commit.hash ?? '') + ' ' + String(commit.subject ?? '')).join('\n'),
+        '',
+        '如果你需要 diff 明细，可调用 qa 工具或读取仓库工作区；重点分析变更可能影响的功能模块与需要补充的测试。',
+      ].join('\n')
+      return {
+        title: '分析当前源码版本的变更影响',
+        instruction:
+          '请基于上面的源码版本信息，分析本次变更可能影响的功能模块与回归范围，' +
+          '用 qa_create_test_points（传 moduleId 归属到对应功能模块，或用 qa_create_business_rules）把需要补充的验证点写成草稿，并汇总风险与建议；' +
+          '只读分析，不要修改源码或直接确认草稿。',
+        context,
+      }
     }
 
     function ErrorBanner({ error }: { error: string | null }): JSX.Element | null {
@@ -2128,12 +2322,93 @@ window.__ModuleLoader__.load({
       const [moduleFilter, setModuleFilter] = useState('')
       const [sourceFilter, setSourceFilter] = useState('')
       const [detailId, setDetailId] = useState<string | null>(null)
-      const [debugId, setDebugId] = useState<string | null>(null)
       const [generateId, setGenerateId] = useState<string | null>(null)
+      const [runningId, setRunningId] = useState<string | null>(null)
+      const [importTab, setImportTab] = useState<'paste' | 'file' | 'url'>('paste')
+      const [importUrl, setImportUrl] = useState('')
+      const [fileName, setFileName] = useState('')
       const runs = useLoad<{ items: RunItem[] }>(() => call('/qa/api/runs?limit=100'), [])
+      const cases = useLoad<{ items: Array<{ id: string; title: string; interfaceId?: string | null; scenarioId?: string | null }> }>(() => call('/qa/api/cases'), [])
+      const casesByInterface = new Map<string, Array<{ id: string; title: string; interfaceId?: string | null; scenarioId?: string | null }>>()
+      for (const item of cases.data?.items ?? []) {
+        if (!item.interfaceId) continue
+        const bucket = casesByInterface.get(item.interfaceId) ?? []
+        bucket.push(item)
+        casesByInterface.set(item.interfaceId, bucket)
+      }
 
-      const doImport = async (event: React.FormEvent): Promise<void> => {
-        event.preventDefault()
+      /** 运行全部用例：有关联用例时按节点流逐个执行（上限 20 条）；没有用例时对该接口执行一次调试。 */
+      const runAll = async (item: ApiItem): Promise<void> => {
+        const linked = casesByInterface.get(item.id) ?? []
+        setRunningId(item.id)
+        setError(null)
+        setMessage(null)
+        try {
+          if (linked.length === 0) {
+            const data = await call('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: item.id, environmentId: null }) })
+            const run = data.run as RunRecord
+            setMessage(`${item.name}：没有关联用例，已按接口执行一次（${run.status === 'passed' ? '通过' : '失败'}）`)
+          } else {
+            const targets = linked.slice(0, 20).filter((entry) => Boolean(entry.scenarioId))
+            if (targets.length === 0) {
+              setMessage(`${item.name}：${linked.length} 条关联用例还没有节点流，先在「测试用例」页编排节点流再运行全部用例`)
+            } else {
+              let passed = 0
+              let failed = 0
+              for (const entry of targets) {
+                try {
+                  const data = await call(`/qa/api/scenarios/${encodeURIComponent(entry.scenarioId as string)}/execute`, { method: 'POST', body: JSON.stringify({}) })
+                  const run = data.run as RunRecord
+                  if (run.status === 'passed') passed += 1
+                  else failed += 1
+                } catch {
+                  failed += 1
+                }
+              }
+              const skipped = linked.length - targets.length
+              setMessage(`${item.name}：运行 ${targets.length} 条用例，通过 ${passed} / 失败 ${failed}${skipped > 0 ? `，另有 ${skipped} 条无节点流未执行` : ''}`)
+            }
+          }
+          runs.reload()
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setRunningId(null)
+        }
+      }
+
+      /** 导入接口文档：本地文件用 File.text() 读文本；在线地址直接 fetch，跨域/失败给出明确提示。 */
+      const readFile = async (file: File | null): Promise<void> => {
+        if (!file) return
+        setError(null)
+        try {
+          const text = await file.text()
+          setContent(text)
+          setFileName(file.name)
+          setImportTab('paste')
+          setMessage(`已读取 ${file.name}（${text.length} 字符），确认后点「解析并导入草稿」`)
+        } catch (err) {
+          setError(`读取文件失败：${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+      const fetchUrl = async (): Promise<void> => {
+        setError(null)
+        setMessage(null)
+        try {
+          const response = await fetch(importUrl)
+          if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          const text = await response.text()
+          setContent(text)
+          setImportTab('paste')
+          setMessage(`已读取在线地址（${text.length} 字符），确认后点「解析并导入草稿」`)
+        } catch (err) {
+          setError(`读取在线地址失败（可能是跨域限制）：${err instanceof Error ? err.message : String(err)}。可先把文件下载到本地，用「本地文件」导入。`)
+        }
+      }
+
+      const doImport = async (event?: React.FormEvent): Promise<void> => {
+        event?.preventDefault()
         setBusy(true)
         setError(null)
         setMessage(null)
@@ -2199,7 +2474,7 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'qa-row', style: { alignItems: 'center' } },
               h('button', { className: 'qa-btn', onClick: () => list.reload() }, '刷新接口'),
-              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setShowImport((value) => !value) }, showImport ? '收起' : '导入接口'),
+              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setShowImport(true) }, '导入接口'),
             ),
           ),
           h(
@@ -2237,66 +2512,106 @@ window.__ModuleLoader__.load({
             : filtered.length === 0
               ? h(Empty, { text: '没有匹配的接口，试试调整搜索或筛选条件。' })
               : h(
-                  'div',
-                  { className: 'qa-api-list', role: 'list' },
-                  filtered.map((item) =>
+                  'table',
+                  { className: 'qa-table' },
+                  h(
+                    'thead',
+                    null,
                     h(
-                      'div',
-                      { key: item.id, className: 'qa-api-row', role: 'listitem' },
-                      h(
-                        'div',
-                        { className: 'qa-api-row-top' },
-                        h(
-                          'div',
-                          { className: 'qa-api-main' },
-                          h(
-                            'div',
-                            { className: 'qa-api-line' },
-                            h('span', { className: 'qa-api-name' }, item.name),
-                            h('span', { className: `qa-method qa-method-${methodClass(item.method)}` }, item.method),
-                            h('span', { className: 'qa-mono' }, item.path),
-                          ),
-                          h(
-                            'div',
-                            { className: 'qa-api-meta' },
-                            h('span', { className: 'qa-api-source' }, `文档来源：${item.source === 'openapi' ? 'OpenAPI 导入' : item.module || '手工登记'}`),
-                            h('span', { className: 'qa-api-source' }, `更新时间 ${nowText(item.updatedAt)}`),
-                            lastRunByInterface.has(item.id)
-                              ? (() => {
-                                  const lastRun = lastRunByInterface.get(item.id) as RunItem
-                                  return h(
-                                    'span',
-                                    { className: 'qa-api-source' },
-                                    h('span', null, '最近执行 '),
-                                    h(Badge, { status: lastRun.status }),
-                                    h('span', { style: { marginLeft: 4 } }, nowText(lastRun.startedAt)),
-                                  )
-                                })()
-                              : h('span', { className: 'qa-api-source' }, '最近执行 —'),
-                          ),
-                        ),
-                        h(
-                          'div',
-                          { className: 'qa-api-actions' },
-                          h('button', { type: 'button', className: 'qa-link', onClick: () => setGenerateId(item.id) }, '生成用例'),
-                          h('button', { type: 'button', className: 'qa-link', onClick: () => setDetailId(item.id) }, '查看详情'),
-                          h(
-                            'button',
-                            { type: 'button', className: 'qa-link', onClick: () => setDebugId((value) => (value === item.id ? null : item.id)) },
-                            debugId === item.id ? '收起调试' : '调试',
-                          ),
-                        ),
-                      ),
-                      debugId === item.id ? h(InterfaceInlineDebug, { apiId: item.id }) : null,
+                      'tr',
+                      null,
+                      h('th', null, '接口名称'),
+                      h('th', null, '方法 · 路径'),
+                      h('th', null, '模块'),
+                      h('th', null, '用例数'),
+                      h('th', null, '更新时间'),
+                      h('th', null, '操作'),
                     ),
+                  ),
+                  h(
+                    'tbody',
+                    null,
+                    filtered.map((item) => {
+                      const linked = casesByInterface.get(item.id) ?? []
+                      const lastRun = lastRunByInterface.get(item.id)
+                      return h(
+                        'tr',
+                        { key: item.id },
+                        h(
+                          'td',
+                          null,
+                          h('div', { className: 'qa-api-name' }, item.name),
+                          h(
+                            'div',
+                            { className: 'qa-hint' },
+                            `文档来源：${item.source === 'openapi' ? 'OpenAPI 导入' : item.module || '手工登记'}`,
+                            lastRun ? h('span', { style: { marginLeft: 8 } }, '最近执行 ', h(Badge, { status: lastRun.status })) : null,
+                          ),
+                        ),
+                        h(
+                          'td',
+                          null,
+                          h('div', { className: 'qa-row', style: { alignItems: 'center', gap: 6 } }, h('span', { className: `qa-method qa-method-${methodClass(item.method)}` }, item.method), h('span', { className: 'qa-mono' }, item.path)),
+                        ),
+                        h('td', null, item.module || '—'),
+                        h('td', null, String(linked.length)),
+                        h('td', { className: 'qa-mono' }, nowText(item.updatedAt)),
+                        h(
+                          'td',
+                          null,
+                          h(
+                            'div',
+                            { className: 'qa-row', style: { gap: 6 } },
+                            h(QaButton, { size: 'sm', onClick: () => setDetailId(item.id) }, '详情'),
+                            h(QaButton, { size: 'sm', onClick: () => setGenerateId(item.id) }, '生成用例'),
+                            h(QaButton, { size: 'sm', disabled: runningId === item.id, onClick: () => { void runAll(item) } }, runningId === item.id ? '运行中…' : '运行全部用例'),
+                          ),
+                        ),
+                      )
+                    }),
                   ),
                 ),
           showImport
             ? h(
-                'form',
-                { className: 'qa-form', onSubmit: doImport },
-                h(Field, { label: 'OpenAPI 3 或 Postman Collection（JSON/YAML，粘贴原文）' }, h('textarea', { style: { minHeight: 160 }, value: content, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setContent(e.target.value), placeholder: '{"openapi":"3.0.0","paths":{…}}', required: true })),
-                h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setShowImport(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '解析中…' : '解析并导入草稿')),
+                QaModal,
+                {
+                  title: '导入接口文档',
+                  description: '支持 OpenAPI 3 / Postman Collection（JSON / YAML）。导入的接口为草稿来源，确认后再生成用例与编排执行。',
+                  onClose: () => setShowImport(false),
+                  footer: h(
+                    'div',
+                    { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                    h(QaButton, { onClick: () => setShowImport(false) }, '取消'),
+                    h(QaButton, { variant: 'primary', disabled: busy || content.trim().length === 0, onClick: () => { void doImport() } }, busy ? '解析中…' : '解析并导入草稿'),
+                  ),
+                },
+                h(
+                  'div',
+                  { className: 'qa-tabs', role: 'tablist' },
+                  h('button', { type: 'button', role: 'tab', 'aria-selected': importTab === 'paste', className: `qa-seg-item${importTab === 'paste' ? ' qa-seg-item-active' : ''}`, onClick: () => setImportTab('paste') }, '粘贴内容'),
+                  h('button', { type: 'button', role: 'tab', 'aria-selected': importTab === 'file', className: `qa-seg-item${importTab === 'file' ? ' qa-seg-item-active' : ''}`, onClick: () => setImportTab('file') }, '本地文件'),
+                  h('button', { type: 'button', role: 'tab', 'aria-selected': importTab === 'url', className: `qa-seg-item${importTab === 'url' ? ' qa-seg-item-active' : ''}`, onClick: () => setImportTab('url') }, '在线地址'),
+                ),
+                importTab === 'paste'
+                  ? h(Field, { label: 'OpenAPI 3 或 Postman Collection 原文' }, h('textarea', { style: { minHeight: 160 }, value: content, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setContent(e.target.value), placeholder: '{"openapi":"3.0.0","paths":{…}}' }))
+                  : importTab === 'file'
+                    ? h(
+                        Field,
+                        { label: '选择 OpenAPI / Postman 文件（.json / .yaml / .yml）' },
+                        h('input', { type: 'file', accept: '.json,.yaml,.yml,application/json,text/yaml', onChange: (event: React.ChangeEvent<HTMLInputElement>) => { void readFile(event.target.files?.[0] ?? null) } }),
+                        fileName ? h('div', { className: 'qa-hint' }, `已选择：${fileName}`) : null,
+                      )
+                    : h(
+                        Field,
+                        { label: '在线地址' },
+                        h(
+                          'div',
+                          { className: 'qa-row', style: { alignItems: 'center' } },
+                          h('input', { className: 'qa-input', style: { flex: 1 }, value: importUrl, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setImportUrl(event.target.value), placeholder: 'https://example.com/openapi.json', 'aria-label': '在线接口文档地址' }),
+                          h(QaButton, { onClick: () => { void fetchUrl() }, disabled: importUrl.trim().length === 0 }, '读取'),
+                        ),
+                      ),
+                h('div', { className: 'qa-hint' }, '格式说明：OpenAPI 3.x（JSON / YAML）、Postman Collection v2.1（JSON）。Word / PDF 需求文档请到「项目文档」导入，本版不直接解析。'),
               )
             : null,
         ),
@@ -2388,6 +2703,9 @@ window.__ModuleLoader__.load({
         summary: { total: number; passed: number; failed: number }
         rows: Array<{ index: number; name: string; runId: string; status: string; statusCode: number | null; ms: number; error: string | null }>
       } | null>(null)
+      const [tab, setTab] = useState<'doc' | 'debug' | 'cases'>('doc')
+      const cases = useLoad<{ items: Array<{ id: string; title: string; priority: string; status: string; updatedAt: string; interfaceId?: string | null }> }>(() => call('/qa/api/cases'), [props.apiId])
+      const linkedCases = (cases.data?.items ?? []).filter((entry) => entry.interfaceId === props.apiId)
 
       const executeDataDriven = async (): Promise<void> => {
         setDataBusy(true)
@@ -2469,8 +2787,18 @@ window.__ModuleLoader__.load({
               React.Fragment,
               null,
               h(
-                DrawerSection,
-                { title: '基本信息' },
+                'div',
+                { className: 'qa-tabs', role: 'tablist', 'aria-label': '接口详情视图' },
+                h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'doc', className: `qa-seg-item${tab === 'doc' ? ' qa-seg-item-active' : ''}`, onClick: () => setTab('doc') }, '文档'),
+                h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'debug', className: `qa-seg-item${tab === 'debug' ? ' qa-seg-item-active' : ''}`, onClick: () => setTab('debug') }, '调试'),
+                h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'cases', className: `qa-seg-item${tab === 'cases' ? ' qa-seg-item-active' : ''}`, onClick: () => setTab('cases') }, `用例（${linkedCases.length}）`),
+              ),
+              h(
+                'div',
+                { style: { display: tab === 'doc' ? undefined : 'none' } },
+                h(
+                  DrawerSection,
+                  { title: '基本信息' },
                 h(
                   'dl',
                   { className: 'qa-kv' },
@@ -2514,10 +2842,25 @@ window.__ModuleLoader__.load({
                       extracts.map((rule, index) => h('div', { key: index, className: 'qa-assert-row' }, h('span', { className: 'qa-mono' }, `${rule.name} ← ${rule.from} ${rule.expr}`))),
                     )
                   : h('div', { className: 'qa-hint' }, '暂未配置变量提取。'),
+                ),
               ),
               h(
-                DrawerSection,
-                { title: '调试' },
+                'div',
+                { style: { display: tab === 'doc' ? undefined : 'none' } },
+                h(
+                  DrawerSection,
+                  { title: '响应说明' },
+                  h('div', { className: 'qa-hint' }, '接口响应示例与异常码来自 OpenAPI 文档的 responses 定义；执行后的真实响应请切到「调试」查看，异常码可对照运行记录。'),
+                  h('div', { className: 'qa-hint' }, `当前配置：断言 ${assertions.length} 条，变量提取 ${extracts.length} 条。`),
+                  h('div', { className: 'qa-hint' }, '需要补充断言或提取规则时，先确认接口为已确认状态，再在执行链路中查看断言结果。'),
+                ),
+              ),
+              h(
+                'div',
+                { style: { display: tab === 'debug' ? undefined : 'none' } },
+                h(
+                  DrawerSection,
+                  { title: '调试' },
                 h(
                   'div',
                   { className: 'qa-row', style: { alignItems: 'flex-end' } },
@@ -2598,6 +2941,36 @@ window.__ModuleLoader__.load({
                       h('pre', { className: 'qa-code' }, execResult.response?.bodyPreview ? execResult.response.bodyPreview.slice(0, 4000) : '（空响应体）'),
                     )
                   : h('div', { className: 'qa-hint' }, '选择环境后点击「执行」，结果会内联显示在这里。'),
+                ),
+              ),
+              h(
+                'div',
+                { style: { display: tab === 'cases' ? undefined : 'none' } },
+                h(
+                  DrawerSection,
+                  { title: `关联用例（${linkedCases.length}）` },
+                  linkedCases.length === 0
+                    ? h(Empty, { text: '还没有关联用例，回接口列表点「生成用例」，或在「测试用例」页手工新建后关联本接口。' })
+                    : h(
+                        'table',
+                        { className: 'qa-table' },
+                        h('thead', null, h('tr', null, h('th', null, '用例编号'), h('th', null, '标题'), h('th', null, '优先级'), h('th', null, '状态'))),
+                        h(
+                          'tbody',
+                          null,
+                          linkedCases.map((entry) =>
+                            h(
+                              'tr',
+                              { key: entry.id },
+                              h('td', { className: 'qa-mono' }, entry.id),
+                              h('td', null, entry.title),
+                              h('td', { className: 'qa-mono' }, entry.priority),
+                              h('td', null, h(Badge, { status: entry.status })),
+                            ),
+                          ),
+                        ),
+                      ),
+                ),
               ),
             )
           : h(Empty, { text: detail.loading ? '加载中…' : '加载不到接口详情。' }),
@@ -2647,6 +3020,10 @@ window.__ModuleLoader__.load({
         defectId: null,
       })
       const [error, setError] = useState<string | null>(null)
+      // AI 会话联动：新开「测试模式」会话，自动带入接口/节点流上下文并发送。
+      const [aiBusy, setAiBusy] = useState(false)
+      const [aiError, setAiError] = useState<string | null>(null)
+      const [aiSessionId, setAiSessionId] = useState<string | null>(null)
       const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
       const [result, setResult] = useState<{
         created: Array<{ id: string; title: string; priority: string; steps: string[] }>
@@ -2715,10 +3092,50 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const launchAiSession = async (): Promise<void> => {
+        setAiBusy(true)
+        setAiError(null)
+        setAiSessionId(null)
+        try {
+          const task =
+            props.target === 'interface'
+              ? await buildInterfaceAiTask(props.targetId, props.targetName)
+              : await buildScenarioAiTask(props.targetId, props.targetName)
+          const sessionId = await startTestModeAiTask(task)
+          setAiSessionId(sessionId)
+        } catch (err) {
+          setAiError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setAiBusy(false)
+        }
+      }
+
       return h(
         Drawer,
         { title: '生成用例', subtitle: `${props.targetId} · ${props.targetName}`, wide: true, onClose: props.onClose },
         h(ErrorBanner, { error }),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', { className: 'qa-panel-title' }, 'AI 会话联动'),
+            h('span', { className: 'qa-hint' }, '新开「测试模式」会话，自动带入上下文后发送'),
+          ),
+          h(
+            'div',
+            { className: 'qa-panel-body' },
+            h(
+              'div',
+              { className: 'qa-row' },
+              h(QaButton, { variant: 'primary', disabled: aiBusy, onClick: () => void launchAiSession() }, aiBusy ? '正在新开会话…' : '让 AI 在会话中生成'),
+              h('span', { className: 'qa-hint' }, '工作台会切到新会话；生成结果以草稿写回，需要人工确认。'),
+            ),
+            aiError ? h('div', { className: 'qa-error' }, aiError) : null,
+            aiSessionId ? h('div', { className: 'qa-hint' }, '已新开会话：' + aiSessionId) : null,
+          ),
+        ),
         result === null
           ? h(
               'form',
@@ -6055,12 +6472,12 @@ window.__ModuleLoader__.load({
     const dayKey = (date: Date): string =>
       `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 
-    /** 最近 7 天（含今天）按 startedAt 日期分组的回放次数。 */
-    function buildWeekTrend(items: RunItem[]): TrendDay[] {
+    /** 最近 N 天（含今天，默认 7）按 startedAt 日期分组的回放次数。 */
+    function buildWeekTrend(items: RunItem[], spanDays = 7): TrendDay[] {
       const days: TrendDay[] = []
       const today = new Date()
       today.setHours(0, 0, 0, 0)
-      for (let offset = 6; offset >= 0; offset -= 1) {
+      for (let offset = spanDays - 1; offset >= 0; offset -= 1) {
         const date = new Date(today)
         date.setDate(today.getDate() - offset)
         const key = dayKey(date)
@@ -6083,15 +6500,21 @@ window.__ModuleLoader__.load({
       const apis = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
       const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
       const [progressRunId, setProgressRunId] = useState<string | null>(null)
+      const [rangeDays, setRangeDays] = useState(7)
+      const deps = useLoad<{ nodes?: unknown[]; relations?: unknown[]; mappings?: unknown[] }>(() => call('/qa/api/dependencies'), [])
       const counts = overview.data?.counts
       const items = runs.data?.items ?? []
       // 排队中/执行中还没有最终结果、已取消没有结论，都不参与通过率、趋势与环形图的统计。
       const finished = items.filter((item) => !isRunActive(item.status))
-      const settled = finished.filter((item) => item.status === 'passed' || item.status === 'failed' || item.status === 'error')
+      const allSettled = finished.filter((item) => item.status === 'passed' || item.status === 'failed' || item.status === 'error')
+      const days = buildWeekTrend(allSettled, rangeDays)
+      const rangeKeys = new Set(days.map((day) => day.key))
+      const inRange = (run: RunItem): boolean => rangeKeys.has(dayKey(new Date(run.startedAt)))
+      // 时间范围只影响「执行次数 / 通过率 / 趋势 / 分布」，接口与环境数量仍是当前总量。
+      const settled = allSettled.filter(inRange)
       const passed = settled.filter((item) => item.status === 'passed').length
       const failed = settled.length - passed
       const passRate = settled.length > 0 ? `${((passed / settled.length) * 100).toFixed(1)}%` : '—'
-      const days = buildWeekTrend(settled)
       const trendTotal = days.reduce((sum, day) => sum + day.passed + day.failed, 0)
       const trendMax = Math.max(1, ...days.map((day) => day.passed + day.failed))
       const passRatio = settled.length > 0 ? passed / settled.length : 0
@@ -6103,7 +6526,7 @@ window.__ModuleLoader__.load({
       const activeRuns = items.filter((item) => isRunActive(item.status))
       const envName = new Map((envs.data?.items ?? []).map((env) => [env.id, env.name]))
       const envBuckets = new Map<string, { total: number; passed: number; ms: number }>()
-      for (const run of settled) {
+      for (const run of allSettled) {
         const envId = run.environmentId ?? ''
         if (!envId) continue
         const bucket = envBuckets.get(envId) ?? { total: 0, passed: 0, ms: 0 }
@@ -6137,10 +6560,64 @@ window.__ModuleLoader__.load({
         h(ErrorBanner, { error: overview.error ?? runs.error ?? apis.error }),
         h(
           'div',
+          { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between' } },
+          h(
+            'div',
+            { className: 'qa-hint' },
+            '使用流程：导入接口文档 → 分析接口依赖 → 生成测试用例 → 执行与结果。时间范围影响执行次数、通过率与趋势。',
+          ),
+          h(QaSeg, {
+            value: String(rangeDays),
+            items: [
+              { value: '7', label: '近 7 天' },
+              { value: '14', label: '近 14 天' },
+              { value: '30', label: '近 30 天' },
+            ],
+            onChange: (value) => setRangeDays(Number(value)),
+          }),
+        ),
+        h(
+          'div',
+          { className: 'qa-flow-steps', role: 'list', 'aria-label': '接口测试使用流程' },
+          h(
+            'div',
+            { className: 'qa-flow-step', role: 'listitem' },
+            h('span', { className: 'qa-flow-step-no' }, '1'),
+            h('span', { className: 'qa-flow-step-title' }, '导入接口文档'),
+            h('span', { className: 'qa-flow-step-value' }, String(counts?.interfaces ?? 0)),
+            h('span', { className: 'qa-flow-step-desc' }, 'OpenAPI / Postman 导入，落到接口管理待确认'),
+          ),
+          h(
+            'div',
+            { className: 'qa-flow-step', role: 'listitem' },
+            h('span', { className: 'qa-flow-step-no' }, '2'),
+            h('span', { className: 'qa-flow-step-title' }, '分析接口依赖'),
+            h('span', { className: 'qa-flow-step-value' }, deps.data ? String((deps.data.relations ?? []).length || (deps.data.mappings ?? []).length) : '—'),
+            h('span', { className: 'qa-flow-step-desc' }, '参数流向与全局拓扑，只读推断 + 手工确认映射'),
+          ),
+          h(
+            'div',
+            { className: 'qa-flow-step', role: 'listitem' },
+            h('span', { className: 'qa-flow-step-no' }, '3'),
+            h('span', { className: 'qa-flow-step-title' }, '生成测试用例'),
+            h('span', { className: 'qa-flow-step-value' }, String(counts?.cases ?? 0)),
+            h('span', { className: 'qa-flow-step-desc' }, 'AI 生成草稿用例，人工确认后纳入执行'),
+          ),
+          h(
+            'div',
+            { className: 'qa-flow-step', role: 'listitem' },
+            h('span', { className: 'qa-flow-step-no' }, '4'),
+            h('span', { className: 'qa-flow-step-title' }, '执行与结果'),
+            h('span', { className: 'qa-flow-step-value' }, String(settled.length)),
+            h('span', { className: 'qa-flow-step-desc' }, `最近 ${rangeDays} 天已结束运行 · 通过率 ${passRate}`),
+          ),
+        ),
+        h(
+          'div',
           { className: 'qa-grid' },
           h(StatCard, { label: '接口数量', value: counts ? counts.interfaces : '—', hint: '已登记的接口' }),
-          h(StatCard, { label: '执行次数', value: counts ? counts.runs : '—', hint: '累计执行记录' }),
-          h(StatCard, { label: '执行通过率', value: passRate, hint: settled.length > 0 ? `最近 ${settled.length} 次运行` : '暂无执行记录' }),
+          h(StatCard, { label: '执行次数', value: settled.length, hint: `最近 ${rangeDays} 天已结束运行` }),
+          h(StatCard, { label: '执行通过率', value: passRate, hint: settled.length > 0 ? `最近 ${rangeDays} 天 ${settled.length} 次运行` : '暂无执行记录' }),
           h(StatCard, { label: '测试环境数', value: counts ? counts.environments : '—', hint: '已配置的测试环境' }),
         ),
         h(
@@ -6149,13 +6626,13 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'qa-panel' },
-            h('div', { className: 'qa-panel-head' }, h('h3', null, '回放执行趋势'), h('span', { className: 'qa-hint' }, '最近 7 天 · 按开始日期统计')),
+            h('div', { className: 'qa-panel-head' }, h('h3', null, `回放执行趋势（${rangeDays} 天）`), h('span', { className: 'qa-hint' }, '按开始日期统计')),
             runs.loading
               ? h(Empty, { text: '加载中…' })
-              : finished.length === 0
+              : allSettled.length === 0
                 ? h(Empty, { text: items.length > 0 ? '排队中/执行中的运行结束后会出现在趋势中' : '暂无回放数据' })
                 : trendTotal === 0
-                  ? h(Empty, { text: '最近 7 天暂无回放数据' })
+                  ? h(Empty, { text: `最近 ${rangeDays} 天暂无回放数据` })
                   : h(
                     'div',
                     { className: 'qa-chart-body' },
@@ -9986,6 +10463,10 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [analysis, setAnalysis] = useState<SourceAnalyzeResult | null>(null)
       const [error, setError] = useState<string | null>(null)
+      // AI 会话联动：把当前源码版本上下文带到「测试模式」会话里，由 Agent 边分析边写草稿。
+      const [aiBusy, setAiBusy] = useState(false)
+      const [aiError, setAiError] = useState<string | null>(null)
+      const [aiSessionId, setAiSessionId] = useState<string | null>(null)
       const moduleItems = modules.data?.items ?? []
       const selected = moduleItems.filter((item) => item.id === selectedId)[0] ?? moduleItems[0] ?? null
       const activeId = selected ? selected.id : ''
@@ -10006,10 +10487,26 @@ window.__ModuleLoader__.load({
           setBusy(false)
         }
       }
+      const launchAiSession = async (): Promise<void> => {
+        setAiBusy(true)
+        setAiError(null)
+        setAiSessionId(null)
+        try {
+          const task = await buildSourceAiTask()
+          task.instruction = selected ? task.instruction + '\n本次重点关注功能模块：' + selected.name + '（' + selected.id + '）。' : task.instruction
+          const sessionId = await startTestModeAiTask(task)
+          setAiSessionId(sessionId)
+        } catch (err) {
+          setAiError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setAiBusy(false)
+        }
+      }
+
       return h(
         'div',
         { className: 'qa-stack' },
-        h(ErrorBanner, { error: source.error ?? modules.error ?? error }),
+        h(ErrorBanner, { error: source.error ?? modules.error ?? error ?? aiError }),
         h(
           'div',
           { className: 'qa-grid' },
@@ -10030,8 +10527,10 @@ window.__ModuleLoader__.load({
               { className: 'qa-row', style: { gap: 8, alignItems: 'center' } },
               h('span', { className: 'qa-hint' }, latestCommit ? source.data?.branch + ' · ' + latestCommit.hash + ' ' + latestCommit.subject : source.data ? '暂无可分析的提交' : '读取中…'),
               h('button', { className: 'qa-btn qa-btn-primary', disabled: busy, onClick: () => { void analyze() } }, busy ? '分析中…' : 'AI 分析此版本'),
+              h('button', { className: 'qa-btn', disabled: aiBusy, onClick: () => { void launchAiSession() } }, aiBusy ? '正在新开会话…' : '在会话中分析此版本'),
             ),
           ),
+          aiSessionId ? h('div', { className: 'qa-hint' }, '已新开「测试模式」会话：' + aiSessionId + '，可在左侧会话列表查看进度；写回的是草稿测试点/规则。') : null,
           analysis
             ? h(
                 'div',
@@ -10933,6 +11432,39 @@ window.__ModuleLoader__.load({
           ensureStyle(document)
           ctx.effect(() => ctx.locale.register('qa-suite', dictionaries))
           const t = ctx.locale.bind('qa-suite')
+          // AI 会话联动：宿主提供 sessions + uiWorkspace 时，面板按钮可新开「测试模式」会话并自动发送。
+          // 用 ctx.inject 等待服务就绪（插件是 immediately 激活的，apply 时核心服务可能还没装载）；
+          // 两者任一缺失只影响联动按钮，不影响工作台其它功能。
+          const ctxAny = ctx as any
+          if (typeof ctxAny.inject === 'function') {
+            // 冒烟脚本的 mock ctx 没有 inject；真实宿主一定有。
+            ctxAny.inject(['sessions', 'uiWorkspace'], (scope: any) => {
+            try {
+              const sessions = scope.sessions
+              const uiWorkspace = scope.uiWorkspace
+              aiSessionBridge = async (task: AiSessionTask): Promise<string> => {
+                const text = aiTaskPrompt(task)
+                const sessionId = await sessions.create({ agentPreset: 'test-mode' })
+                // create 只发布目录行；官方契约要求调用方先 retain 才能借到 binding。
+                await sessions.using(sessionId, { source: 'plugin' }, async (reference: any) => {
+                  const face = reference.binding.session
+                  const handle = face.beginSubmission({ mode: 'queue', text, attachments: [] })
+                  const result = await face.prompt([{ type: 'text', text }], 'queue', undefined, handle.requestId)
+                  if (result && result.ok === false) throw new Error(result?.error?.message ?? '发送提示词失败')
+                  // 打开会话（mainView 会自行 retain 一份），随后释放本插件的引用。
+                  await uiWorkspace.openSession(sessionId)
+                })
+                return String(sessionId)
+              }
+            } catch (error) {
+              aiSessionBridge = null
+              console.error('[dsh-qa-suite] ai session bridge unavailable:', error)
+            }
+              return () => {
+                aiSessionBridge = null
+              }
+            })
+          }
           ctx.effect(() => {
             const disposers: Array<() => void> = []
             const track = (value: unknown): void => {

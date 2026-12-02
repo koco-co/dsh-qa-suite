@@ -174,6 +174,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         type: 'object',
         properties: {
           docId: { type: 'string', description: '关联的需求文档编号' },
+          moduleId: { type: 'string', description: '所属功能模块编号（MOD-001），用于业务分析与覆盖审计' },
           points: {
             type: 'array',
             description: '1–20 个测试点',
@@ -183,6 +184,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
                 title: { type: 'string', description: '一句话测试点' },
                 category: { type: 'string', enum: ['functional', 'api', 'web', 'perf', 'security', 'compat'] },
                 priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
+                moduleId: { type: 'string', description: '该测试点所属功能模块编号（覆盖顶层 moduleId）' },
                 description: { type: 'string', description: '补充说明/前置条件' },
               },
               required: ['title'],
@@ -201,6 +203,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         const args = asRecord(rawArgs)
         const points = readArray(args.points, 'points').slice(0, 20)
         const docId = readOptionalString(args.docId)
+        const moduleId = readOptionalString(args.moduleId)
         const created: unknown[] = []
         for (const raw of points) {
           const point = asRecord(raw)
@@ -208,6 +211,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
             method: 'POST',
             body: JSON.stringify({
               docId: docId ?? null,
+              moduleId: readOptionalString(point.moduleId) ?? moduleId ?? null,
               title: readString(point.title, 'title'),
               category: readOptionalString(point.category),
               priority: readOptionalString(point.priority),
@@ -252,6 +256,8 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         type: 'object',
         properties: {
           testPointId: { type: 'string', description: '关联测试点编号，例如 TP-001' },
+          interfaceId: { type: 'string', description: '关联接口编号（API-001），接口用例填写；不填则用例不归属任何接口' },
+          scenarioId: { type: 'string', description: '关联节点流编号（SCN-001），编排用例填写' },
           cases: {
             type: 'array',
             description: '1–20 个用例',
@@ -260,6 +266,8 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
               properties: {
                 title: { type: 'string', description: '用例标题' },
                 moduleId: { type: 'string', description: '功能模块编号（MOD-001），功能测试用例填写' },
+                interfaceId: { type: 'string', description: '该用例关联的接口编号（覆盖顶层 interfaceId）' },
+                scenarioId: { type: 'string', description: '该用例关联的节点流编号（覆盖顶层 scenarioId）' },
                 kind: { type: 'string', enum: ['manual', 'api', 'web'] },
                 priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
                 steps: { type: 'array', items: { type: 'string' }, description: '操作与断言步骤' },
@@ -280,6 +288,8 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         const args = asRecord(rawArgs)
         const cases = readArray(args.cases, 'cases').slice(0, 20)
         const testPointId = readOptionalString(args.testPointId)
+        const interfaceId = readOptionalString(args.interfaceId)
+        const scenarioId = readOptionalString(args.scenarioId)
         const created: unknown[] = []
         for (const raw of cases) {
           const item = asRecord(raw)
@@ -291,6 +301,8 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
             body: JSON.stringify({
               testPointId: testPointId ?? null,
               moduleId: readOptionalString(item.moduleId) ?? null,
+              interfaceId: readOptionalString(item.interfaceId) ?? interfaceId ?? null,
+              scenarioId: readOptionalString(item.scenarioId) ?? scenarioId ?? null,
               title: readString(item.title, 'title'),
               kind: readOptionalString(item.kind),
               priority: readOptionalString(item.priority),

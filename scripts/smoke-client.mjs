@@ -294,6 +294,13 @@ for (const expected of [
   '所属模块',
   '来源文档',
   '/qa/api/source/analyze',
+  // AI 会话联动（ADR-0044）：按钮 → 新开「测试模式」会话 + 自动发送内置上下文。
+  'AI 会话联动',
+  '让 AI 在会话中生成',
+  '在会话中分析此版本',
+  '内置上下文',
+  'test-mode',
+  'sessions.using',
 ]) {
   assert(clientBundleText.includes(expected), `workbench bundle is missing ${JSON.stringify(expected)}`)
 }
@@ -697,7 +704,14 @@ for (const expected of [
   '覆盖分布',
   '模块覆盖',
   '待补接口',
-  '最近执行 —',
+  '最近执行 ',
+  '使用流程：导入接口文档 → 分析接口依赖 → 生成测试用例 → 执行与结果',
+  '近 30 天',
+  '导入接口文档',
+  '解析并导入草稿',
+  '在线地址',
+  '用例（',
+  '关联用例（',
   '严重级分布',
   '导出汇总报告',
   '汇总报告格式',
