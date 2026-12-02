@@ -462,6 +462,21 @@ assert(badgeClasses.size === 5, `six statuses should share 5 badge styles (faile
 
 // 「测试报告」页（api:reports）SSR：状态筛选下拉与后台执行入口必须直接可见。
 const renderInitialView = (initialView) => renderToStaticMarkup(React.createElement(mains[0].component, { initialView }))
+// 接口测试概览（api:overview）：新增「执行进度 / 环境表现」两块面板。
+const apiOverviewHtml = renderInitialView({ moduleId: 'api', pageId: 'overview' })
+for (const expected of ['接口数量', '执行次数', '执行通过率', '测试环境数', '执行进度', '环境表现', '最近测试活动']) {
+  assert(apiOverviewHtml.includes(expected), `api:overview render is missing ${JSON.stringify(expected)}`)
+}
+assert(!apiOverviewHtml.includes('undefined'), 'api:overview leaked undefined values')
+
+// 接口覆盖率（api:interface-coverage）：KPI、覆盖分布、模块覆盖、待补接口。
+const coverageHtml = renderInitialView({ moduleId: 'api', pageId: 'interface-coverage' })
+for (const expected of ['接口覆盖率', '接口总数', '已执行接口', '待补接口', '覆盖分布', '模块覆盖', '待补接口']) {
+  assert(coverageHtml.includes(expected), `api:interface-coverage render is missing ${JSON.stringify(expected)}`)
+}
+assert(!coverageHtml.includes('这个页面还没有实现'), 'api:interface-coverage must render the real CoveragePage')
+assert(!coverageHtml.includes('undefined'), 'api:interface-coverage leaked undefined values')
+
 const apiReportsHtml = renderInitialView({ moduleId: 'api', pageId: 'reports' })
 for (const expected of [
   '测试报告',
@@ -513,6 +528,12 @@ for (const expected of [
   '一键建缺陷',
   'AI 失败归因',
   '已创建缺陷',
+  '执行进度（',
+  '环境表现',
+  '接口覆盖率',
+  '覆盖分布',
+  '模块覆盖',
+  '待补接口',
   '导出汇总报告',
   '汇总报告格式',
   '导出报告',

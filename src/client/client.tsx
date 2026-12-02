@@ -159,6 +159,7 @@ const CSS_TEXT = `
 .qa-legend-dot { width:8px; height:8px; border-radius:2px; display:inline-block; }
 .qa-legend-dot-pass { background:#34a86b; }
 .qa-legend-dot-fail { background:#ef4444; }
+.qa-legend-dot-idle { background:#d5d9e0; }
 .qa-bars { display:flex; align-items:stretch; gap:8px; padding:4px 2px 0; }
 .qa-bar-col { flex:1 1 0; min-width:0; display:flex; flex-direction:column; align-items:center; gap:4px; }
 .qa-bar-total { font-size:10px; color:#9ca3af; line-height:1; height:12px; }
@@ -637,6 +638,7 @@ window.__ModuleLoader__.load({
       startedAt: string
       finishedAt?: string | null
       interfaceId: string | null
+      environmentId: string | null
       request: { method: string; url: string; headers?: Record<string, string>; body?: string | null }
       response: { status: number | null; ms: number; bodyPreview: string } | null
       assertions: RunAssertion[]
@@ -5259,6 +5261,8 @@ window.__ModuleLoader__.load({
       const overview = useLoad<OverviewData>(() => call('/qa/api/overview'), [])
       const runs = useLoad<{ items: RunItem[] }>(() => call('/qa/api/runs?limit=100'), [])
       const apis = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
+      const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
+      const [progressRunId, setProgressRunId] = useState<string | null>(null)
       const counts = overview.data?.counts
       const items = runs.data?.items ?? []
       // 排队中/执行中还没有最终结果、已取消没有结论，都不参与通过率、趋势与环形图的统计。
@@ -5276,6 +5280,27 @@ window.__ModuleLoader__.load({
       const donutCircumference = 2 * Math.PI * donutRadius
       const apiMap = new Map((apis.data?.items ?? []).map((api) => [api.id, api]))
       const activity = items.slice(0, 10)
+      const activeRuns = items.filter((item) => isRunActive(item.status))
+      const envName = new Map((envs.data?.items ?? []).map((env) => [env.id, env.name]))
+      const envBuckets = new Map<string, { total: number; passed: number; ms: number }>()
+      for (const run of settled) {
+        const envId = run.environmentId ?? ''
+        if (!envId) continue
+        const bucket = envBuckets.get(envId) ?? { total: 0, passed: 0, ms: 0 }
+        bucket.total += 1
+        if (run.status === 'passed') bucket.passed += 1
+        bucket.ms += Number(run.response?.ms ?? 0)
+        envBuckets.set(envId, bucket)
+      }
+      const envStats = [...envBuckets.entries()]
+        .map(([envId, bucket]) => ({
+          envId,
+          name: envName.get(envId) ?? envId,
+          total: bucket.total,
+          passRate: bucket.total > 0 ? `${((bucket.passed / bucket.total) * 100).toFixed(1)}%` : '—',
+          avgMs: bucket.total > 0 ? Math.round(bucket.ms / bucket.total) : 0,
+        }))
+        .sort((a, b) => b.total - a.total)
       useAutoRefresh(items.some((item) => isRunActive(item.status)), runs.reload, 3000)
       const runName = (run: RunItem): string => {
         const api = run.interfaceId ? apiMap.get(run.interfaceId) : undefined
@@ -5404,6 +5429,73 @@ window.__ModuleLoader__.load({
         ),
         h(
           'div',
+          { className: 'qa-grid' },
+          h(
+            'div',
+            { className: 'qa-panel' },
+            h(
+              'div',
+              { className: 'qa-panel-head' },
+              h('h3', null, `执行进度（${activeRuns.length}）`),
+              h('span', { className: 'qa-hint' }, activeRuns.length > 0 ? '运行中每 3 秒自动刷新' : '当前没有进行中的运行'),
+            ),
+            activeRuns.length === 0
+              ? h(Empty, { text: '当前没有排队或执行中的运行。节点流 / Web 用例支持后台执行。' })
+              : h(
+                  'table',
+                  { className: 'qa-table' },
+                  h('thead', null, h('tr', null, h('th', null, '运行'), h('th', null, '执行方式'), h('th', null, '状态'), h('th', null, '开始时间'), h('th', null, '操作'))),
+                  h(
+                    'tbody',
+                    null,
+                    activeRuns.map((run) =>
+                      h(
+                        'tr',
+                        { key: run.id },
+                        h('td', null, h('span', { className: 'qa-mono' }, runName(run))),
+                        h('td', { className: 'qa-hint' }, runKindLabel(run)),
+                        h('td', null, h(Badge, { status: run.status })),
+                        h('td', { className: 'qa-hint' }, nowText(run.startedAt)),
+                        h('td', null, h('button', { className: 'qa-btn', onClick: () => setProgressRunId(run.id) }, '查看')),
+                      ),
+                    ),
+                  ),
+                ),
+          ),
+          h(
+            'div',
+            { className: 'qa-panel' },
+            h(
+              'div',
+              { className: 'qa-panel-head' },
+              h('h3', null, '环境表现'),
+              h('span', { className: 'qa-hint' }, '按最近运行统计，仅包含已结束的调试/节点流/Web 运行'),
+            ),
+            envStats.length === 0
+              ? h(Empty, { text: '暂无环境执行数据：选择环境执行一次接口调试。' })
+              : h(
+                  'table',
+                  { className: 'qa-table' },
+                  h('thead', null, h('tr', null, h('th', null, '环境'), h('th', null, '运行次数'), h('th', null, '通过率'), h('th', null, '平均耗时'))),
+                  h(
+                    'tbody',
+                    null,
+                    envStats.map((stat) =>
+                      h(
+                        'tr',
+                        { key: stat.envId },
+                        h('td', null, h('span', null, stat.name), h('span', { className: 'qa-hint', style: { marginLeft: 6 } }, stat.envId)),
+                        h('td', { className: 'qa-mono' }, stat.total),
+                        h('td', { className: 'qa-mono' }, stat.passRate),
+                        h('td', { className: 'qa-mono' }, `${stat.avgMs}ms`),
+                      ),
+                    ),
+                  ),
+                ),
+          ),
+        ),
+        h(
+          'div',
           { className: 'qa-panel' },
           h(
             'div',
@@ -5428,6 +5520,160 @@ window.__ModuleLoader__.load({
                       h('td', { className: 'qa-hint' }, runKindLabel(run)),
                       h('td', null, h(Badge, { status: run.status })),
                       h('td', { className: 'qa-hint' }, nowText(run.startedAt)),
+                    ),
+                  ),
+                ),
+              ),
+        ),
+        progressRunId ? h(RunDrawer, { runId: progressRunId, onClose: () => setProgressRunId(null), onRunChange: () => runs.reload() }) : null,
+      )
+    }
+
+    /** 接口覆盖率：按「已执行接口 / 接口总数」统计，附模块明细与待补清单（只读派生指标）。 */
+    function CoveragePage(): JSX.Element {
+      const apis = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
+      const runs = useLoad<{ items: RunItem[] }>(() => call('/qa/api/runs?limit=100'), [])
+      const cases = useLoad<{ items: CaseItem[] }>(() => call('/qa/api/cases'), [])
+      const apiItems = apis.data?.items ?? []
+      const runItems = (runs.data?.items ?? []).filter((item) => !isRunActive(item.status))
+      const caseItems = cases.data?.items ?? []
+      const executed = new Set(runItems.map((item) => item.interfaceId).filter((id): id is string => Boolean(id)))
+      const caseCount = new Map<string, number>()
+      for (const item of caseItems) {
+        if (!item.interfaceId) continue
+        caseCount.set(item.interfaceId, (caseCount.get(item.interfaceId) ?? 0) + 1)
+      }
+      const covered = apiItems.filter((item) => executed.has(item.id))
+      const total = apiItems.length
+      const rate = total > 0 ? covered.length / total : 0
+      const moduleRows = [...new Set(apiItems.map((item) => item.module || '默认'))]
+        .map((module) => {
+          const list = apiItems.filter((item) => (item.module || '默认') === module)
+          const hit = list.filter((item) => executed.has(item.id))
+          return {
+            module,
+            total: list.length,
+            covered: hit.length,
+            rate: list.length > 0 ? hit.length / list.length : 0,
+            cases: list.reduce((sum, item) => sum + (caseCount.get(item.id) ?? 0), 0),
+          }
+        })
+        .sort((a, b) => b.total - a.total)
+      const uncovered = apiItems.filter((item) => !executed.has(item.id)).slice(0, 20)
+      const donutRadius = 44
+      const donutCircumference = 2 * Math.PI * donutRadius
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: apis.error ?? runs.error ?? cases.error }),
+        h(
+          'div',
+          { className: 'qa-grid' },
+          h(StatCard, { label: '接口总数', value: total, hint: '已登记的接口' }),
+          h(StatCard, { label: '已执行接口', value: covered.length, hint: '最近运行出现过' }),
+          h(StatCard, { label: '接口覆盖率', value: total > 0 ? `${(rate * 100).toFixed(1)}%` : '—', hint: '已执行 / 总数' }),
+          h(StatCard, { label: '待补接口', value: total - covered.length, hint: '还没有执行记录' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-chart-grid' },
+          h(
+            'div',
+            { className: 'qa-panel' },
+            h('div', { className: 'qa-panel-head' }, h('h3', null, '覆盖分布'), h('span', { className: 'qa-hint' }, '按接口执行记录统计')),
+            apis.loading
+              ? h(Empty, { text: '加载中…' })
+              : total === 0
+                ? h(Empty, { text: '还没有登记接口：先在「接口管理」导入 OpenAPI 文档。' })
+                : h(
+                    'div',
+                    { className: 'qa-chart-body' },
+                    h(
+                      'div',
+                      { className: 'qa-donut-body' },
+                      h(
+                        'svg',
+                        { width: 140, height: 140, viewBox: '0 0 120 120', role: 'img', 'aria-label': '接口覆盖率' },
+                        h('circle', { cx: 60, cy: 60, r: donutRadius, fill: 'none', stroke: '#eef2f7', strokeWidth: 14 }),
+                        h('circle', {
+                          cx: 60,
+                          cy: 60,
+                          r: donutRadius,
+                          fill: 'none',
+                          stroke: '#247bbf',
+                          strokeWidth: 14,
+                          strokeLinecap: 'round',
+                          strokeDasharray: `${(rate * donutCircumference).toFixed(2)} ${(donutCircumference * (1 - rate)).toFixed(2)}`,
+                          transform: 'rotate(-90 60 60)',
+                        }),
+                        h('text', { x: 60, y: 57, textAnchor: 'middle', fontSize: 20, fontWeight: 600, fill: '#1f2328' }, `${(rate * 100).toFixed(1)}%`),
+                        h('text', { x: 60, y: 76, textAnchor: 'middle', fontSize: 11, fill: '#6b7280' }, `${covered.length} / ${total}`),
+                      ),
+                      h(
+                        'div',
+                        { className: 'qa-donut-legend' },
+                        h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-pass' }), `已覆盖 ${covered.length}`),
+                        h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-idle' }), `未覆盖 ${total - covered.length}`),
+                      ),
+                    ),
+                    h('div', { className: 'qa-hint' }, '覆盖口径：至少一次已结束运行（调试/节点流/Web）关联到该接口；只读推断，不写数据。'),
+                  ),
+          ),
+          h(
+            'div',
+            { className: 'qa-panel' },
+            h('div', { className: 'qa-panel-head' }, h('h3', null, '模块覆盖'), h('span', { className: 'qa-hint' }, '按接口所属模块聚合')),
+            moduleRows.length === 0
+              ? h(Empty, { text: '暂无模块数据。' })
+              : h(
+                  'table',
+                  { className: 'qa-table' },
+                  h('thead', null, h('tr', null, h('th', null, '模块'), h('th', null, '接口数'), h('th', null, '已覆盖'), h('th', null, '覆盖率'), h('th', null, '接口用例数'))),
+                  h(
+                    'tbody',
+                    null,
+                    moduleRows.map((row) =>
+                      h(
+                        'tr',
+                        { key: row.module },
+                        h('td', null, row.module),
+                        h('td', { className: 'qa-mono' }, row.total),
+                        h('td', { className: 'qa-mono' }, row.covered),
+                        h('td', { className: 'qa-mono' }, `${(row.rate * 100).toFixed(1)}%`),
+                        h('td', { className: 'qa-mono' }, row.cases),
+                      ),
+                    ),
+                  ),
+                ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, `待补接口（${Math.max(0, total - covered.length)}）`),
+            h('span', { className: 'qa-hint' }, '还没有执行记录的接口，按登记顺序展示前 20 条'),
+          ),
+          uncovered.length === 0
+            ? h(Empty, { text: total === 0 ? '先登记接口。' : '所有接口都已有执行记录。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '接口'), h('th', null, '方法'), h('th', null, '路径'), h('th', null, '模块'), h('th', null, '状态'))),
+                h(
+                  'tbody',
+                  null,
+                  uncovered.map((item) =>
+                    h(
+                      'tr',
+                      { key: item.id },
+                      h('td', null, h('span', { className: 'qa-mono' }, item.id), h('span', { className: 'qa-hint', style: { marginLeft: 6 } }, item.name)),
+                      h('td', null, h('span', { className: `qa-method qa-method-${methodClass(item.method)}` }, item.method)),
+                      h('td', { className: 'qa-hint' }, item.path),
+                      h('td', { className: 'qa-hint' }, item.module),
+                      h('td', null, h(Badge, { status: item.status })),
                     ),
                   ),
                 ),
@@ -6334,6 +6580,7 @@ window.__ModuleLoader__.load({
       'testsuite:cases': FunctionalCasesPage,
       'api:overview': ApiOverviewPage,
       'api:interfaces': InterfacesTab,
+      'api:interface-coverage': CoveragePage,
       'api:dependency-graph': DependencyGraphPage,
       'api:cases': ScenarioPage,
       'api:environments': EnvironmentsTab,
