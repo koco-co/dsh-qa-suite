@@ -1078,6 +1078,21 @@ const webSuiteEmptyRun = await api(`/qa/api/suites/${webSuiteEmpty.body.item.id}
 })
 expect(webSuiteEmptyRun.status === 422, `空 Web 套件应 422：${JSON.stringify(webSuiteEmptyRun.body)}`)
 
+// v1.9：执行计划支持绑定 Web 套件（立即执行走 webScriptIds，不再报「还没有节点流」）
+const webPlan = await api('/qa/api/plans', {
+  method: 'POST',
+  body: JSON.stringify({ name: 'Web 回归计划', suiteId: webSuite.body.item.id, environmentId: 'ENV-001', cron: '0 9 * * 1-5', enabled: false }),
+})
+expect(webPlan.status === 201, `创建 Web 套件计划失败：${JSON.stringify(webPlan.body)}`)
+const webPlanRun = await api(`/qa/api/plans/${webPlan.body.item.id}/run`, { method: 'POST', body: JSON.stringify({}) })
+expect(
+  webPlanRun.status === 200 &&
+    webPlanRun.body.results.length === 1 &&
+    webPlanRun.body.results[0].scriptId === 'WEB-001' &&
+    webPlanRun.body.results[0].status === 'passed',
+  `Web 套件计划执行失败：${JSON.stringify(webPlanRun.body)}`,
+)
+
 // v1.2.4：Postman Collection 导入
 const postmanCollection = {
   info: { name: 'Postman Demo', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
@@ -1126,7 +1141,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.8.1-dev.0' &&
+  health2.body.version === '1.9.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
@@ -1138,7 +1153,7 @@ expect(
     health2.body.storage.tables.defects === 2 &&
     health2.body.storage.tables.fixtures === 1 &&
     health2.body.storage.tables.suites === 3 &&
-    health2.body.storage.tables.plans === 1 &&
+    health2.body.storage.tables.plans === 2 &&
     health2.body.storage.tables.clarifications === 1,
   `health 工具/preset 状态错误：${JSON.stringify({ tools: health2.body.tools, preset: health2.body.preset, tables: health2.body.storage.tables })}`,
 )

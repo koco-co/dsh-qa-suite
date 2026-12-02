@@ -301,13 +301,15 @@ for (const expected of [
   '内置上下文',
   'test-mode',
   'sessions.using',
+  'Web 套件',
+  '可导入 CSV',
 ]) {
   assert(clientBundleText.includes(expected), `workbench bundle is missing ${JSON.stringify(expected)}`)
 }
 
 // 「测试用例」页（api:cases 节点流）不是默认激活子页，SSR 到不了；
 // 改为断言构建产物确实带节点流页面关键文案（esbuild 会把非 ASCII 转成 \\uXXXX）。
-for (const expected of ['新建节点流', '还没有节点流，新建一个从两个接口开始。', '执行结果', '提取变量', '历史执行', '数据行（JSON 数组，可选）', '批量确认']) {
+for (const expected of ['新建节点流', '还没有节点流，新建一个从两个接口开始。', '执行结果', '提取变量', '历史执行', '数据行（JSON 数组，可选；可导入 CSV）', '批量确认']) {
   assert(clientBundleText.includes(expected), `api-cases node flow page is missing ${JSON.stringify(expected)}`)
 }
 
@@ -342,7 +344,7 @@ for (const expected of [
   '新增映射',
   '已确认',
   '导入 newman 报告',
-  '数据行（JSON 数组，可选）',
+  '数据行（JSON 数组，可选；可导入 CSV）',
   '数据行模式下不可后台执行',
   '加载中…',
 ]) {
@@ -386,7 +388,7 @@ for (const expected of [
 assert(!clientBundleText.includes('qa-defect-blank-undefined'), 'bundle leaked undefined class names')
 
 // v1.3：接口数据驱动执行入口。
-for (const expected of ['数据驱动执行', '数据行（JSON 数组）', '数据驱动：每行对象的键名作为 {{变量}} 值']) {
+for (const expected of ['数据驱动执行', '数据行（JSON 数组，可导入 CSV）', '数据驱动：每行对象的键名作为 {{变量}} 值', '导入 CSV', 'CSV 第一行是表头']) {
   assert(clientBundleText.includes(expected), `data-driven UI is missing ${JSON.stringify(expected)}`)
 }
 
@@ -396,7 +398,7 @@ for (const expected of ['上传文档', '导入中…', '已导入', '.docx']) {
 }
 
 // v1.4：数据库测试（本机 SQLite 只读）页面与文案。
-for (const expected of ['新建数据库连接', '数据库文件路径', 'v1 仅支持本机 SQLite 文件', '表结构', 'SQL 查询', '执行查询', '只读执行（SELECT / WITH / EXPLAIN / PRAGMA）']) {
+for (const expected of ['新建数据库连接', '数据库文件路径', 'v1.9 只读访问本机 SQLite 文件', 'MySQL/PostgreSQL 远程连接属 v2 推迟项', '测试连接', '表结构', 'SQL 查询', '执行查询', '只读执行（SELECT / WITH / EXPLAIN / PRAGMA）']) {
   assert(clientBundleText.includes(expected), `db UI is missing ${JSON.stringify(expected)}`)
 }
 const renderDbView = (pageId) =>
@@ -406,7 +408,7 @@ const renderDbView = (pageId) =>
     }),
   )
 for (const [pageId, expectedList] of [
-  ['connections', ['数据库测试', '数据库连接', '新建数据库连接', '已登记连接']],
+  ['connections', ['数据库测试', '数据库连接', '新建连接', '文件路径']],
   ['schema', ['表结构与映射', '数据库连接', '表结构']],
   ['sql-query', ['SQL 查询', '执行查询', '只读执行']],
 ]) {
@@ -431,10 +433,10 @@ for (const expected of ['公共流程与状态', '新建公共流程', '还没�
 }
 
 // v1.6：性能测试模块（概览/压测场景/压测记录）。
-for (const expected of ['新建压测场景', '压测场景列表', '开始压测', '压测结果', '压测记录', '最近压测活动', '导出台账（Markdown）', '导出资产 YAML', 'AI 助手', '导出 PDF', '查看/编辑', '搜索标题或正文…', '近 7 天运行趋势', '缺陷严重级分布']) {
+for (const expected of ['新建压测场景', '开始压测', '压测结果', '压测记录', '执行引擎', '分位延迟', '逐秒吞吐', 'SLA 判定', '未配置 Prometheus 数据源', '压测数据集']) {
   assert(clientBundleText.includes(expected), `perf UI is missing ${JSON.stringify(expected)}`)
 }
-for (const [pageId, expected] of [['overview', '最近压测活动'], ['scenarios', '新建压测场景'], ['records', '压测记录']]) {
+for (const [pageId, expected] of [['overview', '执行引擎'], ['scenarios', '新建场景'], ['records', '压测记录']]) {
   const html = renderToStaticMarkup(
     React.createElement(mains[0].component, {
       initialView: { moduleId: 'perf', pageId, settings: { modules: { perf: true }, submenus: {} } },
@@ -445,7 +447,7 @@ for (const [pageId, expected] of [['overview', '最近压测活动'], ['scenario
 }
 
 // v1.7：APP 自动化（设备管理/自动化用例）。
-for (const expected of ['设备管理', '刷新设备', '登记设备', '已登记设备', '新建 APP 自动化用例', '自动化用例']) {
+for (const expected of ['设备管理', '刷新设备', '登记设备', '已登记设备', '检查执行环境', '可用设备', '占用中', '待授权', '登记为资产', '投屏与真机执行依赖 Appium', '新建 APP 自动化用例', '自动化用例']) {
   assert(clientBundleText.includes(expected), `app UI is missing ${JSON.stringify(expected)}`)
 }
 for (const [pageId, expected] of [['devices', '设备管理'], ['cases', '新建 APP 自动化用例']]) {
@@ -512,7 +514,7 @@ assert(!webReportHtml.includes('undefined'), 'web:report leaked undefined values
 
 // Web 模块概览/环境/覆盖率/推迟页（v1.2.2）。
 const webOverviewHtml = renderView('overview')
-for (const expected of ['测试概览', '自动化用例', '执行次数', '通过率', '最近失败', '最近测试活动']) {
+for (const expected of ['测试概览', '自动化用例', '回放执行', '回放通过率', '最近测试活动', '近 7 天']) {
   assert(webOverviewHtml.includes(expected), `web:overview render is missing ${JSON.stringify(expected)}`)
 }
 assert(!webOverviewHtml.includes('这个页面还没有实现'), 'web:overview must render a real page')
@@ -614,7 +616,7 @@ const pageCases = [
   ['api', 'business-flows', ['业务流程', '由「测试用例 → 节点流」自动汇总']],
   ['api', 'fixtures', ['测试夹具', '新建夹具']],
   ['api', 'suites', ['测试套件', '新建套件']],
-  ['api', 'plans', ['执行计划', '新建计划', '下次执行', '绑定套件与执行环境']],
+  ['api', 'plans', ['执行计划', '新建计划', '下次执行', '绑定节点流套件或 Web 套件与执行环境']],
   ['testsuite', 'standards', ['公共规范', '需求与规则']],
   ['testsuite', 'db-design', ['数据库设计', '表结构映射']],
   ['testsuite', 'clarifications', ['待澄清事项', '新建待澄清']],

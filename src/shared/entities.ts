@@ -346,7 +346,16 @@ export const perfScenarioPatch = z.object({
 })
 export type PerfScenario = z.infer<typeof perfScenarioSchema>
 
-/** 单次压测汇总（写入 Run.perf）。 */
+/** 单次压测汇总（写入 Run.perf）。分位数与逐秒序列为 v1.9 新增，全部 optional 以兼容旧运行记录。 */
+export const perfSeriesPointSchema = z.object({
+  /** 运行开始后的第几秒（0 起）。允许负值仅为了容忍 v1.9 开发期一次时钟混用缺陷写入的旧记录。 */
+  sec: z.number().int(),
+  total: z.number().int().nonnegative(),
+  success: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  avgMs: z.number().nonnegative(),
+})
+export type PerfSeriesPoint = z.infer<typeof perfSeriesPointSchema>
 export const perfResultSchema = z.object({
   vus: z.number().int().nonnegative(),
   durationSec: z.number().int().nonnegative(),
@@ -354,10 +363,18 @@ export const perfResultSchema = z.object({
   success: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
   avgMs: z.number().nonnegative(),
+  p50Ms: z.number().nonnegative().optional(),
+  p90Ms: z.number().nonnegative().optional(),
   p95Ms: z.number().nonnegative(),
+  p99Ms: z.number().nonnegative().optional(),
+  maxMs: z.number().nonnegative().optional(),
+  /** 每秒成功请求数（TPS）。 */
+  tps: z.number().nonnegative().optional(),
   rps: z.number().nonnegative(),
   errorRate: z.number().nonnegative(),
   errors: z.record(z.string(), z.number().int().nonnegative()).default({}),
+  /** 逐秒吞吐/延迟序列，用于压测报告的吞吐与分位图。 */
+  series: z.array(perfSeriesPointSchema).max(600).optional(),
 })
 export type PerfResult = z.infer<typeof perfResultSchema>
 

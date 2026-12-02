@@ -417,6 +417,7 @@ window.__ModuleLoader__.load({
     .qa-btn-primary:hover:not(:disabled) { background:var(--dsw-alias-button-primary-hover,#c46343); }
     .qa-btn-sm { height:26px; padding:0 10px; font-size:12px; border-radius:9px; }
     .qa-btn:disabled { opacity:.4; cursor:not-allowed; }
+    .qa-file-btn { position:relative; overflow:hidden; cursor:pointer; }
     .qa-btn:focus-visible, .qa-input:focus-visible, .qa-select:focus-visible, .qa-subnav-item:focus-visible, .qa-topnav-item:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary,#d97757); outline-offset:2px; }
     .qa-link { color:var(--dsw-alias-link,#bf6446); font-size:13px; border-radius:6px; }
     .qa-link:hover { text-decoration:none; background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 8%, transparent); }
@@ -816,6 +817,82 @@ window.__ModuleLoader__.load({
     /** 组件层：加载态（spinner + 文案），供异步面板统一使用。 */
     function QaLoading(props: { text?: string }): JSX.Element {
       return h('div', { className: 'qa-loading' }, h('span', { className: 'qa-spinner' }), props.text ?? '加载中…')
+    }
+
+
+    /** 极简 CSV 解析：第一行为表头，每行输出一组 {{变量}}；支持引号包裹与 "" 转义。 */
+    function parseCsvRows(text: string): Array<Record<string, string>> {
+      const content = text.replace(/^\uFEFF/, '')
+      const rows: string[][] = []
+      let row: string[] = []
+      let field = ''
+      let quoted = false
+      for (let index = 0; index < content.length; index += 1) {
+        const char = content[index]
+        if (quoted) {
+          if (char === '"') {
+            if (content[index + 1] === '"') {
+              field += '"'
+              index += 1
+            } else {
+              quoted = false
+            }
+          } else {
+            field += char
+          }
+        } else if (char === '"') {
+          quoted = true
+        } else if (char === ',') {
+          row.push(field)
+          field = ''
+        } else if (char === '\n') {
+          row.push(field)
+          rows.push(row)
+          row = []
+          field = ''
+        } else if (char !== '\r') {
+          field += char
+        }
+      }
+      row.push(field)
+      rows.push(row)
+      const useful = rows.filter((entry) => entry.some((cell) => cell.trim() !== ''))
+      if (useful.length < 2) throw new Error('CSV 至少需要一行表头和一行数据')
+      const headers = useful[0].map((cell, column) => cell.trim() || 'column_' + String(column + 1))
+      return useful.slice(1).map((cells) => {
+        const record: Record<string, string> = {}
+        headers.forEach((header, column) => {
+          record[header] = (cells[column] ?? '').trim()
+        })
+        return record
+      })
+    }
+
+    /** 组件层：CSV 导入按钮（隐藏 file input，解析成数据行后交给调用方填充 JSON）。 */
+    function CsvImportButton(props: { onRows: (rows: Array<Record<string, string>>) => void; onError: (message: string | null) => void; disabled?: boolean }): JSX.Element {
+      return h(
+        'label',
+        { className: 'qa-btn qa-btn-sm qa-file-btn', title: '导入 CSV：第一行是表头，每行生成一组 {{变量}}' },
+        '导入 CSV',
+        h('input', {
+          type: 'file',
+          accept: '.csv,text/csv',
+          disabled: props.disabled,
+          style: { display: 'none' },
+          onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (!file) return
+            void file
+              .text()
+              .then((content) => {
+                props.onRows(parseCsvRows(content))
+                props.onError(null)
+              })
+              .catch((err: unknown) => props.onError(err instanceof Error ? err.message : String(err)))
+          },
+        }),
+      )
     }
 
     /** AI 会话联动的任务载荷：标题、发给模型的指令、内置上下文（Markdown 纯文本）。 */
@@ -2987,7 +3064,17 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'qa-hint' }, '数据驱动：每行对象的键名作为 {{变量}} 值，逐行执行同一接口，每行各记一条运行记录。'),
                 h(
                   Field,
-                  { label: '数据行（JSON 数组）' },
+                  { label: '数据行（JSON 数组，可导入 CSV）' },
+                  h(
+                    'div',
+                    { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
+                    h('span', { className: 'qa-hint' }, 'CSV 第一行是表头，每行生成一组 {{变量}}；导入后可继续手工编辑 JSON。'),
+                    h(CsvImportButton, {
+                      disabled: dataBusy,
+                      onRows: (rows) => setDataRowsText(JSON.stringify(rows, null, 2)),
+                      onError: setActionError,
+                    }),
+                  ),
                   h('textarea', {
                     value: dataRowsText,
                     onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDataRowsText(event.target.value),
@@ -3527,13 +3614,14 @@ window.__ModuleLoader__.load({
                   }),
                 ),
                 h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setOpenForm(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
+                h('div', { className: 'qa-hint' }, '两种变量写法等价：本表单用 KEY=VALUE 每行一条（@ 开头表示密钥）；下方「批量导入」用 JSON 数组。密钥明文都只写入 DSH 凭据，存储域只保留掩码。'),
               )
             : null,
         ),
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, '批量导入变量 / 轮换密钥'), h('span', { className: 'qa-hint' }, '密钥只写 DSH 凭据，存储域仅保存掩码')),
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '批量导入变量 / 轮换密钥'), h('span', { className: 'qa-hint' }, 'JSON 数组用于批量导入；与新建环境里的 KEY=VALUE 行等价，密钥都只写 DSH 凭据')),
           h(
             'div',
             { className: 'qa-form' },
@@ -3828,7 +3916,7 @@ window.__ModuleLoader__.load({
         { next: 'closed', label: '关闭缺陷' },
         { next: 'open', label: '重新打开' },
       ],
-      closed: [],
+      closed: [{ next: 'open', label: '重新打开' }],
     }
 
     function DefectStatusBadge({ status }: { status: DefectStatus }): JSX.Element {
@@ -3868,6 +3956,7 @@ window.__ModuleLoader__.load({
       const [assigneeFilter, setAssigneeFilter] = useState('')
       const [query, setQuery] = useState('')
       const [selectedId, setSelectedId] = useState<string | null>(null)
+      const [openRunId, setOpenRunId] = useState<string | null>(null)
       const [creating, setCreating] = useState(false)
       const [title, setTitle] = useState('')
       const [severity, setSeverity] = useState('normal')
@@ -4123,7 +4212,7 @@ window.__ModuleLoader__.load({
                       h('td', null, h(DefectSeverityBadge, { severity: item.severity })),
                       h('td', null, h(DefectStatusBadge, { status: item.status })),
                       h('td', null, item.assignee || '未指派'),
-                      h('td', { className: 'qa-mono' }, item.runId ?? '—'),
+                      h('td', { className: 'qa-mono' }, item.runId ? h('button', { className: 'qa-link', onClick: () => setOpenRunId(item.runId as string), title: '查看运行 ' + item.runId }, item.runId) : '—'),
                       h('td', { className: 'qa-hint' }, nowText(item.updatedAt)),
                       h(
                         'td',
@@ -4154,6 +4243,7 @@ window.__ModuleLoader__.load({
               onStatus: (status) => void patchStatus(selected.id, status),
             })
           : null,
+        openRunId ? h(RunDrawer, { runId: openRunId, onClose: () => setOpenRunId(null) }) : null,
       )
     }
 
@@ -5000,7 +5090,25 @@ window.__ModuleLoader__.load({
           ),
           h(
             Field,
-            { label: '数据行（JSON 数组，可选）' },
+            { label: '数据行（JSON 数组，可选；可导入 CSV）' },
+            h(
+              'div',
+              { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
+              h('span', { className: 'qa-hint' }, 'CSV 第一行是表头，每行转成一组 variables；name 取同名列，没有则按行号命名。'),
+              h(CsvImportButton, {
+                onRows: (rows) => {
+                  setDataRowsText(
+                    JSON.stringify(
+                      rows.map((row, index) => ({ name: row.name ?? row.username ?? '第 ' + String(index + 1) + ' 行', variables: row })),
+                      null,
+                      2,
+                    ),
+                  )
+                  setBackground(false)
+                },
+                onError: setError,
+              }),
+            ),
             h('textarea', {
               rows: 4,
               value: dataRowsText,
@@ -6657,6 +6765,120 @@ window.__ModuleLoader__.load({
       return days
     }
 
+    /** 回放趋势面板：按日堆叠通过/失败，接口概览与 Web 概览共用。 */
+    function RunTrendPanel(props: { title: string; days: TrendDay[]; loading: boolean; emptyText: string; spanDays: number }): JSX.Element {
+      const { days, loading } = props
+      const trendTotal = days.reduce((sum, day) => sum + day.passed + day.failed, 0)
+      const trendMax = Math.max(1, ...days.map((day) => day.passed + day.failed))
+      return h(
+        'div',
+        { className: 'qa-panel' },
+        h('div', { className: 'qa-panel-head' }, h('h3', null, props.title), h('span', { className: 'qa-hint' }, '按开始日期统计')),
+        loading
+          ? h(Empty, { text: '加载中…' })
+          : trendTotal === 0
+            ? h(Empty, { text: props.emptyText })
+            : h(
+                'div',
+                { className: 'qa-chart-body' },
+                h(
+                  'div',
+                  { className: 'qa-legend' },
+                  h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-pass' }), `通过 ${days.reduce((sum, day) => sum + day.passed, 0)}`),
+                  h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-fail' }), `失败 ${days.reduce((sum, day) => sum + day.failed, 0)}`),
+                ),
+                h(
+                  'div',
+                  { className: 'qa-bars' },
+                  days.map((day) => {
+                    const total = day.passed + day.failed
+                    const stackPx = total > 0 ? Math.max(4, Math.round((total / trendMax) * 130)) : 0
+                    const passPx = total > 0 ? Math.round((day.passed / total) * stackPx) : 0
+                    const failPx = Math.max(0, stackPx - passPx)
+                    return h(
+                      'div',
+                      { key: day.key, className: 'qa-bar-col', title: `${day.key}：通过 ${day.passed}，失败 ${day.failed}` },
+                      h('div', { className: 'qa-bar-total' }, total > 0 ? String(total) : ''),
+                      h(
+                        'div',
+                        { className: 'qa-bar-track' },
+                        total > 0
+                          ? h(
+                              'div',
+                              { className: 'qa-bar-stack', style: { height: stackPx } },
+                              passPx > 0 ? h('div', { className: 'qa-bar-pass', style: { height: passPx } }) : null,
+                              failPx > 0 ? h('div', { className: 'qa-bar-fail', style: { height: failPx } }) : null,
+                            )
+                          : null,
+                      ),
+                      h('div', { className: 'qa-bar-label' }, day.label),
+                    )
+                  }),
+                ),
+              ),
+      )
+    }
+
+    /** 结果分布 donut：通过/失败占比，接口概览与 Web 概览共用。 */
+    function ResultDonutPanel(props: { title: string; total: number; passed: number; failed: number; loading: boolean; emptyText: string; unitLabel?: string }): JSX.Element {
+      const { total, passed, failed } = props
+      const passRatio = total > 0 ? passed / total : 0
+      const failRatio = total > 0 ? failed / total : 0
+      const donutRadius = 44
+      const donutCircumference = 2 * Math.PI * donutRadius
+      return h(
+        'div',
+        { className: 'qa-panel' },
+        h('div', { className: 'qa-panel-head' }, h('h3', null, props.title), h('span', { className: 'qa-hint' }, '通过率 = 通过 ÷ (通过+失败)')),
+        props.loading
+          ? h(Empty, { text: '加载中…' })
+          : total === 0
+            ? h(Empty, { text: props.emptyText })
+            : h(
+                'div',
+                { className: 'qa-donut-body' },
+                h(
+                  'svg',
+                  { width: 132, height: 132, viewBox: '0 0 132 132', role: 'img', 'aria-label': props.title },
+                  h('circle', { cx: 66, cy: 66, r: donutRadius, fill: 'none', stroke: '#eef0f3', strokeWidth: 14 }),
+                  failed > 0
+                    ? h('circle', {
+                        cx: 66,
+                        cy: 66,
+                        r: donutRadius,
+                        fill: 'none',
+                        stroke: '#ef4444',
+                        strokeWidth: 14,
+                        strokeDasharray: `${donutCircumference * failRatio} ${donutCircumference}`,
+                        transform: 'rotate(-90 66 66)',
+                      })
+                    : null,
+                  passed > 0
+                    ? h('circle', {
+                        cx: 66,
+                        cy: 66,
+                        r: donutRadius,
+                        fill: 'none',
+                        stroke: '#34a86b',
+                        strokeWidth: 14,
+                        strokeDasharray: `${donutCircumference * passRatio} ${donutCircumference}`,
+                        transform: 'rotate(-90 66 66)',
+                      })
+                    : null,
+                  h('text', { x: 66, y: 64, textAnchor: 'middle', fontSize: 22, fontWeight: 600, fill: '#1f2328' }, String(total)),
+                  h('text', { x: 66, y: 82, textAnchor: 'middle', fontSize: 11, fill: '#6b7280' }, props.unitLabel ?? '已完成回放'),
+                ),
+                h(
+                  'div',
+                  { className: 'qa-donut-legend' },
+                  h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-pass' }), `通过 ${passed}`),
+                  h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-fail' }), `失败 ${failed}`),
+                  h('div', { className: 'qa-hint' }, `通过率 ${(passRatio * 100).toFixed(1)}%`),
+                ),
+              ),
+      )
+    }
+
     function ApiOverviewPage(): JSX.Element {
       const overview = useLoad<OverviewData>(() => call('/qa/api/overview'), [])
       const runs = useLoad<{ items: RunItem[] }>(() => call('/qa/api/runs?limit=100'), [])
@@ -8093,15 +8315,30 @@ window.__ModuleLoader__.load({
       {
         id: 'app',
         labelKey: 'navApp',
+        // 分组照视频：设备与环境 / 测试资产 / 回归与报告（视频 L60）。
         groups: [
           {
+            eyebrow: 'DEVICES',
+            title: '设备与环境',
             items: [
               { id: 'devices', labelKey: 'pageAppDevices' },
               { id: 'device-workbench', labelKey: 'pageAppDeviceWorkbench' },
               { id: 'env-simulator', labelKey: 'pageAppEnvSimulator' },
+            ],
+          },
+          {
+            eyebrow: 'ASSETS',
+            title: '测试资产',
+            items: [
               { id: 'cases', labelKey: 'pageAppCases' },
               { id: 'flows', labelKey: 'pageAppFlows' },
               { id: 'serial-suites', labelKey: 'pageAppSerialSuites' },
+            ],
+          },
+          {
+            eyebrow: 'REPORTS',
+            title: '回归与报告',
+            items: [
               { id: 'regressions', labelKey: 'pageAppRegressions' },
               { id: 'reports', labelKey: 'pageAppReports' },
               { id: 'coverage', labelKey: 'pageAppCoverage' },
@@ -8112,17 +8349,28 @@ window.__ModuleLoader__.load({
       {
         id: 'perf',
         labelKey: 'navPerf',
+        // 分组照视频：测试概览 / 测试配置 / 执行与分析（视频 L65）。
         groups: [
           {
+            eyebrow: 'WORKSPACE',
+            title: '测试概览',
+            items: [{ id: 'overview', labelKey: 'pagePerfOverview' }],
+          },
+          {
+            eyebrow: 'CONFIG',
+            title: '测试配置',
             items: [
-              { id: 'overview', labelKey: 'pagePerfOverview' },
               { id: 'environments', labelKey: 'pagePerfEnvironments' },
               { id: 'collectors', labelKey: 'pagePerfCollectors' },
               { id: 'datasets', labelKey: 'pagePerfDatasets' },
               { id: 'scenarios', labelKey: 'pagePerfScenarios' },
               { id: 'plans', labelKey: 'pagePerfPlans' },
-              { id: 'records', labelKey: 'pagePerfRecords' },
             ],
+          },
+          {
+            eyebrow: 'EXECUTE',
+            title: '执行与分析',
+            items: [{ id: 'records', labelKey: 'pagePerfRecords' }],
           },
         ],
       },
@@ -8722,7 +8970,9 @@ window.__ModuleLoader__.load({
             method: 'POST',
             body: JSON.stringify({ environmentId }),
           })
-          setMessage(`已执行 ${res.results.length} 个节点流：${res.results.map((entry) => `${entry.runId}(${entry.status})`).join('、')}`)
+          const suite = suiteItems.find((entry) => entry.id === item.suiteId)
+          const unit = suite?.kind === 'web' ? '个 Web 用例' : '个节点流'
+          setMessage(`已执行 ${res.results.length} ${unit}：${res.results.map((entry) => `${entry.runId}(${entry.status})`).join('、')}`)
           await list.reload()
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err))
@@ -8749,7 +8999,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'qa-toolbar' },
-          h('div', { className: 'qa-toolbar-info' }, h('strong', null, `执行计划（${items.length}）`), h('span', { className: 'qa-hint' }, '绑定套件与执行环境后按 cron 定时执行（插件存活期间生效），也可立即执行' )),
+          h('div', { className: 'qa-toolbar-info' }, h('strong', null, `执行计划（${items.length}）`), h('span', { className: 'qa-hint' }, '绑定节点流套件或 Web 套件与执行环境后按 cron 定时执行（插件存活期间生效），也可立即执行')),
           h(
             'div',
             { className: 'qa-toolbar-actions' },
@@ -8805,7 +9055,9 @@ window.__ModuleLoader__.load({
                 h(Field, { label: '名称' }, h('input', { value: name, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value), required: true, className: 'qa-input' })),
                 h(Field, { label: '测试套件' }, h('select', { value: suiteId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setSuiteId(e.target.value), className: 'qa-select' },
                   h('option', { value: '' }, '选择测试套件'),
-                  ...suiteItems.map((suite) => h('option', { key: suite.id, value: suite.id }, `${suite.id} · ${suite.name}`)),
+                  ...suiteItems.map((suite) =>
+                    h('option', { key: suite.id, value: suite.id }, `${suite.id} · ${suite.name}（${suite.kind === 'web' ? 'Web 套件' : '节点流套件'}）`),
+                  ),
                 )),
                 h(Field, { label: '执行环境（定时执行必选）' }, h('select', { value: scheduleEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setScheduleEnv(e.target.value), className: 'qa-select' },
                   h('option', { value: '' }, '选择执行环境'),
@@ -9262,26 +9514,49 @@ window.__ModuleLoader__.load({
 
     function DbConnectionsPage(): JSX.Element {
       const list = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
+      const [showCreate, setShowCreate] = useState(false)
       const [name, setName] = useState('')
-      const [dbPath, setDbPath] = useState('')
+      const [dbPath, setDbPath] = useState('examples/target/demo.sqlite')
       const [note, setNote] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
       const [message, setMessage] = useState<string | null>(null)
-      const items = list.data?.items ?? []
+      const [query, setQuery] = useState('')
+      const [kindFilter, setKindFilter] = useState('all')
+      const [testState, setTestState] = useState<{ ok: true; path: string; count: number } | { ok: false; message: string } | null>(null)
+      const allItems = list.data?.items ?? []
+      const items = allItems.filter((item) => {
+        if (kindFilter !== 'all' && kindFilter !== 'sqlite') return false
+        const keyword = query.trim().toLowerCase()
+        if (!keyword) return true
+        return item.name.toLowerCase().includes(keyword) || item.path.toLowerCase().includes(keyword) || item.id.toLowerCase().includes(keyword)
+      })
 
-      async function create(): Promise<void> {
+      const testConnection = async (): Promise<void> => {
+        setBusy(true)
+        setError(null)
+        setTestState(null)
+        try {
+          const result = (await call('/qa/api/db/connections/test', { method: 'POST', body: JSON.stringify({ name: name || 'test', path: dbPath }) })) as { path: string; count: number }
+          setTestState({ ok: true, path: result.path, count: result.count })
+          setDbPath(result.path)
+        } catch (cause) {
+          setTestState({ ok: false, message: cause instanceof Error ? cause.message : String(cause) })
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const create = async (): Promise<void> => {
         setBusy(true)
         setError(null)
         setMessage(null)
         try {
-          await call('/qa/api/db/connections', {
-            method: 'POST',
-            body: JSON.stringify({ name, path: dbPath, note }),
-          })
+          await call('/qa/api/db/connections', { method: 'POST', body: JSON.stringify({ name, path: dbPath, note }) })
           setName('')
-          setDbPath('')
           setNote('')
+          setTestState(null)
+          setShowCreate(false)
           setMessage('数据库连接已创建（只读）')
           list.reload()
         } catch (err) {
@@ -9291,10 +9566,10 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function remove(item: DbConnectionItem): Promise<void> {
-        if (!window.confirm(`删除数据库连接「${item.name}」？`)) return
+      const remove = async (item: DbConnectionItem): Promise<void> => {
+        if (!window.confirm('删除数据库连接「' + item.name + '」？')) return
         try {
-          await call(`/qa/api/db/connections/${item.id}`, { method: 'DELETE' })
+          await call('/qa/api/db/connections/' + item.id, { method: 'DELETE' })
           list.reload()
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err))
@@ -9304,61 +9579,86 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'qa-stack' },
-        h(ErrorBanner, { error: list.error ?? error }),
+        h(ErrorBanner, { error: error ?? list.error }),
+        message ? h('div', { className: 'qa-success' }, message) : null,
         h(
           'div',
-          { className: 'qa-panel' },
+          { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
+          h('div', { className: 'qa-hint' }, 'v1.9 只读访问本机 SQLite 文件（sqlite3 -readonly）；MySQL/PostgreSQL 远程连接属 v2 推迟项。'),
+          h(QaButton, { variant: 'primary', onClick: () => setShowCreate(true) }, '新建连接'),
+        ),
+        h(
+          'div',
+          { className: 'qa-toolbar' },
           h(
             'div',
-            { className: 'qa-panel-head' },
-            h('h3', null, '新建数据库连接'),
-            h('span', { className: 'qa-hint' }, 'v1 仅支持本机 SQLite 文件（只读，禁止写操作与远程数据库）'),
-          ),
-          h(
-            'div',
-            { className: 'qa-form' },
-            h(Field, { label: '连接别名' }, h('input', { className: 'qa-input', value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如 shop（本地演示库）' })),
-            h(Field, { label: '数据库文件路径' }, h('input', { className: 'qa-input', value: dbPath, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDbPath(event.target.value), placeholder: '例如 ~/data/demo.db' })),
-            h(Field, { label: '备注（可选）' }, h('input', { className: 'qa-input', value: note, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setNote(event.target.value) })),
-            h(
-              'div',
-              { className: 'qa-form-actions' },
-              h('button', { type: 'button', className: 'qa-btn qa-btn-primary', onClick: () => { void create() }, disabled: busy || name.trim() === '' || dbPath.trim() === '' }, busy ? '保存中…' : '保存连接'),
+            { className: 'qa-toolbar-info' },
+            h('input', { className: 'qa-input', placeholder: '搜索连接别名 / 文件路径 / 编号', value: query, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value), style: { width: 280 } }),
+            h('select', { className: 'qa-select', value: kindFilter, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setKindFilter(event.target.value), 'aria-label': '按数据库类型筛选' },
+              h('option', { value: 'all' }, '全部类型'),
+              h('option', { value: 'sqlite' }, 'SQLite'),
+              h('option', { value: 'mysql' }, 'MySQL（v2）'),
+              h('option', { value: 'postgres' }, 'PostgreSQL（v2）'),
             ),
+            h('span', { className: 'qa-hint' }, '共 ' + allItems.length + ' 个连接，筛选后 ' + items.length + ' 个'),
           ),
-          message ? h('div', { className: 'qa-hint' }, message) : null,
+          h('div', { className: 'qa-toolbar-actions' }, h(QaButton, { onClick: () => list.reload() }, '刷新')),
         ),
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, `已登记连接（${items.length}）`)),
-          items.length === 0
-            ? h(Empty, { text: '还没有数据库连接。先登记一个本机 SQLite 文件。' })
-            : h(
-                'table',
-                { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '别名'), h('th', null, '文件路径'), h('th', null, '备注'), h('th', null, '登记时间'), h('th', null, '操作'))),
-                h(
-                  'tbody',
-                  null,
-                  items.map((item) =>
-                    h(
-                      'tr',
-                      { key: item.id },
-                      h('td', { className: 'qa-mono' }, item.id),
-                      h('td', null, item.name),
-                      h('td', { className: 'qa-mono' }, item.path),
-                      h('td', null, item.note || '—'),
-                      h('td', { className: 'qa-hint' }, nowText(item.meta.createdAt)),
-                      h('td', null, h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => { void remove(item) } }, '删除')),
-                    ),
-                  ),
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '数据库连接'), h('span', { className: 'qa-hint' }, '连接用于「表结构与映射」「SQL 查询」两页的只读访问')),
+          list.loading
+            ? h(Empty, { text: '加载中…' })
+            : items.length === 0
+              ? h(Empty, { text: allItems.length === 0 ? '还没有数据库连接。点右上角「新建连接」登记本机 SQLite 文件（可先运行 pnpm demo:db 生成演示库）。' : '没有匹配的连接，换个关键词或清除筛选。' })
+              : h(
+                  'table',
+                  { className: 'qa-table' },
+                  h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '别名'), h('th', null, '类型'), h('th', null, '文件路径'), h('th', null, '备注'), h('th', null, '登记时间'), h('th', null, '操作'))),
+                  h('tbody', null, items.map((item) => h('tr', { key: item.id },
+                    h('td', { className: 'qa-mono' }, item.id),
+                    h('td', null, item.name),
+                    h('td', null, h('span', { className: 'qa-badge qa-badge-confirmed' }, 'SQLite')),
+                    h('td', { className: 'qa-mono qa-ellipsis', title: item.path }, item.path),
+                    h('td', null, item.note || '—'),
+                    h('td', { className: 'qa-hint' }, nowText(item.meta.createdAt)),
+                    h('td', null, h('div', { className: 'qa-row', style: { flexWrap: 'nowrap' } },
+                      h(QaButton, { size: 'sm', variant: 'danger', onClick: () => { void remove(item) } }, '删除'),
+                    )),
+                  ))),
                 ),
-              ),
         ),
+        showCreate
+          ? h(QaModal, {
+              title: '新建数据库连接',
+              description: '支持 SQLite 文件（只读）；MySQL/PostgreSQL 需要远程驱动，属 v2 推迟项。',
+              onClose: () => setShowCreate(false),
+              footer: h('div', { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h(QaButton, { onClick: () => setShowCreate(false) }, '取消'),
+                h(QaButton, { disabled: busy, onClick: testConnection }, busy ? '测试中…' : '测试连接'),
+                h(QaButton, { variant: 'primary', disabled: busy || name.trim() === '' || dbPath.trim() === '' || !(testState && testState.ok === true), onClick: create }, busy ? '保存中…' : '保存连接'),
+              ),
+            },
+            h('div', { className: 'qa-form' },
+              h(Field, { label: '数据库类型' }, h('select', { className: 'qa-select', value: 'sqlite', onChange: () => undefined, 'aria-label': '数据库类型' },
+                h('option', { value: 'sqlite' }, 'SQLite（本机文件，只读）'),
+                h('option', { value: 'mysql', disabled: true }, 'MySQL（v2 推迟）'),
+                h('option', { value: 'postgres', disabled: true }, 'PostgreSQL（v2 推迟）'),
+              )),
+              h(Field, { label: '连接别名' }, h('input', { className: 'qa-input', value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如 shop（本地演示库）' })),
+              h(Field, { label: '数据库文件路径' }, h('input', { className: 'qa-input', value: dbPath, onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setDbPath(event.target.value); setTestState(null) }, placeholder: '例如 ~/data/demo.db' })),
+              h(Field, { label: '备注（可选）' }, h('input', { className: 'qa-input', value: note, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setNote(event.target.value) })),
+              testState
+                ? testState.ok
+                  ? h('p', { className: 'qa-success' }, '连接成功：' + testState.path + '，' + testState.count + ' 张表')
+                  : h('p', { className: 'qa-error' }, testState.message)
+                : h('p', { className: 'qa-hint' }, '先点「测试连接」校验文件头与表结构，再保存。可先运行 pnpm demo:db 生成 examples/target/demo.sqlite。'),
+            ),
+          )
+          : null,
       )
     }
-
     function DbSchemaPage(): JSX.Element {
       const connections = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
       const [connectionId, setConnectionId] = useState('')
@@ -9501,6 +9801,14 @@ window.__ModuleLoader__.load({
         'div',
         { className: 'qa-stack' },
         h(ErrorBanner, { error: connections.error ?? error }),
+        items.length === 0
+          ? h(
+              'div',
+              { className: 'qa-panel' },
+              h('div', { className: 'qa-panel-head' }, h('h3', null, '还没有可用的数据库连接')),
+              h(Empty, { text: '先在左侧「数据库连接」登记本机 SQLite 文件（可运行 pnpm demo:db 生成 examples/target/demo.sqlite），再回到本页执行只读查询。' }),
+            )
+          : null,
         h(
           'div',
           { className: 'qa-panel' },
@@ -9516,7 +9824,12 @@ window.__ModuleLoader__.load({
             h(Field, { label: '数据库连接' }, h('select', { className: 'qa-input', value: selectedId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setConnectionId(event.target.value) }, items.map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)))),
           ),
           h(Field, { label: 'SQL' }, h('textarea', { style: { minHeight: 120 }, value: sql, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSql(event.target.value), placeholder: 'SELECT * FROM users LIMIT 20' })),
-          h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn qa-btn-primary', onClick: () => { void run() }, disabled: busy || !selectedId || sql.trim() === '' }, busy ? '执行中…' : '执行查询')),
+          h(
+            'div',
+            { className: 'qa-form-actions' },
+            h('button', { type: 'button', className: 'qa-btn qa-btn-primary', onClick: () => { void run() }, disabled: busy || !selectedId || sql.trim() === '', title: !selectedId ? '先登记数据库连接' : sql.trim() === '' ? '请输入 SQL' : '只读执行当前 SQL' }, busy ? '执行中…' : '执行查询'),
+            h('span', { className: 'qa-hint' }, '只允许单条只读语句；写操作会被拒绝。'),
+          ),
         ),
         result
           ? h(
@@ -9564,41 +9877,129 @@ window.__ModuleLoader__.load({
       success: number
       failed: number
       avgMs: number
+      p50Ms?: number
+      p90Ms?: number
       p95Ms: number
+      p99Ms?: number
+      maxMs?: number
+      tps?: number
       rps: number
       errorRate: number
       errors: Record<string, number>
+      series?: Array<{ sec: number; total: number; success: number; failed: number; avgMs: number }>
     }
+
+    /** 压测报告使用的默认 SLA（本机 HTTP 压测，v1.9 固定阈值）。 */
+    const PERF_SLA = { p95Ms: 2000, p99Ms: 5000, errorRate: 0.01 }
 
     function PerfRunBadge(props: { status: string }): JSX.Element {
       return h(Badge, { status: props.status })
     }
 
-    function PerfResultPanel(props: { result: PerfResultData; runId?: string }): JSX.Element {
+    function PerfResultPanel(props: { result: PerfResultData; runId?: string; title?: string }): JSX.Element {
       const { result } = props
+      const p50 = result.p50Ms ?? result.avgMs
+      const p90 = result.p90Ms ?? result.p95Ms
+      const p95 = result.p95Ms
+      const p99 = result.p99Ms ?? result.p95Ms
+      const maxMs = result.maxMs ?? Math.max(p99, p95)
+      const tps = result.tps ?? result.rps
+      const latencyMax = Math.max(1, maxMs)
+      const latencyRows = [
+        { key: 'p50', label: 'P50', value: p50, color: 'var(--dsw-alias-state-success-primary,#34a86b)' },
+        { key: 'p90', label: 'P90', value: p90, color: 'var(--dsw-alias-state-business-primary,#247bbf)' },
+        { key: 'p95', label: 'P95', value: p95, color: 'var(--dsw-alias-state-warn-primary,#f59e0b)' },
+        { key: 'p99', label: 'P99', value: p99, color: 'var(--dsw-alias-state-error-primary,#ef4444)' },
+        { key: 'max', label: '最大', value: maxMs, color: 'var(--dsw-alias-label-tertiary,#9ca3af)' },
+      ]
+      const slaRows = [
+        { metric: 'P95 延迟', target: '≤ ' + PERF_SLA.p95Ms + ' ms', actual: Math.round(p95) + ' ms', pass: p95 <= PERF_SLA.p95Ms },
+        { metric: 'P99 延迟', target: '≤ ' + PERF_SLA.p99Ms + ' ms', actual: Math.round(p99) + ' ms', pass: p99 <= PERF_SLA.p99Ms },
+        { metric: '错误率', target: '≤ ' + (PERF_SLA.errorRate * 100).toFixed(0) + '%', actual: (result.errorRate * 100).toFixed(2) + '%', pass: result.errorRate <= PERF_SLA.errorRate },
+      ]
+      // 旧记录可能因一次时钟混用含负 sec（schema 已容忍）；展示时按相对秒数归零并排序，避免出现负标签。
+      const series = (result.series ?? [])
+        .map((point) => ({ ...point, sec: Math.max(0, point.sec) }))
+        .sort((a, b) => a.sec - b.sec)
+      const seriesMax = Math.max(1, ...series.map((point) => point.total))
       return h(
         'div',
         { className: 'qa-panel qa-stack' },
-        h('div', { className: 'qa-panel-head' },
-          h('strong', null, '压测结果'),
-          props.runId ? h('span', { className: 'qa-hint' }, `运行 ${props.runId}`) : null,
+        h(
+          'div',
+          { className: 'qa-panel-head' },
+          h('h3', null, props.title ?? '压测报告'),
+          h('span', { className: 'qa-hint' }, (props.runId ? '运行 ' + props.runId + ' · ' : '') + '执行引擎：内置 HTTP · ' + result.vus + ' 并发 · ' + result.durationSec + 's'),
         ),
-        h('div', { className: 'qa-kpis' },
-          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '总请求'), h('div', { className: 'qa-num' }, String(result.total))),
-          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '成功 / 失败'), h('div', { className: 'qa-num' }, `${result.success} / ${result.failed}`)),
-          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '平均 RPS'), h('div', { className: 'qa-num' }, result.rps.toFixed(2))),
-          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, 'P95 延迟'), h('div', { className: 'qa-num' }, `${result.p95Ms.toFixed(0)} ms`)),
-          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '错误率'), h('div', { className: 'qa-num' }, `${(result.errorRate * 100).toFixed(1)}%`)),
-          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '平均延迟'), h('div', { className: 'qa-num' }, `${result.avgMs.toFixed(0)} ms`)),
+        h(
+          'div',
+          { className: 'qa-grid' },
+          h(StatCard, { label: '请求数', value: result.total.toLocaleString(), hint: '成功 ' + result.success + ' / 失败 ' + result.failed }),
+          h(StatCard, { label: 'TPS', value: tps.toFixed(1), hint: '每秒成功请求数' }),
+          h(StatCard, { label: 'P95 延迟', value: Math.round(p95) + ' ms', hint: '平均 ' + Math.round(result.avgMs) + ' ms' }),
+          h(StatCard, { label: 'P99 延迟', value: Math.round(p99) + ' ms', hint: '最大 ' + Math.round(maxMs) + ' ms' }),
+          h(StatCard, { label: '错误率', value: (result.errorRate * 100).toFixed(2) + '%', hint: '失败 ' + result.failed + ' 个请求' }),
         ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, 'SLA 判定'), h('span', { className: 'qa-hint' }, '本机压测默认阈值，SLA 可配置属 v2')),
+          h(
+            'table',
+            { className: 'qa-table' },
+            h('thead', null, h('tr', null, h('th', null, '指标'), h('th', null, '目标'), h('th', null, '实测'), h('th', null, '判定'))),
+            h('tbody', null, slaRows.map((row) => h('tr', { key: row.metric },
+              h('td', null, row.metric),
+              h('td', { className: 'qa-mono' }, row.target),
+              h('td', { className: 'qa-mono' }, row.actual),
+              h('td', null, h('span', { className: row.pass ? 'qa-badge qa-badge-confirmed' : 'qa-badge qa-badge-rejected' }, row.pass ? '达标' : '未达标')),
+            ))),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '分位延迟'), h('span', { className: 'qa-hint' }, '相对最大值比例')),
+          h('div', { className: 'qa-sev-list', style: { padding: '4px 2px' } }, latencyRows.map((row) => h('div', { key: row.key, className: 'qa-sev-row' },
+            h('span', { className: 'qa-sev-name' }, row.label),
+            h('div', { className: 'qa-sev-bar' }, h('div', { style: { width: Math.max(2, Math.round((row.value / latencyMax) * 100)) + '%', background: row.color } })),
+            h('span', { className: 'qa-sev-num', style: { width: 64 } }, Math.round(row.value) + ' ms'),
+          ))),
+        ),
+        series.length > 0
+          ? h(
+              'div',
+              { className: 'qa-panel' },
+              h('div', { className: 'qa-panel-head' }, h('h3', null, '吞吐与并发'), h('span', { className: 'qa-hint' }, '按秒统计请求数，绿色成功 / 红色失败')),
+              h(
+                'div',
+                { className: 'qa-bars' },
+                series.map((point) => {
+                  const stackPx = point.total > 0 ? Math.max(3, Math.round((point.total / seriesMax) * 110)) : 0
+                  const passPx = point.total > 0 ? Math.round((point.success / point.total) * stackPx) : 0
+                  const failPx = Math.max(0, stackPx - passPx)
+                  return h('div', { key: point.sec, className: 'qa-bar-col', title: '第 ' + point.sec + ' 秒：请求 ' + point.total + '，成功 ' + point.success + '，失败 ' + point.failed + '，平均 ' + point.avgMs + ' ms' },
+                    h('div', { className: 'qa-bar-total' }, point.total > 0 ? String(point.total) : ''),
+                    h('div', { className: 'qa-bar-track' },
+                      point.total > 0 ? h('div', { className: 'qa-bar-stack', style: { height: stackPx } },
+                        passPx > 0 ? h('div', { className: 'qa-bar-pass', style: { height: passPx } }) : null,
+                        failPx > 0 ? h('div', { className: 'qa-bar-fail', style: { height: failPx } }) : null,
+                      ) : null,
+                    ),
+                    h('div', { className: 'qa-bar-label' }, point.sec + 's'),
+                  )
+                }),
+              ),
+            )
+          : h('p', { className: 'qa-hint' }, '该运行记录来自旧版本，没有逐秒序列；重新执行一次压测即可生成吞吐图。'),
         Object.keys(result.errors).length > 0
-          ? h('div', { className: 'qa-hint' }, `错误分布：${Object.entries(result.errors).map(([key, value]) => `${key} × ${value}`).join('；')}`)
+          ? h('div', { className: 'qa-hint' }, '错误分布：' + Object.entries(result.errors).map(([key, value]) => key + ' × ' + value).join('；'))
           : h('div', { className: 'qa-hint' }, '全部请求成功。'),
       )
     }
-
     function PerfScenariosPage(): JSX.Element {
       const list = useLoad<{ items: PerfScenarioItem[] }>(() => call('/qa/api/perf/scenarios'), [])
+      const [showCreate, setShowCreate] = useState(false)
       const [name, setName] = useState('')
       const [url, setUrl] = useState('http://127.0.0.1:4173/health')
       const [vus, setVus] = useState('5')
@@ -9607,8 +10008,11 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
       const [runningId, setRunningId] = useState<string | null>(null)
+      const [detailId, setDetailId] = useState<string | null>(null)
       const [result, setResult] = useState<{ scenarioId: string; runId: string; data: PerfResultData } | null>(null)
       const items = list.data?.items ?? []
+      const opened = detailId ? items.find((item) => item.id === detailId) ?? null : null
+      const openedResult = result && opened && result.scenarioId === opened.id ? result : null
 
       const submit = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault()
@@ -9621,6 +10025,7 @@ window.__ModuleLoader__.load({
           })
           setName('')
           setDescription('')
+          setShowCreate(false)
           list.reload()
         } catch (cause) {
           setError(cause instanceof Error ? cause.message : String(cause))
@@ -9633,8 +10038,9 @@ window.__ModuleLoader__.load({
         setRunningId(scenario.id)
         setError(null)
         try {
-          const response = (await call(`/qa/api/perf/scenarios/${scenario.id}/run`, { method: 'POST', body: JSON.stringify({}) })) as { run: { id: string }; result: PerfResultData }
+          const response = (await call('/qa/api/perf/scenarios/' + scenario.id + '/run', { method: 'POST', body: JSON.stringify({}) })) as { run: { id: string }; result: PerfResultData }
           setResult({ scenarioId: scenario.id, runId: response.run.id, data: response.result })
+          setDetailId(scenario.id)
         } catch (cause) {
           setError(cause instanceof Error ? cause.message : String(cause))
         } finally {
@@ -9642,104 +10048,258 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const remove = async (scenario: PerfScenarioItem): Promise<void> => {
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm('删除压测场景 ' + scenario.name + '？历史运行记录会保留。')) return
+        setBusy(true)
+        setError(null)
+        try {
+          await call('/qa/api/perf/scenarios/' + scenario.id, { method: 'DELETE' })
+          if (detailId === scenario.id) setDetailId(null)
+          list.reload()
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setBusy(false)
+        }
+      }
+
       return h(
         'div',
         { className: 'qa-stack' },
-        h('div', { className: 'qa-panel qa-stack' },
-          h('div', { className: 'qa-panel-head' }, h('strong', null, '新建压测场景')),
-          h('p', { className: 'qa-hint' }, 'v1.6 使用内置并发 HTTP 客户端对回环地址做压测（1–50 并发，1–120 秒）；域名白名单与分布式压测推迟。'),
-          h('form', { className: 'qa-form', onSubmit: submit },
-            h('label', null, '场景名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：健康检查基线压测', required: true })),
-            h('label', null, '目标 URL', h('input', { value: url, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setUrl(event.target.value), required: true })),
-            h('label', null, '并发', h('input', { type: 'number', min: 1, max: 50, value: vus, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setVus(event.target.value) })),
-            h('label', null, '时长（秒）', h('input', { type: 'number', min: 1, max: 120, value: durationSec, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDurationSec(event.target.value) })),
-            h('label', null, '说明', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '可选' })),
-            h('div', { className: 'qa-form-actions' }, h('button', { type: 'submit', disabled: busy }, busy ? '保存中…' : '保存场景')),
+        h(ErrorBanner, { error: error ?? list.error }),
+        h(
+          'div',
+          { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
+          h('div', { className: 'qa-hint' }, '执行引擎：内置并发 HTTP 客户端（1–50 并发，1–120 秒，仅回环/白名单地址）。本页负责场景定义与手动触发，压测报告在「压测记录」查看。'),
+          h(
+            'div',
+            { className: 'qa-row', style: { gap: 8 } },
+            h(QaButton, { onClick: () => list.reload() }, '刷新'),
+            h(QaButton, { variant: 'primary', onClick: () => setShowCreate(true) }, '新建场景'),
           ),
-          error ? h('p', { className: 'qa-error' }, error) : null,
         ),
-        h('div', { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('strong', null, '压测场景列表'), h('span', { className: 'qa-hint' }, `${items.length} 个场景`)),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '压测场景'), h('span', { className: 'qa-hint' }, items.length + ' 个场景')),
           items.length === 0
-            ? h(Empty, { text: '还没有压测场景，先在上方创建一个。' })
-            : h('table', { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '目标'), h('th', null, '并发'), h('th', null, '时长'), h('th', null, '操作'))),
+            ? h(Empty, { text: '还没有压测场景。点右上角「新建场景」定义目标 URL、并发与时长。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '场景名称'), h('th', null, '执行引擎'), h('th', null, '负载'), h('th', null, '步骤'), h('th', null, '操作'))),
                 h('tbody', null, items.map((scenario) => h('tr', { key: scenario.id },
-                  h('td', null, scenario.id),
-                  h('td', null, scenario.name),
-                  h('td', null, `${scenario.method} ${scenario.url}`),
-                  h('td', null, String(scenario.vus)),
-                  h('td', null, `${scenario.durationSec}s`),
-                  h('td', null, h('button', { type: 'button', className: 'qa-btn', disabled: runningId !== null, onClick: () => start(scenario) }, runningId === scenario.id ? '压测中…' : '开始压测')),
+                  h('td', null, h('div', null, h('div', null, scenario.name), h('div', { className: 'qa-mono qa-hint' }, scenario.id + ' · ' + scenario.method + ' ' + scenario.url))),
+                  h('td', null, '内置 HTTP'),
+                  h('td', { className: 'qa-mono' }, scenario.vus + ' 并发 · ' + scenario.durationSec + 's'),
+                  h('td', null, '1 步'),
+                  h('td', null, h('div', { className: 'qa-row', style: { flexWrap: 'nowrap' } },
+                    h(QaButton, { size: 'sm', onClick: () => setDetailId(scenario.id) }, '查看'),
+                    h(QaButton, { size: 'sm', variant: 'primary', disabled: runningId !== null, onClick: () => start(scenario) }, runningId === scenario.id ? '压测中…' : '开始压测'),
+                    h(QaButton, { size: 'sm', variant: 'danger', disabled: busy, onClick: () => remove(scenario) }, '删除'),
+                  )),
                 ))),
               ),
         ),
-        result ? h(PerfResultPanel, { result: result.data, runId: result.runId }) : null,
+        showCreate
+          ? h(QaModal, {
+              title: '新建压测场景',
+              description: '内置 HTTP 引擎对目标地址做固定并发压测；地址必须在回环或白名单内。',
+              onClose: () => setShowCreate(false),
+              footer: h('div', { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h(QaButton, { onClick: () => setShowCreate(false) }, '取消'),
+                h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { const form = document.getElementById('qa-perf-create-form'); if (form instanceof HTMLFormElement) form.requestSubmit() } }, busy ? '保存中…' : '保存场景'),
+              ),
+            },
+            h('form', { id: 'qa-perf-create-form', className: 'qa-form', onSubmit: submit },
+              h('label', null, '场景名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：健康检查基线压测', required: true })),
+              h('label', null, '目标 URL', h('input', { value: url, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setUrl(event.target.value), required: true })),
+              h('label', null, '并发', h('input', { type: 'number', min: 1, max: 50, value: vus, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setVus(event.target.value) })),
+              h('label', null, '时长（秒）', h('input', { type: 'number', min: 1, max: 120, value: durationSec, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDurationSec(event.target.value) })),
+              h('label', null, '说明', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '可选' })),
+            ),
+          )
+          : null,
+        opened
+          ? h(Drawer, { title: opened.name, subtitle: opened.id + ' · 内置 HTTP · ' + opened.vus + ' 并发 · ' + opened.durationSec + 's', wide: true, onClose: () => setDetailId(null) },
+              h('div', { className: 'qa-stack' },
+                h(DrawerSection, { title: '场景定义' },
+                  h('div', { className: 'qa-kv' }, h('span', null, '目标'), h('code', { className: 'qa-mono' }, opened.method + ' ' + opened.url)),
+                  h('div', { className: 'qa-kv' }, h('span', null, '请求头'), h('code', { className: 'qa-mono' }, Object.keys(opened.headers ?? {}).length > 0 ? JSON.stringify(opened.headers) : '无')),
+                  h('div', { className: 'qa-kv' }, h('span', null, '请求体'), h('code', { className: 'qa-mono' }, opened.body ?? '无')),
+                  opened.description ? h('p', { className: 'qa-hint' }, opened.description) : null,
+                  h('div', { className: 'qa-row' }, h(QaButton, { variant: 'primary', disabled: runningId !== null, onClick: () => start(opened) }, runningId === opened.id ? '压测中…' : '开始压测')),
+                ),
+                openedResult
+                  ? h(PerfResultPanel, { result: openedResult.data, runId: openedResult.runId })
+                  : h('p', { className: 'qa-hint' }, '本次打开还没有压测结果。点「开始压测」后在这里查看报告；历史报告在「压测记录」页。'),
+              ),
+            )
+          : null,
       )
     }
-
     function PerfRecordsPage(): JSX.Element {
-      const list = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?limit=100'), [])
+      const list = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?limit=200'), [])
       const runs = (list.data?.items ?? []).filter((run) => run.kind === 'perf')
+      const [openId, setOpenId] = useState<string | null>(null)
+      const opened = openId ? runs.find((run) => run.id === openId) ?? null : null
+      const [refreshing, setRefreshing] = useState(false)
+      const refresh = (): void => {
+        setRefreshing(true)
+        list.reload()
+        setTimeout(() => setRefreshing(false), 300)
+      }
       return h(
         'div',
         { className: 'qa-stack' },
-        h('div', { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('strong', null, '压测记录'), h('span', { className: 'qa-hint' }, `${runs.length} 条`)),
-          runs.length === 0
-            ? h(Empty, { text: '还没有压测记录。到压测场景页运行一次压测。' })
-            : h('table', { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, '运行'), h('th', null, '目标'), h('th', null, '状态'), h('th', null, '并发'), h('th', null, '总请求'), h('th', null, 'RPS'), h('th', null, 'P95'), h('th', null, '错误率'), h('th', null, '开始时间'))),
-                h('tbody', null, runs.map((run) => h('tr', { key: run.id },
-                  h('td', null, run.id),
-                  h('td', null, `${run.request.method} ${run.request.url}`),
-                  h('td', null, h(PerfRunBadge, { status: run.status })),
-                  h('td', null, String(run.perf?.vus ?? '-')),
-                  h('td', null, String(run.perf?.total ?? '-')),
-                  h('td', null, run.perf ? run.perf.rps.toFixed(2) : '-'),
-                  h('td', null, run.perf ? `${run.perf.p95Ms.toFixed(0)} ms` : '-'),
-                  h('td', null, run.perf ? `${(run.perf.errorRate * 100).toFixed(1)}%` : '-'),
-                  h('td', null, nowText(run.startedAt)),
-                ))),
-              ),
+        h(ErrorBanner, { error: list.error }),
+        h(
+          'div',
+          { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
+          h('div', { className: 'qa-hint' }, '每条执行记录都带完整压测报告（SLA 判定、分位延迟、逐秒吞吐）；数据来自内置 HTTP 引擎。'),
+          h(QaButton, { onClick: refresh, disabled: refreshing }, refreshing ? '刷新中…' : '刷新'),
         ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '压测记录'), h('span', { className: 'qa-hint' }, runs.length + ' 条')),
+          list.loading
+            ? h(Empty, { text: '加载中…' })
+            : runs.length === 0
+              ? h(Empty, { text: '还没有压测记录。到「压测场景」页点「开始压测」。' })
+              : h(
+                  'table',
+                  { className: 'qa-table' },
+                  h('thead', null, h('tr', null, h('th', null, '执行对象'), h('th', null, '引擎'), h('th', null, '状态'), h('th', null, '请求数'), h('th', null, 'P95'), h('th', null, '开始时间'), h('th', null, '操作'))),
+                  h('tbody', null, runs.map((run) => h('tr', { key: run.id },
+                    h('td', null, h('div', null, h('div', null, run.request.method + ' ' + run.request.url), h('div', { className: 'qa-mono qa-hint' }, run.id))),
+                    h('td', null, '内置 HTTP'),
+                    h('td', null, h(PerfRunBadge, { status: run.status })),
+                    h('td', { className: 'qa-mono' }, run.perf ? String(run.perf.total) : '—'),
+                    h('td', { className: 'qa-mono' }, run.perf ? Math.round(run.perf.p95Ms) + ' ms' : '—'),
+                    h('td', { className: 'qa-mono' }, nowText(run.startedAt)),
+                    h('td', null, h(QaButton, { size: 'sm', onClick: () => setOpenId(run.id) }, '查看报告')),
+                  ))),
+                ),
+        ),
+        opened
+          ? h(Drawer, { title: '压测报告', subtitle: opened.id + ' · ' + opened.request.method + ' ' + opened.request.url, wide: true, onClose: () => setOpenId(null) },
+              opened.perf
+                ? h(PerfResultPanel, { result: opened.perf as PerfResultData, runId: opened.id })
+                : h(Empty, { text: '这条运行没有压测数据（可能执行失败或运行记录来自旧版本）。' }),
+            )
+          : null,
       )
     }
-
     function PerfOverviewPage(): JSX.Element {
       const scenarios = useLoad<{ items: PerfScenarioItem[] }>(() => call('/qa/api/perf/scenarios'), [])
-      const runs = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?limit=100'), [])
+      const runs = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?limit=200'), [])
+      const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
+      const [reportId, setReportId] = useState<string | null>(null)
       const perfRuns = (runs.data?.items ?? []).filter((run) => run.kind === 'perf')
-      const passed = perfRuns.filter((run) => run.status === 'passed').length
+      const activeRuns = perfRuns.filter((run) => isRunActive(run.status))
       const last = perfRuns[0]
+      const opened = reportId ? perfRuns.find((run) => run.id === reportId) ?? null : null
+      useAutoRefresh(activeRuns.length > 0, () => runs.reload(), 3000)
+      const refresh = (): void => {
+        scenarios.reload()
+        runs.reload()
+        envs.reload()
+      }
       return h(
         'div',
         { className: 'qa-stack' },
-        h('div', { className: 'qa-kpis' },
-          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '压测场景'), h('div', { className: 'qa-num' }, String(scenarios.data?.items.length ?? 0))),
-          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '压测执行'), h('div', { className: 'qa-num' }, String(perfRuns.length))),
-          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '通过'), h('div', { className: 'qa-num' }, String(passed))),
-          h('div', { className: 'qa-kpi' }, h('div', { className: 'qa-hint' }, '最近一次 RPS'), h('div', { className: 'qa-num' }, last?.perf ? last.perf.rps.toFixed(2) : '—')),
+        h(ErrorBanner, { error: scenarios.error ?? runs.error ?? envs.error }),
+        h(
+          'div',
+          { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
+          h('div', { className: 'qa-hint' }, '压测概览：执行引擎为内置 HTTP 客户端；Prometheus 采集与 JMeter/Locust 引擎属 v2 推迟项。'),
+          h(
+            'div',
+            { className: 'qa-row', style: { gap: 8 } },
+            h(QaButton, { onClick: refresh }, '刷新'),
+            h('span', { className: 'qa-hint' }, '执行引擎：内置 HTTP'),
+          ),
         ),
-        h('div', { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('strong', null, '最近压测活动')),
+        h(
+          'div',
+          { className: 'qa-kpis' },
+          h(StatCard, { label: '压测环境', value: envs.data?.items.length ?? 0, hint: '复用接口测试环境（baseUrl + 变量）' }),
+          h(StatCard, { label: '压测数据集', value: '—', hint: '数据驱动压测属 v2 推迟项' }),
+          h(StatCard, { label: '压测场景', value: scenarios.data?.items.length ?? 0, hint: '内置 HTTP 引擎场景' }),
+          h(StatCard, { label: '压测计划', value: '—', hint: '定时压测计划属 v2 推迟项' }),
+          h(StatCard, { label: '数据采集', value: '—', hint: 'Prometheus 采集器未接入（v2）' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-chart-grid' },
+          h(
+            'div',
+            { className: 'qa-panel' },
+            h('div', { className: 'qa-panel-head' }, h('h3', null, '当前执行'), h('span', { className: 'qa-hint' }, activeRuns.length + ' 个进行中')),
+            activeRuns.length === 0
+              ? h(Empty, { text: '当前没有排队或执行中的压测。' })
+              : h('div', { className: 'qa-stack', style: { padding: '12px 16px' } }, activeRuns.map((run) => h('div', { key: run.id, className: 'qa-kv' },
+                  h('span', null, '内置 HTTP · ' + run.request.method + ' ' + run.request.url),
+                  h('span', null, nowText(run.startedAt)),
+                ))),
+          ),
+          h(
+            'div',
+            { className: 'qa-panel' },
+            h('div', { className: 'qa-panel-head' }, h('h3', null, '最近完成'), last ? h('span', { className: 'qa-hint' }, last.id) : null),
+            last && last.perf
+              ? h('div', { className: 'qa-stack', style: { padding: '12px 16px' } },
+                  h('div', { className: 'qa-kv' }, h('span', null, '请求数'), h('span', { className: 'qa-mono' }, String(last.perf.total))),
+                  h('div', { className: 'qa-kv' }, h('span', null, 'TPS'), h('span', { className: 'qa-mono' }, (last.perf.tps ?? last.perf.rps).toFixed(1))),
+                  h('div', { className: 'qa-kv' }, h('span', null, 'P95'), h('span', { className: 'qa-mono' }, Math.round(last.perf.p95Ms) + ' ms')),
+                  h('div', { className: 'qa-kv' }, h('span', null, 'P99'), h('span', { className: 'qa-mono' }, Math.round(last.perf.p99Ms ?? last.perf.p95Ms) + ' ms')),
+                  h('div', { className: 'qa-kv' }, h('span', null, '错误率'), h('span', { className: 'qa-mono' }, (last.perf.errorRate * 100).toFixed(2) + '%')),
+                  h('div', { className: 'qa-row' }, h(QaButton, { size: 'sm', onClick: () => setReportId(last.id) }, '查看报告')),
+                )
+              : h(Empty, { text: '还没有已完成的压测。' }),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '最近执行'), h('span', { className: 'qa-hint' }, '执行对象 / 引擎 / 状态 / 请求数 / P95 / 开始时间')),
           perfRuns.length === 0
-            ? h(Empty, { text: '跑一次压测后，这里会显示最近的活动。' })
-            : h('table', { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, '运行'), h('th', null, '场景 URL'), h('th', null, '状态'), h('th', null, 'RPS'), h('th', null, 'P95'), h('th', null, '开始时间'))),
-                h('tbody', null, perfRuns.slice(0, 5).map((run) => h('tr', { key: run.id },
-                  h('td', null, run.id),
-                  h('td', null, run.request.url),
+            ? h(Empty, { text: '还没有压测执行。到「压测场景」新建场景并运行。' })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '执行对象'), h('th', null, '引擎'), h('th', null, '状态'), h('th', null, '请求数'), h('th', null, 'P95'), h('th', null, '开始时间'), h('th', null, '操作'))),
+                h('tbody', null, perfRuns.slice(0, 8).map((run) => h('tr', { key: run.id },
+                  h('td', null, h('div', null, h('div', null, run.request.method + ' ' + run.request.url), h('div', { className: 'qa-mono qa-hint' }, run.id))),
+                  h('td', null, '内置 HTTP'),
                   h('td', null, h(PerfRunBadge, { status: run.status })),
-                  h('td', null, run.perf ? run.perf.rps.toFixed(2) : '-'),
-                  h('td', null, run.perf ? `${run.perf.p95Ms.toFixed(0)} ms` : '-'),
-                  h('td', null, nowText(run.startedAt)),
+                  h('td', { className: 'qa-mono' }, run.perf ? String(run.perf.total) : '—'),
+                  h('td', { className: 'qa-mono' }, run.perf ? Math.round(run.perf.p95Ms) + ' ms' : '—'),
+                  h('td', { className: 'qa-mono' }, nowText(run.startedAt)),
+                  h('td', null, h(QaButton, { size: 'sm', onClick: () => setReportId(run.id) }, '查看报告')),
                 ))),
               ),
         ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '服务器数据采集'), h('span', { className: 'qa-hint' }, 'Prometheus 数据源未接入 · v2')),
+          h('div', { className: 'qa-grid', style: { padding: '12px 16px' } },
+            ['网卡带宽', 'MySQL 指标', 'Redis 指标'].map((label) => h('div', { key: label, className: 'qa-card qa-stack' },
+              h('div', { className: 'qa-hint' }, label),
+              h('div', { className: 'qa-num' }, '—'),
+              h('div', { className: 'qa-hint' }, '未配置 Prometheus 数据源；采集页与曲线属 v2 推迟项。'),
+            )),
+          ),
+        ),
+        opened
+          ? h(Drawer, { title: '压测报告', subtitle: opened.id, wide: true, onClose: () => setReportId(null) },
+              opened.perf ? h(PerfResultPanel, { result: opened.perf as PerfResultData, runId: opened.id }) : h(Empty, { text: '这条运行没有压测数据。' }),
+            )
+          : null,
       )
     }
-
     /* ---------------- v1.7：APP 自动化（设备登记 + 脚本资产） ---------------- */
 
     interface DeviceItem {
@@ -9765,16 +10325,37 @@ window.__ModuleLoader__.load({
 
     const DEVICE_STATUS_LABEL: Record<string, string> = { online: '在线', offline: '离线', busy: '占用', unauthorized: '未授权' }
 
+    interface DetectedDevice {
+      serial: string
+      state: string
+      model: string
+      os: string
+      resolution: string
+      activeTask: string
+    }
+
+    const DEVICE_STATE_CLASS: Record<string, string> = {
+      online: 'qa-badge-confirmed',
+      busy: 'qa-badge-running',
+      unauthorized: 'qa-badge-draft',
+      offline: 'qa-badge-deprecated',
+    }
+
     function DevicesPage(): JSX.Element {
       const list = useLoad<{ items: DeviceItem[] }>(() => call('/qa/api/devices'), [])
       const [name, setName] = useState('')
       const [platform, setPlatform] = useState('android')
       const [serial, setSerial] = useState('')
       const [note, setNote] = useState('')
-      const [detect, setDetect] = useState<{ adb: { available: boolean; path: string | null }; devices: Array<{ serial: string; state: string; model: string }>; hint: string | null; error: string | null } | null>(null)
+      const [showForm, setShowForm] = useState(false)
+      const [detect, setDetect] = useState<{ adb: { available: boolean; path: string | null }; devices: DetectedDevice[]; hint: string | null; error: string | null } | null>(null)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
       const items = list.data?.items ?? []
+      const available = items.filter((item) => item.status === 'online').length
+      const occupied = items.filter((item) => item.status === 'busy').length
+      const pending = items.filter((item) => item.status === 'unauthorized').length
+      const detected = detect?.devices ?? []
 
       const submit = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault()
@@ -9785,6 +10366,7 @@ window.__ModuleLoader__.load({
           setName('')
           setSerial('')
           setNote('')
+          setShowForm(false)
           list.reload()
         } catch (cause) {
           setError(cause instanceof Error ? cause.message : String(cause))
@@ -9808,7 +10390,7 @@ window.__ModuleLoader__.load({
       const patchStatus = async (id: string, status: string): Promise<void> => {
         setBusy(true)
         try {
-          await call(`/qa/api/devices/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) })
+          await call('/qa/api/devices/' + id, { method: 'PATCH', body: JSON.stringify({ status }) })
           list.reload()
         } catch (cause) {
           setError(cause instanceof Error ? cause.message : String(cause))
@@ -9817,47 +10399,114 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const adopt = (device: DetectedDevice): void => {
+        setName(device.model || device.serial)
+        setPlatform('android')
+        setSerial(device.serial)
+        setNote(device.os ? device.os + (device.resolution ? ' · ' + device.resolution : '') : '')
+        setShowForm(true)
+      }
+
       return h(
         'div',
         { className: 'qa-stack' },
-        h('div', { className: 'qa-panel qa-stack' },
-          h('div', { className: 'qa-panel-head' }, h('strong', null, '设备管理'), h('button', { type: 'button', className: 'qa-btn', onClick: runDetect, disabled: busy }, '刷新设备')),
-          h('p', { className: 'qa-hint' }, 'v1.7 只做设备登记与 adb 探测；真机自动化执行需要 Android SDK/模拟器与 Appium（v2 计划）。'),
-          detect
-            ? h('div', { className: 'qa-hint' }, detect.adb.available
-                ? `adb：${detect.adb.path}；检测到 ${detect.devices.length} 台设备${detect.devices.length ? `（${detect.devices.map((item) => `${item.serial} ${item.state}${item.model ? ` ${item.model}` : ''}`).join('；')}）` : ''}`
-                : (detect.hint ?? '未找到 adb。'))
-            : null,
-          h('form', { className: 'qa-form', onSubmit: submit },
-            h('label', null, '设备名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：Pixel 7 模拟器', required: true })),
-            h('label', null, '平台', h('select', { value: platform, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPlatform(event.target.value) }, h('option', { value: 'android' }, 'Android'), h('option', { value: 'ios' }, 'iOS'))),
-            h('label', null, '序列号/地址', h('input', { value: serial, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setSerial(event.target.value), placeholder: '可选，例如 emulator-5554' })),
-            h('label', null, '备注', h('input', { value: note, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setNote(event.target.value), placeholder: '可选' })),
-            h('div', { className: 'qa-form-actions' }, h('button', { type: 'submit', disabled: busy }, busy ? '保存中…' : '登记设备')),
+        h(ErrorBanner, { error: error ?? list.error }),
+        h(
+          'div',
+          { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
+          h('div', { className: 'qa-hint' }, 'v1.9 支持设备登记与 adb 探测（型号/系统/分辨率/前台应用）；投屏与真机执行依赖 Appium/模拟器，属 v2 推迟项。'),
+          h(
+            'div',
+            { className: 'qa-row', style: { gap: 8 } },
+            h(QaButton, { onClick: runDetect, disabled: busy }, busy ? '检查中…' : '检查执行环境'),
+            h(QaButton, { onClick: () => list.reload() }, '刷新设备'),
+            h(QaButton, { variant: 'primary', onClick: () => setShowForm(true) }, '登记设备'),
           ),
-          error ? h('p', { className: 'qa-error' }, error) : null,
         ),
-        h('div', { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('strong', null, '已登记设备'), h('span', { className: 'qa-hint' }, `${items.length} 台`)),
-          items.length === 0
-            ? h(Empty, { text: '还没有登记设备。可先手动登记，或点「刷新设备」检测 adb。' })
-            : h('table', { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '平台'), h('th', null, '序列号'), h('th', null, '状态'), h('th', null, '来源'), h('th', null, '更新时间'), h('th', null, '操作'))),
-                h('tbody', null, items.map((item) => h('tr', { key: item.id },
-                  h('td', null, item.id),
-                  h('td', null, item.name),
-                  h('td', null, item.platform),
-                  h('td', null, item.serial || '-'),
-                  h('td', null, h('select', { className: 'qa-select', value: item.status, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => patchStatus(item.id, event.target.value) }, Object.keys(DEVICE_STATUS_LABEL).map((status) => h('option', { key: status, value: status }, DEVICE_STATUS_LABEL[status])))),
-                  h('td', null, item.source === 'adb' ? 'adb' : '手动'),
-                  h('td', null, nowText(item.meta.updatedAt)),
-                  h('td', null, h('button', { type: 'button', className: 'qa-btn', onClick: async () => { await call(`/qa/api/devices/${item.id}`, { method: 'DELETE' }); list.reload() } }, '删除')),
-                ))),
+        h(
+          'div',
+          { className: 'qa-kpis' },
+          h(StatCard, { label: '可用设备', value: available, hint: '状态为在线的已登记设备' }),
+          h(StatCard, { label: '占用中', value: occupied, hint: '正在被任务占用' }),
+          h(StatCard, { label: '待授权', value: pending, hint: 'adb 检测到但未授权调试' }),
+        ),
+        detect
+          ? h(
+              'div',
+              { className: 'qa-panel' },
+              h('div', { className: 'qa-panel-head' },
+                h('h3', null, '执行环境检查'),
+                h('span', { className: 'qa-hint' }, detect.adb.available ? 'adb：' + (detect.adb.path ?? '已找到') : '未找到 adb'),
               ),
+              h('p', { className: 'qa-hint', style: { padding: '0 16px' } }, detect.adb.available
+                ? (detected.length === 0 ? '已找到 adb，但没有已连接且授权调试的设备。连接设备并开启 USB 调试后可再次检查。' : '检测到 ' + detected.length + ' 台设备；点「登记为资产」可把设备写入工作台。')
+                : (detect.hint ?? '未找到 adb：真机执行需要 Android SDK platform-tools（v2）。')),
+              detect.error ? h('p', { className: 'qa-error', style: { padding: '0 16px' } }, detect.error) : null,
+              detected.length === 0
+                ? null
+                : h('div', { className: 'qa-grid', style: { padding: '12px 16px' } }, detected.map((device) => h('div', { key: device.serial, className: 'qa-card qa-stack' },
+                    h('div', { className: 'qa-row', style: { justifyContent: 'space-between' } },
+                      h('strong', null, device.model || device.serial),
+                      h('span', { className: 'qa-badge ' + (DEVICE_STATE_CLASS[device.state] ?? 'qa-badge-draft') }, device.state),
+                    ),
+                    h('div', { className: 'qa-kv' }, h('span', null, '序列号'), h('code', { className: 'qa-mono' }, device.serial)),
+                    h('div', { className: 'qa-kv' }, h('span', null, '系统'), h('span', null, device.os || '—')),
+                    h('div', { className: 'qa-kv' }, h('span', null, '分辨率'), h('span', null, device.resolution || '—')),
+                    h('div', { className: 'qa-kv' }, h('span', null, '前台应用'), h('span', { className: 'qa-ellipsis', title: device.activeTask }, device.activeTask || '—')),
+                    h('div', { className: 'qa-row' }, h(QaButton, { size: 'sm', onClick: () => adopt(device) }, '登记为资产')),
+                  ))),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '已登记设备'), h('span', { className: 'qa-hint' }, items.length + ' 台')),
+          list.loading
+            ? h(Empty, { text: '加载中…' })
+            : items.length === 0
+              ? h(Empty, { text: '还没有登记设备。点「检查执行环境」检测 adb，或手动「登记设备」。' })
+              : h('div', { className: 'qa-grid', style: { padding: '12px 16px' } }, items.map((item) => h('div', { key: item.id, className: 'qa-card qa-stack' },
+                  h('div', { className: 'qa-row', style: { justifyContent: 'space-between' } },
+                    h('strong', null, item.name),
+                    h('span', { className: 'qa-badge ' + (DEVICE_STATE_CLASS[item.status] ?? 'qa-badge-draft') }, DEVICE_STATUS_LABEL[item.status] ?? item.status),
+                  ),
+                  h('div', { className: 'qa-kv' }, h('span', null, '编号'), h('span', { className: 'qa-mono' }, item.id)),
+                  h('div', { className: 'qa-kv' }, h('span', null, '平台'), h('span', null, item.platform === 'ios' ? 'iOS' : 'Android')),
+                  h('div', { className: 'qa-kv' }, h('span', null, '序列号'), h('code', { className: 'qa-mono' }, item.serial || '—')),
+                  h('div', { className: 'qa-kv' }, h('span', null, '来源'), h('span', null, item.source === 'adb' ? 'adb 探测' : '手动登记')),
+                  item.note ? h('div', { className: 'qa-hint' }, item.note) : null,
+                  h('div', { className: 'qa-row', style: { justifyContent: 'space-between' } },
+                    h('select', { className: 'qa-select', value: item.status, 'aria-label': '设置 ' + item.id + ' 状态', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => patchStatus(item.id, event.target.value) },
+                      Object.keys(DEVICE_STATUS_LABEL).map((status) => h('option', { key: status, value: status }, DEVICE_STATUS_LABEL[status])),
+                    ),
+                    h(QaButton, { size: 'sm', disabled: true, title: '投屏与真机执行依赖 Appium（v2 推迟项）' }, '在工作台使用'),
+                  ),
+                  h('div', { className: 'qa-row', style: { justifyContent: 'space-between' } },
+                    h('span', { className: 'qa-hint' }, '更新 ' + nowText(item.meta.updatedAt)),
+                    h(QaButton, { size: 'sm', variant: 'danger', onClick: async () => { await call('/qa/api/devices/' + item.id, { method: 'DELETE' }); list.reload() } }, '删除'),
+                  ),
+                ))),
         ),
+        showForm
+          ? h(QaModal, {
+              title: '登记设备',
+              description: '登记后可手动维护状态；真机执行与投屏在 v2 外部依赖就绪后接入。',
+              onClose: () => setShowForm(false),
+              footer: h('div', { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h(QaButton, { onClick: () => setShowForm(false) }, '取消'),
+                h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { const form = document.getElementById('qa-device-form'); if (form instanceof HTMLFormElement) form.requestSubmit() } }, busy ? '保存中…' : '登记设备'),
+              ),
+            },
+            h('form', { id: 'qa-device-form', className: 'qa-form', onSubmit: submit },
+              h('label', null, '设备名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：Pixel 7 模拟器', required: true })),
+              h('label', null, '平台', h('select', { value: platform, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPlatform(event.target.value) }, h('option', { value: 'android' }, 'Android'), h('option', { value: 'ios' }, 'iOS'))),
+              h('label', null, '序列号/地址', h('input', { value: serial, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setSerial(event.target.value), placeholder: '可选，例如 emulator-5554' })),
+              h('label', null, '备注', h('input', { value: note, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setNote(event.target.value), placeholder: '可选' })),
+            ),
+          )
+          : null,
       )
     }
-
     function AppScriptsPage(): JSX.Element {
       const list = useLoad<{ items: AppScriptItem[] }>(() => call('/qa/api/appscripts'), [])
       const [editing, setEditing] = useState<string | null>(null)
@@ -9948,48 +10597,131 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** Web 测试概览：KPI 带口径副行 + 回放趋势 + 结果分布 + 最近活动（对齐视频 L56）。 */
     function WebOverviewPage(): JSX.Element {
       const scripts = useLoad<{ items: WebScript[] }>(() => call('/qa/api/webscripts'), [])
-      const runs = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?kind=web&limit=50'), [])
+      const runs = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?kind=web&limit=200'), [])
+      const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
       const [openRunId, setOpenRunId] = useState<string | null>(null)
+      const [rangeDays, setRangeDays] = useState(7)
+      const [envFilter, setEnvFilter] = useState('')
       const scriptItems = scripts.data?.items ?? []
-      const runItems = runs.data?.items ?? []
-      const finished = runItems.filter((run) => !isRunActive(run.status))
-      const passed = finished.filter((run) => run.status === 'passed').length
-      const failed = finished.filter((run) => run.status === 'failed' || run.status === 'error').length
-      const passRate = finished.length > 0 ? `${Math.round((passed / finished.length) * 1000) / 10}%` : '—'
-      const recent = runItems.slice(0, 8)
+      const envItems = envs.data?.items ?? []
+      const allRuns = runs.data?.items ?? []
+      const settledAll = allRuns.filter((run) => run.status === 'passed' || run.status === 'failed' || run.status === 'error')
+      const days = buildWeekTrend(settledAll, rangeDays)
+      const rangeKeys = new Set(days.map((day) => day.key))
+      const inRange = (run: RunRecord): boolean => rangeKeys.has(dayKey(new Date(run.startedAt)))
+      const envScoped = envFilter ? settledAll.filter((run) => run.environmentId === envFilter) : settledAll
+      const settled = envScoped.filter(inRange)
+      const passed = settled.filter((run) => run.status === 'passed').length
+      const failed = settled.length - passed
+      const passRate = settled.length > 0 ? ((passed / settled.length) * 100).toFixed(1) + '%' : '—'
+      const envName = new Map(envItems.map((env) => [env.id, env.name]))
+      const pickedEnv = envFilter ? envItems.find((env) => env.id === envFilter) : null
+      const recent = (envFilter ? allRuns.filter((run) => run.environmentId === envFilter) : allRuns).slice(0, 8)
+      useAutoRefresh(allRuns.some((run) => isRunActive(run.status)), () => runs.reload(), 3000)
+      const refresh = (): void => {
+        scripts.reload()
+        runs.reload()
+        envs.reload()
+      }
+      const scriptName = (run: RunRecord): string => {
+        const m = /^web:\/\/(.+)$/.exec(run.request?.url ?? '')
+        if (!m) return run.request?.url ?? run.id
+        return scriptItems.find((item) => item.id === m[1])?.name ?? m[1]
+      }
+      const durationText = (run: RunRecord): string => {
+        if (!run.finishedAt) return '—'
+        const ms = new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()
+        return ms >= 0 ? ms + 'ms' : '—'
+      }
       return h(
         'div',
         { className: 'qa-stack' },
-        h(ErrorBanner, { error: scripts.error ?? runs.error }),
+        h(ErrorBanner, { error: scripts.error ?? runs.error ?? envs.error }),
         h(
           'div',
-          { className: 'qa-grid', style: { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' } },
-          h('div', { className: 'qa-card' }, h('h3', null, '自动化用例'), h('div', { className: 'qa-num' }, scriptItems.length)),
-          h('div', { className: 'qa-card' }, h('h3', null, '执行次数'), h('div', { className: 'qa-num' }, finished.length)),
-          h('div', { className: 'qa-card' }, h('h3', null, '通过率'), h('div', { className: 'qa-num' }, passRate)),
-          h('div', { className: 'qa-card' }, h('h3', null, '最近失败'), h('div', { className: 'qa-num' }, failed)),
+          { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
+          h('div', { className: 'qa-hint' }, 'Web 自动化由 Playwright 执行：脚本回放留存截图与 trace 证据；时间范围影响执行次数、通过率与趋势。'),
+          h(
+            'div',
+            { className: 'qa-row', style: { alignItems: 'center', gap: 8 } },
+            h(QaSeg, {
+              value: String(rangeDays),
+              items: [
+                { value: '7', label: '近 7 天' },
+                { value: '14', label: '近 14 天' },
+                { value: '30', label: '近 30 天' },
+              ],
+              onChange: (value: string) => setRangeDays(Number(value)),
+            }),
+            h('select', {
+              className: 'qa-select',
+              value: envFilter,
+              onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvFilter(event.target.value),
+              'aria-label': '按测试环境筛选',
+            }, h('option', { value: '' }, '全部环境'), envItems.map((env) => h('option', { key: env.id, value: env.id }, env.id + ' ' + env.name))),
+            h(QaButton, { onClick: refresh, title: '重新拉取脚本、运行与环境' }, '刷新'),
+          ),
         ),
-        h('div', { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('strong', null, '最近测试活动'), h('span', { className: 'qa-hint' }, 'AI 探索测试与视觉断言在后续版本开放，当前以脚本用例执行')),
+        h(
+          'div',
+          { className: 'qa-grid' },
+          h(StatCard, { label: '自动化用例', value: scriptItems.length, hint: 'Playwright 脚本资产（可执行回放）' }),
+          h(StatCard, { label: '回放执行', value: settled.length, hint: '最近 ' + rangeDays + ' 天已判定运行' }),
+          h(StatCard, { label: '回放通过率', value: passRate, hint: settled.length > 0 ? passed + ' 次通过 / ' + settled.length + ' 次已判定' : '暂无执行记录' }),
+          h(StatCard, { label: '探索测试点', value: '—', hint: 'AI 探索测试属 v2 能力，接入后统计' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-chart-grid' },
+          h(RunTrendPanel, {
+            title: '回放执行趋势（' + rangeDays + ' 天）',
+            days,
+            loading: runs.loading,
+            emptyText: settledAll.length === 0 ? '还没有 Web 回放记录。到「自动化用例」执行脚本后这里会出现趋势。' : '最近 ' + rangeDays + ' 天暂无回放数据',
+            spanDays: rangeDays,
+          }),
+          h(ResultDonutPanel, {
+            title: '回放结果分布',
+            total: settled.length,
+            passed,
+            failed,
+            loading: runs.loading,
+            emptyText: '暂无回放数据',
+            unitLabel: '已完成回放',
+          }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '最近测试活动'), h('span', { className: 'qa-hint' }, pickedEnv ? '环境：' + pickedEnv.name : '全部环境 · 执行方式为脚本回放')),
           recent.length === 0
             ? h(Empty, { text: '还没有 Web 执行记录。到「自动化用例」新建脚本并执行。' })
-            : h('table', { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, '运行'), h('th', null, '用例'), h('th', null, '状态'), h('th', null, '开始时间'), h('th', null, '耗时'), h('th', null, '操作'))),
-                h('tbody', null,
-                  recent.map((run) => h('tr', { key: run.id },
-                    h('td', { className: 'qa-mono' }, run.id),
-                    h('td', null, webRunScriptName(run, scriptItems)),
-                    h('td', null, h('span', { className: statusMeta(run.status).className }, statusMeta(run.status).label)),
-                    h('td', { className: 'qa-mono' }, nowText(run.startedAt)),
-                    h('td', { className: 'qa-mono' }, webRunDuration(run)),
-                    h('td', null, h('button', { className: 'qa-btn qa-btn-sm', onClick: () => setOpenRunId(run.id) }, '查看')),
-                  )),
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '执行方式'), h('th', null, '用例'), h('th', null, '结果'), h('th', null, '开始时间'), h('th', null, '耗时'), h('th', null, '操作'))),
+                h(
+                  'tbody',
+                  null,
+                  recent.map((run) =>
+                    h(
+                      'tr',
+                      { key: run.id },
+                      h('td', null, '脚本回放'),
+                      h('td', null, h('div', null, h('div', null, scriptName(run)), h('div', { className: 'qa-mono qa-hint' }, run.id))),
+                      h('td', null, h('span', { className: statusMeta(run.status).className }, statusMeta(run.status).label)),
+                      h('td', { className: 'qa-mono' }, nowText(run.startedAt)),
+                      h('td', { className: 'qa-mono' }, durationText(run)),
+                      h('td', null, h('button', { className: 'qa-btn qa-btn-sm', onClick: () => setOpenRunId(run.id) }, '查看')),
+                    ),
+                  ),
                 ),
               ),
         ),
-        openRunId ? h(RunDrawer, { runId: openRunId, onClose: () => setOpenRunId(null), onRunChange: () => void runs.reload() }) : null,
+        openRunId ? h(RunDrawer, { runId: openRunId, onClose: () => setOpenRunId(null), onRunChange: () => runs.reload() }) : null,
       )
     }
 
@@ -11197,6 +11929,7 @@ window.__ModuleLoader__.load({
       onToggleSubmenu: (moduleId: string, pageId: string) => void
     }): JSX.Element {
       const t = props.t
+      const [query, setQuery] = useState('')
       const moduleRows = MODULES.filter((item) => !item.settings).map((item) => {
         const locked = item.id === 'testsuite' || item.id === 'api'
         const on = locked ? true : props.settings.modules[moduleHostKey(item.id)] === true
@@ -11224,8 +11957,12 @@ window.__ModuleLoader__.load({
           ),
         )
       })
+      const keyword = query.trim().toLowerCase()
       const submenuSections = MODULES.filter((item) => !item.settings).map((item) => {
-        const pages = item.groups.reduce<WorkbenchPageDef[]>((all, group) => all.concat(group.items), [])
+        const allPages = item.groups.reduce<WorkbenchPageDef[]>((all, group) => all.concat(group.items), [])
+        const pages = keyword
+          ? allPages.filter((page) => `${t(page.labelKey)} ${page.id} ${t(item.labelKey)}`.toLowerCase().includes(keyword))
+          : allPages
         return h(
           'div',
           { key: item.id, className: 'qa-settings-group' },
@@ -11258,17 +11995,18 @@ window.__ModuleLoader__.load({
         'div',
         { className: 'qa-stack' },
         h(ErrorBanner, { error: props.error }),
-        h('div', { className: 'qa-hint' }, '开关修改后立即保存；关闭的顶部菜单不会出现在主面板顶部，关闭的子菜单不会出现在左侧。'),
+        h('div', { className: 'qa-hint' }, '开关修改后立即保存；关闭的顶部菜单不会出现在主面板顶部，关闭的子菜单不会出现在左侧。左侧子菜单可用下方搜索框快速定位。'),
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, '顶部菜单'), h('span', { className: 'qa-hint' }, '「测试管理」「接口自动化」默认开启，不可关闭')),
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '顶部菜单'), h('span', { className: 'qa-hint' }, '「项目测试管理」「接口自动化测试」默认开启，不可关闭')),
           h('div', { className: 'qa-settings-rows' }, moduleRows),
         ),
         h(
           'div',
           { className: 'qa-panel' },
           h('div', { className: 'qa-panel-head' }, h('h3', null, '左侧子菜单'), h('span', { className: 'qa-hint' }, '按模块分组，默认全部显示')),
+          h('div', { className: 'qa-row', style: { padding: '0 0 8px' } }, h('input', { className: 'qa-input', placeholder: '搜索子菜单名称（例如：接口、报告）', value: query, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value), style: { maxWidth: 320 } })),
           h('div', null, submenuSections),
         ),
       )

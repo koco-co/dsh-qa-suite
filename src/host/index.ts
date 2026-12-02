@@ -564,7 +564,8 @@ const DEFECT_TRANSITIONS: Record<string, string[]> = {
   open: ['in_progress', 'resolved'],
   in_progress: ['resolved'],
   resolved: ['closed', 'open'],
-  closed: [],
+  // 关闭后允许重新打开：回归失败/复现时可回到待处理（ADR-0045）。
+  closed: ['open'],
 }
 
 /**
@@ -1250,6 +1251,32 @@ export function apply(ctx: {
     return results
   }
 
+  /** Web 脚本套件的执行入口：逐个调用本机 webscript execute 路由，保证与单品执行同一套证据链。 */
+  const runSuiteWebScriptsShared = async (
+    webScriptIds: string[],
+    environmentId: string,
+    variables?: Record<string, string>,
+    timeoutMs?: number,
+  ): Promise<Array<{ scriptId: string; runId: string; status: string }>> => {
+    if (!environmentId) throw new HttpError(400, '执行 Web 套件需要提供环境 environmentId')
+    const base = origin()
+    if (!base) throw new HttpError(503, '宿主服务地址尚未就绪，稍后重试')
+    const results: Array<{ scriptId: string; runId: string; status: string }> = []
+    for (const scriptId of webScriptIds) {
+      const response = await fetch(`${base}/qa/api/webscripts/${encodeURIComponent(scriptId)}/execute`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-qa-token': token },
+        body: JSON.stringify({ environmentId, variables, timeoutMs }),
+      })
+      const data = (await response.json().catch(() => ({}))) as { error?: string; run?: Run }
+      if (!response.ok || !data.run) {
+        throw new HttpError(response.status >= 400 ? response.status : 502, data.error ?? 'Web 用例执行失败')
+      }
+      results.push({ scriptId, runId: data.run.id, status: data.run.status })
+    }
+    return results
+  }
+
     /* ---------------- 执行计划调度（v1.2.1）：进程内定时触发 ---------------- */
 
     const planTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -1314,11 +1341,20 @@ export function apply(ctx: {
       try {
         const suite = plan.suiteId ? (await tableOf<Suite>('suites').get(plan.suiteId)) ?? null : null
         if (!suite) throw new HttpError(422, `测试套件不存在：${plan.suiteId}？`)
-        if (suite.scenarioIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有节点流')
-        const results = await runSuiteScenariosShared(suite.scenarioIds, plan.environmentId as string)
+        let lastRunId: string | null = null
+        if (suite.kind === 'web') {
+          if (suite.webScriptIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有 Web 用例')
+          if (!plan.environmentId) throw new HttpError(422, 'Web 套件计划需要绑定测试环境')
+          const webResults = await runSuiteWebScriptsShared(suite.webScriptIds, plan.environmentId)
+          lastRunId = webResults.at(-1)?.runId ?? null
+        } else {
+          if (suite.scenarioIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有节点流')
+          const results = await runSuiteScenariosShared(suite.scenarioIds, plan.environmentId as string)
+          lastRunId = results.at(-1)?.runId ?? null
+        }
         await tableOf<Plan>('plans').put(planId, {
           ...plan,
-          lastRunId: results.at(-1)?.runId ?? null,
+          lastRunId,
           lastRunAt: nowIso(),
           lastError: null,
           updatedAt: nowIso(),
@@ -1433,7 +1469,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.8.1-dev.0',
+        version: '1.9.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1656,6 +1692,7 @@ export function apply(ctx: {
           'POST /qa/api/webscripts/:id/execute',
           'GET /qa/api/artifacts/:runId/*',
           'GET|POST /qa/api/db/connections',
+          'POST /qa/api/db/connections/test',
           'DELETE /qa/api/db/connections/:id',
           'GET /qa/api/db/connections/:id/tables',
           'GET /qa/api/db/connections/:id/tables/:table',
@@ -3089,6 +3126,20 @@ export function apply(ctx: {
       return
     }
 
+    // 保存前的连通性检查：只校验文件头并列出表，不写入存储域，避免用户登记坏路径。
+    if (method === 'POST' && path === '/qa/api/db/connections/test') {
+      const input = dbConnectionCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      try {
+        const fullPath = checkSqliteFile(input.data.path)
+        const { tables } = await listSqliteTables(fullPath)
+        send(res, 200, { ok: true, path: fullPath, tables, count: tables.length })
+      } catch (error) {
+        throw new HttpError(422, error instanceof Error ? error.message : '数据库文件无效')
+      }
+      return
+    }
+
     if (method === 'POST' && path === '/qa/api/db/connections') {
       const input = dbConnectionCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
@@ -3377,7 +3428,7 @@ export function apply(ctx: {
     if (method === 'GET' && path === '/qa/api/devices/detect') {
       let adbPath: string | null = null
       let detectError: string | null = null
-      const found: Array<{ serial: string; state: string; model: string }> = []
+      const found: Array<{ serial: string; state: string; model: string; os: string; resolution: string; activeTask: string }> = []
       try {
         const subprocess = ctx.subprocess as { resolveExecutable?: (command: string) => Promise<string> } | undefined
         if (!subprocess?.resolveExecutable) throw new Error('当前宿主未提供 subprocess 服务')
@@ -3393,7 +3444,28 @@ export function apply(ctx: {
             if (!trimmed) continue
             const [serial, state, ...rest] = trimmed.split(/\s+/)
             const modelMatch = /model:(\S+)/.exec(rest.join(' '))
-            found.push({ serial, state, model: modelMatch?.[1] ?? '' })
+            // 只对已授权在线的设备补系统版本/分辨率/前台应用；每条命令独立超时，失败留空。
+            const probe = (args: string[]): string => {
+              try {
+                return execFileSync(adbPath as string, ['-s', serial, 'shell', ...args], { encoding: 'utf8', timeout: 1_500 }).trim()
+              } catch {
+                return ''
+              }
+            }
+            const online = state === 'device'
+            const osProp = online ? probe(['getprop', 'ro.build.version.release']) : ''
+            const sizeText = online ? probe(['wm', 'size']) : ''
+            const sizeMatch = /(\d+)x(\d+)/.exec(sizeText)
+            const focusText = online ? probe(['dumpsys', 'window', 'windows']) : ''
+            const focusMatch = /mCurrentFocus=([^\n]+)/.exec(focusText)
+            found.push({
+              serial,
+              state,
+              model: modelMatch?.[1] ?? '',
+              os: osProp ? 'Android ' + osProp : '',
+              resolution: sizeMatch ? sizeMatch[1] + '×' + sizeMatch[2] : '',
+              activeTask: focusMatch ? focusMatch[1]?.trim().slice(0, 120) ?? '' : '',
+            })
           }
         } catch (error) {
           detectError = error instanceof Error ? error.message : String(error)
@@ -3783,25 +3855,7 @@ export function apply(ctx: {
       const timeoutMs = typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined
       if (suite.kind === 'web') {
         if (suite.webScriptIds.length === 0) throw new HttpError(422, '该测试套件还没有 Web 用例')
-        const base = origin()
-        if (!base) throw new HttpError(503, '宿主服务地址尚未就绪，稍后重试')
-        const results: Array<{ scriptId: string; runId: string; status: string }> = []
-        for (const scriptId of suite.webScriptIds) {
-          const response = await fetch(`${base}/qa/api/webscripts/${encodeURIComponent(scriptId)}/execute`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-qa-token': token },
-            body: JSON.stringify({
-              environmentId: body.environmentId,
-              variables,
-              timeoutMs,
-            }),
-          })
-          const data = (await response.json().catch(() => ({}))) as { error?: string; run?: Run }
-          if (!response.ok || !data.run) {
-            throw new HttpError(response.status >= 400 ? response.status : 502, data.error ?? 'Web 用例执行失败')
-          }
-          results.push({ scriptId, runId: data.run.id, status: data.run.status })
-        }
+        const results = await runSuiteWebScriptsShared(suite.webScriptIds, body.environmentId, variables, timeoutMs)
         send(res, 200, { ok: true, suite, results })
         return
       }
@@ -3910,17 +3964,30 @@ export function apply(ctx: {
       if (!plan.suiteId) throw new HttpError(422, '执行计划尚未绑定测试套件')
       const suite = (await suites.get(plan.suiteId)) ?? null
       if (!suite) throw new HttpError(404, `测试套件不存在：${plan.suiteId}`)
-      if (suite.scenarioIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有节点流')
       const body = (await readJson(req)) as { environmentId?: unknown; timeoutMs?: unknown }
-      if (typeof body.environmentId !== 'string' || body.environmentId.length === 0) {
-        throw new HttpError(400, '立即执行需要提供环境 environmentId')
+      const environmentId =
+        typeof body.environmentId === 'string' && body.environmentId.length > 0
+          ? body.environmentId
+          : plan.environmentId
+      if (!environmentId) throw new HttpError(400, '立即执行需要提供环境 environmentId')
+      let results: Array<{ runId: string; status: string }>
+      if (suite.kind === 'web') {
+        if (suite.webScriptIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有 Web 用例')
+        results = await runSuiteWebScriptsShared(
+          suite.webScriptIds,
+          environmentId,
+          undefined,
+          typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined,
+        )
+      } else {
+        if (suite.scenarioIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有节点流')
+        results = await runSuiteScenarios(
+          suite.scenarioIds,
+          environmentId,
+          undefined,
+          typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined,
+        )
       }
-      const results = await runSuiteScenarios(
-        suite.scenarioIds,
-        body.environmentId,
-        undefined,
-        typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined,
-      )
       const updated: Plan = {
         ...plan,
         lastRunId: results.at(-1)?.runId ?? null,

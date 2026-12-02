@@ -24,15 +24,43 @@ function round(value: number): number {
   return Math.round(value * 100) / 100
 }
 
+/** 分位数（最近秩法）：p 取 0–1，空数组返回 0。 */
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))
+  return sorted[index] ?? 0
+}
+
+interface SecondBucket {
+  total: number
+  success: number
+  failed: number
+  sumMs: number
+}
+
 export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> {
   const target = assertUrlAllowed(spec.url).toString()
   const started = Date.now()
+  // 逐秒分桶必须用同一时钟基准：started 是 epoch 毫秒，performance.now() 是进程内相对时间，混用会得到负秒数。
+  const clockStart = performance.now()
   const deadline = started + spec.durationSec * 1_000
   const latencies: number[] = []
   const errors: Record<string, number> = {}
   let success = 0
   let failed = 0
   let issued = 0
+
+  /** 逐秒聚合，用于压测报告的吞吐/延迟序列（最多 120 秒）。 */
+  const buckets = new Map<number, SecondBucket>()
+  const recordSample = (ms: number, ok: boolean): void => {
+    const sec = Math.min(599, Math.floor((performance.now() - clockStart) / 1_000))
+    const bucket = buckets.get(sec) ?? { total: 0, success: 0, failed: 0, sumMs: 0 }
+    bucket.total += 1
+    bucket.sumMs += ms
+    if (ok) bucket.success += 1
+    else bucket.failed += 1
+    buckets.set(sec, bucket)
+  }
 
   const recordError = (message: string): void => {
     const key = message.slice(0, 120)
@@ -51,15 +79,18 @@ export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> 
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         })
         await response.arrayBuffer()
-        latencies.push(performance.now() - begin)
+        const elapsedMs = performance.now() - begin
+        latencies.push(elapsedMs)
         if (response.ok) success += 1
         else {
           failed += 1
           recordError(`HTTP ${response.status}`)
         }
+        recordSample(elapsedMs, response.ok)
       } catch (error) {
         failed += 1
         recordError(error instanceof Error ? error.message : 'request failed')
+        recordSample(performance.now() - begin, false)
       }
     }
   }
@@ -70,7 +101,15 @@ export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> 
   const sorted = [...latencies].sort((a, b) => a - b)
   const total = success + failed
   const avgMs = sorted.length ? sorted.reduce((sum, item) => sum + item, 0) / sorted.length : 0
-  const p95Ms = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : 0
+  const series = [...buckets.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([sec, bucket]) => ({
+      sec,
+      total: bucket.total,
+      success: bucket.success,
+      failed: bucket.failed,
+      avgMs: round(bucket.total > 0 ? bucket.sumMs / bucket.total : 0),
+    }))
 
   return {
     perf: {
@@ -80,10 +119,16 @@ export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> 
       success,
       failed,
       avgMs: round(avgMs),
-      p95Ms: round(p95Ms),
+      p50Ms: round(percentile(sorted, 0.5)),
+      p90Ms: round(percentile(sorted, 0.9)),
+      p95Ms: round(percentile(sorted, 0.95)),
+      p99Ms: round(percentile(sorted, 0.99)),
+      maxMs: round(sorted.length ? (sorted[sorted.length - 1] ?? 0) : 0),
+      tps: round((success * 1_000) / elapsed),
       rps: round((total * 1_000) / elapsed),
       errorRate: total > 0 ? round(failed / total) : 0,
       errors,
+      series,
     },
   }
 }
