@@ -1970,14 +1970,14 @@ window.__ModuleLoader__.load({
       context: string
     }
 
-    /** 把任务拼成一条自然、简洁且明确指定技能的预填对话草稿：目的（含 skill）→ 关键信息 → 具体要求。 */
+    /** 把任务拼成一条自然、正式且明确指定技能的预填对话草稿：目的 → 关键信息 → 技能与分条要求。 */
     function aiTaskPrompt(task: AiSessionTask): string {
       const parts: string[] = []
       const rawTitle = task.title.trim()
       const rawContext = task.context.trim()
       const rawInstruction = task.instruction.trim()
       const combined = `${rawTitle}\n${rawInstruction}`
-      const skillPrefix = task.skill && !combined.includes(task.skill) ? `请使用 \`${task.skill}\` 技能完成以下任务：\n\n` : ''
+      const skillPrefix = task.skill && !combined.includes(task.skill) ? `请依据 \`${task.skill}\` 技能的标准流程处理以下任务：\n\n` : ''
       if (rawTitle) parts.push(`${skillPrefix}${rawTitle}`)
       else if (skillPrefix) parts.push(skillPrefix.trim())
       if (rawContext) parts.push(rawContext)
@@ -2008,7 +2008,7 @@ window.__ModuleLoader__.load({
       const lines = [
         `- 运行编号：${run.id}（${run.kind ?? 'api'} / ${run.status}）`,
         run.interfaceId ? `- 关联接口：${run.interfaceId}` : '',
-        run.request?.url ? `- 请求：${run.request.method ? `${run.request.method} ` : ''}${run.request.url}` : '',
+        run.request?.url ? `- 请求信息：${run.request.method ? `${run.request.method} ` : ''}${run.request.url}` : '',
         run.response?.status != null ? `- 响应状态码：${String(run.response.status)}` : '',
         run.error ? `- 错误信息：${run.error}` : '',
         failedAssertions.length > 0
@@ -2019,10 +2019,15 @@ window.__ModuleLoader__.load({
           : '',
       ].filter(Boolean)
       return {
-        title: `请使用 \`qa-failure-triage\` 技能排查运行失败记录 ${run.id}：`,
+        title: `请分析以下运行失败记录（${run.id}），定位故障根因：`,
         skill: 'qa-failure-triage',
-        instruction:
-          '请读取本次运行的完整请求、响应、断言与日志证据，定位失败根因（环境凭据 / 前置数据 / 用例断言 / 系统缺陷），给出复现步骤与修复建议；如确认为系统缺陷，再向我确认是否提单。',
+        instruction: [
+          '请依据 `qa-failure-triage` 技能的失败排查流程处理上述记录，具体要求如下：',
+          '',
+          '1. **证据读取**：调取本次运行的完整请求、响应、断言及日志明细。',
+          '2. **根因归类**：判断失败原因属于环境凭据、前置数据、用例断言或系统缺陷，并给出复现步骤与修复建议。',
+          '3. **提单确认**：如确认为系统缺陷，先向我确认后再创建缺陷单。',
+        ].join('\n'),
         context: lines.join('\n'),
       }
     }
@@ -2030,10 +2035,17 @@ window.__ModuleLoader__.load({
     /** 构造自然语言生成 SQL 任务上下文。 */
     function buildDbSqlAiTask(connection: { id: string; name: string } | null, currentSql: string): AiSessionTask {
       return {
-        title: '请使用 `qa-db-sql-assistant` 技能编写并验证一条只读 SQL 查询：',
+        title: '请根据查询需求编写并验证只读 SQL：',
         skill: 'qa-db-sql-assistant',
-        instruction:
-          '请先查看该数据库的表结构，再根据我的查询需求编写只读 SQL 并执行验证、汇总结果。\n\n我的查询需求：（请在这里补充你要查什么，例如：查询最近 10 条状态异常的订单）',
+        instruction: [
+          '请依据 `qa-db-sql-assistant` 技能的数据查询流程完成编写，具体要求如下：',
+          '',
+          '1. **结构核对**：先查看当前数据库的表结构与字段定义，确保表名及字段准确无误。',
+          '2. **只读执行**：编写只读 SQL 语句并执行验证，严禁执行任何写入或变更操作。',
+          '3. **结果汇总**：返回查询结果摘要及关键数据说明。',
+          '',
+          '查询需求：（请补充具体查询目标，例如：查询最近 10 条状态异常的订单）',
+        ].join('\n'),
         context: [
           connection ? `- 数据库连接：${connection.id}（${connection.name}）` : '- 数据库连接：未指定（请先查看当前工作区已配置的连接）',
           currentSql.trim() ? `- 当前编辑器 SQL：\n\`\`\`sql\n${currentSql.trim()}\n\`\`\`` : '',
@@ -2046,10 +2058,17 @@ window.__ModuleLoader__.load({
     /** 构造 AI 生成压测场景任务上下文。 */
     function buildPerfScenarioAiTask(existingCount: number): AiSessionTask {
       return {
-        title: '请使用 `qa-perf-analysis` 技能设计性能压测场景草稿：',
+        title: '请结合当前工作区资产设计性能压测场景草稿：',
         skill: 'qa-perf-analysis',
-        instruction:
-          '请结合当前工作区的接口、环境与已有压测场景，设计合理的并发数、持续时长与 SLA 阈值并保存为压测场景草稿（不要自动发起压测）。\n\n我的压测目标：（请补充目标接口、预期并发与关注指标）',
+        instruction: [
+          '请依据 `qa-perf-analysis` 技能的压测设计流程完成规划，具体要求如下：',
+          '',
+          '1. **资产梳理**：结合已有接口、测试环境与现有压测场景制定合理方案。',
+          '2. **参数设定**：明确并发用户数、持续时长及 SLA 阈值（P95、P99、错误率）。',
+          '3. **草稿保存**：将方案保存为压测场景草稿，暂不自动发起压测。',
+          '',
+          '压测目标：（请补充目标接口、预期并发量及重点关注指标）',
+        ].join('\n'),
         context: `- 当前已有压测场景：${existingCount} 个`,
       }
     }
@@ -2057,10 +2076,17 @@ window.__ModuleLoader__.load({
     /** 构造 AI 生成 Web Playwright 脚本任务上下文。 */
     function buildWebScriptAiTask(existingCount: number): AiSessionTask {
       return {
-        title: '请使用 `qa-web-automation` 技能编写 Web 自动化（Playwright）脚本草稿：',
+        title: '请为目标页面流程编写 Web 自动化（Playwright）脚本草稿：',
         skill: 'qa-web-automation',
-        instruction:
-          '请参考当前工作区已有 Web 脚本与测试点，为下面描述的页面流程编写稳定的 Playwright 脚本（优先语义化定位器并附带清晰断言），保存为草稿。\n\n目标页面与操作步骤：（请补充页面 URL 与要验证的操作）',
+        instruction: [
+          '请依据 `qa-web-automation` 技能的脚本编写规范完成设计，具体要求如下：',
+          '',
+          '1. **资产参考**：结合当前工作区已有 Web 脚本与测试点，避免重复编写。',
+          '2. **脚本质量**：优先采用语义化定位器并补充清晰断言，确保脚本稳定可维护。',
+          '3. **草稿保存**：将生成的脚本保存为草稿，等待人工评审。',
+          '',
+          '目标页面与操作步骤：（请补充页面地址及需验证的核心交互路径）',
+        ].join('\n'),
         context: `- 当前已有 Web 脚本：${existingCount} 条`,
       }
     }
@@ -2085,10 +2111,15 @@ window.__ModuleLoader__.load({
         extracts.length > 0 ? `- 变量提取：${extracts.length} 条` : '',
       ].filter(Boolean)
       return {
-        title: `请使用 \`qa-api-case-orchestration\` 技能为接口 ${idText}${nameText ? `（${nameText}，${methodPath}）` : `（${methodPath}）`} 生成测试用例草稿：`,
+        title: `请为接口 ${idText}${nameText ? `（${nameText}，${methodPath}）` : `（${methodPath}）`}生成测试用例草稿：`,
         skill: 'qa-api-case-orchestration',
-        instruction:
-          `请设计覆盖正常、边界、异常与安全场景的接口测试用例并保存为草稿（关联到 ${idText}），不要修改既有接口定义或直接确认草稿；完成后汇总新增用例编号与覆盖点。`,
+        instruction: [
+          '请依据 `qa-api-case-orchestration` 技能的用例设计流程完成生成，具体要求如下：',
+          '',
+          '1. **场景覆盖**：系统覆盖正常、边界、异常及安全场景，避免与已有关联用例重复。',
+          `2. **草稿写入**：以草稿状态写入用例并关联至 ${idText}，不修改既有接口定义，亦不直接确认草稿。`,
+          '3. **结果汇总**：完成后汇总本次新增的用例编号及核心覆盖点。',
+        ].join('\n'),
         context: contextLines.join('\n'),
       }
     }
@@ -2106,10 +2137,15 @@ window.__ModuleLoader__.load({
         return `- 步骤 ${index + 1}：${label}${ep}`
       })
       return {
-        title: `请使用 \`qa-api-case-orchestration\` 技能为节点流 ${idText}${nameText ? `（${nameText}，共 ${steps.length} 步）` : `（共 ${steps.length} 步）`} 生成端到端测试用例草稿：`,
+        title: `请为节点流 ${idText}${nameText ? `（${nameText}，共 ${steps.length} 步）` : `（共 ${steps.length} 步）`}生成端到端测试用例草稿：`,
         skill: 'qa-api-case-orchestration',
-        instruction:
-          `请设计覆盖主流程、失败中断与边界条件的端到端测试用例并保存为草稿（关联到 ${idText}），不要修改节点流定义或直接确认草稿；完成后汇总新增用例编号。`,
+        instruction: [
+          '请依据 `qa-api-case-orchestration` 技能的场景编排流程完成设计，具体要求如下：',
+          '',
+          '1. **场景覆盖**：完整覆盖主流程、失败中断及关键边界条件。',
+          `2. **草稿写入**：以草稿状态写入用例并关联至 ${idText}，不修改既有节点流定义，亦不直接确认草稿。`,
+          '3. **结果汇总**：完成后汇总本次新增的用例编号及验证重点。',
+        ].join('\n'),
         context: stepLines.length > 0 ? stepLines.join('\n') : '- 当前尚未编排步骤',
       }
     }
@@ -2127,10 +2163,15 @@ window.__ModuleLoader__.load({
           : '',
       ].filter(Boolean)
       return {
-        title: '请使用 `qa-requirement-design` 技能分析当前代码变更的测试影响范围：',
+        title: '请分析当前代码变更的测试影响范围：',
         skill: 'qa-requirement-design',
-        instruction:
-          '请结合仓库提交与变更 diff，评估受影响的功能模块与回归范围，将需要补充的业务规则或验证点保存为草稿，并汇总风险与回归建议（只读分析，不修改源码、不直接确认草稿）。',
+        instruction: [
+          '请依据 `qa-requirement-design` 技能的变更影响分析流程开展评估，具体要求如下：',
+          '',
+          '1. **影响评估**：结合仓库提交与变更差异，识别受影响的功能模块及重点回归范围。',
+          '2. **草稿补充**：将需补充的业务规则或测试点保存为草稿，不修改源码，亦不直接确认草稿。',
+          '3. **风险汇总**：整理本次变更的潜在风险点与回归测试建议。',
+        ].join('\n'),
         context: contextLines.join('\n'),
       }
     }
@@ -2159,10 +2200,15 @@ window.__ModuleLoader__.load({
         `- 已有资产：业务规则 ${rules.length} 条、测试点 ${points.length} 条、待澄清 ${clarifications.length} 项`,
       ]
       return {
-        title: '请使用 `qa-requirement-design` 技能整理当前项目的需求文档，拆解业务规则与测试点草稿：',
+        title: '请整理当前项目的需求文档，拆解业务规则与测试点草稿：',
         skill: 'qa-requirement-design',
-        instruction:
-          '请读取上述需求文档全文，按功能模块补充业务规则与测试点草稿（避免与已有条目重复），并将文档中存在歧义或缺失的疑问整理为待澄清清单在回复中列出；只写草稿，不修改已确认条目。',
+        instruction: [
+          '请依据 `qa-requirement-design` 技能的需求分析流程处理上述文档，具体要求如下：',
+          '',
+          '1. **全文解析**：读取需求文档全文，按功能模块拆解业务规则与测试点。',
+          '2. **去重入库**：以草稿形式补充规则与测试点，避免与已有条目重复，不修改已确认条目。',
+          '3. **疑点梳理**：将文档中存在歧义或缺失的细节整理为待澄清清单并在回复中列出。',
+        ].join('\n'),
         context: contextLines.join('\n'),
       }
     }
@@ -2187,10 +2233,15 @@ window.__ModuleLoader__.load({
               .join('\n')}`,
       ]
       return {
-        title: '请使用 `qa-perf-analysis` 技能分析当前性能压测结果并给出下一轮压测建议：',
+        title: '请分析当前性能压测结果，并提出下一轮压测建议：',
         skill: 'qa-perf-analysis',
-        instruction:
-          '请基于上述压测场景与结果，输出：1) 当前性能表现与瓶颈判断；2) 建议的 SLA 阈值（P95 / P99 / 错误率）；3) 下一轮值得补充的压测场景与负载梯度；4) 需确认的风险与未知项（不要编造未采集的监控指标）。',
+        instruction: [
+          '请依据 `qa-perf-analysis` 技能的结果分析流程输出报告，具体要求如下：',
+          '',
+          '1. **瓶颈诊断**：结合现有压测场景与历史数据，评估当前性能表现并定位潜在瓶颈。',
+          '2. **阈值与梯度**：给出建议的 SLA 阈值（P95、P99、错误率）以及下一轮压测的负载梯度方案。',
+          '3. **风险提示**：明确列出需进一步确认的风险与未知项，严禁编造未采集的监控指标。',
+        ].join('\n'),
         context: contextLines.join('\n'),
       }
     }
@@ -2517,10 +2568,16 @@ window.__ModuleLoader__.load({
           const task: AiSessionTask = latestFailed
             ? buildFailureTriageAiTask(latestFailed)
             : {
-                title: '请结合当前工作区的测试资产协助我完成以下测试任务：',
+                title: '请结合当前工作区测试资产协助完成以下测试任务：',
                 skill: 'qa-requirement-design',
-                instruction:
-                  '我的测试目标：（例如：把新需求拆成测试点 / 为登录接口设计异常用例 / 排查某次报错）',
+                instruction: [
+                  '请依据 `qa-requirement-design` 技能的工作流协助处理，具体要求如下：',
+                  '',
+                  '1. **资产复用**：优先结合当前工作区已有的文档、规则、测试点与接口资产进行分析。',
+                  '2. **草稿沉淀**：涉及新增规则、测试点或用例时，统一以草稿形式写入，等待人工确认。',
+                  '',
+                  '测试目标：（请补充具体任务，例如：将新需求拆解为测试点、为登录接口设计异常用例或排查某次运行报错）',
+                ].join('\n'),
                 context: [
                   `- 当前资产：需求文档 ${counts?.docs ?? 0} 份、功能模块 ${counts?.functionModules ?? 0} 个、业务规则 ${counts?.businessRules ?? 0} 条、测试点 ${counts?.testpoints ?? 0} 个、接口 ${counts?.interfaces ?? 0} 个`,
                 ].join('\n'),
@@ -4010,8 +4067,13 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const DEFAULT_IMPORT_PROMPT =
-        '请按 `qa-api-case-orchestration` 技能的接口文档导入流程解析上述资料，在当前工作区按方法与路径登记接口：OpenAPI / Swagger / Postman 文档优先直接解析入库，其他格式逐条整理后登记；保留请求参数、响应示例与来源信息，不覆盖已手工编辑的字段；完成后汇总新增、跳过与需确认的接口。'
+      const DEFAULT_IMPORT_PROMPT = [
+        '请依据 `qa-api-case-orchestration` 技能的导入流程处理上述文档，并在当前工作区按请求方法与路径完成登记，具体要求如下：',
+        '',
+        '1. **解析策略**：OpenAPI、Swagger、Postman 等标准格式优先直接解析入库；其余格式逐条梳理后登记。',
+        '2. **字段保留**：完整保留请求参数、响应示例及来源信息，不覆盖已人工编辑的字段。',
+        '3. **结果汇总**：登记完成后，分类汇总新增、跳过及待确认的接口清单。',
+      ].join('\n')
       const [importAiPrompt, setImportAiPrompt] = useState(DEFAULT_IMPORT_PROMPT)
       const [importUrlError, setImportUrlError] = useState('')
       const [importFileError, setImportFileError] = useState('')
@@ -4395,7 +4457,7 @@ window.__ModuleLoader__.load({
                     h('label', null, '▾ 发给 AI 的任务说明'),
                     h('textarea', {
                       className: 'qa-input qa-textarea',
-                      style: { minHeight: 112 },
+                      style: { minHeight: 148 },
                       value: importAiPrompt,
                       onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setImportAiPrompt(event.target.value),
                     }),
@@ -16891,7 +16953,7 @@ window.__ModuleLoader__.load({
           cards: [
             { title: '探测与登记设备', tag: '设备管理', desc: '检测本机 adb 环境并登记安卓设备型号、分辨率与状态。', cta: '去设备管理 →', onClick: () => navigateWorkbench('app', 'devices') },
             { title: '编排用例与流程', tag: '脚本资产', desc: '维护移动端自动化脚本并将高频登录/初始化抽成公共流程。', cta: '进入自动化用例 →', onClick: () => navigateWorkbench('app', 'cases') },
-            { title: '测试模式规划回归', tag: '测试模式', desc: '携带设备与脚本上下文进入测试模式，协助完善移动端回归场景。', cta: '打开测试模式 →', onClick: () => { void startTestModeAiTask({ title: '请协助我梳理移动端 APP 的测试场景与回归用例草稿：', skill: 'qa-requirement-design', instruction: '请重点覆盖核心业务路径、弱网/断网与权限异常场景，并将建议的测试点保存为草稿。', context: `- 已登记设备：${devices.data?.items.length ?? 0} 台\n- 已有 APP 脚本：${scripts.data?.items.length ?? 0} 条` }) } },
+            { title: '测试模式规划回归', tag: '测试模式', desc: '携带设备与脚本上下文进入测试模式，协助完善移动端回归场景。', cta: '打开测试模式 →', onClick: () => { void startTestModeAiTask({ title: '请协助梳理移动端 APP 的测试场景与回归用例草稿：', skill: 'qa-requirement-design', instruction: '请依据 `qa-requirement-design` 技能的用例设计流程完成规划，具体要求如下：\n\n1. **场景覆盖**：重点覆盖核心业务路径、弱网与断网异常以及系统权限场景。\n2. **草稿沉淀**：将建议补充的测试点保存为草稿，等待人工评审。', context: `- 已登记设备：${devices.data?.items.length ?? 0} 台\n- 已有 APP 脚本：${scripts.data?.items.length ?? 0} 条` }) } },
           ],
         }),
         h('h2', { className: 'qa-section-heading' }, '测试概览'),
@@ -16967,7 +17029,7 @@ window.__ModuleLoader__.load({
         h(QuickStartGrid, {
           cards: [
             { title: '登记或转提缺陷', tag: '缺陷列表', desc: '手工登记缺陷或从失败运行详情一键提单，支持列表与看板视图。', cta: '进入缺陷列表 →', onClick: () => navigateWorkbench('defect', 'defects') },
-            { title: '跟踪修复与复测闭环', tag: '测试模式', desc: '追踪状态流转并结合测试模式分析高风险模块与待回归清单。', cta: 'AI 分析缺陷 →', onClick: () => { void startTestModeAiTask({ title: '请汇总并分析当前工作区的未关闭缺陷：', skill: 'qa-failure-triage', instruction: '请按严重程度与所属模块梳理高风险问题、优先修复顺序与复测回归建议。', context: `- 缺陷总数：${items.length} 个（待处理 ${openCount} 个，处理中 ${progressCount} 个）` }) } },
+            { title: '跟踪修复与复测闭环', tag: '测试模式', desc: '追踪状态流转并结合测试模式分析高风险模块与待回归清单。', cta: 'AI 分析缺陷 →', onClick: () => { void startTestModeAiTask({ title: '请汇总并分析当前工作区的未关闭缺陷：', skill: 'qa-failure-triage', instruction: '请依据 `qa-failure-triage` 技能的缺陷分析流程输出建议，具体要求如下：\n\n1. **风险分级**：按严重程度与所属模块梳理当前未关闭的高风险问题。\n2. **回归建议**：给出优先修复顺序及后续复测回归清单。', context: `- 缺陷总数：${items.length} 个（待处理 ${openCount} 个，处理中 ${progressCount} 个）` }) } },
           ],
         }),
         h('h2', { className: 'qa-section-heading' }, '测试概览'),
