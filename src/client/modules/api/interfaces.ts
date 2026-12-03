@@ -858,6 +858,7 @@ export function createInterfacesSection(kit: ClientKit) {
     const [bodyText, setBodyText] = useState('')
     const [variablesText, setVariablesText] = useState('{}')
     const [requestError, setRequestError] = useState<string | null>(null)
+    const [bodyError, setBodyError] = useState<string | null>(null)
     const [savingBody, setSavingBody] = useState(false)
     useEffect(() => {
       const current = detail.data?.item
@@ -878,7 +879,34 @@ export function createInterfacesSection(kit: ClientKit) {
       }
       setVariablesText('{}')
       setRequestError(null)
+      setBodyError(null)
     }, [detail.data?.item?.id])
+
+    /** 仅当文本看起来是 JSON（以 { 或 [ 开头）时才校验，普通文本请求体保持原样发送。 */
+    const validateBodyText = (text: string): string | null => {
+      const trimmed = text.trim()
+      if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) return null
+      try {
+        JSON.parse(trimmed)
+        return null
+      } catch (err) {
+        return `请求体不是合法 JSON：${err instanceof Error ? err.message : String(err)}`
+      }
+    }
+
+    const formatBodyText = (): void => {
+      const trimmed = bodyText.trim()
+      if (!trimmed) {
+        setBodyError(null)
+        return
+      }
+      try {
+        setBodyText(JSON.stringify(JSON.parse(trimmed), null, 2))
+        setBodyError(null)
+      } catch (err) {
+        setBodyError(`请求体不是合法 JSON，无法格式化：${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
 
     const executeDataDriven = async (): Promise<void> => {
       setDataBusy(true)
@@ -946,6 +974,12 @@ export function createInterfacesSection(kit: ClientKit) {
       return result
     }
     const execute = async (): Promise<void> => {
+      const bodyInvalid = validateBodyText(bodyText)
+      if (bodyInvalid) {
+        setBodyError(bodyInvalid)
+        setRequestError(null)
+        return
+      }
       setRunning(true)
       setActionError(null)
       setRequestError(null)
@@ -972,6 +1006,12 @@ export function createInterfacesSection(kit: ClientKit) {
 
     /** 把调试区当前请求体保存为接口定义，供批量运行与节点流执行复用。 */
     const saveInterfaceBody = async (): Promise<void> => {
+      const bodyInvalid = validateBodyText(bodyText)
+      if (bodyInvalid) {
+        setBodyError(bodyInvalid)
+        setActionError(null)
+        return
+      }
       setSavingBody(true)
       setActionError(null)
       try {
@@ -1096,7 +1136,7 @@ export function createInterfacesSection(kit: ClientKit) {
                     (envs.data?.items ?? []).map((env) => h('option', { key: env.id, value: env.id }, `${env.id} ${env.name}`)),
                   ),
                 ),
-                h('button', { className: 'qa-btn qa-btn-primary', disabled: running, onClick: execute }, running ? '执行中…' : '执行'),
+                h('button', { className: 'qa-btn qa-btn-primary', disabled: running || Boolean(bodyError), onClick: execute }, running ? '执行中…' : '执行'),
               ),
               h('div', { className: 'qa-hint' }, '接口 path 拼到环境 baseUrl 后，变量以 {{name}} 替换；路径参数 {name} 可用同名变量填充；执行结果写入运行记录。'),
               h(
@@ -1115,9 +1155,14 @@ export function createInterfacesSection(kit: ClientKit) {
                 h('textarea', {
                   value: bodyText,
                   rows: 4,
-                  onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setBodyText(event.target.value),
+                  className: bodyError ? 'qa-input-err' : undefined,
+                  onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+                    setBodyText(event.target.value)
+                    setBodyError(validateBodyText(event.target.value))
+                  },
                   placeholder: '{"product_id":"P-1001","quantity":1}',
                 }),
+                bodyError ? h('div', { className: 'qa-field-err' }, bodyError) : null,
               ),
               h(
                 Field,
@@ -1134,9 +1179,18 @@ export function createInterfacesSection(kit: ClientKit) {
                 { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
                 h('span', { className: 'qa-hint' }, '调试请求体默认带出接口定义；修改后可保存回接口，批量运行与节点流执行都会复用。'),
                 h(
-                  'button',
-                  { type: 'button', className: 'qa-btn qa-btn-sm', disabled: savingBody, onClick: () => { void saveInterfaceBody() } },
-                  savingBody ? '保存中…' : '保存为接口请求体',
+                  'div',
+                  { className: 'qa-row', style: { gap: 8 } },
+                  h(
+                    'button',
+                    { type: 'button', className: 'qa-btn qa-btn-sm', disabled: !bodyText.trim(), onClick: formatBodyText },
+                    '格式化 JSON',
+                  ),
+                  h(
+                    'button',
+                    { type: 'button', className: 'qa-btn qa-btn-sm', disabled: savingBody || Boolean(bodyError), onClick: () => { void saveInterfaceBody() } },
+                    savingBody ? '保存中…' : '保存为接口请求体',
+                  ),
                 ),
               ),
               requestError ? h('div', { className: 'qa-error' }, requestError) : null,
