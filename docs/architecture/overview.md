@@ -36,7 +36,7 @@ DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
 - `preset-agent.ts`：配合 `cordis.patch.yml` 的 `preset-test-mode` 声明，注入测试模式专属工作流指导。
 - `tools.ts`：34 个 `qa_*` 工具实现，统一经宿主校验与编号，AI 写入资产强制落草稿态。
 - `executor.ts` / `scenario.ts` / `http-util.ts`：接口调试、5 种断言、变量提取、节点流串行编排与数据驱动执行。
-- `openapi.ts` / `postman.ts` / `newman.ts` / `docx.ts`：OpenAPI 3 / Swagger / Postman / Newman / Docx 文档解析。
+- `openapi.ts` / `postman.ts` / `newman.ts` / `docx.ts`：OpenAPI 3 / Swagger / Postman / Newman / Docx 文档解析；OpenAPI 导入会从 `requestBody` 示例或 schema 生成请求体初始值，重复导入时仅补全空字段。
 - `dependency.ts`：接口响应字段到请求参数的依赖图谱推断与手工映射合并。
 - `db.ts` / `sqlite.ts`：多引擎只读数据库驱动——PostgreSQL（`pg`）、MySQL（`mysql2`）、SQLite（本机 `sqlite3` CLI），**零原生 Node 编译模块依赖**。
 - `perf.ts` / `web.ts` / `source.ts`：内置 HTTP 压测引擎与 Prometheus 采集代理、Playwright 子进程调度、Git 源码概览与变更 diff。
@@ -49,6 +49,7 @@ DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
   - `modules/api.ts` / `modules/functional.ts` 仅保留组合职责，分别聚合 `modules/api/` 与 `modules/functional/` 下的业务域子模块。
   - `modules/api/`：`types`、`interfaces`（接口管理、单接口调试与详情抽屉）、`environments`（测试环境）、`overview`（接口概览与覆盖率）、`dependency`（接口依赖图谱）、`automation`（业务流程、测试夹具、测试套件与执行计划）。
   - `modules/functional/`：`types`、`overview`、`docs`、`testpoints`、`cases`、`modules`（功能模块与业务规则）、`quality`（待澄清、覆盖审计与追溯矩阵）、`data`（知识库数据、设置、源码与经验沉淀）、`knowledge`（知识库、业务分析与变更影响）。
+  - `modules/run-detail.ts`：运行详情里的 AI 失败归因与多格式报告导出，由 `RunDrawer` 注入运行记录与回写回调；`modules/run-types.ts` 收口 `RunRecord` / `RunAnalysis` / `RunAssertion` / `RunStepResult` 跨模块类型。
   - `modules/scenario.ts`（节点流编排与运行抽屉）、`web.ts`、`db.ts`、`perf.ts`、`app.ts`、`defect.ts` 仍为单文件模块。
 - `styles.ts`：全局 CSS 与 DSH 主题 token 样式表。
 - `locale.ts`：中英文文案字典。
