@@ -134,6 +134,14 @@ APP 自动化、性能测试、数据库测试模块；依赖图谱的交互编�
 - 真实宿主 GUI（Playwright，`artifacts/ui-audit/after-v113/`，不入库）：性能概览 → 新建数据集（3 行）→ 新建场景绑定数据集 → 开始压测 → 报告显示「数据行 3」→ 新建计划 → 立即执行 → 报告 SLA/分位/吞吐正常；全程 0 console error，测试数据已清理。
 - 未变项：JMeter/Locust 外接引擎、Prometheus 采集与 PromQL、APP 真机投屏/Appium、MySQL/PostgreSQL 等外部依赖仍按 roadmap 推迟；其余本地可交付项继续在后续版本推进。
 
+### 5.9 v1.14 验收记录（2026-12-03）
+
+- 版本 `1.14.0`，health 同步；`pnpm typecheck` / `pnpm build` / `pnpm test`（host smoke 含 v1.14 段 + client smoke **794 断言**）全绿。
+- APP 自动化本地五页落地（ADR-0051）：公共流程 `AFLOW-###`（域表 `appflows`，存储域 v17，1–16 自动升级）、串行套件（`Suite.kind='app'` + `appScriptIds`，引用脚本不存在 404）、批量回归（按套件派生批次/在线设备/待接入状态）、测试报告（资产就绪度 + 「APP 尚无执行记录」诚实空态）、功能覆盖（Android/iOS 脚本与套件编排覆盖率）。
+- 不造假执行：APP 套件执行接口返回 422「依赖 Appium 与真机/模拟器（v2 推迟项）」，UI 执行按钮禁用并给 title；报告/回归/覆盖均为只读派生，不写运行记录。
+- 真实宿主 GUI（Playwright，`artifacts/ui-audit/after-v114/`，不入库）：新建 APP 脚本 → 新建公共流程并查看 Drawer → 新建串行套件勾选脚本 → 批量回归显示「待接入 Appium」与回归批次 → 测试报告诚实空态与就绪度 → 功能覆盖平台表；全程 0 console error。
+- APP 规划中页由 7 个减为 2 个（设备工作台、环境与模拟仍依赖 adb/Appium，属 v2 推迟项）；全插件规划中页 12 → 4（APP 2 + 性能服务器数据采集 + Web 探索测试）。
+
 ## 6. 里程碑（按 10–20h/周估算）
 
 | 里程碑 | 预计 | 交付 |

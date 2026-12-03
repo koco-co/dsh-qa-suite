@@ -16,9 +16,9 @@ APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理 / 设置，�
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（v1.13.0：压测数据集/数据驱动压测/压测计划 + 公共 SQL 模板库 + UI 对齐 DSH 原生 + 7 模块真实可用）
+## 当前状态（v1.14.0：APP 公共流程/串行套件/批量回归/测试报告/功能覆盖 + 压测数据集/计划 + 公共 SQL + UI 对齐 DSH 原生 + 7 模块真实可用）
 
-- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v16，JSON per-record），已建
+- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v17，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
   scenarios/runs/defects/webscripts/settings/smoke/sqlsnippets` 等表。
 - 本地 API：`/qa/api/health`、`/qa/api/bootstrap`、`/qa/api/overview`，M1 资产 CRUD，
@@ -201,6 +201,13 @@ APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理 / 设置，�
 - 压测计划：按 5 段 cron 定时执行压测场景（插件存活期间生效），也可立即执行；列表显示「下次执行」，停用计划 `nextRunAt` 为 null；执行后直接打开压测报告 Drawer。
 - 页面：性能概览 KPI 改为真实数据集/计划数量并加「数据集」「计划」入口；新增压测数据集页、压测计划页；压测场景页支持绑定数据集、编辑场景、查看数据行与报告；性能模块规划中页由 3 个减为 1 个（服务器数据采集，待 Prometheus 接入）。
 - 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（client smoke **778 断言**、host smoke 含 v1.13 段：数据集/数据驱动/计划/引用保护 409）全绿；真实宿主 GUI 走通 数据集新建 → 场景绑定 → 压测报告（数据行 3）→ 计划新建 → 立即执行 → 报告；0 console error；版本 1.13.0。
+
+## v1.14.0（2026-12-03，APP 公共流程 / 串行套件 / 批量回归 / 测试报告 / 功能覆盖）
+
+- APP 自动化把 7 个「规划中」页中的 5 个落地为真实数据页：新增 `AppFlow`（`AFLOW-###`，域表 `appflows`）作为可复用步骤片段资产，存储域升至 **v17**（compatibleVersions 1–16，ADR-0051）。
+- 串行套件复用既有 `suites` 表：`Suite.kind` 增 `app`，新增 `appScriptIds: APP-###[]`（最多 20）；创建/更新时校验脚本存在（404「APP 脚本不存在」）；执行接口明确返回 422「APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）」，不伪造执行与运行记录。
+- 页面：APP 公共流程（CRUD + 查看/复制 + 空态 CTA）、APP 串行套件（勾选脚本编排、脚本顺序查看、执行按钮禁用并标注 v2）、批量回归（按 APP 套件派生回归批次/在线设备/待接入状态）、测试报告（资产就绪度 + 「APP 尚无执行记录」诚实空态）、功能覆盖（按 Android/iOS 平台统计脚本与套件编排覆盖率，执行覆盖标注 v2）；仅设备工作台、环境与模拟保留规划中页。
+- 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（client smoke **794 断言**、host smoke 含 v1.14 段：公共流程 CRUD、app 套件创建/引用校验 404/执行 422）全绿；真实宿主 GUI 走通 新建 APP 脚本 → 新建公共流程 → 串行套件勾选脚本 → 批量回归 → 测试报告诚实空态 → 功能覆盖；0 console error；版本 1.14.0。
 
 ## v1.10.1（2026-12-03，新手可用性收口）
 

@@ -631,3 +631,14 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - 路由：`GET|POST /qa/api/perf/datasets`、`GET|PATCH|DELETE /qa/api/perf/datasets/:id`（被压测场景引用时删除 409）；`GET|POST /qa/api/perf/plans`、`GET|PATCH|DELETE /qa/api/perf/plans/:id`、`POST /qa/api/perf/plans/:id/run`。计划列表每项附 `nextRunAt`（停用为 null）。
 - 执行语义：压测引擎对每个请求按 `(issued-1) % rows.length` 选行并替换 URL/请求头/请求体中的 `{{name}}`；缺失变量保留原样。数据集存在性在创建/更新场景时校验（404）。
 - 版本 `1.13.0`；host smoke 覆盖 数据集 CRUD、数据驱动行数、计划创建/立即执行/非法 cron/引用保护 409，client smoke 778 断言；真实宿主 GUI 全流程通过。
+
+
+## 38. 增补（2026-12-03，v1.14 APP 公共流程与串行套件）
+
+- 存储域升至 **v17**（compatibleVersions 1–16），新增一张表：
+  - `appflows`：`AppFlow` = `{ id: AFLOW-###, projectId, name(1..120), description(≤500), content(≤200000), meta }`。公共流程是可复用的 APP 步骤片段（Appium/WebdriverIO 片段），供串行套件引用；项目计数器增 `aflow`。
+- `Suite.kind` 由 `['scenario','web']` 扩为 `['scenario','web','app']`；套件增 `appScriptIds: APP-###[]`（最多 20，默认空数组），仅 `kind==='app'` 使用。创建/更新 kind=app 套件时校验每个脚本存在，否则 404 `APP 脚本不存在：<id>`。
+- 路由：`GET|POST /qa/api/appflows`、`GET|PATCH|DELETE /qa/api/appflows/:id`（不存在 404 `APP 公共流程不存在：<id>`）。
+- 执行语义：`POST /qa/api/suites/:id/run` 对 `kind==='app'` 返回 422 `APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）；当前可维护套件与回归清单。`；不产生运行记录，不伪造证据。
+- 页面（只读派生为主）：APP 公共流程（CRUD）、APP 串行套件（脚本勾选编排/顺序查看/执行禁用）、批量回归（套件→回归批次、在线设备、待接入状态）、测试报告（资产就绪度 + 诚实空态）、功能覆盖（平台脚本/套件编排覆盖率）；设备工作台与环境模拟仍为规划中页。
+- 版本 `1.14.0`；client smoke 794 断言、host smoke v1.14 段（流程 CRUD、app 套件、引用 404、执行 422）；真实宿主 GUI 五页 0 console error。
