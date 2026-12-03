@@ -1,10 +1,9 @@
 /**
- * 构建脚本（M1 起）：src → dist。
+ * 构建脚本：src → dist。
  *
- * - host：esbuild 打包为单文件 ESM（node:* 外部化，zod 打进产物；yaml/ajv 也外部化，
- *   由 repo 的 node_modules 提供，避免 CJS 动态 require 在 ESM 里失败）。
- * - client：只做 TS/TSX 转译、不打包（ModuleLoader factory 里通过 require('react')
- *   取运行时 React，保持单文件产物）。
+ * - host：esbuild 打包为单文件 ESM（node:*、yaml、ajv、playwright-core、mysql2、pg 外部化）。
+ * - client：esbuild 打包为单文件 IIFE（避免顶层 lexical 声明污染 combo 脚本作用域；
+ *   React 仍由 ModuleLoader factory 内 require('react') 提供，不打进产物）。
  */
 
 import { build } from 'esbuild'
@@ -18,9 +17,10 @@ await rm(abs('dist'), { recursive: true, force: true })
 await build({
   entryPoints: [abs('src/client/client.tsx')],
   outfile: abs('dist/client/client.js'),
-  bundle: false,
-  format: 'esm',
+  bundle: true,
+  format: 'iife',
   target: 'es2022',
+  external: ['react', 'react-dom'],
   jsx: 'transform',
   jsxFactory: 'React.createElement',
   jsxFragment: 'React.Fragment',
