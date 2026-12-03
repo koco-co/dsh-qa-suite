@@ -3093,6 +3093,20 @@ export function apply(ctx: {
       return
     }
 
+    if (method === 'DELETE' && idMatch('/qa/api/environments')) {
+      const id = idMatch('/qa/api/environments') as string
+      const existing = await environments.get(id)
+      if (!existing) throw new HttpError(404, `环境不存在：${id}`)
+      for (const variable of existing.variables) {
+        if (variable.secret) {
+          await ctx.credentials?.unset(credentialName(id, variable.key)).catch(() => {})
+        }
+      }
+      await environments.delete?.(id)
+      send(res, 200, { ok: true })
+      return
+    }
+
     /* ---------- M3：用例编排（节点流） ---------- */
 
     if (method === 'GET' && path === '/qa/api/scenarios') {

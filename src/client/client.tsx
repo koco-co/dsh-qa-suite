@@ -3830,41 +3830,135 @@ window.__ModuleLoader__.load({
         casesByInterface.set(item.interfaceId, bucket)
       }
 
-      /** 运行全部用例：有关联用例时按节点流逐个执行（上限 20 条）；没有用例时对该接口执行一次调试。 */
+      const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
+      const [runEnvId, setRunEnvId] = useState('')
+      const envItems = envs.data?.items ?? []
+      const effectiveRunEnvId = envItems.some((e) => e.id === runEnvId) ? runEnvId : envItems[0]?.id ?? ''
+      const activeRunEnv = envItems.find((e) => e.id === effectiveRunEnvId) ?? null
+
+      interface BatchRunCaseResult {
+        id: string
+        title: string
+        runId: string
+        status: 'passed' | 'failed' | 'error'
+        startedAt: string
+        ms: number
+        error?: string | null
+        steps: Array<{ name: string; method?: string; kind?: string; statusCode?: number | null; status: string; ms: number; error?: string | null }>
+      }
+      const [batchProgress, setBatchProgress] = useState<{
+        api: ApiItem
+        envName: string
+        total: number
+        completed: number
+        currentTitle: string
+        hidden: boolean
+      } | null>(null)
+      const [batchResult, setBatchResult] = useState<{
+        api: ApiItem
+        envName: string
+        items: BatchRunCaseResult[]
+      } | null>(null)
+      const [batchFilter, setBatchFilter] = useState<'all' | 'passed' | 'failed'>('all')
+      const [expandedCaseIds, setExpandedCaseIds] = useState<Record<string, boolean>>({})
+
+      /** 运行全部用例：展示「用例执行进度」弹窗（可后台运行），完成后展示「运行结果」明细弹窗。 */
       const runAll = async (item: ApiItem): Promise<void> => {
         const linked = casesByInterface.get(item.id) ?? []
+        const targets = linked.slice(0, 20).filter((entry) => Boolean(entry.scenarioId))
+        const envName = activeRunEnv ? activeRunEnv.name : '未配置环境'
         setRunningId(item.id)
         setError(null)
         setMessage(null)
+        setBatchResult(null)
+        setBatchFilter('all')
+        setExpandedCaseIds({})
+        const results: BatchRunCaseResult[] = []
         try {
-          if (linked.length === 0) {
-            const data = await call('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: item.id, environmentId: null }) })
+          if (targets.length === 0) {
+            setBatchProgress({ api: item, envName, total: 1, completed: 0, currentTitle: `${item.name}（接口调试）`, hidden: false })
+            const started = Date.now()
+            const data = await call('/qa/api/execute', {
+              method: 'POST',
+              body: JSON.stringify({ interfaceId: item.id, environmentId: effectiveRunEnvId || null }),
+            })
             const run = data.run as RunRecord
-            setMessage(`${item.name}：没有关联用例，已按接口执行一次（${run.status === 'passed' ? '通过' : '失败'}）`)
+            results.push({
+              id: item.id,
+              title: `${item.name}（接口调试）`,
+              runId: run.id,
+              status: run.status === 'passed' ? 'passed' : run.status === 'error' ? 'error' : 'failed',
+              startedAt: run.startedAt,
+              ms: Number(run.response?.ms ?? Date.now() - started),
+              error: run.error ?? null,
+              steps: [
+                {
+                  name: item.name,
+                  method: item.method,
+                  kind: '业务',
+                  statusCode: run.response?.status ?? null,
+                  status: run.status,
+                  ms: Number(run.response?.ms ?? 0),
+                  error: run.error ?? null,
+                },
+              ],
+            })
+            setBatchProgress((p) => (p ? { ...p, completed: 1 } : null))
           } else {
-            const targets = linked.slice(0, 20).filter((entry) => Boolean(entry.scenarioId))
-            if (targets.length === 0) {
-              setMessage(`${item.name}：${linked.length} 条关联用例还没有节点流，先在「测试用例」页编排节点流再运行全部用例`)
-            } else {
-              let passed = 0
-              let failed = 0
-              for (const entry of targets) {
-                try {
-                  const data = await call(`/qa/api/scenarios/${encodeURIComponent(entry.scenarioId as string)}/execute`, { method: 'POST', body: JSON.stringify({}) })
-                  const run = data.run as RunRecord
-                  if (run.status === 'passed') passed += 1
-                  else failed += 1
-                } catch {
-                  failed += 1
-                }
+            setBatchProgress({ api: item, envName, total: targets.length, completed: 0, currentTitle: targets[0]?.title ?? '', hidden: false })
+            for (let idx = 0; idx < targets.length; idx += 1) {
+              const entry = targets[idx]
+              setBatchProgress((p) => (p ? { ...p, completed: idx, currentTitle: entry.title } : null))
+              const started = Date.now()
+              try {
+                const data = await call(`/qa/api/scenarios/${encodeURIComponent(entry.scenarioId as string)}/execute`, {
+                  method: 'POST',
+                  body: JSON.stringify({ ...(effectiveRunEnvId ? { environmentId: effectiveRunEnvId } : {}) }),
+                })
+                const run = data.run as RunRecord
+                const runSteps = Array.isArray((run as any).steps)
+                  ? ((run as any).steps as Array<Record<string, any>>).map((s) => ({
+                      name: String(s.name ?? '步骤'),
+                      method: s.method ? String(s.method) : undefined,
+                      kind: s.kind ? String(s.kind) : '业务',
+                      statusCode: typeof s.statusCode === 'number' ? s.statusCode : null,
+                      status: String(s.status ?? run.status),
+                      ms: Number(s.ms ?? 0),
+                      error: s.error ? String(s.error) : null,
+                    }))
+                  : []
+                results.push({
+                  id: entry.id,
+                  title: entry.title,
+                  runId: run.id,
+                  status: run.status === 'passed' ? 'passed' : run.status === 'error' ? 'error' : 'failed',
+                  startedAt: run.startedAt,
+                  ms: Number((run as any).ms ?? Date.now() - started),
+                  error: run.error ?? null,
+                  steps: runSteps,
+                })
+              } catch (err) {
+                results.push({
+                  id: entry.id,
+                  title: entry.title,
+                  runId: '—',
+                  status: 'error',
+                  startedAt: new Date().toISOString(),
+                  ms: Date.now() - started,
+                  error: err instanceof Error ? err.message : String(err),
+                  steps: [],
+                })
               }
-              const skipped = linked.length - targets.length
-              setMessage(`${item.name}：运行 ${targets.length} 条用例，通过 ${passed} / 失败 ${failed}${skipped > 0 ? `，另有 ${skipped} 条无节点流未执行` : ''}`)
             }
+            setBatchProgress((p) => (p ? { ...p, completed: targets.length } : null))
           }
+          setBatchProgress(null)
+          setBatchResult({ api: item, envName, items: results })
+          if (results[0]) setExpandedCaseIds({ [results[0].id]: true })
           runs.reload()
           list.reload()
         } catch (err) {
+          setBatchProgress(null)
           setError(err instanceof Error ? err.message : String(err))
         } finally {
           setRunningId(null)
@@ -4001,6 +4095,17 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'qa-row', style: { alignItems: 'center' } },
+              h(
+                QaSelect,
+                {
+                  value: effectiveRunEnvId,
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setRunEnvId(event.target.value),
+                  'aria-label': '运行环境',
+                },
+                envItems.length > 0
+                  ? envItems.map((env) => h('option', { key: env.id, value: env.id }, `运行环境 · ${env.name}`))
+                  : h('option', { value: '' }, '未配置运行环境'),
+              ),
               h('button', { className: 'qa-btn', onClick: () => list.reload() }, '刷新接口'),
               h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setShowImport(true) }, '导入接口'),
             ),
@@ -4201,6 +4306,171 @@ window.__ModuleLoader__.load({
             : null,
         ),
         detailId ? h(InterfaceDrawer, { apiId: detailId, onClose: () => setDetailId(null), onChanged: () => list.reload() }) : null,
+        batchProgress && !batchProgress.hidden
+          ? h(
+              QaModal,
+              {
+                title: `用例执行进度 · ${batchProgress.api.name}`,
+                description: `${batchProgress.api.method} ${batchProgress.api.path} · 运行环境 ${batchProgress.envName}`,
+                onClose: () => setBatchProgress((p) => (p ? { ...p, hidden: true } : null)),
+                footer: h(
+                  'div',
+                  { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                  h(QaButton, { onClick: () => setBatchProgress((p) => (p ? { ...p, hidden: true } : null)) }, '后台运行'),
+                ),
+              },
+              h(
+                'div',
+                { className: 'qa-stack', style: { gap: 12 } },
+                h('div', { style: { fontSize: 13.5, fontWeight: 500 } }, `已完成 ${batchProgress.completed} / ${batchProgress.total} 条用例`),
+                h(
+                  'div',
+                  { className: 'qa-progress', style: { height: 8 } },
+                  h('div', {
+                    className: 'qa-progress-fill',
+                    style: { width: `${Math.round((batchProgress.completed / Math.max(1, batchProgress.total)) * 100)}%`, height: '100%', borderRadius: 999, transition: 'width .2s ease' },
+                  }),
+                ),
+                h('div', { className: 'qa-hint' }, `正在执行用例：${batchProgress.currentTitle}`),
+              ),
+            )
+          : null,
+        batchResult
+          ? (() => {
+              const allItems = batchResult.items
+              const passedItems = allItems.filter((r) => r.status === 'passed')
+              const failedItems = allItems.filter((r) => r.status !== 'passed')
+              const shownItems = batchFilter === 'passed' ? passedItems : batchFilter === 'failed' ? failedItems : allItems
+              const allExpanded = shownItems.length > 0 && shownItems.every((r) => expandedCaseIds[r.id])
+              return h(
+                QaModal,
+                {
+                  title: `运行结果 · ${batchResult.api.name}`,
+                  description: `${batchResult.api.method} ${batchResult.api.path} · 运行环境 ${batchResult.envName} · 已返回 ${allItems.length} 条用例结果`,
+                  wide: true,
+                  onClose: () => setBatchResult(null),
+                  footer: h(
+                    'div',
+                    { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                    h(QaButton, { onClick: () => setBatchResult(null) }, '关闭'),
+                  ),
+                },
+                h(
+                  'div',
+                  { className: 'qa-stack', style: { gap: 12 } },
+                  h(
+                    'div',
+                    { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
+                    h(
+                      'div',
+                      { className: 'qa-tabs', role: 'tablist' },
+                      h('button', { type: 'button', role: 'tab', 'aria-selected': batchFilter === 'all', className: `qa-tab${batchFilter === 'all' ? ' qa-tab-active' : ''}`, onClick: () => setBatchFilter('all') }, `全部用例 ${allItems.length}`),
+                      h('button', { type: 'button', role: 'tab', 'aria-selected': batchFilter === 'passed', className: `qa-tab${batchFilter === 'passed' ? ' qa-tab-active' : ''}`, onClick: () => setBatchFilter('passed') }, `通过 ${passedItems.length}`),
+                      h('button', { type: 'button', role: 'tab', 'aria-selected': batchFilter === 'failed', className: `qa-tab${batchFilter === 'failed' ? ' qa-tab-active' : ''}`, onClick: () => setBatchFilter('failed') }, `失败 ${failedItems.length}`),
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'qa-qs-step-link',
+                        onClick: () => {
+                          const next: Record<string, boolean> = {}
+                          for (const r of shownItems) next[r.id] = !allExpanded
+                          setExpandedCaseIds(next)
+                        },
+                      },
+                      allExpanded ? '收起当前列表' : '展开当前列表',
+                    ),
+                  ),
+                  shownItems.length === 0
+                    ? h(Empty, { text: '该筛选条件下没有用例结果' })
+                    : shownItems.map((res) => {
+                        const isOpen = Boolean(expandedCaseIds[res.id])
+                        return h(
+                          'div',
+                          {
+                            key: res.id,
+                            style: {
+                              border: '.5px solid var(--dsw-alias-border-l2,#dedede)',
+                              borderRadius: 12,
+                              background: 'var(--dsw-alias-bg-layer-1,#fafafa)',
+                              overflow: 'hidden',
+                            },
+                          },
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              onClick: () => setExpandedCaseIds((prev) => ({ ...prev, [res.id]: !prev[res.id] })),
+                              style: {
+                                width: '100%',
+                                border: 0,
+                                background: 'transparent',
+                                padding: '12px 14px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                                font: 'inherit',
+                              },
+                            },
+                            h(
+                              'span',
+                              { style: { fontWeight: 500, fontSize: 13.5, color: 'var(--dsw-alias-label-primary,#161616)' } },
+                              `${isOpen ? '▾ ' : '▸ '}${res.title}`,
+                            ),
+                            h(Badge, { status: res.status }),
+                          ),
+                          isOpen
+                            ? h(
+                                'div',
+                                { style: { padding: '0 14px 12px', display: 'flex', flexDirection: 'column', gap: 8, borderTop: '.5px solid var(--dsw-alias-border-l1,#eceef2)', paddingTop: 10 } },
+                                h('div', { className: 'qa-hint', style: { fontSize: 12 } }, `${res.runId} · 开始时间 ${nowText(res.startedAt)} · 耗时 ${(res.ms / 1000).toFixed(2)} 秒`),
+                                res.error ? h('div', { className: 'qa-field-err', style: { marginTop: 0 } }, res.error) : null,
+                                res.steps.length > 0
+                                  ? h(
+                                      'div',
+                                      { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+                                      res.steps.map((st, sIdx) =>
+                                        h(
+                                          'div',
+                                          {
+                                            key: sIdx,
+                                            style: {
+                                              display: 'flex',
+                                              alignItems: 'center',
+                                              justifyContent: 'space-between',
+                                              gap: 10,
+                                              padding: '8px 10px',
+                                              borderRadius: 8,
+                                              background: 'var(--dsw-alias-bg-base,#fff)',
+                                              border: '.5px solid var(--dsw-alias-border-l1,#e9e9e9)',
+                                              fontSize: 12.5,
+                                            },
+                                          },
+                                          h(
+                                            'div',
+                                            { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 } },
+                                            h('span', { className: 'qa-mono' }, `#${sIdx + 1}`),
+                                            st.method ? h('span', { className: `qa-method qa-method-${st.method.toLowerCase()}` }, st.method) : null,
+                                            h('span', { style: { fontWeight: 500 } }, st.name),
+                                            st.statusCode !== null && st.statusCode !== undefined ? h('span', { className: 'qa-mono' }, String(st.statusCode)) : null,
+                                          ),
+                                          h('span', { className: 'qa-hint', style: { flex: '0 0 auto' } }, `${(st.ms / 1000).toFixed(2)} 秒`),
+                                        ),
+                                      ),
+                                    )
+                                  : null,
+                              )
+                            : null,
+                        )
+                      }),
+                ),
+              )
+            })()
+          : null,
         generateId
           ? h(GenerateCasesDrawer, {
               target: 'interface',
@@ -4790,80 +5060,111 @@ window.__ModuleLoader__.load({
       )
     }
 
+    interface EnvVarDraft {
+      key: string
+      value: string
+      secret: boolean
+      masked?: string
+    }
+
+    /** 测试环境（复刻视频布局）：环境列表 + 结构化详情编辑器（base_url / 变量表 / 密钥凭据 / JSON 预览）。 */
     function EnvironmentsTab(): JSX.Element {
       const list = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
-      const [openForm, setOpenForm] = useState(false)
-      const [name, setName] = useState('')
-      const [baseUrl, setBaseUrl] = useState('')
-      const [varsText, setVarsText] = useState('')
+      const [selectedId, setSelectedId] = useState<string | null>(null)
+      const [editingName, setEditingName] = useState(false)
+      const [draftName, setDraftName] = useState('')
+      const [draftBaseUrl, setDraftBaseUrl] = useState('')
+      const [draftVars, setDraftVars] = useState<EnvVarDraft[]>([])
+      const [varSearch, setVarSearch] = useState('')
+      const [showJson, setShowJson] = useState(false)
+      const [dirty, setDirty] = useState(false)
+      const [detailErrors, setDetailErrors] = useState<Record<string, string>>({})
+
+      const [createOpen, setCreateOpen] = useState(false)
+      const [newName, setNewName] = useState('')
+      const [newBaseUrl, setNewBaseUrl] = useState('')
+      const [createErrors, setCreateErrors] = useState<Record<string, string>>({})
+
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
-      const [manageEnvId, setManageEnvId] = useState('')
-      const [importText, setImportText] = useState('')
-      const [rotateKey, setRotateKey] = useState('')
-      const [rotateValue, setRotateValue] = useState('')
-      const [manageMessage, setManageMessage] = useState<string | null>(null)
-      const [manageBusy, setManageBusy] = useState(false)
+      const [notice, setNotice] = useState<string | null>(null)
 
-      const importVariables = async (): Promise<void> => {
-        setManageBusy(true)
-        setManageMessage(null)
-        try {
-          const variables = JSON.parse(importText) as Array<{ key: string; value: string; secret?: boolean }>
-          await call('/qa/api/environments/import', {
-            method: 'POST',
-            body: JSON.stringify({ environmentId: manageEnvId, variables }),
-          })
-          setManageMessage(`已导入 ${variables.length} 个变量到 ${manageEnvId}（密钥只存 DSH 凭据）。`)
-          setImportText('')
-          list.reload()
-        } catch (err) {
-          setManageMessage(err instanceof Error ? err.message : String(err))
-        } finally {
-          setManageBusy(false)
-        }
+      const items = list.data?.items ?? []
+      const activeEnv = selectedId ? items.find((item) => item.id === selectedId) ?? null : null
+
+      const loadIntoDraft = (env: EnvItem): void => {
+        setDraftName(env.name)
+        setDraftBaseUrl(env.baseUrl)
+        setDraftVars(
+          env.variables.map((v) => ({
+            key: v.key,
+            value: v.secret ? '' : v.value,
+            secret: Boolean(v.secret),
+            masked: v.masked ?? undefined,
+          })),
+        )
+        setEditingName(false)
+        setDirty(false)
+        setDetailErrors({})
+        setError(null)
       }
 
-      const rotateSecret = async (): Promise<void> => {
-        setManageBusy(true)
-        setManageMessage(null)
-        try {
-          await call(`/qa/api/environments/${encodeURIComponent(manageEnvId)}/rotate-secret`, {
-            method: 'POST',
-            body: JSON.stringify({ key: rotateKey.trim(), value: rotateValue }),
-          })
-          setManageMessage(`已轮换 ${manageEnvId} 的密钥变量 ${rotateKey.trim()}。`)
-          setRotateKey('')
-          setRotateValue('')
-          list.reload()
-        } catch (err) {
-          setManageMessage(err instanceof Error ? err.message : String(err))
-        } finally {
-          setManageBusy(false)
-        }
+      const openEnvDetail = (env: EnvItem): void => {
+        setSelectedId(env.id)
+        loadIntoDraft(env)
+        setNotice(null)
       }
 
-      const submit = async (event: React.FormEvent): Promise<void> => {
-        event.preventDefault()
+      const createEnv = async (): Promise<void> => {
+        const errs: Record<string, string> = {}
+        if (!newName.trim()) errs.name = '请填写环境名称（例如：线上测试环境）'
+        if (!newBaseUrl.trim()) errs.baseUrl = '请填写请求基础地址 base_url'
+        setCreateErrors(errs)
+        if (Object.keys(errs).length > 0) return
         setBusy(true)
         setError(null)
         try {
-          const variables = varsText
-            .split('\n')
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .map((line) => {
-              const secret = line.startsWith('@')
-              const body = secret ? line.slice(1) : line
-              const index = body.indexOf('=')
-              return index > 0 ? { key: body.slice(0, index).trim(), value: body.slice(index + 1).trim(), secret } : null
-            })
-            .filter((item): item is { key: string; value: string; secret: boolean } => item !== null)
-          await call('/qa/api/environments', { method: 'POST', body: JSON.stringify({ name, baseUrl, variables }) })
-          setName('')
-          setBaseUrl('')
-          setVarsText('')
-          setOpenForm(false)
+          const data = await call('/qa/api/environments', {
+            method: 'POST',
+            body: JSON.stringify({ name: newName.trim(), baseUrl: newBaseUrl.trim(), variables: [] }),
+          })
+          setCreateOpen(false)
+          setNewName('')
+          setNewBaseUrl('')
+          setCreateErrors({})
+          setNotice('测试环境已创建')
+          list.reload()
+          if (data?.item) openEnvDetail(data.item as EnvItem)
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const saveDetail = async (): Promise<void> => {
+        if (!activeEnv) return
+        const errs: Record<string, string> = {}
+        if (!draftName.trim()) errs.name = '环境名称不能为空'
+        if (!draftBaseUrl.trim()) errs.baseUrl = '请填写请求基础地址 base_url'
+        for (let i = 0; i < draftVars.length; i += 1) {
+          const v = draftVars[i]
+          if (!v.key.trim()) errs[`var_${i}`] = '变量名不能为空'
+          else if (v.secret && !v.value && !v.masked) errs[`val_${i}`] = '新建密钥变量需要填写值'
+        }
+        setDetailErrors(errs)
+        if (Object.keys(errs).length > 0) return
+        setBusy(true)
+        setError(null)
+        setNotice(null)
+        try {
+          const payloadVars = draftVars.map((v) => ({ key: v.key.trim(), value: v.value, secret: v.secret }))
+          const data = await call(`/qa/api/environments/${encodeURIComponent(activeEnv.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ name: draftName.trim(), baseUrl: draftBaseUrl.trim(), variables: payloadVars }),
+          })
+          if (data?.item) loadIntoDraft(data.item as EnvItem)
+          setNotice('环境配置已保存')
           list.reload()
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err))
@@ -4872,20 +5173,321 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const items = list.data?.items ?? []
+      const cloneEnv = async (): Promise<void> => {
+        if (!activeEnv) return
+        setBusy(true)
+        setError(null)
+        try {
+          const nonSecretVars = activeEnv.variables.filter((v) => !v.secret).map((v) => ({ key: v.key, value: v.value, secret: false }))
+          const data = await call('/qa/api/environments', {
+            method: 'POST',
+            body: JSON.stringify({ name: `${activeEnv.name} 副本`, baseUrl: activeEnv.baseUrl, variables: nonSecretVars }),
+          })
+          setNotice(`已复制环境（密钥变量需单独配置）`)
+          list.reload()
+          if (data?.item) openEnvDetail(data.item as EnvItem)
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const deleteEnv = async (env: EnvItem): Promise<void> => {
+        const ok = await qaConfirm(`确定删除测试环境「${env.name}」吗？关联的密钥凭据将一并清理。`, { title: '删除测试环境' })
+        if (!ok) return
+        setBusy(true)
+        setError(null)
+        try {
+          await call(`/qa/api/environments/${encodeURIComponent(env.id)}`, { method: 'DELETE' })
+          if (selectedId === env.id) setSelectedId(null)
+          setNotice(`已删除环境「${env.name}」`)
+          list.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      if (activeEnv) {
+        const keyword = varSearch.trim().toLowerCase()
+        const shownVars = draftVars
+          .map((v, idx) => ({ v, idx }))
+          .filter(({ v }) => !keyword || v.key.toLowerCase().includes(keyword))
+
+        return h(
+          'div',
+          { className: 'qa-stack', style: { gap: 16 } },
+          h(ErrorBanner, { error: list.error ?? error }),
+          notice ? h('div', { className: 'qa-success' }, notice) : null,
+          h(
+            'div',
+            null,
+            h(
+              QaButton,
+              {
+                size: 'sm',
+                onClick: () => {
+                  setSelectedId(null)
+                  setDirty(false)
+                },
+              },
+              '← 环境列表',
+            ),
+          ),
+          h(
+            'div',
+            { className: 'qa-panel', style: { padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 18 } },
+            h(
+              'div',
+              { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 } },
+              h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+                editingName
+                  ? h(
+                      'div',
+                      { className: 'qa-row', style: { alignItems: 'center' } },
+                      h('input', {
+                        className: `qa-input${detailErrors.name ? ' qa-input-err' : ''}`,
+                        value: draftName,
+                        onChange: (e: React.ChangeEvent<HTMLInputElement>) => { setDraftName(e.target.value); setDirty(true); setDetailErrors((p) => ({ ...p, name: '' })) },
+                        style: { width: 240 },
+                      }),
+                      h(QaButton, { size: 'sm', onClick: () => setEditingName(false) }, '完成'),
+                    )
+                  : h(
+                      'div',
+                      { className: 'qa-row', style: { alignItems: 'center', gap: 10 } },
+                      h('h2', { style: { margin: 0, fontSize: 18, fontWeight: 600 } }, draftName),
+                      h(QaButton, { size: 'sm', onClick: () => setEditingName(true) }, '编辑名称'),
+                    ),
+                detailErrors.name ? h('div', { className: 'qa-field-err' }, detailErrors.name) : null,
+                h('div', { className: 'qa-hint' }, `引用标识 ${activeEnv.id} · 更新于 ${nowText(activeEnv.updatedAt)}`),
+              ),
+              h(
+                'div',
+                { className: 'qa-row' },
+                h(QaButton, { size: 'sm', onClick: () => { list.reload(); loadIntoDraft(activeEnv) } }, '重新读取'),
+                h(QaButton, { size: 'sm', disabled: busy, onClick: () => { void cloneEnv() } }, '复制环境'),
+                h(QaButton, { size: 'sm', variant: 'danger', disabled: busy, onClick: () => { void deleteEnv(activeEnv) } }, '删除环境'),
+              ),
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4, borderTop: '.5px solid var(--dsw-alias-border-l1,#eceef2)' } },
+              h('strong', { style: { fontSize: 13.5 } }, '连接设置'),
+              h(
+                'div',
+                { className: 'qa-field' },
+                h('label', null, '请求基础地址 base_url'),
+                h('input', {
+                  className: `qa-input${detailErrors.baseUrl ? ' qa-input-err' : ''}`,
+                  value: draftBaseUrl,
+                  onChange: (e: React.ChangeEvent<HTMLInputElement>) => { setDraftBaseUrl(e.target.value); setDirty(true); setDetailErrors((p) => ({ ...p, baseUrl: '' })) },
+                  placeholder: '例如 http://127.0.0.1:4173 或 https://api.example.com',
+                }),
+                detailErrors.baseUrl ? h('div', { className: 'qa-field-err' }, detailErrors.baseUrl) : null,
+              ),
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 4, borderTop: '.5px solid var(--dsw-alias-border-l1,#eceef2)' } },
+              h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 } },
+                h('strong', { style: { fontSize: 13.5 } }, `环境变量 ${draftVars.length}`),
+                h(
+                  'div',
+                  { className: 'qa-row', style: { alignItems: 'center' } },
+                  h('input', {
+                    className: 'qa-input',
+                    placeholder: '搜索变量名',
+                    value: varSearch,
+                    onChange: (e: React.ChangeEvent<HTMLInputElement>) => setVarSearch(e.target.value),
+                    style: { width: 200 },
+                  }),
+                  h(
+                    QaButton,
+                    {
+                      size: 'sm',
+                      onClick: () => {
+                        setDraftVars((prev) => [...prev, { key: '', value: '', secret: false }])
+                        setDirty(true)
+                      },
+                    },
+                    '添加变量',
+                  ),
+                ),
+              ),
+              shownVars.length === 0
+                ? h(Empty, { text: draftVars.length === 0 ? '暂无环境变量，点击右上角「添加变量」新增。' : '没有匹配的变量名' })
+                : h(
+                    'table',
+                    { className: 'qa-table' },
+                    h('thead', null, h('tr', null, h('th', null, '变量名'), h('th', { style: { width: 130 } }, '类型'), h('th', null, '变量值'), h('th', { style: { width: 100 } }, '操作'))),
+                    h(
+                      'tbody',
+                      null,
+                      shownVars.map(({ v, idx }) =>
+                        h(
+                          'tr',
+                          { key: idx },
+                          h(
+                            'td',
+                            null,
+                            h('input', {
+                              className: `qa-input${detailErrors[`var_${idx}`] ? ' qa-input-err' : ''}`,
+                              value: v.key,
+                              placeholder: '例如 username',
+                              style: { width: '100%', boxSizing: 'border-box' },
+                              onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+                                const val = e.target.value
+                                setDraftVars((prev) => prev.map((row, i) => (i === idx ? { ...row, key: val } : row)))
+                                setDirty(true)
+                                setDetailErrors((p) => ({ ...p, [`var_${idx}`]: '' }))
+                              },
+                            }),
+                            detailErrors[`var_${idx}`] ? h('div', { className: 'qa-field-err' }, detailErrors[`var_${idx}`]) : null,
+                          ),
+                          h(
+                            'td',
+                            null,
+                            h(
+                              QaSelect,
+                              {
+                                value: v.secret ? 'secret' : 'text',
+                                'aria-label': '变量类型',
+                                onChange: (e: React.ChangeEvent<HTMLSelectElement>) => {
+                                  const isSecret = e.target.value === 'secret'
+                                  setDraftVars((prev) => prev.map((row, i) => (i === idx ? { ...row, secret: isSecret } : row)))
+                                  setDirty(true)
+                                },
+                              },
+                              h('option', { value: 'text' }, '文本'),
+                              h('option', { value: 'secret' }, '密钥'),
+                            ),
+                          ),
+                          h(
+                            'td',
+                            null,
+                            h('input', {
+                              className: `qa-input${detailErrors[`val_${idx}`] ? ' qa-input-err' : ''}`,
+                              type: v.secret ? 'password' : 'text',
+                              value: v.value,
+                              placeholder: v.secret ? (v.masked ? `已配置（${v.masked}），留空不变` : '输入密钥值（仅存 DSH 凭据）') : '输入变量值',
+                              style: { width: '100%', boxSizing: 'border-box' },
+                              onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+                                const val = e.target.value
+                                setDraftVars((prev) => prev.map((row, i) => (i === idx ? { ...row, value: val } : row)))
+                                setDirty(true)
+                                setDetailErrors((p) => ({ ...p, [`val_${idx}`]: '' }))
+                              },
+                            }),
+                            detailErrors[`val_${idx}`] ? h('div', { className: 'qa-field-err' }, detailErrors[`val_${idx}`]) : null,
+                          ),
+                          h(
+                            'td',
+                            null,
+                            h(
+                              QaButton,
+                              {
+                                size: 'sm',
+                                onClick: () => {
+                                  setDraftVars((prev) => prev.filter((_, i) => i !== idx))
+                                  setDirty(true)
+                                },
+                              },
+                              '移除变量',
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              h('div', { className: 'qa-hint' }, '在请求参数或用例中使用 {{变量名}} 引用当前执行环境中的值；密钥类型仅存于 DSH 凭据，运行记录自动脱敏。'),
+            ),
+            h(
+              'div',
+              { style: { borderTop: '.5px solid var(--dsw-alias-border-l1,#eceef2)', paddingTop: 10 } },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'qa-qs-step-link',
+                  style: { color: 'var(--dsw-alias-label-secondary,#555)' },
+                  onClick: () => setShowJson((v) => !v),
+                },
+                `${showJson ? '▾' : '▸'} 查看完整配置 JSON`,
+              ),
+              showJson
+                ? h(
+                    'pre',
+                    {
+                      className: 'qa-mono',
+                      style: {
+                        marginTop: 8,
+                        padding: 12,
+                        borderRadius: 10,
+                        background: 'var(--dsw-alias-bg-layer-1,#fafafa)',
+                        border: '.5px solid var(--dsw-alias-border-l2,#e5e7eb)',
+                        overflow: 'auto',
+                        maxHeight: 220,
+                      },
+                    },
+                    JSON.stringify(
+                      {
+                        id: activeEnv.id,
+                        name: draftName,
+                        base_url: draftBaseUrl,
+                        variables: draftVars.map((v) => ({ key: v.key, type: v.secret ? 'secret' : 'text', value: v.secret ? (v.masked || '***') : v.value })),
+                      },
+                      null,
+                      2,
+                    ),
+                  )
+                : null,
+            ),
+            h(
+              'div',
+              { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center', borderTop: '.5px solid var(--dsw-alias-border-l1,#eceef2)', paddingTop: 12 } },
+              h('span', { className: 'qa-hint' }, dirty ? '有未保存的修改' : '当前配置已同步'),
+              h(
+                'div',
+                { className: 'qa-row' },
+                h(QaButton, { disabled: !dirty || busy, onClick: () => loadIntoDraft(activeEnv) }, '撤销修改'),
+                h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { void saveDetail() } }, busy ? '保存中…' : '保存配置'),
+              ),
+            ),
+          ),
+        )
+      }
+
       return h(
         'div',
-        { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+        { className: 'qa-stack', style: { gap: 14 } },
         h(ErrorBanner, { error: list.error ?? error }),
+        notice ? h('div', { className: 'qa-success' }, notice) : null,
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, `测试环境（${items.length}）`), h('button', { className: `qa-btn${openForm ? '' : ' qa-btn-primary'}`, onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建环境')),
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, `测试环境（${items.length}）`),
+            h(
+              'div',
+              { className: 'qa-row' },
+              h(QaButton, { size: 'sm', onClick: () => list.reload() }, '刷新'),
+              h(QaButton, { size: 'sm', variant: 'primary', onClick: () => { setCreateErrors({}); setNewName(''); setNewBaseUrl(''); setCreateOpen(true) } }, '新建环境'),
+            ),
+          ),
           items.length > 0
             ? h(
                 'table',
                 { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, 'Base URL'), h('th', null, '变量'), h('th', null, '更新时间'))),
+                h('thead', null, h('tr', null, h('th', null, '环境名称'), h('th', null, '请求基础地址 base_url'), h('th', null, '变量'), h('th', null, '更新时间'), h('th', null, '操作'))),
                 h(
                   'tbody',
                   null,
@@ -4893,80 +5495,76 @@ window.__ModuleLoader__.load({
                     h(
                       'tr',
                       { key: item.id },
-                      h('td', { className: 'qa-mono' }, item.id),
-                      h('td', null, item.name),
+                      h('td', null, h('strong', null, item.name), h('div', { className: 'qa-mono', style: { fontSize: 11 } }, item.id)),
                       h('td', { className: 'qa-mono' }, item.baseUrl),
                       h(
                         'td',
                         { className: 'qa-hint' },
                         item.variables.length > 0
-                          ? item.variables
-                              .map((v) => (v.secret ? `${v.key}（密钥${v.masked ? '已配置' : '未配置'}）` : v.key))
-                              .join('、')
+                          ? item.variables.map((v) => (v.secret ? `${v.key}（密钥）` : v.key)).join('、')
                           : '—',
                       ),
                       h('td', { className: 'qa-hint' }, nowText(item.updatedAt)),
+                      h(
+                        'td',
+                        null,
+                        h(
+                          'div',
+                          { className: 'qa-table-actions' },
+                          h(QaButton, { size: 'sm', onClick: () => openEnvDetail(item) }, '配置环境'),
+                          h(QaButton, { size: 'sm', variant: 'danger', onClick: () => { void deleteEnv(item) } }, '删除'),
+                        ),
+                      ),
                     ),
                   ),
                 ),
               )
-            : h(Empty, { text: '暂无环境：执行接口前需要 baseUrl（例如 http://127.0.0.1:4173）与变量。' }),
-          openForm
-            ? h(
-                'form',
-                { className: 'qa-form', onSubmit: submit },
-                h(Field, { label: '名称' }, h('input', { value: name, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value), placeholder: '例如：本地靶场', required: true })),
-                h(Field, { label: 'Base URL' }, h('input', { value: baseUrl, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setBaseUrl(e.target.value), placeholder: 'http://127.0.0.1:4173', required: true })),
-                h(
-                  Field,
-                  { label: '变量（每行 KEY=VALUE；@ 开头表示密钥，仅存 DSH 凭据）' },
-                  h('textarea', {
-                    value: varsText,
-                    onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setVarsText(e.target.value),
-                    placeholder: 'username=demo\n@token=abc123\n// @token 的明文不会写入存储域，也不会出现在运行记录里',
-                  }),
+            : h(Empty, { text: '暂无测试环境', hint: '点击右上角「新建环境」配置请求基础地址 base_url 与变量。' }),
+        ),
+        createOpen
+          ? h(
+              QaModal,
+              {
+                title: '新建测试环境',
+                description: '创建后可在详情页维护文本变量与 DSH 凭据密钥。',
+                onClose: () => setCreateOpen(false),
+                footer: h(
+                  'div',
+                  { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                  h(QaButton, { onClick: () => setCreateOpen(false) }, '取消'),
+                  h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { void createEnv() } }, busy ? '保存中…' : '保存'),
                 ),
-                h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setOpenForm(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
-                h('div', { className: 'qa-hint' }, '两种变量写法等价：本表单用 KEY=VALUE 每行一条（@ 开头表示密钥）；下方「批量导入」用 JSON 数组。密钥明文都只写入 DSH 凭据，存储域只保留掩码。'),
-              )
-            : null,
-        ),
-        h(
-          'div',
-          { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, '批量导入变量 / 轮换密钥'), h('span', { className: 'qa-hint' }, 'JSON 数组用于批量导入；与新建环境里的 KEY=VALUE 行等价，密钥都只写 DSH 凭据')),
-          h(
-            'div',
-            { className: 'qa-form' },
-            h(
-              Field,
-              { label: '目标环境' },
+              },
               h(
-                QaSelect,
-                { className: 'qa-select', value: manageEnvId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setManageEnvId(e.target.value) },
-                h('option', { value: '' }, '请选择环境'),
-                items.map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)),
+                'div',
+                { className: 'qa-stack', style: { gap: 12 } },
+                h(
+                  'div',
+                  { className: 'qa-field' },
+                  h('label', null, '环境名称'),
+                  h('input', {
+                    className: `qa-input${createErrors.name ? ' qa-input-err' : ''}`,
+                    value: newName,
+                    onChange: (e: React.ChangeEvent<HTMLInputElement>) => { setNewName(e.target.value); setCreateErrors((p) => ({ ...p, name: '' })) },
+                    placeholder: '例如：线上测试环境 / 本地靶场',
+                  }),
+                  createErrors.name ? h('div', { className: 'qa-field-err' }, createErrors.name) : null,
+                ),
+                h(
+                  'div',
+                  { className: 'qa-field' },
+                  h('label', null, '请求基础地址 base_url'),
+                  h('input', {
+                    className: `qa-input${createErrors.baseUrl ? ' qa-input-err' : ''}`,
+                    value: newBaseUrl,
+                    onChange: (e: React.ChangeEvent<HTMLInputElement>) => { setNewBaseUrl(e.target.value); setCreateErrors((p) => ({ ...p, baseUrl: '' })) },
+                    placeholder: 'http://127.0.0.1:4173',
+                  }),
+                  createErrors.baseUrl ? h('div', { className: 'qa-field-err' }, createErrors.baseUrl) : null,
+                ),
               ),
-            ),
-            h(
-              Field,
-              { label: '变量 JSON（数组，每项 {key,value,secret?}）' },
-              h('textarea', {
-                rows: 3,
-                value: importText,
-                onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setImportText(e.target.value),
-                placeholder: '[{"key":"username","value":"demo"},{"key":"token","value":"abc","secret":true}]',
-              }),
-            ),
-            h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', disabled: manageBusy || !manageEnvId || !importText.trim(), title: !manageEnvId ? '先选择要管理的环境' : !importText.trim() ? '粘贴 JSON 数组后再导入' : undefined, onClick: () => { void importVariables() } }, manageBusy ? '处理中…' : '批量导入')),
-            h('div', { className: 'qa-row', style: { gap: 8 } },
-              h(Field, { label: '轮换密钥变量名' }, h('input', { value: rotateKey, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setRotateKey(e.target.value), placeholder: '例如 token' })),
-              h(Field, { label: '新密钥值' }, h('input', { value: rotateValue, type: 'password', onChange: (e: React.ChangeEvent<HTMLInputElement>) => setRotateValue(e.target.value), placeholder: '仅提交，不落库' })),
-              h('button', { type: 'button', className: 'qa-btn', disabled: manageBusy || !manageEnvId || !rotateKey.trim() || !rotateValue, title: !manageEnvId ? '先选择要管理的环境' : !rotateKey.trim() || !rotateValue ? '填写变量名与新密钥值后再轮换' : undefined, onClick: () => { void rotateSecret() } }, '轮换密钥'),
-            ),
-            manageMessage ? h('div', { className: 'qa-hint' }, manageMessage) : null,
-          ),
-        ),
+            )
+          : null,
       )
     }
 
