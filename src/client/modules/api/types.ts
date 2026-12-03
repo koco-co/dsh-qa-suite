@@ -30,7 +30,7 @@ export interface ApiItem {
   body?: string
   assertions: ApiAssertion[]
   extracts: ApiExtract[]
-  params?: Array<{ name: string; in: string }>
+  params?: Array<{ name: string; in: string; type?: string; required?: boolean }>
   updatedAt: string
 }
 

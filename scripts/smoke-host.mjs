@@ -373,8 +373,15 @@ expect(
   importedLogin &&
     typeof importedLogin.body === 'string' &&
     importedLogin.body.includes('"username": "demo"') &&
-    importedLogin.body.includes('"password": "demo123"'),
-  `OpenAPI 请求体示例未导入：${JSON.stringify(importedLogin)}`,
+    importedLogin.body.includes('"password": ""') &&
+    !importedLogin.body.includes('demo123'),
+  `OpenAPI 请求体示例未导入或未脱敏：${JSON.stringify(importedLogin)}`,
+)
+const importedBodyFields = (importedLogin.params ?? []).filter((param) => param.in === 'body')
+expect(
+  importedBodyFields.some((param) => param.name === 'username' && param.type === 'string' && param.required === true) &&
+    importedBodyFields.some((param) => param.name === 'password' && param.type === 'string' && param.required === true),
+  `OpenAPI 请求体字段类型/必填未解析：${JSON.stringify(importedBodyFields)}`,
 )
 const reimport = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: targetSpec }) })
 expect(reimport.body.imported === 0 && reimport.body.skippedExisting === 20, `重复导入应全部跳过：${JSON.stringify(reimport.body)}`)

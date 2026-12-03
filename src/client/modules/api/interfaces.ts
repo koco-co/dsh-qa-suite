@@ -8,6 +8,47 @@ import { DEFAULT_IMPORT_PROMPT } from '../../prompts.js'
 import { SOURCE_LABEL } from '../../workbench-config.js'
 import type { DbConnectionItem } from '../db.js'
 
+type BodyFieldParam = { name: string; in: string; type?: string; required?: boolean }
+
+/** 顶层请求体字段（嵌套字段以 . 或 [] 标记，暂不做逐层校验）。 */
+const topLevelBodyFields = (params: BodyFieldParam[] | undefined): BodyFieldParam[] =>
+  (params ?? []).filter((param) => param.in === 'body' && !param.name.includes('.') && !param.name.includes('['))
+
+const matchesParamType = (value: unknown, type: string | undefined): boolean => {
+  if (!type) return true
+  if (type === 'string') return typeof value === 'string'
+  if (type === 'integer') return typeof value === 'number' && Number.isInteger(value)
+  if (type === 'number') return typeof value === 'number' && Number.isFinite(value)
+  if (type === 'boolean') return typeof value === 'boolean'
+  if (type === 'array') return Array.isArray(value)
+  if (type === 'object') return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  return true
+}
+
+/** 按 OpenAPI 导入的字段类型与必填标记生成提示（不阻断执行，避免部分更新被误判）。 */
+export function bodyFieldWarnings(text: string, params: BodyFieldParam[] | undefined): string[] {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('{')) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    return []
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return []
+  const record = parsed as Record<string, unknown>
+  const warnings: string[] = []
+  for (const param of topLevelBodyFields(params)) {
+    const present = Object.prototype.hasOwnProperty.call(record, param.name)
+    if (!present) {
+      if (param.required) warnings.push(`缺少必填字段「${param.name}」`)
+      continue
+    }
+    if (!matchesParamType(record[param.name], param.type)) warnings.push(`字段「${param.name}」应为 ${param.type}`)
+  }
+  return warnings
+}
+
 export function createInterfacesSection(kit: ClientKit) {
   const {
     React,
@@ -1030,6 +1071,8 @@ export function createInterfacesSection(kit: ClientKit) {
       : null
     const assertions = item?.assertions ?? []
     const extracts = item?.extracts ?? []
+    const bodyFields = topLevelBodyFields(item?.params)
+    const bodyWarnings = bodyFieldWarnings(bodyText, item?.params)
 
     return h(
       Drawer,
@@ -1163,6 +1206,17 @@ export function createInterfacesSection(kit: ClientKit) {
                   placeholder: '{"product_id":"P-1001","quantity":1}',
                 }),
                 bodyError ? h('div', { className: 'qa-field-err' }, bodyError) : null,
+                bodyFields.length > 0
+                  ? h(
+                      'div',
+                      { className: 'qa-hint' },
+                      `接口字段：${bodyFields
+                        .slice(0, 12)
+                        .map((param) => `${param.name}${param.required ? '（必填）' : ''}${param.type ? `：${param.type}` : ''}`)
+                        .join('、')}${bodyFields.length > 12 ? ' 等' : ''}`,
+                    )
+                  : null,
+                bodyWarnings.length > 0 ? h('div', { className: 'qa-field-warn' }, bodyWarnings.join('；')) : null,
               ),
               h(
                 Field,

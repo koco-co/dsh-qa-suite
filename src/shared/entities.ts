@@ -168,6 +168,9 @@ export const PARAM_IN = z.enum(['path', 'query', 'header', 'body'])
 export const paramSchema = z.object({
   name: z.string().min(1).max(160),
   in: PARAM_IN,
+  /** OpenAPI 导入时解析出的字段类型与必填标记，用于请求体字段提示。 */
+  type: z.enum(['string', 'number', 'integer', 'boolean', 'object', 'array']).optional(),
+  required: z.boolean().optional(),
 })
 
 export const interfaceSchema = z.object({

@@ -16,6 +16,9 @@ export type ParamIn = 'path' | 'query' | 'header' | 'body'
 export interface ImportedParam {
   name: string
   in: ParamIn
+  /** 请求体字段的 JSON Schema 类型与必填标记（path/query/header 不填）。 */
+  type?: 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array'
+  required?: boolean
 }
 
 export interface ImportedInterface {
@@ -51,6 +54,37 @@ const MAX_DEPTH = 2
 const MAX_BODY_EXAMPLE_DEPTH = 4
 const MAX_BODY_EXAMPLE_PROPS = 30
 const MAX_BODY_LENGTH = 200_000
+
+/** 示例中命中这些键名时置空，避免把真实口令 / 令牌带入接口定义。 */
+const SENSITIVE_KEYS = new Set([
+  'password',
+  'passwd',
+  'pwd',
+  'secret',
+  'token',
+  'accesstoken',
+  'refreshtoken',
+  'apikey',
+  'authorization',
+  'credential',
+  'credentials',
+  'privatekey',
+  'clientsecret',
+  'sessiontoken',
+])
+
+const isSensitiveKey = (key: string): boolean => SENSITIVE_KEYS.has(key.toLowerCase().replace(/[-_\s]/g, ''))
+
+/** 递归脱敏示例对象：敏感键保留结构、值置空，数组逐项处理。 */
+function sanitizeSample(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((entry) => sanitizeSample(entry))
+  if (!value || typeof value !== 'object') return value
+  const out: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    out[key] = isSensitiveKey(key) ? '' : sanitizeSample(entry)
+  }
+  return out
+}
 
 /** JSON 请求体内容（application/json 优先，其次任意 content 的首项）。 */
 function jsonContentOf(doc: Record<string, unknown>, op: Record<string, unknown>): unknown {
@@ -121,6 +155,40 @@ function collectFields(
   }
 }
 
+/** 收集请求体字段（含一层嵌套）并附带类型与必填标记，供请求体字段校验提示。 */
+function collectBodyParams(
+  doc: Record<string, unknown>,
+  schema: unknown,
+  out: ImportedParam[],
+  prefix = '',
+  depth = 0,
+): void {
+  if (out.length >= MAX_FIELDS) return
+  const raw = mergeSchema(doc, schema)
+  const required = asArray(raw.required).filter((entry): entry is string => typeof entry === 'string')
+  for (const [name, rawChild] of Object.entries(asRecord(raw.properties))) {
+    if (out.length >= MAX_FIELDS) return
+    if (out.some((param) => param.name === `${prefix}${name}`)) continue
+    const child = mergeSchema(doc, rawChild)
+    const rawType = text(child.type)
+    const type =
+      rawType === 'string' || rawType === 'number' || rawType === 'integer' || rawType === 'boolean' || rawType === 'array'
+        ? rawType
+        : rawType === 'object' || child.properties !== undefined
+          ? 'object'
+          : child.items !== undefined
+            ? 'array'
+            : undefined
+    out.push({ name: `${prefix}${name}`, in: 'body', type, required: required.includes(name) })
+    if (depth + 1 >= MAX_DEPTH) continue
+    if (child.type === 'array' || child.items !== undefined) {
+      collectBodyParams(doc, child.items, out, `${prefix}${name}[].`, depth + 1)
+    } else if (child.properties !== undefined || child.allOf !== undefined) {
+      collectBodyParams(doc, child, out, `${prefix}${name}.`, depth + 1)
+    }
+  }
+}
+
 /** 从 schema 推导请求体示例：优先 example/default/enum，其次按 type 生成占位值。 */
 function sampleFromSchema(doc: Record<string, unknown>, schema: unknown, depth = 0): unknown {
   if (depth > MAX_BODY_EXAMPLE_DEPTH) return undefined
@@ -175,7 +243,7 @@ function bodyExampleOf(doc: Record<string, unknown>, op: Record<string, unknown>
   if (sample === undefined) sample = sampleFromSchema(doc, json.schema)
   if (sample === undefined) return ''
   try {
-    return JSON.stringify(sample, null, 2).slice(0, MAX_BODY_LENGTH)
+    return JSON.stringify(sanitizeSample(sample), null, 2).slice(0, MAX_BODY_LENGTH)
   } catch {
     return ''
   }
@@ -200,9 +268,15 @@ function collectParams(doc: Record<string, unknown>, op: Record<string, unknown>
   for (const match of path.matchAll(/\{([^}]+)\}/g)) push(match[1], 'path')
   const json = jsonContentOf(doc, op)
   if (json !== undefined) {
-    const fields: string[] = []
-    collectFields(doc, asRecord(json).schema, '', fields)
-    for (const field of fields) push(field, 'body')
+    const bodyParams: ImportedParam[] = []
+    collectBodyParams(doc, asRecord(json).schema, bodyParams)
+    for (const param of bodyParams) {
+      if (params.length >= MAX_FIELDS) break
+      const key = `body:${param.name}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      params.push(param)
+    }
   }
   return params
 }

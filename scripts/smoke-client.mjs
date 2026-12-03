@@ -374,7 +374,7 @@ for (const expected of [
 }
 
 // 接口详情抽屉支持把调试请求体保存为接口定义（供批量运行与节点流复用）。
-for (const expected of ['保存为接口请求体', '格式化 JSON', '请求体不是合法 JSON', '该接口未配置请求体；可在「调试」标签编辑后保存为接口请求体，节点流执行时会自动发送。']) {
+for (const expected of ['保存为接口请求体', '格式化 JSON', '请求体不是合法 JSON', '该接口未配置请求体；可在「调试」标签编辑后保存为接口请求体，节点流执行时会自动发送。', '接口字段：', '缺少必填字段', '应为 ']) {
   assert(clientBundleText.includes(expected), 'interface body editor is missing ' + JSON.stringify(expected))
 }
 

@@ -865,6 +865,7 @@ export const CSS_TEXT = `
 .qa-alert-jump:hover { background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#dc2626) 9%, var(--dsw-alias-bg-base,#fff)); }
 .qa-input-err { border-color:var(--dsw-alias-state-error-primary,#dc2626) !important; background:color-mix(in srgb, #dc2626 3%, var(--dsw-alias-bg-layer-1,#fff)) !important; }
 .qa-field-err { font-size:12px; color:var(--dsw-alias-state-error-primary,#dc2626); margin-top:3px; line-height:1.4; }
+.qa-field-warn { font-size:12px; color:#b45309; margin-top:3px; line-height:1.4; }
 
 /* 弹窗与抽屉交互规范：标准右侧全高滑入抽屉 + 头部关闭按钮 */
 @keyframes qaDrawerIn { from { transform:translateX(28px); opacity:.65; } to { transform:translateX(0); opacity:1; } }
