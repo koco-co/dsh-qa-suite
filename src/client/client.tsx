@@ -4040,25 +4040,40 @@ window.__ModuleLoader__.load({
       }
 
       const DEFAULT_IMPORT_PROMPT =
-        '请按 qa-api-case-orchestration 的接口文档导入流程解析以下资料，在当前工作区按方法与路径登记接口。' +
-        'OpenAPI / Swagger / Postman 文档优先直接解析入库，其他非标准格式逐条整理后登记；' +
-        '保留请求参数、响应示例与来源信息，不覆盖已手工编辑的字段；完成后按实际结果汇总新增、跳过与需确认的接口。'
+        '按方法与路径将接口登记到当前工作区：OpenAPI / Swagger / Postman 文档优先直接解析入库，其他格式逐条整理后登记；保留请求参数、响应示例与来源信息，不覆盖已手工编辑的字段；完成后汇总新增、跳过与需确认的接口。'
       const [importAiPrompt, setImportAiPrompt] = useState(DEFAULT_IMPORT_PROMPT)
       const [importUrlError, setImportUrlError] = useState('')
       const [importFileError, setImportFileError] = useState('')
+      const [uploadPath, setUploadPath] = useState('')
+      const [uploadSize, setUploadSize] = useState<number | null>(null)
+      const [uploading, setUploading] = useState(false)
 
-      /** 导入接口文档：本地文件用 File.text() 读文本；支持直导或交给测试模式 AI 解析。 */
+      /** 上传本地接口文档到本机临时目录，只把真实文件路径传给 AI，避免在对话中塞入大段文档原文。 */
       const readFile = async (file: File | null): Promise<void> => {
         if (!file) return
         setError(null)
         setImportFileError('')
+        setUploading(true)
         try {
-          const text = await file.text()
-          setContent(text)
-          setFileName(file.name)
-          setMessage(`已读取 ${file.name}（${text.length} 字符）`)
+          const bytes = new Uint8Array(await file.arrayBuffer())
+          let binary = ''
+          const chunkSize = 0x8000
+          for (let i = 0; i < bytes.length; i += chunkSize) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
+          }
+          const base64 = btoa(binary)
+          const uploaded = (await call('/qa/api/uploads', {
+            method: 'POST',
+            body: JSON.stringify({ fileName: file.name, content: base64, encoding: 'base64' }),
+          })) as { fileName: string; filePath: string; size: number }
+          setFileName(uploaded.fileName || file.name)
+          setUploadPath(uploaded.filePath)
+          setUploadSize(uploaded.size ?? file.size)
+          setContent('')
         } catch (err) {
-          setImportFileError(`读取文件失败：${err instanceof Error ? err.message : String(err)}`)
+          setImportFileError(`上传文件失败：${err instanceof Error ? err.message : String(err)}`)
+        } finally {
+          setUploading(false)
         }
       }
 
@@ -4071,26 +4086,31 @@ window.__ModuleLoader__.load({
             return
           }
         } else {
-          if (!content.trim() && !fileName) {
-            setImportFileError('请先上传本地接口文档文件')
+          if (!uploadPath.trim()) {
+            setImportFileError('请先选择本地文件或填写本地文档路径')
             return
           }
         }
         setBusy(true)
         try {
-          const snippet = content.length > 16000 ? `${content.slice(0, 16000)}\n...(已截断，原文共 ${content.length} 字符)` : content
-          const ctxLines =
+          const targetLines =
             importTab === 'url'
-              ? [`- 导入方式：在线文档地址`, `- 文档地址：${importUrl.trim()}`]
-              : [`- 导入方式：本地文件`, `- 文件名：${fileName || '未命名文档'}`, `- 文档内容：\n\`\`\`\n${snippet}\n\`\`\``]
+              ? [`- 文档地址：${importUrl.trim()}`]
+              : [
+                  `- 文档路径：${uploadPath.trim()}`,
+                  ...(fileName ? [`- 文件名：${fileName}`] : []),
+                ]
           await startTestModeAiTask({
-            title: `导入接口文档${fileName ? `：${fileName}` : ''}`,
+            title:
+              importTab === 'url'
+                ? '请读取并解析在线接口文档，完成接口资产登记：'
+                : '请读取并解析本地接口文档，完成接口资产登记：',
             skill: 'qa-api-case-orchestration',
             instruction: importAiPrompt.trim() || DEFAULT_IMPORT_PROMPT,
-            context: ctxLines.join('\n'),
+            context: targetLines.join('\n'),
           })
           setShowImport(false)
-          setMessage('已打开测试模式新会话并预填接口文档与任务说明，确认后即可发送解析。')
+          setMessage('已打开测试模式新会话并预填文档路径与任务说明，确认后即可发送解析。')
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err))
         } finally {
@@ -4100,18 +4120,21 @@ window.__ModuleLoader__.load({
 
       const doImport = async (event?: React.FormEvent): Promise<void> => {
         event?.preventDefault()
-        if (!content.trim()) {
-          setImportFileError('请先选择 OpenAPI / Postman 文件')
+        if (!uploadPath.trim() && !content.trim()) {
+          setImportFileError('请先选择 OpenAPI / Postman 文件或填写路径')
           return
         }
         setBusy(true)
         setError(null)
         setMessage(null)
         try {
-          const data = await call('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content }) })
+          const payload = uploadPath.trim() ? { filePath: uploadPath.trim() } : { content }
+          const data = await call('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify(payload) })
           setMessage(`导入完成：新增 ${data.imported} 个，已存在跳过 ${data.skippedExisting} 个（${data.title}${data.version ? ' ' + data.version : ''}）`)
           setContent('')
           setFileName('')
+          setUploadPath('')
+          setUploadSize(null)
           setShowImport(false)
           list.reload()
         } catch (err) {
@@ -4289,14 +4312,14 @@ window.__ModuleLoader__.load({
                   footer: h(
                     'div',
                     { className: 'qa-row', style: { justifyContent: 'space-between', width: '100%' } },
-                    content.trim().length > 0
-                      ? h(QaButton, { disabled: busy, onClick: () => { void doImport() } }, '直接解析 OpenAPI')
+                    importTab !== 'url' && uploadPath.trim().length > 0 && /\.(json|ya?ml)$/i.test(uploadPath.trim())
+                      ? h(QaButton, { disabled: busy || uploading, onClick: () => { void doImport() } }, '直接解析 OpenAPI')
                       : h('span', null),
                     h(
                       'div',
                       { className: 'qa-row' },
                       h(QaButton, { onClick: () => setShowImport(false) }, '取消'),
-                      h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { void importViaAi() } }, busy ? '准备中…' : '解析并进入 AI 对话 →'),
+                      h(QaButton, { variant: 'primary', disabled: busy || uploading, onClick: () => { void importViaAi() } }, busy ? '准备中…' : '解析并进入 AI 对话 →'),
                     ),
                   ),
                 },
@@ -4327,42 +4350,73 @@ window.__ModuleLoader__.load({
                       )
                     : h(
                         'div',
-                        { className: 'qa-field' },
-                        h('label', null, '上传本地接口文档'),
+                        { className: 'qa-stack', style: { gap: 10 } },
                         h(
                           'div',
-                          {
-                            style: {
-                              border: `1px dashed ${importFileError ? 'var(--dsw-alias-state-error-primary,#dc2626)' : 'var(--dsw-alias-border-l3,#d5d9e0)'}`,
-                              borderRadius: 12,
-                              padding: '14px 16px',
-                              background: 'var(--dsw-alias-bg-layer-1,#fafafa)',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: 12,
-                              flexWrap: 'wrap',
-                            },
-                          },
+                          { className: 'qa-field' },
+                          h('label', null, '选择本地接口文档'),
                           h(
                             'div',
-                            { style: { minWidth: 0 } },
-                            h('div', { style: { fontSize: 13, fontWeight: 500, color: 'var(--dsw-alias-label-primary,#161616)' } }, fileName || '支持 JSON、YAML、Markdown、文本、Word、PDF'),
-                            h('div', { className: 'qa-hint' }, content ? `已加载 ${content.length} 字符` : '点击右侧选择本地接口文档文件'),
-                          ),
-                          h(
-                            'label',
-                            { className: 'qa-btn qa-btn-sm qa-file-btn', style: { margin: 0 } },
-                            '选择文件',
-                            h('input', {
-                              type: 'file',
-                              accept: '.json,.yaml,.yml,.md,.txt,.doc,.docx,.pdf',
-                              style: { display: 'none' },
-                              onChange: (event: React.ChangeEvent<HTMLInputElement>) => { void readFile(event.target.files?.[0] ?? null) },
-                            }),
+                            {
+                              style: {
+                                border: `1px dashed ${importFileError ? 'var(--dsw-alias-state-error-primary,#dc2626)' : 'var(--dsw-alias-border-l3,#d5d9e0)'}`,
+                                borderRadius: 12,
+                                padding: '14px 16px',
+                                background: 'var(--dsw-alias-bg-layer-1,#fafafa)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 12,
+                                flexWrap: 'wrap',
+                              },
+                            },
+                            h(
+                              'div',
+                              { style: { minWidth: 0 } },
+                              h('div', { style: { fontSize: 13, fontWeight: 500, color: 'var(--dsw-alias-label-primary,#161616)' } }, fileName || '支持 JSON、YAML、Markdown、文本、Word、PDF'),
+                              h(
+                                'div',
+                                { className: 'qa-hint' },
+                                uploading
+                                  ? '正在保存到本机临时目录…'
+                                  : uploadSize !== null
+                                    ? `已就绪（${(uploadSize / 1024).toFixed(1)} KB），仅向对话传递文件路径`
+                                    : '选择文件后自动落盘并传入路径，或在下方直接填写本机路径',
+                              ),
+                            ),
+                            h(
+                              'label',
+                              { className: 'qa-btn qa-btn-sm qa-file-btn', style: { margin: 0 } },
+                              uploading ? '上传中…' : '选择文件',
+                              h('input', {
+                                type: 'file',
+                                accept: '.json,.yaml,.yml,.md,.txt,.doc,.docx,.pdf',
+                                style: { display: 'none' },
+                                onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                                  const f = event.target.files?.[0] ?? null
+                                  event.target.value = ''
+                                  void readFile(f)
+                                },
+                              }),
+                            ),
                           ),
                         ),
-                        importFileError ? h('div', { className: 'qa-field-err' }, importFileError) : null,
+                        h(
+                          'div',
+                          { className: 'qa-field' },
+                          h('label', null, '本地文档路径'),
+                          h('input', {
+                            className: `qa-input qa-mono${importFileError ? ' qa-input-err' : ''}`,
+                            value: uploadPath,
+                            onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                              setUploadPath(event.target.value)
+                              if (importFileError) setImportFileError('')
+                            },
+                            placeholder: '/path/to/openapi.yaml 或通过上方选择文件自动填充',
+                            'aria-label': '本地接口文档路径',
+                          }),
+                          importFileError ? h('div', { className: 'qa-field-err' }, importFileError) : null,
+                        ),
                       ),
                   h(
                     'div',

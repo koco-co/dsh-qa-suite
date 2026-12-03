@@ -12,7 +12,9 @@
 
 import { randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { readFile, stat } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
@@ -1918,6 +1920,7 @@ export function apply(ctx: {
           'PATCH /qa/api/business-rules/:id',
           'GET|PATCH /qa/api/settings',
           'GET|POST /qa/api/interfaces',
+          'POST /qa/api/uploads',
           'POST /qa/api/interfaces/import',
           'GET|PATCH /qa/api/interfaces/:id',
           'GET /qa/api/dependencies',
@@ -2717,8 +2720,37 @@ export function apply(ctx: {
       return
     }
 
+    if (method === 'POST' && path === '/qa/api/uploads') {
+      const body = (await readJson(req, 12_000_000)) as {
+        fileName?: unknown
+        content?: unknown
+        encoding?: unknown
+      }
+      const rawName = typeof body.fileName === 'string' ? body.fileName.trim() : ''
+      if (!rawName) throw new HttpError(422, '缺少文件名 fileName')
+      if (typeof body.content !== 'string') throw new HttpError(422, '缺少文件内容 content')
+      const encoding = body.encoding === 'base64' ? 'base64' : 'utf8'
+      const safeName = basename(rawName).replace(/[^a-zA-Z0-9._\-\u4e00-\u9fa5]/g, '_').slice(0, 120) || 'document.txt'
+      const uploadDir = join(tmpdir(), 'dsh-qa-suite-uploads')
+      await mkdir(uploadDir, { recursive: true, mode: 0o700 })
+      const filePath = join(uploadDir, `${Date.now()}-${randomBytes(4).toString('hex')}-${safeName}`)
+      const buf = encoding === 'base64' ? Buffer.from(body.content, 'base64') : Buffer.from(body.content, 'utf8')
+      await writeFile(filePath, buf, { mode: 0o600 })
+      send(res, 201, { ok: true, fileName: safeName, filePath, size: buf.byteLength })
+      return
+    }
+
     if (method === 'POST' && path === '/qa/api/interfaces/import') {
-      const input = interfaceImport.safeParse(await readJson(req, 2_000_000))
+      const rawBody = (await readJson(req, 2_000_000)) as { content?: unknown; filePath?: unknown }
+      let rawContent = typeof rawBody.content === 'string' ? rawBody.content : ''
+      if (!rawContent && typeof rawBody.filePath === 'string' && rawBody.filePath.trim()) {
+        try {
+          rawContent = await readFile(rawBody.filePath.trim(), 'utf8')
+        } catch (error) {
+          throw new HttpError(422, `无法读取文件：${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      const input = interfaceImport.safeParse({ content: rawContent })
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       let parsed: ReturnType<typeof parseOpenApi>
       try {
