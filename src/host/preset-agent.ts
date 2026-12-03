@@ -1,17 +1,15 @@
 /**
  * 「测试模式」preset 的子插件。
  *
- * 由宿主 `@deepseek-ai/dsh-agent-preset` 通过 EntryOptions.name 解析
+ * 预设本身由本 bundle 的 `cordis.patch.yml` 声明（`preset-test-mode`），宿主
+ * `@deepseek-ai/dsh-agent-preset` 通过 EntryOptions.name 解析
  * `dsh-qa-suite/preset-agent` 加载，仅在用户选择「测试模式」时挂载到当前
- * agent scope：
- * 1. 注入测试工作流系统提示词（systemPrompt）；
- * 2. 通过 `ctx.skills.register()` 注册 6 个领域 Skill（严格限定在测试模式作用域，
- *    标准模式等其他模式不可见、不可调用）。
+ * agent scope：注入测试工作流系统提示词（systemPrompt）。
+ *
+ * 6 个领域 Skill 不再由本模块手工扫描注册，而是由 preset 声明中的
+ * `@deepseek-ai/dsh-skill-filesystem` 统一加载（`customSkillDirs` 指向本插件
+ * 的 `skills/`），因此同样严格限定在测试模式作用域内。
  */
-
-import { existsSync, readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
 
 export const name = 'qa-preset-agent'
 export const inject = ['systemPrompt']
@@ -33,93 +31,11 @@ const QA_RULES = `你是当前工作区的测试工程师，用中文与用户�
 4. 安全红线：数据库查询严格只读；需要发起接口执行、性能压测或批量写操作时，先向用户说明目标与上限，获同意后再执行。
 5. 固定格式直解析：Swagger/OpenAPI、Postman/Apifox JSON 等标准格式提醒用户可直接在工作台一键解析，无需人工粘贴给模型。`
 
-const SKILL_DIRS = [
-  'qa-requirement-design',
-  'qa-api-case-orchestration',
-  'qa-failure-triage',
-  'qa-db-sql-assistant',
-  'qa-perf-analysis',
-  'qa-web-automation',
-] as const
-
-interface SkillRegistration {
-  readonly path?: string
-  readonly name: string
-  readonly description: string
-  readonly whenToUse?: string
-  readonly source: string
-  readonly content: string
-  readonly invocation?: { readonly modelInvocable: boolean; readonly userInvocable: boolean }
-}
-
 interface PresetAgentCtx {
   systemPrompt: {
     section(section: { name: string; order: number; text: string | (() => string) }): () => void
   }
-  skills?: {
-    register(skill: SkillRegistration): () => void
-  }
-  inject?: (deps: string[], callback: (scope: PresetAgentCtx) => void | (() => void)) => () => void
   effect(fn: () => void | (() => void)): void
-}
-
-function parseSkillMarkdown(raw: string, fallbackName: string): {
-  name: string
-  description: string
-  whenToUse?: string
-  content: string
-} {
-  const normalized = raw.replace(/\r\n/g, '\n')
-  const match = normalized.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
-  if (!match) {
-    return {
-      name: fallbackName,
-      description: fallbackName,
-      content: normalized.trim(),
-    }
-  }
-  const frontmatter = match[1] ?? ''
-  const body = (match[2] ?? '').trim()
-  const fields: Record<string, string> = {}
-  for (const line of frontmatter.split('\n')) {
-    const idx = line.indexOf(':')
-    if (idx <= 0) continue
-    const key = line.slice(0, idx).trim()
-    const val = line.slice(idx + 1).trim().replace(/^['"]|['"]$/g, '')
-    if (key) fields[key] = val
-  }
-  return {
-    name: fields.name || fallbackName,
-    description: fields.description || fallbackName,
-    whenToUse: fields.whenToUse || undefined,
-    content: body,
-  }
-}
-
-/** 从插件根目录 `skills/<name>/SKILL.md` 加载全部内置测试技能。 */
-export function loadBundledQaSkills(): SkillRegistration[] {
-  const skillsRoot = fileURLToPath(new URL('../../skills', import.meta.url))
-  const list: SkillRegistration[] = []
-  for (const dir of SKILL_DIRS) {
-    const filePath = join(skillsRoot, dir, 'SKILL.md')
-    if (!existsSync(filePath)) continue
-    try {
-      const raw = readFileSync(filePath, 'utf8')
-      const parsed = parseSkillMarkdown(raw, dir)
-      list.push({
-        path: filePath,
-        name: parsed.name,
-        description: parsed.description,
-        whenToUse: parsed.whenToUse,
-        source: 'bundled',
-        content: parsed.content,
-        invocation: { modelInvocable: true, userInvocable: true },
-      })
-    } catch {
-      // 单个 skill 读取失败不阻断测试模式启动
-    }
-  }
-  return list
 }
 
 export function apply(ctx: PresetAgentCtx): void {
@@ -130,20 +46,4 @@ export function apply(ctx: PresetAgentCtx): void {
       text: QA_RULES,
     }),
   )
-
-  const mountSkills = (scope: PresetAgentCtx): void => {
-    if (!scope.skills || typeof scope.skills.register !== 'function') return
-    const skills = loadBundledQaSkills()
-    for (const skill of skills) {
-      scope.effect(() => scope.skills!.register(skill))
-    }
-  }
-
-  if (typeof ctx.inject === 'function') {
-    ctx.inject(['skills'], (scope) => {
-      mountSkills(scope)
-    })
-  } else {
-    mountSkills(ctx)
-  }
 }

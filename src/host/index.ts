@@ -832,16 +832,9 @@ async function normalizeScenarioSteps(
   return steps
 }
 
-interface PresetDefinition {
-  id: string
-  name?: string
-  description?: string
-  order?: number
-  plugins: Array<{ id?: string; name: string; config?: Record<string, unknown> }>
-}
-
 interface PresetFacility {
-  register(definition: PresetDefinition): Promise<() => Promise<void>>
+  /** 读取全部已声明预设（含加载诊断），用于校验 bundle 内的 test-mode 是否生效。 */
+  list(): Promise<Array<{ id: string; name?: string; description?: string; order?: number; broken?: string }>>
 }
 
 interface ToolFacility {
@@ -892,7 +885,6 @@ export function apply(ctx: {
   let domain: Domain | null = null
   let schedulerInfo: () => { scheduledTimers: number } = () => ({ scheduledTimers: 0 })
   let openError: Error | null = null
-  let presetDispose: (() => Promise<void>) | null = null
   let disposeTools: (() => void) | null = null
 
   const origin = (): string | null => {
@@ -1666,14 +1658,23 @@ export function apply(ctx: {
       return
     }
     try {
-      presetDispose = await ctx.agentPresets.register({
-        id: 'test-mode',
-        name: '测试模式',
-        description: '软件测试工程师视角：需求理解、测试设计、接口与 UI 自动化、缺陷与质量报告。',
-        order: 40,
-        plugins: [{ id: 'qa-preset-agent', name: 'dsh-qa-suite/preset-agent' }],
-      })
-      presetState.state = 'ok'
+      // 预设由本 bundle 的 cordis.patch.yml 声明，宿主只校验是否已进入注册表。
+      // 声明可能在 qa-suite 之后才完成挂载，因此短暂重试几次。
+      let declared: { id: string; broken?: string } | undefined
+      for (let attempt = 0; attempt < 20 && !declared; attempt += 1) {
+        const roster = await ctx.agentPresets.list()
+        declared = roster.find((item) => item.id === 'test-mode')
+        if (!declared) await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      if (!declared) {
+        presetState.state = 'error'
+        presetState.error = '未找到 test-mode 预设声明，请重新安装或升级 dsh-qa-suite bundle'
+      } else if (declared.broken) {
+        presetState.state = 'error'
+        presetState.error = declared.broken
+      } else {
+        presetState.state = 'ok'
+      }
     } catch (error) {
       presetState.state = 'error'
       presetState.error = error instanceof Error ? error.message : String(error)
@@ -1685,7 +1686,6 @@ export function apply(ctx: {
     activeRuns.clear()
     for (const planId of [...planTimers.keys()]) clearPlanTimer(planId)
     disposeTools?.()
-    void presetDispose?.()
     void domain?.close?.()
   })
 
@@ -1735,7 +1735,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.16.0',
+        version: '1.17.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },

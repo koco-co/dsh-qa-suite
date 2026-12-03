@@ -16,7 +16,7 @@ APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理 / 设置，�
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（v1.16.0：追溯矩阵与缺陷看板 + 服务器数据采集 Prometheus 兼容 + APP 本地五页 + 压测数据集/计划 + 公共 SQL + UI 对齐 DSH 原生 + 7 模块真实可用）
+## 当前状态（v1.17.0：测试模式预设随 bundle 声明 + 对齐内置 standard 全量工具链）
 
 - 宿主侧打开 `qa_suite` 存储域（`storageDomain` v18，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
@@ -41,18 +41,29 @@ APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理 / 设置，�
   自动化用例页支持新建/编辑（TS 源码）/选环境执行，测试报告页按 web 运行展示步骤与证据
   （截图经 `/qa/api/artifacts/<RUN>/screenshots/final.png?token=…` 回看，`trace.zip` 可下载）；
   测试概览、测试套件、公共流程与状态、覆盖率分析仍为占位，APP/性能/数据库为骨架与空态，缺陷管理按视频留白。
-- 测试模式 preset（`ctx.agentPresets.register`，id `test-mode`）与 19 个 `qa.*` 工具：
+- 测试模式 preset 由本 bundle 的 `cordis.patch.yml` 声明（`preset-test-mode`，id `test-mode`，
+  name `测试模式`，order 40）：安装或升级 bundle 即自动进入「设置 → Agent 预设 → 自定义」，
+  不再由宿主运行时 `ctx.agentPresets.register` 注册；宿主只读取 `agentPresets.list()` 校验声明是否生效
+  （health 的 `preset` 字段）。declared composition 共 23 项，对齐内置「标准模式」：persona /
+  agent-instructions / time-context、bash + PowerShell 平台互斥、文件读写与检索、后台任务、定时任务、
+  skill-filesystem + tool-skill、goal、plan mode、上下文压缩、subagent/workflow、ask-user、todo、
+  web、present、office、plugin-manager 与 `dsh-qa-suite/preset-agent`；其中 `customSkillDirs`
+  同时加载 `dsh-doc` 与本插件 `skills/` 下的 6 个测试技能（测试模式作用域内可见）。
+  `preset-agent` 只注入测试工作流提示词。
+- 34 个 `qa.*` 工具：
   文档/测试点/用例的查询与草稿创建、`qa_set_status`，以及 M2 的 `qa_list_interfaces` /
   `qa_create_interfaces` / `qa_run_interface`，M4 的 `qa_list_function_modules` /
   `qa_list_business_rules` / `qa_create_business_rules`，以及失败归因与缺陷闭环的
   `qa_analyze_run` / `qa_list_defects` / `qa_create_defect` / `qa_update_defect_status`。工具经本机 API 读写资产，
-  编号、校验与草稿态只有宿主一套逻辑；preset 子插件（`dsh-qa-suite/preset-agent`）注入测试工作流提示词。
+  编号、校验与草稿态只有宿主一套逻辑。
 
 ## 使用
 
 1. `pnpm build` 后，在 DSH 插件管理中安装本 bundle（本地路径指向本仓库根目录）。
-2. 重启 DSH（替换已装包必须重启宿主），左侧栏出现「测试工作台」入口；顶部菜单切换模块，
-   运行记录页可回看步骤与 evidence（截图/trace 通过 /qa/api/artifacts 读取）；「设置」里可启用 web/App/性能/数据库/缺陷等模块。
+2. 在 DSH 插件管理中安装/更新本 bundle（若插件管理提示需要重启则重启宿主），左侧栏出现「测试工作台」入口；
+   同时「设置 → Agent 预设 → 自定义」出现「测试模式」，点「查看配置」可看到完整 composition；
+   顶部菜单切换模块，运行记录页可回看步骤与 evidence（截图/trace 通过 /qa/api/artifacts 读取）；
+   「设置」里可启用 web/App/性能/数据库/缺陷等模块。
    其它模块仍为骨架与空态；缺陷管理按视频留白。
    接口模块的「测试报告」页可做接口调试；AI 会话选「测试模式」后用 `qa.*` 工具生成草稿。
 3. 在「知识库」粘贴 PRD，在「测试点 / 用例」建资产；草稿确认后进入已生效状态。
@@ -208,6 +219,21 @@ APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理 / 设置，�
 - 串行套件复用既有 `suites` 表：`Suite.kind` 增 `app`，新增 `appScriptIds: APP-###[]`（最多 20）；创建/更新时校验脚本存在（404「APP 脚本不存在」）；执行接口明确返回 422「APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）」，不伪造执行与运行记录。
 - 页面：APP 公共流程（CRUD + 查看/复制 + 空态 CTA）、APP 串行套件（勾选脚本编排、脚本顺序查看、执行按钮禁用并标注 v2）、批量回归（按 APP 套件派生回归批次/在线设备/待接入状态）、测试报告（资产就绪度 + 「APP 尚无执行记录」诚实空态）、功能覆盖（按 Android/iOS 平台统计脚本与套件编排覆盖率，执行覆盖标注 v2）；仅设备工作台、环境与模拟保留规划中页。
 - 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（client smoke **794 断言**、host smoke 含 v1.14 段：公共流程 CRUD、app 套件创建/引用校验 404/执行 422）全绿；真实宿主 GUI 走通 新建 APP 脚本 → 新建公共流程 → 串行套件勾选脚本 → 批量回归 → 测试报告诚实空态 → 功能覆盖；0 console error；版本 1.14.0。
+
+## v1.17.0（2026-12-03，测试模式预设随 bundle 声明）
+
+- 「测试模式」preset 从宿主运行时注册改为 bundle 声明：`cordis.patch.yml` 新增 `preset-test-mode`
+  （`@deepseek-ai/dsh-agent-preset`，id `test-mode`，order 40），安装/升级本插件即自动出现在
+  「设置 → Agent 预设 → 自定义」，无需宿主代码注册；删除 `PresetDefinition` 与
+  `ctx.agentPresets.register`，health 改为轮询 `agentPresets.list()` 校验声明，缺失或 broken 时给出明确错误。
+- composition 对齐内置「标准模式」的 23 项子插件（bash/PowerShell、文件读写与检索、后台任务、定时任务、
+  skills、goal、plan mode、压缩、subagent/workflow、ask-user、todo、web、present、office、plugin-manager），
+  并保留 persona 的测试工程师前缀与 `dsh-qa-suite/preset-agent` 提示词；6 个 QA skill 改由
+  `skill-filesystem.customSkillDirs` 加载，与 `dsh-doc` 同列在测试模式作用域。
+- `preset-agent` 精简为只注入 `test-mode-rules` systemPrompt；不再手工扫描 `skills/`，避免两套技能注册逻辑。
+- 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（client smoke **833 断言**、host smoke 含 preset 声明与
+  health 版本断言）全绿；真实宿主安装后 `/qa/api/health` 返回 `1.17.0`、`preset.state=ok`、`tools=34`，
+  cordis loader 已挂载 `preset-test-mode` 条目；版本 1.17.0。
 
 ## v1.16.0（2026-12-03，追溯矩阵与缺陷看板）
 

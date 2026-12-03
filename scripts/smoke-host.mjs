@@ -52,7 +52,15 @@ const PNG_BYTES = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
   'base64',
 )
-const presets = []
+// 预设由 cordis.patch.yml 声明，宿主侧只应读取注册表；mock 里给最小 roster。
+const presetRoster = [
+  {
+    id: 'test-mode',
+    name: '测试模式',
+    description: '软件测试工程师视角：需求理解、测试设计、接口与 UI 自动化、缺陷与质量报告。',
+    order: 40,
+  },
+]
 const llmCalls = []
 const credentials = new Map()
 const ctx = {
@@ -96,9 +104,8 @@ const ctx = {
     },
   },
   agentPresets: {
-    async register(definition) {
-      presets.push(definition)
-      return async () => {}
+    async list() {
+      return presetRoster
     },
   },
   llm: {
@@ -265,17 +272,15 @@ expect(notFound.status === 404, '未知文档应 404')
 
 // qa.* tools：工具注册 + 经 HTTP 调回 /qa/api 的闭环
 expect(registeredTools.size === 34, `应有 34 个 qa.* 工具，实际 ${registeredTools.size}`)
-// preset-agent：验证 6 个内置测试技能仅在测试模式作用域通过 ctx.skills.register 注册
+// preset-agent：只注入测试模式提示词；6 个测试技能改由 skill-filesystem 在 preset 作用域加载
 const presetMod = await import('../dist/host/preset-agent.js')
-const registeredSkills = []
 const promptSections = []
 presetMod.apply({
   systemPrompt: { section: (s) => { promptSections.push(s); return () => {} } },
-  skills: { register: (sk) => { registeredSkills.push(sk); return () => {} } },
   effect: (fn) => { fn() },
 })
 expect(promptSections.length === 1, `preset-agent 应注册 1 段 systemPrompt，实际 ${promptSections.length}`)
-expect(registeredSkills.length === 6, `preset-agent 应注册 6 个测试模式技能，实际 ${registeredSkills.length}`)
+expect(promptSections[0]?.name === 'test-mode-rules' && String(promptSections[0]?.text).includes('测试工程师'), 'preset-agent 测试模式提示词异常')
 const listed = await registeredTools.get('qa_list_documents').execute({ limit: 10 }, undefined)
 expect(Array.isArray(listed.items) && listed.items.length === 1, 'qa_list_documents 应返回 1 篇文档')
 const read = await registeredTools.get('qa_read_document').execute({ docId: doc.body.item.id }, undefined)
@@ -1156,11 +1161,21 @@ const postmanAgain = await api('/qa/api/interfaces/import', {
 })
 expect(postmanAgain.body.imported === 0 && postmanAgain.body.skippedExisting === 2, `Postman 重复导入应跳过：${JSON.stringify(postmanAgain.body)}`)
 
-const preset = presets.find((item) => item.id === 'test-mode')
-expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
+const presetPatch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+const preset = presetRoster.find((item) => item.id === 'test-mode')
+expect(preset, '测试模式 preset roster 缺失')
+expect(
+  presetPatch.includes('id: preset-test-mode') &&
+    presetPatch.includes('id: test-mode') &&
+    presetPatch.includes("name: dsh-qa-suite/preset-agent") &&
+    presetPatch.includes("name: '@deepseek-ai/dsh-tool-bash'") &&
+    presetPatch.includes("name: '@deepseek-ai/dsh-skill-filesystem'") &&
+    presetPatch.includes("name: '@deepseek-ai/dsh-tool-web'"),
+  'cordis.patch.yml 未声明完整的 test-mode preset',
+)
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.16.0' &&
+  health2.body.version === '1.17.0' &&
     health2.body.tools.count === 34 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
