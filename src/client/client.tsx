@@ -25,6 +25,9 @@ window.__ModuleLoader__.load({
     const { useEffect, useState, useCallback } = React
     const rawH = React.createElement
     const h = ((type: any, props: any, ...children: any[]) => {
+      if (type === 'form' && props) {
+        return rawH(type, { noValidate: true, ...props }, ...children)
+      }
       if (
         type === 'button' &&
         props &&
@@ -959,9 +962,12 @@ window.__ModuleLoader__.load({
     .qa-nav-ico { flex:0 0 auto; opacity:.78; }
     .qa-topnav-item-active .qa-nav-ico, .qa-subnav-item-active .qa-nav-ico { opacity:1; }
 
-    /* 左侧边栏：独立父级「快速开始」（无图标）+ 子菜单左侧图标 */
+    /* 左侧边栏：紧凑父级间距 + 独立父级「快速开始」（无图标）+ 子菜单左侧图标 */
+    .qa-subnav { gap:4px !important; padding:12px 10px 16px !important; }
+    .qa-subnav-group { gap:1px !important; margin-bottom:6px !important; }
+    .qa-subnav-title { padding:5px 8px !important; }
     .qa-subnav-parent-link {
-      width:100%; border:0; background:transparent; padding:8px 10px; border-radius:9px; margin-bottom:8px;
+      width:100%; border:0; background:transparent; padding:7px 10px; border-radius:9px; margin-bottom:4px;
       display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer;
       font:inherit; font-size:13.5px; font-weight:600; color:var(--dsw-alias-label-primary,#161616);
       text-align:left; transition:background .12s ease, color .12s ease;
@@ -978,16 +984,14 @@ window.__ModuleLoader__.load({
     .qa-search-ico { position:absolute; left:11px; color:var(--dsw-alias-label-tertiary,#91888b); pointer-events:none; z-index:1; }
     .qa-search-input { padding-left:32px !important; width:100%; box-sizing:border-box; }
 
-    /* DSH 风格 Tooltip（简洁文案 + i 图标，悬停展开详细说明） */
-    .qa-info-tip { position:relative; display:inline-flex; align-items:center; vertical-align:middle; margin-left:6px; outline:none; }
+    /* DSH 风格 Tooltip（简洁文案 + 无底色纯 i 图标，悬停展开详细说明） */
+    .qa-info-tip { position:relative; display:inline-flex; align-items:center; vertical-align:middle; margin-left:5px; outline:none; }
     .qa-info-tip-btn {
-      width:20px; height:20px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center;
-      background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 6%, transparent);
-      color:var(--dsw-alias-label-secondary,#70696b); cursor:help; transition:background .12s ease, color .12s ease;
+      width:18px; height:18px; border-radius:999px; display:inline-flex; align-items:center; justify-content:center;
+      background:transparent; color:var(--dsw-alias-label-tertiary,#8c8c8c); cursor:help; transition:color .12s ease;
     }
     .qa-info-tip:hover .qa-info-tip-btn, .qa-info-tip:focus-within .qa-info-tip-btn {
-      background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 11%, transparent);
-      color:var(--dsw-alias-label-primary,#161616);
+      background:transparent; color:var(--dsw-alias-label-primary,#161616);
     }
     .qa-info-tip-pop {
       position:absolute; left:0; top:calc(100% + 8px); z-index:1400; width:max-content; max-width:340px;
@@ -1042,11 +1046,13 @@ window.__ModuleLoader__.load({
     .qa-input-err { border-color:var(--dsw-alias-state-error-primary,#dc2626) !important; background:color-mix(in srgb, #dc2626 3%, var(--dsw-alias-bg-layer-1,#fff)) !important; }
     .qa-field-err { font-size:12px; color:var(--dsw-alias-state-error-primary,#dc2626); margin-top:3px; line-height:1.4; }
 
-    /* 弹窗与抽屉交互规范：标准右侧滑入抽屉 + 头部关闭按钮 */
+    /* 弹窗与抽屉交互规范：标准右侧全高滑入抽屉 + 头部关闭按钮 */
     @keyframes qaDrawerIn { from { transform:translateX(28px); opacity:.65; } to { transform:translateX(0); opacity:1; } }
     @keyframes qaModalIn { from { transform:scale(.97); opacity:.7; } to { transform:scale(1); opacity:1; } }
-    .qa-drawer-mask { backdrop-filter:blur(2px); }
-    .qa-drawer { animation:qaDrawerIn .18s cubic-bezier(.16,1,.3,1); border-top-left-radius:14px; border-bottom-left-radius:14px; }
+    .qa-drawer-mask { position:fixed !important; top:0 !important; right:0 !important; bottom:0 !important; left:0 !important; height:100vh !important; width:100vw !important; align-items:stretch !important; backdrop-filter:blur(2px); }
+    .qa-drawer { height:100% !important; max-height:100vh !important; overflow:hidden !important; border-radius:0 !important; animation:qaDrawerIn .18s cubic-bezier(.16,1,.3,1); }
+    .qa-drawer-head { flex:0 0 auto; }
+    .qa-drawer-body { flex:1 1 auto; min-height:0; overflow-y:auto; padding:18px 24px 32px; }
     .qa-modal { animation:qaModalIn .14s cubic-bezier(.16,1,.3,1); max-height:calc(100vh - 48px); display:flex; flex-direction:column; }
     .qa-modal-wide { width:min(620px, calc(100vw - 48px)); }
     .qa-modal-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:10px; }
@@ -1877,10 +1883,11 @@ window.__ModuleLoader__.load({
       context: string
     }
 
-    /** 把任务拼成一条预填提示词：指令在前，内置上下文在后，便于用户审阅补充后再发送。 */
+    /** 把任务拼成一条预填提示词：任务要求在前，参考信息在后，便于用户审阅补充后再发送。 */
     function aiTaskPrompt(task: AiSessionTask): string {
-      const skillLine = task.skill ? `> 建议调用测试模式技能：\`${task.skill}\`\n` : ''
-      return ['# ' + task.title, '', skillLine + task.instruction, '', '## 当前上下文', task.context].join('\n')
+      const skillLine = task.skill ? `> 建议技能：\`${task.skill}\`\n` : ''
+      const ctxBlock = task.context.trim() ? ['', '## 参考信息', task.context.trim()] : []
+      return ['# ' + task.title, '', skillLine + task.instruction, ...ctxBlock].join('\n')
     }
 
     /** 新开「测试模式」会话并预填提示词草稿（不自动发送，由用户确认或补充后再发送）。 */
@@ -1990,10 +1997,9 @@ window.__ModuleLoader__.load({
         title: '为接口 ' + String(item.id ?? interfaceId) + ' ' + String(item.name ?? name ?? '') + ' 生成测试用例',
         skill: 'qa-api-case-orchestration',
         instruction:
-          '请基于上面的接口定义与已关联用例，设计覆盖正常 / 边界 / 异常 / 安全的接口测试用例，' +
-          '用 qa_create_test_cases 写成草稿，必须传 interfaceId=' + String(item.id ?? interfaceId) + '（kind 选择 api，标题写清场景与预期），' +
-          '这样用例会自动挂到该接口下；完成后汇总本次新增的用例编号与覆盖点；' +
-          '不要修改既有接口定义，也不要直接确认草稿，等待人工评审。',
+          '请基于下方的接口定义与已关联用例，设计覆盖正常 / 边界 / 异常 / 安全的接口测试用例，' +
+          '使用 qa_create_test_cases 写成草稿（必须传入 interfaceId=' + String(item.id ?? interfaceId) + '，kind 选 api，标题写清场景与预期），' +
+          '完成后汇总本次新增的用例编号与覆盖点；不要修改既有接口定义，也不要直接确认草稿。',
         context,
       }
     }
@@ -6695,12 +6701,14 @@ window.__ModuleLoader__.load({
           })
         : false
 
+      const [nameError, setNameError] = useState('')
       const save = async (): Promise<void> => {
         setError(null)
         setMessage(null)
+        setNameError('')
         const trimmedName = name.trim()
         if (!trimmedName) {
-          setError('请填写节点流名称。')
+          setNameError('请填写节点流名称')
           return
         }
         for (let index = 0; index < steps.length; index += 1) {
@@ -6815,7 +6823,14 @@ window.__ModuleLoader__.load({
                 h(
                   Field,
                   { label: '名称' },
-                  h('input', { value: name, maxLength: 120, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：登录后修改收货地址' }),
+                  h('input', {
+                    className: `qa-input${nameError ? ' qa-input-err' : ''}`,
+                    value: name,
+                    maxLength: 120,
+                    onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setName(event.target.value); if (nameError) setNameError('') },
+                    placeholder: '例如：登录后修改收货地址',
+                  }),
+                  nameError ? h('div', { className: 'qa-field-err' }, nameError) : null,
                 ),
                 h(
                   Field,

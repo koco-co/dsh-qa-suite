@@ -309,7 +309,7 @@ for (const expected of [
   'AI 会话联动',
   '让 AI 在会话中生成',
   '在会话中分析此版本',
-  '当前上下文',
+  '参考信息',
   'test-mode',
   'startSession',
   'qa-select-trigger',
