@@ -1498,7 +1498,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.10.1',
+        version: '1.11.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -2021,6 +2021,7 @@ export function apply(ctx: {
       const project = allProjects.find((p) => p.id === DEFAULT_PROJECT_ID) ?? null
       const allRuns = (await collect(runs)).sort((a, b) => b.startedAt.localeCompare(a.startedAt))
       const allDefects = await collect(domain.table<Defect>('defects'))
+      const allClarifications = await collect(clarifications)
       const overview: Overview = {
         project,
         counts: {
@@ -2045,8 +2046,8 @@ export function apply(ctx: {
           fixtures: (await collect(fixtures)).length,
           suites: (await collect(suites)).length,
           plans: (await collect(plans)).length,
-          clarifications: (await collect(clarifications)).length,
-          openClarifications: (await collect(clarifications)).filter((item) => item.status === 'open').length,
+          clarifications: allClarifications.length,
+          openClarifications: allClarifications.filter((item) => item.status === 'open').length,
         },
         progress: {
           rules: {
@@ -2071,6 +2072,8 @@ export function apply(ctx: {
             status: module.status,
             ruleCount: allRules.filter((rule) => rule.moduleId === module.id).length,
             caseCount: allCases.filter((item) => item.moduleId === module.id).length,
+            testpointCount: allTestpoints.filter((item) => item.moduleId === module.id).length,
+            openClarificationCount: allClarifications.filter((item) => item.moduleId === module.id && item.status === 'open').length,
             updatedAt: module.updatedAt,
           })),
         recentDocs: allDocs.slice(0, 3),

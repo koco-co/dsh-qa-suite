@@ -36,6 +36,41 @@ window.__ModuleLoader__.load({
       }
       if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('qa:navigate', { detail: { moduleId, pageId } }))
     }
+    /** 概览快捷按钮的跨页动作：导航到目标页后，由目标页消费 action 打开导入/新建模态。 */
+    let pendingPageAction: { action: string; deadline: number } | null = null
+    function requestPageAction(moduleId: string, pageId: string, action: string): void {
+      pendingPageAction = { action, deadline: Date.now() + 5000 }
+      navigateWorkbench(moduleId, pageId)
+      if (typeof window === 'undefined') return
+      const notify = (): void => {
+        window.dispatchEvent(new CustomEvent('qa:page-action', { detail: { action } }))
+      }
+      notify()
+      window.setTimeout(notify, 120)
+    }
+    function consumePageAction(action: string): boolean {
+      const pending = pendingPageAction
+      if (!pending || pending.action !== action || pending.deadline < Date.now()) return false
+      pendingPageAction = null
+      return true
+    }
+    /** 目标页消费跨页动作：挂载时先查 pending，再监听事件（面板常驻、页面不重新挂载的场景）。 */
+    function usePageAction(action: string, handler: () => void): void {
+      const handlerRef = React.useRef(handler)
+      handlerRef.current = handler
+      useEffect(() => {
+        if (consumePageAction(action)) {
+          handlerRef.current()
+          return
+        }
+        const onPageAction = (event: Event): void => {
+          const detail = (event as CustomEvent<{ action?: string }>).detail
+          if (detail?.action === action && consumePageAction(action)) handlerRef.current()
+        }
+        window.addEventListener('qa:page-action', onPageAction)
+        return () => window.removeEventListener('qa:page-action', onPageAction)
+      }, [action])
+    }
     // 样式与 CSS 必须留在 factory 内：DSH 的 client bundle 契约是脚本执行只注册 factory，
     // 所有副作用（含 CSS 注入）都在 materialize 时发生；顶层 lexical 声明会污染 combo
     // 脚本的全局作用域（bundle 被重复执行时报 Identifier already declared）。
@@ -551,6 +586,8 @@ window.__ModuleLoader__.load({
     .qa-seg-item-active { font-weight:500; }
     .qa-deps-tabs { border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); background:transparent; gap:4px; padding:6px 12px; }
     /* 表格内容细节 */
+    .qa-kpis-5 { grid-template-columns:repeat(5, minmax(0, 1fr)); }
+    @media (max-width: 1240px) { .qa-kpis-5 { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
     .qa-table td:last-child { white-space:nowrap; }
     .qa-table td .qa-row { flex-wrap:nowrap; }
     .qa-table td.qa-mono { white-space:nowrap; }
@@ -633,6 +670,14 @@ window.__ModuleLoader__.load({
 
     /* 原生约定：输入类控件聚焦只把描边换成强调色，不额外画 focus ring */
     .qa-input:focus, .qa-select:focus, .qa-field input:focus, .qa-field textarea:focus, .qa-field select:focus, .qa-form input:focus, .qa-form select:focus, .qa-form textarea:focus, .qa-drawer input:focus, .qa-drawer select:focus, .qa-drawer textarea:focus { box-shadow:none; outline:none; border-color:var(--dsw-alias-state-business-primary,#d97757); }
+    .qa-page-head { margin:0; }
+    .qa-page-head-text { flex:1 1 auto; min-width:0; }
+    .qa-page-actions { display:flex; align-items:center; gap:8px; flex-wrap:nowrap; flex:0 0 auto; }
+    .qa-page-actions .qa-seg { flex:0 0 auto; }
+    @media (max-width: 1100px) { .qa-page-head { flex-wrap:wrap; } .qa-page-actions { flex-wrap:wrap; } }
+    .qa-flow-step-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:auto; padding-top:4px; }
+    .qa-flow-step-actions .qa-btn { min-width:0; }
+    .qa-followup-panel-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
     .qa-content::-webkit-scrollbar { width:10px; height:10px; }
     .qa-content::-webkit-scrollbar-thumb { background:var(--dsw-alias-scrollbar-bg-l1,#e5e5e5); border-radius:999px; border:3px solid transparent; background-clip:content-box; }
     .qa-content::-webkit-scrollbar-track { background:transparent; }
@@ -987,6 +1032,21 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** 页面级头部：自带标题 + 副标题 + 右侧快捷按钮组（对齐内置「插件」页的页头）。 */
+    function PageHead(props: { title: string; subtitle?: string; actions?: React.ReactNode }): JSX.Element {
+      return h(
+        'div',
+        { className: 'qa-content-head qa-page-head' },
+        h(
+          'div',
+          { className: 'qa-page-head-text' },
+          h('h1', { className: 'qa-content-title' }, props.title),
+          props.subtitle ? h('p', { className: 'qa-content-sub' }, props.subtitle) : null,
+        ),
+        props.actions ? h('div', { className: 'qa-page-actions' }, props.actions) : null,
+      )
+    }
+
     /** 仓库绝对路径对使用者是噪音：展示末两级并保留完整路径到 title。 */
     function shortRepoPath(value: string): string {
       const parts = String(value).split('/').filter(Boolean)
@@ -1173,6 +1233,77 @@ window.__ModuleLoader__.load({
           '请基于上面的源码版本信息，分析本次变更可能影响的功能模块与回归范围，' +
           '用 qa_create_test_points（传 moduleId 归属到对应功能模块，或用 qa_create_business_rules）把需要补充的验证点写成草稿，并汇总风险与建议；' +
           '只读分析，不要修改源码或直接确认草稿。',
+        context,
+      }
+    }
+
+    /** 构造「整理需求」的内置上下文：文档索引 + 现有规则/测试点/待澄清，避免重复生成。 */
+    async function buildRequirementOrganizeTask(): Promise<AiSessionTask> {
+      const [docData, moduleData, ruleData, tpData, clarData] = await Promise.all([
+        call('/qa/api/docs'),
+        call('/qa/api/function-modules'),
+        call('/qa/api/business-rules'),
+        call('/qa/api/testpoints'),
+        call('/qa/api/clarifications'),
+      ])
+      const docs = (docData?.items ?? []) as Array<Record<string, any>>
+      const modules = (moduleData?.items ?? []) as Array<Record<string, any>>
+      const rules = (ruleData?.items ?? []) as Array<Record<string, any>>
+      const points = (tpData?.items ?? []) as Array<Record<string, any>>
+      const clarifications = (clarData?.items ?? []) as Array<Record<string, any>>
+      const context = [
+        '### 需求文档（' + docs.length + ' 篇）',
+        docs.length === 0
+          ? '（还没有需求文档：请先到「项目文档」粘贴 PRD 或上传文档）'
+          : docs.map((doc) => '- ' + String(doc.id) + ' ' + String(doc.title) + '（' + String(doc.status) + '，' + String(doc.format) + '）：' + String(doc.content ?? '').replace(/\s+/g, ' ').slice(0, 200)).join('\n'),
+        '',
+        '### 现有功能模块（' + modules.length + '）',
+        modules.length === 0 ? '（无）' : modules.map((module) => '- ' + String(module.id) + ' ' + String(module.name) + '（' + String(module.status) + '）').join('\n'),
+        '',
+        '### 现有业务规则 / 测试点 / 待澄清',
+        '- 业务规则 ' + rules.length + ' 条、测试点 ' + points.length + ' 条、待澄清 ' + clarifications.length + ' 项。',
+        rules.length === 0 ? '' : '已存在规则：' + rules.slice(0, 30).map((rule) => String(rule.id) + ' ' + String(rule.title)).join('；'),
+        points.length === 0 ? '' : '已存在测试点：' + points.slice(0, 30).map((point) => String(point.id) + ' ' + String(point.title)).join('；'),
+      ].join('\n')
+      return {
+        title: '整理项目需求为业务规则与测试点草稿',
+        instruction:
+          '请阅读上面的需求文档（需要全文时用 qa_read_document），把文档整理成业务规则与测试点：' +
+          '先用 qa_create_business_rules 按功能模块写规则草稿（传 moduleId；模块不存在时先说明建议新建的模块），' +
+          '再用 qa_create_test_points 写测试点草稿（传 moduleId 与 docId，分类选择 functional/api/web/perf/security/compat，优先级 P0-P3）；' +
+          '已有条目不要重复生成；无法从文档判断的疑问整理成待澄清清单在回复里列出（当前工具不直接创建待澄清事项）。' +
+          '只写草稿，等待人工确认；不要修改已确认条目。',
+        context,
+      }
+    }
+
+    /** 构造性能分析的内置上下文：压测场景 + 最近压测报告指标（不伪造未采集的监控数据）。 */
+    async function buildPerfAiTask(): Promise<AiSessionTask> {
+      const [scenarioData, runData] = await Promise.all([call('/qa/api/perf/scenarios'), call('/qa/api/runs?limit=100')])
+      const scenarios = (scenarioData?.items ?? []) as Array<Record<string, any>>
+      const perfRuns = ((runData?.items ?? []) as Array<Record<string, any>>).filter((run) => run.kind === 'perf').slice(0, 8)
+      const context = [
+        '### 压测场景（' + scenarios.length + '）',
+        scenarios.length === 0
+          ? '（还没有压测场景）'
+          : scenarios.map((item) => '- ' + String(item.id) + ' ' + String(item.name) + '：' + String(item.method ?? 'GET') + ' ' + String(item.url ?? '') + '，' + String(item.vus ?? '?') + ' 并发 · ' + String(item.durationSec ?? '?') + 's').join('\n'),
+        '',
+        '### 最近压测结果',
+        perfRuns.length === 0
+          ? '（还没有压测运行）'
+          : perfRuns.map((run) => {
+              const perf = (run.perf ?? {}) as Record<string, any>
+              return '- ' + String(run.id) + '（' + String(run.status) + '）：请求数 ' + String(perf.total ?? '—') + '，TPS ' + String(perf.tps ?? perf.rps ?? '—') + '，P95 ' + String(perf.p95Ms ?? '—') + 'ms，P99 ' + String(perf.p99Ms ?? '—') + 'ms，错误率 ' + (perf.errorRate === undefined ? '—' : (Number(perf.errorRate) * 100).toFixed(2) + '%')
+            }).join('\n'),
+        '',
+        '说明：当前只接入内置 HTTP 压测引擎；Prometheus / JMeter / Locust 未接入，没有服务器监控指标与外部引擎数据。',
+      ].join('\n')
+      return {
+        title: '分析压测结果并给出下一轮压测建议',
+        instruction:
+          '请基于上面的压测场景与最近结果，输出：1) 当前性能表现判断与瓶颈假设；2) 建议的 SLA 阈值（P95/P99/错误率）；' +
+          '3) 下一轮值得补充的压测场景与负载梯度；4) 需要人工确认的未知项。' +
+          '不要伪造 Prometheus 指标或外部引擎曲线（当前未接入），不要修改工作台数据。',
         context,
       }
     }
@@ -1380,13 +1511,15 @@ window.__ModuleLoader__.load({
         businessRules: number
         defects: number
         openDefects: number
+        clarifications?: number
+        openClarifications?: number
       }
       progress: {
         rules: { total: number; confirmed: number }
         testpoints: { total: number; confirmed: number }
         cases: { total: number; confirmed: number }
       }
-      modules: Array<{ id: string; name: string; status: string; ruleCount: number; caseCount: number; updatedAt: string }>
+      modules: Array<{ id: string; name: string; status: string; ruleCount: number; caseCount: number; testpointCount?: number; openClarificationCount?: number; updatedAt: string }>
       recentDocs: Array<{ id: string; title: string; status: string; updatedAt: string }>
       recentRuns: Array<{ id: string; kind: string; status: string; startedAt: string }>
       runsTrend: Array<{ date: string; passed: number; failed: number }>
@@ -1410,20 +1543,70 @@ window.__ModuleLoader__.load({
 
     function OverviewTab(): JSX.Element {
       const overview = useLoad<OverviewData>(() => call('/qa/api/overview'), [])
+      const docs = useLoad<{ items: DocItem[] }>(() => call('/qa/api/docs'), [])
+      const clarifications = useLoad<{ items: Array<{ id: string; moduleId: string | null; status: string }> }>(() => call('/qa/api/clarifications'), [])
+      const [recordsOpen, setRecordsOpen] = useState(false)
+      const [aiBusy, setAiBusy] = useState(false)
+      const [aiError, setAiError] = useState<string | null>(null)
+      const [aiSessionId, setAiSessionId] = useState<string | null>(null)
       const counts = overview.data?.counts
       const progress = overview.data?.progress
       const modules = overview.data?.modules ?? []
       const recentRuns = overview.data?.recentRuns ?? []
+      const docItems = docs.data?.items ?? []
+      const openClarifications = counts?.openClarifications ?? 0
       const draftRules = progress ? progress.rules.total - progress.rules.confirmed : 0
       const draftTps = progress ? progress.testpoints.total - progress.testpoints.confirmed : 0
       const draftCases = progress ? progress.cases.total - progress.cases.confirmed : 0
       const failedRuns = recentRuns.filter((item) => item.status === 'failed' || item.status === 'error')
+      const clarificationByModule = new Map<string, number>()
+      for (const item of clarifications.data?.items ?? []) {
+        if (item.status !== 'open' || !item.moduleId) continue
+        clarificationByModule.set(item.moduleId, (clarificationByModule.get(item.moduleId) ?? 0) + 1)
+      }
       const card = (label: string, value: number | undefined, hint: string): JSX.Element =>
         h('div', { className: 'qa-card' }, h('h3', null, label), h('div', { className: 'qa-num' }, value === undefined ? '—' : value), h('div', { className: 'qa-hint' }, hint))
+      const refreshAll = (): void => {
+        overview.reload()
+        docs.reload()
+        clarifications.reload()
+      }
+      const organize = async (): Promise<void> => {
+        setAiBusy(true)
+        setAiError(null)
+        setAiSessionId(null)
+        try {
+          const task = await buildRequirementOrganizeTask()
+          const sessionId = await startTestModeAiTask(task)
+          setAiSessionId(sessionId)
+        } catch (cause) {
+          setAiError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setAiBusy(false)
+        }
+      }
       return h(
         'div',
         { className: 'qa-grid', style: { gridTemplateColumns: '1fr' } },
-        h(ErrorBanner, { error: overview.error }),
+        h(ErrorBanner, { error: overview.error ?? aiError }),
+        h(PageHead, {
+          title: '项目概览',
+          subtitle: '项目测试资产总览：需求文档、功能模块、业务规则、测试点与近期执行表现。',
+          actions: [
+            h(QaButton, { key: 'refresh', size: 'sm', onClick: refreshAll, title: '重新拉取项目概览与需求文档' }, '刷新'),
+            h(QaButton, {
+              key: 'organize',
+              size: 'sm',
+              onClick: () => { void organize() },
+              disabled: aiBusy,
+              title: '新开「测试模式」会话，把需求文档整理成业务规则与测试点草稿',
+            }, aiBusy ? '整理中…' : '整理需求'),
+            h(QaButton, { key: 'records', size: 'sm', onClick: () => setRecordsOpen(true), title: '查看最近的需求文档与整理结果' }, '需求整理记录'),
+            h(QaNavButton, { key: 'knowledge', moduleId: 'testsuite', pageId: 'knowledge', size: 'sm' }, '知识库'),
+            h(QaNavButton, { key: 'testpoints', moduleId: 'testsuite', pageId: 'testpoints', size: 'sm', variant: 'primary' }, '查看测试点'),
+          ],
+        }),
+        aiSessionId ? h('div', { className: 'qa-hint' }, '已新开会话：' + aiSessionId + '（测试模式）。整理结果会以草稿写回，需要人工确认。') : null,
         h(
           'div',
           { className: 'qa-grid' },
@@ -1454,7 +1637,17 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'qa-panel' },
-            h('div', { className: 'qa-panel-head' }, h('h3', null, '需要跟进'), h('span', { className: 'qa-hint' }, '点按钮直达待办')),
+            h(
+              'div',
+              { className: 'qa-panel-head qa-followup-panel-head' },
+              h('h3', null, '需要跟进'),
+              h(
+                'div',
+                { className: 'qa-row', style: { alignItems: 'center', gap: 8 } },
+                h('span', { className: 'qa-hint' }, '待澄清 ' + openClarifications + ' 项 · 草稿规则 ' + draftRules + ' 条'),
+                h(QaNavButton, { moduleId: 'testsuite', pageId: 'clarifications', size: 'sm' }, '查看全部待澄清事项'),
+              ),
+            ),
             h(
               'div',
               { className: 'qa-followup-actions' },
@@ -1466,29 +1659,34 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'qa-progress-body' },
-              h('div', { className: 'qa-hint' }, `草稿业务规则 ${draftRules} 条 · 待确认测试点 ${draftTps} 条 · 待确认用例 ${draftCases} 条`),
+              h('div', { className: 'qa-hint' }, '草稿业务规则 ' + draftRules + ' 条 · 待确认测试点 ' + draftTps + ' 条 · 待确认用例 ' + draftCases + ' 条'),
               failedRuns.length > 0
                 ? h(
                     'div',
                     { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-                    h('div', { className: 'qa-hint' }, `最近失败运行 ${failedRuns.length} 条：`),
+                    h('div', { className: 'qa-hint' }, '最近失败运行 ' + failedRuns.length + ' 条：'),
                     failedRuns.slice(0, 3).map((run) =>
-                      h('div', { key: run.id, className: 'qa-hint' }, h('span', { className: 'qa-mono' }, run.id), ` · ${run.kind} · `, h(Badge, { status: run.status }), ` · ${nowText(run.startedAt)}`),
+                      h('div', { key: run.id, className: 'qa-hint' }, h('span', { className: 'qa-mono' }, run.id), ' · ' + run.kind + ' · ', h(Badge, { status: run.status }), ' · ' + nowText(run.startedAt)),
                     ),
                   )
-                : h('div', { className: 'qa-hint' }, `没有失败运行；缺陷 ${counts?.openDefects ?? 0} 个未关闭。`),
+                : h('div', { className: 'qa-hint' }, '没有失败运行；缺陷 ' + (counts?.openDefects ?? 0) + ' 个未关闭。'),
             ),
           ),
         ),
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, `功能需求进度（${modules.length}）`), h('span', { className: 'qa-hint' }, '规则 / 用例按功能模块统计')),
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, '功能需求进度（' + modules.length + '）'),
+            h('span', { className: 'qa-hint' }, '规则 / 测试点 / 待澄清按功能模块统计'),
+          ),
           modules.length > 0
             ? h(
                 'table',
                 { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, '功能模块'), h('th', null, '编号'), h('th', null, '业务规则'), h('th', null, '测试用例'), h('th', null, '状态'), h('th', null, '更新时间'))),
+                h('thead', null, h('tr', null, h('th', null, '功能模块'), h('th', null, '业务规则'), h('th', null, '测试点'), h('th', null, '待澄清'), h('th', null, '状态'), h('th', null, '操作'))),
                 h(
                   'tbody',
                   null,
@@ -1496,17 +1694,26 @@ window.__ModuleLoader__.load({
                     h(
                       'tr',
                       { key: module.id },
-                      h('td', null, module.name),
-                      h('td', { className: 'qa-mono' }, module.id),
-                      h('td', null, String(module.ruleCount)),
-                      h('td', null, String(module.caseCount)),
+                      h('td', null, h('div', null, module.name), h('div', { className: 'qa-mono qa-hint' }, module.id)),
+                      h('td', { className: 'qa-mono' }, String(module.ruleCount)),
+                      h('td', { className: 'qa-mono' }, String(module.testpointCount ?? 0)),
+                      h('td', { className: 'qa-mono' }, String(clarificationByModule.get(module.id) ?? 0)),
                       h('td', null, h(Badge, { status: module.status })),
-                      h('td', { className: 'qa-hint' }, nowText(module.updatedAt)),
+                      h('td', null, h(QaNavButton, { moduleId: 'testsuite', pageId: 'testpoints', size: 'sm' }, '查看测试点')),
                     ),
                   ),
                 ),
               )
-            : h(Empty, { text: '从第一份需求文档开始：在「项目文档」粘贴 PRD，再用「测试模式」会话生成功能模块、业务规则与测试点草稿。' }),
+            : h(Empty, {
+                text: '从第一份需求文档开始',
+                hint: '在「项目文档」粘贴 PRD，或先新建功能模块；再用右上角「整理需求」让 AI 生成规则与测试点草稿。',
+                action: h(
+                  'div',
+                  { className: 'qa-row' },
+                  h(QaNavButton, { moduleId: 'testsuite', pageId: 'docs', variant: 'primary', size: 'sm' }, '去项目文档'),
+                  h(QaNavButton, { moduleId: 'testsuite', pageId: 'function-modules', size: 'sm' }, '新建功能模块'),
+                ),
+              }),
         ),
         h(
           'div',
@@ -1527,12 +1734,12 @@ window.__ModuleLoader__.load({
                   const failH = Math.round((day.failed / max) * 72)
                   return h(
                     'div',
-                    { key: day.date, className: 'qa-trend-col', title: `${day.date}：通过 ${day.passed} / 失败 ${day.failed}` },
+                    { key: day.date, className: 'qa-trend-col', title: day.date + '：通过 ' + day.passed + ' / 失败 ' + day.failed },
                     h(
                       'div',
                       { className: 'qa-trend-bars' },
-                      h('div', { className: 'qa-trend-bar qa-trend-pass', style: { height: `${Math.max(passH, day.passed > 0 ? 3 : 0)}px` } }),
-                      h('div', { className: 'qa-trend-bar qa-trend-fail', style: { height: `${Math.max(failH, day.failed > 0 ? 3 : 0)}px` } }),
+                      h('div', { className: 'qa-trend-bar qa-trend-pass', style: { height: String(Math.max(passH, day.passed > 0 ? 3 : 0)) + 'px' } }),
+                      h('div', { className: 'qa-trend-bar qa-trend-fail', style: { height: String(Math.max(failH, day.failed > 0 ? 3 : 0)) + 'px' } }),
                     ),
                     h('div', { className: 'qa-trend-label' }, day.date.slice(5)),
                   )
@@ -1562,7 +1769,7 @@ window.__ModuleLoader__.load({
                     'div',
                     { key: row.key, className: 'qa-sev-row' },
                     h('span', { className: 'qa-sev-name' }, row.label),
-                    h('div', { className: 'qa-sev-bar' }, h('div', { style: { width: `${Math.round(((severity[row.key] ?? 0) / total) * 100)}%`, background: row.color } })),
+                    h('div', { className: 'qa-sev-bar' }, h('div', { style: { width: String(Math.round(((severity[row.key] ?? 0) / total) * 100)) + '%', background: row.color } })),
                     h('span', { className: 'qa-sev-num' }, String(severity[row.key] ?? 0)),
                   ),
                 ),
@@ -1571,6 +1778,42 @@ window.__ModuleLoader__.load({
           ),
         ),
         h('div', { className: 'qa-hint' }, 'AI 生成走「测试模式」预设的 qa.* 工具（只写草稿）；环境密钥只存 DSH 凭据，运行记录自动脱敏。'),
+        recordsOpen
+          ? h(
+              QaModal,
+              {
+                title: '需求整理记录',
+                description: '最近的需求文档与整理结果；业务规则、测试点、待澄清分别记录在对应资产页。',
+                onClose: () => setRecordsOpen(false),
+                footer: [
+                  h(QaButton, { key: 'close', onClick: () => setRecordsOpen(false) }, '关闭'),
+                  h(QaNavButton, { key: 'docs', moduleId: 'testsuite', pageId: 'docs', variant: 'primary' }, '去项目文档'),
+                ],
+              },
+              docItems.length === 0
+                ? h(Empty, { text: '还没有需求文档。', hint: '先在「项目文档」粘贴 PRD 或上传文档，再用「整理需求」生成草稿。' })
+                : h(
+                    'table',
+                    { className: 'qa-table' },
+                    h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '标题'), h('th', null, '格式'), h('th', null, '状态'), h('th', null, '更新时间'))),
+                    h(
+                      'tbody',
+                      null,
+                      docItems.slice(0, 20).map((doc) =>
+                        h(
+                          'tr',
+                          { key: doc.id },
+                          h('td', { className: 'qa-mono' }, doc.id),
+                          h('td', null, doc.title),
+                          h('td', { className: 'qa-hint' }, doc.format),
+                          h('td', null, h(Badge, { status: doc.status })),
+                          h('td', { className: 'qa-hint' }, nowText(doc.updatedAt)),
+                        ),
+                      ),
+                    ),
+                  ),
+            )
+          : null,
       )
     }
 
@@ -2611,6 +2854,7 @@ window.__ModuleLoader__.load({
     function InterfacesTab(): JSX.Element {
       const list = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
       const [showImport, setShowImport] = useState(false)
+      usePageAction('api:import', () => setShowImport(true))
       const [content, setContent] = useState('')
       const [busy, setBusy] = useState(false)
       const [message, setMessage] = useState<string | null>(null)
@@ -6587,6 +6831,7 @@ window.__ModuleLoader__.load({
       const runsQuery = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?kind=web&limit=100'), [])
       const envsQuery = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
       const [editor, setEditor] = useState<{ scriptId: string | null; readOnly: boolean } | null>(null)
+      usePageAction('web:new-script', () => setEditor({ scriptId: null, readOnly: false }))
       const [execScript, setExecScript] = useState<WebScript | null>(null)
       /** 后台执行启动后的提示：报告页会轮询同一运行，这里只提示入口。 */
       const [bgNotice, setBgNotice] = useState<string | null>(null)
@@ -7074,22 +7319,26 @@ window.__ModuleLoader__.load({
       const runs = useLoad<{ items: RunItem[] }>(() => call('/qa/api/runs?limit=100'), [])
       const apis = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
       const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
+      const deps = useLoad<{ nodes?: unknown[]; relations?: unknown[]; mappings?: unknown[] }>(() => call('/qa/api/dependencies'), [])
       const [progressRunId, setProgressRunId] = useState<string | null>(null)
       const [rangeDays, setRangeDays] = useState(7)
-      const deps = useLoad<{ nodes?: unknown[]; relations?: unknown[]; mappings?: unknown[] }>(() => call('/qa/api/dependencies'), [])
+      const [envFilter, setEnvFilter] = useState('')
+      const [showFlow, setShowFlow] = useState(true)
       const counts = overview.data?.counts
       const items = runs.data?.items ?? []
+      const envItems = envs.data?.items ?? []
       // 排队中/执行中还没有最终结果、已取消没有结论，都不参与通过率、趋势与环形图的统计。
       const finished = items.filter((item) => !isRunActive(item.status))
       const allSettled = finished.filter((item) => item.status === 'passed' || item.status === 'failed' || item.status === 'error')
-      const days = buildWeekTrend(allSettled, rangeDays)
+      // 环境下拉只影响执行类指标（趋势 / 分布 / 通过率），接口数量与依赖关系仍是当前总量。
+      const scopedSettled = envFilter ? allSettled.filter((item) => item.environmentId === envFilter) : allSettled
+      const days = buildWeekTrend(scopedSettled, rangeDays)
       const rangeKeys = new Set(days.map((day) => day.key))
       const inRange = (run: RunItem): boolean => rangeKeys.has(dayKey(new Date(run.startedAt)))
-      // 时间范围只影响「执行次数 / 通过率 / 趋势 / 分布」，接口与环境数量仍是当前总量。
-      const settled = allSettled.filter(inRange)
+      const settled = scopedSettled.filter(inRange)
       const passed = settled.filter((item) => item.status === 'passed').length
       const failed = settled.length - passed
-      const passRate = settled.length > 0 ? `${((passed / settled.length) * 100).toFixed(1)}%` : '—'
+      const passRate = settled.length > 0 ? ((passed / settled.length) * 100).toFixed(1) + '%' : '—'
       const trendTotal = days.reduce((sum, day) => sum + day.passed + day.failed, 0)
       const trendMax = Math.max(1, ...days.map((day) => day.passed + day.failed))
       const passRatio = settled.length > 0 ? passed / settled.length : 0
@@ -7099,7 +7348,7 @@ window.__ModuleLoader__.load({
       const apiMap = new Map((apis.data?.items ?? []).map((api) => [api.id, api]))
       const activity = items.slice(0, 10)
       const activeRuns = items.filter((item) => isRunActive(item.status))
-      const envName = new Map((envs.data?.items ?? []).map((env) => [env.id, env.name]))
+      const envName = new Map(envItems.map((env) => [env.id, env.name]))
       const envBuckets = new Map<string, { total: number; passed: number; ms: number }>()
       for (const run of allSettled) {
         const envId = run.environmentId ?? ''
@@ -7115,85 +7364,133 @@ window.__ModuleLoader__.load({
           envId,
           name: envName.get(envId) ?? envId,
           total: bucket.total,
-          passRate: bucket.total > 0 ? `${((bucket.passed / bucket.total) * 100).toFixed(1)}%` : '—',
+          passRate: bucket.total > 0 ? ((bucket.passed / bucket.total) * 100).toFixed(1) + '%' : '—',
           avgMs: bucket.total > 0 ? Math.round(bucket.ms / bucket.total) : 0,
         }))
         .sort((a, b) => b.total - a.total)
       useAutoRefresh(items.some((item) => isRunActive(item.status)), runs.reload, 3000)
+      const refreshAll = (): void => {
+        overview.reload()
+        runs.reload()
+        apis.reload()
+        envs.reload()
+        deps.reload()
+      }
+      const depCount = deps.data ? ((deps.data.relations ?? []).length || (deps.data.mappings ?? []).length) : null
       const runName = (run: RunItem): string => {
         const api = run.interfaceId ? apiMap.get(run.interfaceId) : undefined
-        if (api) return `${api.id} ${api.method} ${api.path}`
+        if (api) return api.id + ' ' + api.method + ' ' + api.path
         const url = run.request?.url ?? ''
-        if (url.startsWith('scenario://')) return `${run.id} 节点流 ${url.slice('scenario://'.length)}`
-        if (url.startsWith('web://')) return `${run.id} Web 用例 ${url.slice('web://'.length)}`
-        return url ? `${run.id} ${run.request?.method ?? ''} ${url}`.trim() : run.id
+        if (url.startsWith('scenario://')) return run.id + ' 节点流 ' + url.slice('scenario://'.length)
+        if (url.startsWith('web://')) return run.id + ' Web 用例 ' + url.slice('web://'.length)
+        return url ? (run.id + ' ' + (run.request?.method ?? '') + ' ' + url).trim() : run.id
       }
       const runKindLabel = (run: RunItem): string => (run.kind === 'scenario' ? '节点流' : run.kind === 'web' ? 'Web 用例' : '接口调试')
+      const stepAction = (label: string, onClick: () => void, primary?: boolean): JSX.Element =>
+        h(QaButton, { size: 'sm', variant: primary ? 'primary' : 'default', onClick }, label)
       return h(
         'div',
         { className: 'qa-stack' },
-        h(ErrorBanner, { error: overview.error ?? runs.error ?? apis.error }),
+        h(ErrorBanner, { error: overview.error ?? runs.error ?? apis.error ?? deps.error }),
+        h(PageHead, {
+          title: '测试概览',
+          subtitle: '查看接口用例执行趋势、结果分布与环境表现；时间范围影响执行次数、通过率与趋势。',
+          actions: [
+            h(QaSeg, {
+              key: 'range',
+              value: String(rangeDays),
+              items: [
+                { value: '7', label: '近 7 天' },
+                { value: '14', label: '近 14 天' },
+                { value: '30', label: '近 30 天' },
+              ],
+              onChange: (value: string) => setRangeDays(Number(value)),
+            }),
+            h('select', {
+              key: 'env',
+              className: 'qa-select',
+              value: envFilter,
+              onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvFilter(event.target.value),
+              'aria-label': '按测试环境筛选执行指标',
+              title: '只影响执行次数、通过率与趋势；接口数量仍为总量',
+            }, h('option', { value: '' }, '全部测试环境'), envItems.map((env) => h('option', { key: env.id, value: env.id }, env.id + ' ' + env.name))),
+            h(QaButton, { key: 'refresh', size: 'sm', onClick: refreshAll, title: '重新拉取概览、运行、接口与环境' }, '刷新'),
+
+          ],
+        }),
         h(
           'div',
-          { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between' } },
-          h(
-            'div',
-            { className: 'qa-hint' },
-            '使用流程：导入接口文档 → 分析接口依赖 → 生成测试用例 → 执行与结果。时间范围影响执行次数、通过率与趋势。',
-          ),
-          h(QaSeg, {
-            value: String(rangeDays),
-            items: [
-              { value: '7', label: '近 7 天' },
-              { value: '14', label: '近 14 天' },
-              { value: '30', label: '近 30 天' },
-            ],
-            onChange: (value) => setRangeDays(Number(value)),
-          }),
+          { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
+          h('span', { className: 'qa-hint' }, '使用流程：导入接口文档 → 分析接口依赖 → 生成测试用例 → 执行与结果；数值来自当前资产与所选时间范围。'),
+          h(QaButton, { size: 'sm', onClick: () => setShowFlow((value) => !value), title: showFlow ? '收起使用流程' : '展开使用流程' }, showFlow ? '收起流程' : '展开流程'),
         ),
-        h(
-          'div',
-          { className: 'qa-flow-steps', role: 'list', 'aria-label': '接口测试使用流程' },
-          h(
-            'div',
-            { className: 'qa-flow-step', role: 'listitem' },
-            h('span', { className: 'qa-flow-step-no' }, '1'),
-            h('span', { className: 'qa-flow-step-title' }, '导入接口文档'),
-            h('span', { className: 'qa-flow-step-value' }, String(counts?.interfaces ?? 0)),
-            h('span', { className: 'qa-flow-step-desc' }, 'OpenAPI / Postman 导入，落到接口管理待确认'),
-          ),
-          h(
-            'div',
-            { className: 'qa-flow-step', role: 'listitem' },
-            h('span', { className: 'qa-flow-step-no' }, '2'),
-            h('span', { className: 'qa-flow-step-title' }, '分析接口依赖'),
-            h('span', { className: 'qa-flow-step-value' }, deps.data ? String((deps.data.relations ?? []).length || (deps.data.mappings ?? []).length) : '—'),
-            h('span', { className: 'qa-flow-step-desc' }, '参数流向与全局拓扑，只读推断 + 手工确认映射'),
-          ),
-          h(
-            'div',
-            { className: 'qa-flow-step', role: 'listitem' },
-            h('span', { className: 'qa-flow-step-no' }, '3'),
-            h('span', { className: 'qa-flow-step-title' }, '生成测试用例'),
-            h('span', { className: 'qa-flow-step-value' }, String(counts?.cases ?? 0)),
-            h('span', { className: 'qa-flow-step-desc' }, 'AI 生成草稿用例，人工确认后纳入执行'),
-          ),
-          h(
-            'div',
-            { className: 'qa-flow-step', role: 'listitem' },
-            h('span', { className: 'qa-flow-step-no' }, '4'),
-            h('span', { className: 'qa-flow-step-title' }, '执行与结果'),
-            h('span', { className: 'qa-flow-step-value' }, String(settled.length)),
-            h('span', { className: 'qa-flow-step-desc' }, `最近 ${rangeDays} 天已结束运行 · 通过率 ${passRate}`),
-          ),
-        ),
+        showFlow
+          ? h(
+              'div',
+              { className: 'qa-flow-steps', role: 'list', 'aria-label': '接口测试使用流程' },
+              h(
+                'div',
+                { className: 'qa-flow-step', role: 'listitem' },
+                h('span', { className: 'qa-flow-step-no' }, '1'),
+                h('span', { className: 'qa-flow-step-title' }, '导入接口文档'),
+                h('span', { className: 'qa-flow-step-value' }, String(counts?.interfaces ?? 0)),
+                h('span', { className: 'qa-flow-step-desc' }, 'OpenAPI / Postman 导入，落到接口管理待确认'),
+                h('div', { className: 'qa-flow-step-actions' }, stepAction('导入文档', () => requestPageAction('api', 'interfaces', 'api:import'), true)),
+              ),
+              h(
+                'div',
+                { className: 'qa-flow-step', role: 'listitem' },
+                h('span', { className: 'qa-flow-step-no' }, '2'),
+                h('span', { className: 'qa-flow-step-title' }, '分析接口依赖'),
+                h('span', { className: 'qa-flow-step-value' }, depCount === null ? '—' : String(depCount)),
+                h('span', { className: 'qa-flow-step-desc' }, '参数流向与全局拓扑，只读推断 + 手工确认映射'),
+                h('div', { className: 'qa-flow-step-actions' }, stepAction('解析依赖图谱', () => navigateWorkbench('api', 'dependencies'))),
+              ),
+              h(
+                'div',
+                { className: 'qa-flow-step', role: 'listitem' },
+                h('span', { className: 'qa-flow-step-no' }, '3'),
+                h('span', { className: 'qa-flow-step-title' }, '生成测试用例'),
+                h('span', { className: 'qa-flow-step-value' }, String(counts?.cases ?? 0)),
+                h('span', { className: 'qa-flow-step-desc' }, 'AI 生成草稿用例，人工确认后纳入执行'),
+                h(
+                  'div',
+                  { className: 'qa-flow-step-actions' },
+                  stepAction('生成单接口用例', () => navigateWorkbench('api', 'interfaces')),
+                  stepAction('盘点业务流', () => navigateWorkbench('api', 'business-flows')),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'qa-flow-step', role: 'listitem' },
+                h('span', { className: 'qa-flow-step-no' }, '4'),
+                h('span', { className: 'qa-flow-step-title' }, '执行与结果'),
+                h('span', { className: 'qa-flow-step-value' }, String(settled.length)),
+                h('span', { className: 'qa-flow-step-desc' }, '最近 ' + rangeDays + ' 天已结束运行 · 通过率 ' + passRate),
+                h(
+                  'div',
+                  { className: 'qa-flow-step-actions' },
+                  stepAction('运行用例', () => navigateWorkbench('api', 'cases')),
+                  stepAction('查看测试报告', () => navigateWorkbench('api', 'reports')),
+                ),
+              ),
+            )
+          : null,
+        showFlow
+          ? h(
+              'div',
+              { className: 'qa-row', style: { alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+              h('span', { className: 'qa-hint' }, '配置测试环境：统一维护 baseUrl 与变量；密钥只存 DSH 凭据。'),
+              h(QaNavButton, { moduleId: 'api', pageId: 'environments', size: 'sm' }, '配置测试环境'),
+            )
+          : null,
         h(
           'div',
           { className: 'qa-grid' },
           h(StatCard, { label: '接口数量', value: counts ? counts.interfaces : '—', hint: '已登记的接口' }),
-          h(StatCard, { label: '执行次数', value: settled.length, hint: `最近 ${rangeDays} 天已结束运行` }),
-          h(StatCard, { label: '执行通过率', value: passRate, hint: settled.length > 0 ? `最近 ${rangeDays} 天 ${settled.length} 次运行` : '暂无执行记录' }),
-          h(StatCard, { label: '测试环境数', value: counts ? counts.environments : '—', hint: '已配置的测试环境' }),
+          h(StatCard, { label: '自动化用例', value: counts ? counts.cases : '—', hint: '已生成的接口/节点流用例' }),
+          h(StatCard, { label: '执行次数', value: settled.length, hint: '最近 ' + rangeDays + ' 天已结束运行' }),
+          h(StatCard, { label: '执行通过率', value: passRate, hint: settled.length > 0 ? '最近 ' + rangeDays + ' 天 ' + settled.length + ' 次运行' : '暂无执行记录' }),
         ),
         h(
           'div',
@@ -7201,21 +7498,21 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'qa-panel' },
-            h('div', { className: 'qa-panel-head' }, h('h3', null, `回放执行趋势（${rangeDays} 天）`), h('span', { className: 'qa-hint' }, '按开始日期统计')),
+            h('div', { className: 'qa-panel-head' }, h('h3', null, '回放执行趋势（' + rangeDays + ' 天）'), h('span', { className: 'qa-hint' }, envFilter ? '环境：' + (envName.get(envFilter) ?? envFilter) : '全部环境 · 按开始日期统计')),
             runs.loading
               ? h(Empty, { text: '加载中…' })
               : allSettled.length === 0
                 ? h(Empty, { text: items.length > 0 ? '排队中/执行中的运行结束后会出现在趋势中' : '暂无回放数据' })
                 : trendTotal === 0
-                  ? h(Empty, { text: `最近 ${rangeDays} 天暂无回放数据` })
+                  ? h(Empty, { text: '最近 ' + rangeDays + ' 天暂无回放数据' })
                   : h(
                     'div',
                     { className: 'qa-chart-body' },
                     h(
                       'div',
                       { className: 'qa-legend' },
-                      h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-pass' }), `通过 ${days.reduce((sum, day) => sum + day.passed, 0)}`),
-                      h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-fail' }), `失败 ${days.reduce((sum, day) => sum + day.failed, 0)}`),
+                      h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-pass' }), '通过 ' + days.reduce((sum, day) => sum + day.passed, 0)),
+                      h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-fail' }), '失败 ' + days.reduce((sum, day) => sum + day.failed, 0)),
                     ),
                     h(
                       'div',
@@ -7227,7 +7524,7 @@ window.__ModuleLoader__.load({
                         const failPx = Math.max(0, stackPx - passPx)
                         return h(
                           'div',
-                          { key: day.key, className: 'qa-bar-col', title: `${day.key}：通过 ${day.passed}，失败 ${day.failed}` },
+                          { key: day.key, className: 'qa-bar-col', title: day.key + '：通过 ' + day.passed + '，失败 ' + day.failed },
                           h('div', { className: 'qa-bar-total' }, total > 0 ? String(total) : ''),
                           h(
                             'div',
@@ -7270,7 +7567,7 @@ window.__ModuleLoader__.load({
                             fill: 'none',
                             stroke: '#ef4444',
                             strokeWidth: 14,
-                            strokeDasharray: `${donutCircumference * failRatio} ${donutCircumference}`,
+                            strokeDasharray: donutCircumference * failRatio + ' ' + donutCircumference,
                             transform: 'rotate(-90 66 66)',
                           })
                         : null,
@@ -7282,7 +7579,7 @@ window.__ModuleLoader__.load({
                             fill: 'none',
                             stroke: '#34a86b',
                             strokeWidth: 14,
-                            strokeDasharray: `${donutCircumference * passRatio} ${donutCircumference}`,
+                            strokeDasharray: donutCircumference * passRatio + ' ' + donutCircumference,
                             transform: 'rotate(-90 66 66)',
                           })
                         : null,
@@ -7292,9 +7589,9 @@ window.__ModuleLoader__.load({
                     h(
                       'div',
                       { className: 'qa-donut-legend' },
-                      h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-pass' }), `通过 ${passed}`),
-                      h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-fail' }), `失败 ${failed}`),
-                      h('div', { className: 'qa-hint' }, `通过率 ${(passRatio * 100).toFixed(1)}%`),
+                      h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-pass' }), '通过 ' + passed),
+                      h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-fail' }), '失败 ' + failed),
+                      h('div', { className: 'qa-hint' }, '通过率 ' + (passRatio * 100).toFixed(1) + '%'),
                     ),
                   ),
           ),
@@ -7308,11 +7605,11 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'qa-panel-head' },
-              h('h3', null, `执行进度（${activeRuns.length}）`),
+              h('h3', null, '执行进度（' + activeRuns.length + '）'),
               h('span', { className: 'qa-hint' }, activeRuns.length > 0 ? '运行中每 3 秒自动刷新' : '当前没有进行中的运行'),
             ),
             activeRuns.length === 0
-              ? h(Empty, { text: '当前没有排队或执行中的运行。节点流 / Web 用例支持后台执行。' })
+              ? h(Empty, { text: '当前没有排队或执行中的运行。', hint: '节点流 / Web 用例支持后台执行，结束后会写入运行记录。' })
               : h(
                   'table',
                   { className: 'qa-table' },
@@ -7359,7 +7656,7 @@ window.__ModuleLoader__.load({
                         h('td', null, h('span', null, stat.name), h('span', { className: 'qa-hint', style: { marginLeft: 6 } }, stat.envId)),
                         h('td', { className: 'qa-mono' }, stat.total),
                         h('td', { className: 'qa-mono' }, stat.passRate),
-                        h('td', { className: 'qa-mono' }, `${stat.avgMs}ms`),
+                        h('td', { className: 'qa-mono' }, stat.avgMs + 'ms'),
                       ),
                     ),
                   ),
@@ -7372,11 +7669,15 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'qa-panel-head' },
-            h('h3', null, `最近测试活动（${items.length}）`),
-            h('span', { className: 'qa-hint' }, items.length > 10 ? `共 ${items.length} 条 · 显示最近 10 条` : `共 ${items.length} 条`),
+            h('h3', null, '最近测试活动（' + items.length + '）'),
+            h('span', { className: 'qa-hint' }, items.length > 10 ? '共 ' + items.length + ' 条 · 显示最近 10 条' : '共 ' + items.length + ' 条'),
           ),
           items.length === 0
-            ? h(Empty, { text: '暂无测试活动，执行一次接口调试后会出现在这里。' })
+            ? h(Empty, {
+                text: '暂无测试活动。',
+                hint: '到「接口管理」选择一个接口调试，或到「测试用例」执行节点流。',
+                action: h(QaNavButton, { moduleId: 'api', pageId: 'interfaces', variant: 'primary', size: 'sm' }, '去接口管理'),
+              })
             : h(
                 'table',
                 { className: 'qa-table' },
@@ -8404,7 +8705,7 @@ window.__ModuleLoader__.load({
             eyebrow: 'PROJECT',
             title: '项目知识库',
             items: [
-              { id: 'overview', labelKey: 'pageTestsuiteOverview', subtitle: '项目测试资产总览：需求文档、功能模块、业务规则、测试点与近期执行表现。' },
+              { id: 'overview', labelKey: 'pageTestsuiteOverview', subtitle: '项目测试资产总览：需求文档、功能模块、业务规则、测试点与近期执行表现。', ownHead: true },
               { id: 'knowledge', labelKey: 'pageTestsuiteKnowledge', subtitle: '按功能模块汇总文档、规则、测试点与经验沉淀，作为测试设计的统一入口。' },
               { id: 'docs', labelKey: 'pageTestsuiteDocs', subtitle: '上传或粘贴需求文档，确认后作为测试点与用例的来源依据。' },
               { id: 'experience', labelKey: 'pageTestsuiteExperience', subtitle: '记录可复用的测试经验与踩坑结论，供后续用例设计参考。' },
@@ -8453,7 +8754,7 @@ window.__ModuleLoader__.load({
             eyebrow: 'WORKSPACE',
             title: '测试工作台',
             items: [
-              { id: 'overview', labelKey: 'pageApiOverview', subtitle: '查看接口用例执行趋势、结果分布与环境表现' },
+              { id: 'overview', labelKey: 'pageApiOverview', subtitle: '查看接口用例执行趋势、结果分布与环境表现', ownHead: true },
               { id: 'interface-coverage', labelKey: 'pageApiInterfaceCoverage', subtitle: '按模块查看接口覆盖率与尚未被用例覆盖的接口。' },
             ],
           },
@@ -8500,7 +8801,7 @@ window.__ModuleLoader__.load({
             eyebrow: 'WORKSPACE',
             title: '工作台',
             items: [
-              { id: 'overview', labelKey: 'pageWebOverview', subtitle: 'Web 自动化执行总览：脚本资产、回放趋势、通过率与最近活动。' },
+              { id: 'overview', labelKey: 'pageWebOverview', subtitle: 'Web 自动化执行总览：脚本资产、回放趋势、通过率与最近活动。', ownHead: true },
               { id: 'explore', labelKey: 'pageWebExplore', subtitle: 'AI 视觉探索测试（v2 推迟项）。' },
               { id: 'env', labelKey: 'pageWebEnv', subtitle: '维护 Web 执行环境与启动参数。' },
             ],
@@ -8566,7 +8867,7 @@ window.__ModuleLoader__.load({
           {
             eyebrow: 'WORKSPACE',
             title: '测试概览',
-            items: [{ id: 'overview', labelKey: 'pagePerfOverview', subtitle: '压测总览：环境、场景、最近执行与服务器监控（Prometheus 采集属 v2）。' }],
+            items: [{ id: 'overview', labelKey: 'pagePerfOverview', subtitle: '压测总览：环境、场景、最近执行与服务器监控（Prometheus 采集属 v2）。', ownHead: true }],
           },
           {
             eyebrow: 'CONFIG',
@@ -10245,6 +10546,7 @@ window.__ModuleLoader__.load({
     function PerfScenariosPage(): JSX.Element {
       const list = useLoad<{ items: PerfScenarioItem[] }>(() => call('/qa/api/perf/scenarios'), [])
       const [showCreate, setShowCreate] = useState(false)
+      usePageAction('perf:new-scenario', () => setShowCreate(true))
       const [name, setName] = useState('')
       const [url, setUrl] = useState('http://127.0.0.1:4173/health')
       const [vus, setVus] = useState('5')
@@ -10441,6 +10743,9 @@ window.__ModuleLoader__.load({
       const runs = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?limit=200'), [])
       const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
       const [reportId, setReportId] = useState<string | null>(null)
+      const [aiBusy, setAiBusy] = useState(false)
+      const [aiError, setAiError] = useState<string | null>(null)
+      const [aiSessionId, setAiSessionId] = useState<string | null>(null)
       const perfRuns = (runs.data?.items ?? []).filter((run) => run.kind === 'perf')
       const activeRuns = perfRuns.filter((run) => isRunActive(run.status))
       const last = perfRuns[0]
@@ -10451,29 +10756,41 @@ window.__ModuleLoader__.load({
         runs.reload()
         envs.reload()
       }
+      const launchAi = async (): Promise<void> => {
+        setAiBusy(true)
+        setAiError(null)
+        try {
+          const task = await buildPerfAiTask()
+          setAiSessionId(await startTestModeAiTask(task))
+        } catch (cause) {
+          setAiError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setAiBusy(false)
+        }
+      }
       return h(
         'div',
         { className: 'qa-stack' },
-        h(ErrorBanner, { error: scenarios.error ?? runs.error ?? envs.error }),
+        h(ErrorBanner, { error: aiError ?? scenarios.error ?? runs.error ?? envs.error }),
+        h(PageHead, {
+          title: '测试概览',
+          subtitle: '压测概览：执行引擎为内置 HTTP 客户端；Prometheus 采集与 JMeter/Locust 引擎属 v2 推迟项。',
+          actions: [
+            h(QaButton, { key: 'new', size: 'sm', variant: 'primary', onClick: () => requestPageAction('perf', 'scenarios', 'perf:new-scenario'), title: '打开新建压测场景' }, '新建场景'),
+            h(QaButton, { key: 'ai', size: 'sm', disabled: aiBusy, onClick: () => { void launchAi() }, title: '新开测试模式会话，让 AI 基于现有压测结果做瓶颈分析' }, aiBusy ? '正在新开会话…' : 'AI 会话'),
+            h(QaButton, { key: 'refresh', size: 'sm', onClick: refresh, title: '重新拉取场景、运行与环境' }, '刷新'),
+            h('span', { key: 'engine', className: 'qa-hint' }, '执行引擎：内置 HTTP'),
+          ],
+        }),
+        aiSessionId ? h('p', { className: 'qa-hint' }, '已新开会话：' + aiSessionId + '（测试模式）。AI 会给出瓶颈假设与下一轮压测建议，不会修改数据。') : null,
         h(
           'div',
-          { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
-          h('div', { className: 'qa-hint' }, '压测概览：执行引擎为内置 HTTP 客户端；Prometheus 采集与 JMeter/Locust 引擎属 v2 推迟项。'),
-          h(
-            'div',
-            { className: 'qa-row', style: { gap: 8 } },
-            h(QaButton, { onClick: refresh }, '刷新'),
-            h('span', { className: 'qa-hint' }, '执行引擎：内置 HTTP'),
-          ),
-        ),
-        h(
-          'div',
-          { className: 'qa-kpis' },
+          { className: 'qa-kpis qa-kpis-5' },
           h(StatCard, { label: '压测环境', value: envs.data?.items.length ?? 0, hint: '复用接口测试环境（baseUrl + 变量）' }),
           h(StatCard, { label: '压测数据集', value: '—', hint: '数据驱动压测属 v2 推迟项' }),
           h(StatCard, { label: '压测场景', value: scenarios.data?.items.length ?? 0, hint: '内置 HTTP 引擎场景' }),
           h(StatCard, { label: '压测计划', value: '—', hint: '定时压测计划属 v2 推迟项' }),
-          h(StatCard, { label: '数据采集', value: '—', hint: 'Prometheus 采集器未接入（v2）' }),
+          h(StatCard, { label: '服务器数据采集', value: '—', hint: 'Prometheus 采集器未接入（v2）' }),
         ),
         h(
           'div',
@@ -10956,14 +11273,12 @@ window.__ModuleLoader__.load({
         'div',
         { className: 'qa-stack' },
         h(ErrorBanner, { error: scripts.error ?? runs.error ?? envs.error }),
-        h(
-          'div',
-          { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
-          h('div', { className: 'qa-hint' }, 'Web 自动化由 Playwright 执行：脚本回放留存截图与 trace 证据；时间范围影响执行次数、通过率与趋势。'),
-          h(
-            'div',
-            { className: 'qa-row', style: { alignItems: 'center', gap: 8 } },
+        h(PageHead, {
+          title: '测试概览',
+          subtitle: 'Web 自动化由 Playwright 执行：脚本回放留存截图与 trace 证据；时间范围影响执行次数、通过率与趋势。',
+          actions: [
             h(QaSeg, {
+              key: 'range',
               value: String(rangeDays),
               items: [
                 { value: '7', label: '近 7 天' },
@@ -10973,14 +11288,16 @@ window.__ModuleLoader__.load({
               onChange: (value: string) => setRangeDays(Number(value)),
             }),
             h('select', {
+              key: 'env',
               className: 'qa-select',
               value: envFilter,
               onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvFilter(event.target.value),
               'aria-label': '按测试环境筛选',
             }, h('option', { value: '' }, '全部环境'), envItems.map((env) => h('option', { key: env.id, value: env.id }, env.id + ' ' + env.name))),
-            h(QaButton, { onClick: refresh, title: '重新拉取脚本、运行与环境' }, '刷新'),
-          ),
-        ),
+            h(QaButton, { key: 'refresh', size: 'sm', onClick: refresh, title: '重新拉取脚本、运行与环境' }, '刷新'),
+            h(QaButton, { key: 'new', size: 'sm', variant: 'primary', onClick: () => requestPageAction('web', 'cases', 'web:new-script'), title: '打开新建 Web 自动化脚本' }, '新建用例'),
+          ],
+        }),
         h(
           'div',
           { className: 'qa-grid' },
@@ -11014,7 +11331,7 @@ window.__ModuleLoader__.load({
           { className: 'qa-panel' },
           h('div', { className: 'qa-panel-head' }, h('h3', null, '最近测试活动'), h('span', { className: 'qa-hint' }, pickedEnv ? '环境：' + pickedEnv.name : '全部环境 · 执行方式为脚本回放')),
           recent.length === 0
-            ? h(Empty, { text: '还没有 Web 执行记录。到「自动化用例」新建脚本并执行。' })
+            ? h(Empty, { text: '还没有 Web 执行记录。', hint: '新建 Playwright 脚本并执行后，这里会出现回放记录与证据。', action: h(QaButton, { size: 'sm', variant: 'primary', onClick: () => requestPageAction('web', 'cases', 'web:new-script') }, '新建用例') })
             : h(
                 'table',
                 { className: 'qa-table' },

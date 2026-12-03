@@ -1089,13 +1089,15 @@ export type Overview = {
     testpoints: { total: number; confirmed: number }
     cases: { total: number; confirmed: number }
   }
-  /** 功能模块进度（规则/用例计数），供项目概览表格展示。 */
+  /** 功能模块进度（规则/测试点/待澄清/用例计数），供项目概览表格展示。 */
   modules: Array<{
     id: string
     name: string
     status: string
     ruleCount: number
     caseCount: number
+    testpointCount: number
+    openClarificationCount: number
     updatedAt: string
   }>
   recentRuns: Run[]
