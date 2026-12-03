@@ -1098,7 +1098,7 @@ window.__ModuleLoader__.load({
     }
     .qa-sql-gutter {
       padding:10px 8px; text-align:right; font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);
-      font-size:12px; line-height:1.65; color:var(--dsw-alias-label-tertiary,#9aa0a6);
+      font-size:12px; line-height:1.65; color:var(--dsw-alias-label-tertiary,#9aa0a6); white-space:pre;
       background:var(--dsw-alias-card-fill,#fafafa); border-right:.5px solid var(--dsw-alias-border-l1,#eceef2); user-select:none;
     }
     .qa-sql-textarea {
