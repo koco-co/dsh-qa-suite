@@ -10618,7 +10618,7 @@ window.__ModuleLoader__.load({
             title: '数据库工作台',
             items: [
               { id: 'quickstart', labelKey: 'pageDbQuickstart', subtitle: '数据库测试快速上手与连接概览。', ownHead: true },
-              { id: 'connections', labelKey: 'pageDbConnections', subtitle: '登记本机 SQLite 只读数据库连接。' },
+              { id: 'connections', labelKey: 'pageDbConnections', subtitle: '管理 PostgreSQL、MySQL 与 SQLite 只读数据库连接。' },
               { id: 'schema', labelKey: 'pageDbSchema', subtitle: '查看表结构与字段，维护字段映射约定。' },
               { id: 'sql-query', labelKey: 'pageDbSqlQuery', subtitle: '执行单条只读 SQL 查询并支持参数绑定。' },
               { id: 'shared-sql', labelKey: 'pageDbSharedSql', subtitle: '保存并复用只读 SQL 模板，可绑定连接一键运行。', ownHead: true },

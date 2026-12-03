@@ -1,13 +1,12 @@
 /**
- * qa-suite host 入口（M2）。
+ * dsh-qa-suite host 入口（v1.17.0）。
  *
  * 职责：
- * - 打开 qa_suite 存储域（storageDomain，JSON per-record）；
- * - 向 Web GUI 暴露本机 API（/qa/api/*，仅 loopback + 本机令牌）；
- * - M1：项目/知识库/测试点/用例 CRUD；M2：接口、环境、调试执行与运行记录；
- * - M4：功能测试模块、工作台设置、接口依赖图谱（字段名推断，只读）。
+ * - 打开 qa_suite 存储域（storageDomain v19，按工作区隔离 JSON per-record）；
+ * - 向 Web GUI 暴露本机 API（/qa/api/*，仅监听 127.0.0.1 + 本机令牌校验）；
+ * - 提供接口/节点流/Web/压测执行器、多引擎只读数据库查询、文档上传落盘与 34 个 qa_* 工具。
  *
- * 约束：不引入原生模块；不依赖 DSH 内部包；执行器只在 host 内跑 fetch。
+ * 约束：禁止引入原生 Node 模块；环境与数据库密钥仅以 DSH credentials 引用保存。
  */
 
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -157,7 +156,7 @@ import {
   pluginRoot,
 } from './web.js'
 import { extractDocxText, isDocxFileName } from './docx.js'
-import { assertReadOnlySql, checkSqliteFile, describeSqliteTable, listSqliteTables, runSqlite } from './sqlite.js'
+import { checkSqliteFile } from './sqlite.js'
 import { describeDbTable, listDbTables, runDbQuery, testDbConnection, type DbConnectConfig } from './db.js'
 
 /** 失败三因归类展示名（运行报告/页面共用）。 */

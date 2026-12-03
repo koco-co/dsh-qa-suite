@@ -50,7 +50,7 @@ export function assertUrlAllowed(rawUrl: string): URL {
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('仅支持 http/https')
   if (!LOOPBACK_HOSTS.has(url.hostname)) {
-    throw new Error(`M2 仅允许执行回环地址（收到 ${url.hostname}），域名白名单在 M3 接入`)
+    throw new Error(`当前仅允许访问本机回环地址（收到 ${url.hostname}），请在允许范围内配置目标地址`)
   }
   return url
 }
