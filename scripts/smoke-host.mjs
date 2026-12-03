@@ -1149,7 +1149,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.14.0' &&
+  health2.body.version === '1.15.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
@@ -1532,6 +1532,37 @@ const appFlowDeleted = await api('/qa/api/appflows/AFLOW-001', { method: 'DELETE
 expect(appFlowDeleted.status === 200, 'APP 公共流程删除失败')
 expect((await api('/qa/api/appflows')).body.items.length === 0, 'APP 公共流程清理失败')
 console.log(`- v1.14: 公共流程=AFLOW-001 串行套件=${appSuiteCreated.body.item.id} 脚本=${appScriptId} 引用校验=404 执行=422(Appium)`)
+
+// v1.15：服务器数据采集（Prometheus 兼容 HTTP 数据源，靶场 /metrics 桩）
+const collectorCreate = await api('/qa/api/perf/collectors', {
+  method: 'POST',
+  body: JSON.stringify({ name: '本机靶场指标', description: 'smoke', baseUrl: 'http://127.0.0.1:4173/metrics' }),
+})
+expect(collectorCreate.status === 201 && /^PCOLL-\d{3,}$/.test(collectorCreate.body.item.id), `采集器创建失败：${JSON.stringify(collectorCreate.body).slice(0, 200)}`)
+const collectorId = collectorCreate.body.item.id
+const collectorList = await api('/qa/api/perf/collectors')
+expect(collectorList.body.items.length === 1 && collectorList.body.items[0].id === collectorId, '采集器列表异常')
+const collectorTest = await api(`/qa/api/perf/collectors/${collectorId}/test`, { method: 'POST' })
+expect(collectorTest.status === 200 && collectorTest.body.ok === true && collectorTest.body.samples > 0 && collectorTest.body.series > 0, `采集器连接测试失败：${JSON.stringify(collectorTest.body).slice(0, 300)}`)
+const collectorQuery = await api(`/qa/api/perf/collectors/${collectorId}/query`, {
+  method: 'POST',
+  body: JSON.stringify({ expr: 'network', rangeSeconds: 300, stepSeconds: 60 }),
+})
+expect(collectorQuery.status === 200 && collectorQuery.body.series.length > 0 && collectorQuery.body.stats.count > 0, `采集器查询失败：${JSON.stringify(collectorQuery.body).slice(0, 300)}`)
+const collectorBadBase = await api('/qa/api/perf/collectors', {
+  method: 'POST',
+  body: JSON.stringify({ name: '外部地址', baseUrl: 'http://example.com/metrics' }),
+})
+expect(collectorBadBase.status === 422, `非白名单采集器地址应 422，实际 ${collectorBadBase.status}`)
+const collectorPanel = await api(`/qa/api/perf/collectors/${collectorId}`, {
+  method: 'PATCH',
+  body: JSON.stringify({ panels: [{ id: 'PANEL-001', name: '网卡流量', expr: 'network', category: 'network', unit: 'MiB/s' }] }),
+})
+expect(collectorPanel.status === 200 && collectorPanel.body.item.panels.length === 1, '采集器面板保存失败')
+const collectorDeleted = await api(`/qa/api/perf/collectors/${collectorId}`, { method: 'DELETE' })
+expect(collectorDeleted.status === 200, '采集器删除失败')
+expect((await api('/qa/api/perf/collectors')).body.items.length === 0, '采集器清理失败')
+console.log(`- v1.15: 采集器=${collectorId} 连接测试=${collectorTest.body.samples} 采样点 查询序列=${collectorQuery.body.series.length} 非白名单=422 面板=PANEL-001`)
 
 /* ---------- v1.8：依赖手工映射 / 批量状态 / newman 导入 / 节点流数据驱动 ---------- */
 const manualMap = await api('/qa/api/dependencies/mappings', {

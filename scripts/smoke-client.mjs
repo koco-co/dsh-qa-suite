@@ -450,10 +450,10 @@ for (const expected of ['公共流程与状态', '新建公共流程', '还没�
 }
 
 // v1.6：性能测试模块（概览/压测场景/压测记录）。
-for (const expected of ['新建压测场景', '开始压测', '压测结果', '压测记录', '执行引擎', '分位延迟', '逐秒吞吐', 'SLA 判定', '未配置 Prometheus 数据源', '压测数据集', '新建数据集', 'CSV 导入', '压测计划', '新建压测计划', '立即执行']) {
+for (const expected of ['新建压测场景', '开始压测', '压测结果', '压测记录', '执行引擎', '分位延迟', '逐秒吞吐', 'SLA 判定', 'Prometheus 兼容', '压测数据集', '新建数据集', 'CSV 导入', '压测计划', '新建压测计划', '立即执行', '新建采集器', '运行查询', '保存为面板']) {
   assert(clientBundleText.includes(expected), `perf UI is missing ${JSON.stringify(expected)}`)
 }
-for (const [pageId, expected] of [['overview', '执行引擎'], ['scenarios', '新建场景'], ['records', '压测记录'], ['datasets', '压测数据集'], ['plans', '压测计划']]) {
+for (const [pageId, expected] of [['overview', '执行引擎'], ['scenarios', '新建场景'], ['records', '压测记录'], ['datasets', '压测数据集'], ['plans', '压测计划'], ['collectors', '服务器数据采集']]) {
   const html = renderToStaticMarkup(
     React.createElement(mains[0].component, {
       initialView: { moduleId: 'perf', pageId, settings: { modules: { perf: true }, submenus: {} } },
