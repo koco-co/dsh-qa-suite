@@ -16,7 +16,7 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（v1.10.1：UI 全面对齐 DSH 原生 + 7 模块真实可用 + 新手可用性收口）
+## 当前状态（v1.11.0：概览快捷入口 + UI 对齐 DSH 原生 + 7 模块真实可用）
 
 - 宿主侧打开 `qa_suite` 存储域（`storageDomain` v8，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
@@ -176,6 +176,15 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - 页面结构：移除模块顶部重复大标题带，只保留内容区 h1 20/500 + 一句话副标题；60 个子页全部补副标题；设置页去重并收窄到 960。
 - 新手视角修复：7 处禁用按钮补原因 title；Empty 组件支持图标/标题/说明/CTA 并铺到关键空态；导出报告状态与时间本地化；缺陷关闭后可重新打开、关联运行可点；DB 表/视图改原生列表行、示例数据可横向滚动；APP 自动化用例页、执行计划/Web 用例抽屉、SQL 查询统一原生表单。
 - 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（host smoke + client smoke 724 断言）全绿；全页一致性扫描 60 页 0 问题；真实宿主逐页截图 0 console error；版本 1.10.0。
+
+## v1.11.0（2026-12-03，概览页快捷按钮与四步流程操作）
+
+- 四个概览页补齐视频里的页头操作组：项目概览（刷新/整理需求/需求整理记录/知识库/查看测试点）、接口概览（近 7/14/30 天 + 全部测试环境 + 刷新 + 收起/展开流程）、Web 概览（环境/时间/刷新/新建用例）、性能概览（新建场景/AI 会话/刷新/执行引擎）。
+- 接口概览 4 步流程卡逐步带按钮：导入文档（打开导入模态）、解析依赖图谱、「生成单接口用例」+「盘点业务流」、「运行用例」+「查看测试报告」；配置测试环境直达环境页；KPI 改为 接口数量/自动化用例/执行次数/执行通过率。
+- 跨页动作桥（ADR-0048）：`requestPageAction` 切页 + `qa:page-action` 事件（5s 过期、双次派发），目标页 `usePageAction` 打开导入模态 / 新建 Web 脚本抽屉 / 新建压测场景模态；概览页用 `ownHead` 自带页头。
+- AI 会话再扩两处：项目概览「整理需求」把文档/模块/规则/测试点/待澄清作为内置上下文，新开测试模式会话产出草稿；性能概览「AI 会话」带入压测场景与最近结果，明确声明未接外部引擎时不伪造指标。
+- `GET /qa/api/overview` modules 增 `testpointCount`/`openClarificationCount`，真实计数用于概览与需要跟进面板。
+- 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（client smoke 755 断言）全绿；`pnpm test:web` 通过；真实宿主 4 概览页 0 console error，快捷按钮/模态/抽屉/AI 会话均实测；版本 1.11.0。
 
 ## v1.10.1（2026-12-03，新手可用性收口）
 
