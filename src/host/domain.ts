@@ -18,6 +18,8 @@ import {
   sqlSnippetSchema,
   webFlowSchema,
   perfScenarioSchema,
+  perfDatasetSchema,
+  perfPlanSchema,
   deviceSchema,
   appScriptSchema,
   dependencyMappingSchema,
@@ -48,8 +50,8 @@ export const settingSchema = z.object({
 
 export const domainSpec = {
   name: 'qa_suite',
-  version: 15,
-  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+  version: 16,
+  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
   layout: 'per-record' as const,
   tables: {
     projects: { valueSchema: projectSchema },
@@ -69,6 +71,8 @@ export const domainSpec = {
   sqlsnippets: { valueSchema: sqlSnippetSchema },
   webflows: { valueSchema: webFlowSchema },
   perfscenarios: { valueSchema: perfScenarioSchema },
+  perfdatasets: { valueSchema: perfDatasetSchema },
+  perfplans: { valueSchema: perfPlanSchema },
   devices: { valueSchema: deviceSchema },
   appscripts: { valueSchema: appScriptSchema },
     suites: { valueSchema: suiteSchema },

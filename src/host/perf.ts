@@ -15,6 +15,19 @@ export interface PerfRequest {
   body?: string | null
   vus: number
   durationSec: number
+  /** 数据驱动压测（v1.13）：每行一组 {{变量}}，请求按行轮换。 */
+  rows?: Array<Record<string, string>>
+}
+
+/** 用数据行替换模板里的 {{name}}；缺失的变量保留原样，便于发现配置问题。 */
+function applyRow(template: string, row: Record<string, string>): string {
+  return template.replace(/\{\{([A-Za-z_][A-Za-z0-9_]{0,40})\}\}/g, (raw, name: string) => (row[name] === undefined ? raw : row[name]))
+}
+
+interface RequestVariant {
+  target: string
+  headers: Record<string, string>
+  body: string | null
 }
 
 const MAX_TOTAL_REQUESTS = 20_000
@@ -39,7 +52,22 @@ interface SecondBucket {
 }
 
 export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> {
-  const target = assertUrlAllowed(spec.url).toString()
+  const rows = spec.rows ?? []
+  // 每个数据行先做 URL 白名单校验，避免某一行拼出非回环地址后才在 worker 里失败。
+  const variants: RequestVariant[] = []
+  if (rows.length === 0) {
+    variants.push({ target: assertUrlAllowed(spec.url).toString(), headers: spec.headers, body: spec.body ?? null })
+  } else {
+    for (const row of rows) {
+      const headers: Record<string, string> = {}
+      for (const [key, value] of Object.entries(spec.headers)) headers[applyRow(key, row)] = applyRow(value, row)
+      variants.push({
+        target: assertUrlAllowed(applyRow(spec.url, row)).toString(),
+        headers,
+        body: spec.body ? applyRow(spec.body, row) : null,
+      })
+    }
+  }
   const started = Date.now()
   // 逐秒分桶必须用同一时钟基准：started 是 epoch 毫秒，performance.now() 是进程内相对时间，混用会得到负秒数。
   const clockStart = performance.now()
@@ -70,12 +98,13 @@ export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> 
   const worker = async (): Promise<void> => {
     while (Date.now() < deadline && issued < MAX_TOTAL_REQUESTS) {
       issued += 1
+      const variant = variants[(issued - 1) % variants.length] as RequestVariant
       const begin = performance.now()
       try {
-        const response = await fetch(target, {
+        const response = await fetch(variant.target, {
           method: spec.method,
-          headers: spec.headers,
-          body: spec.body && spec.method !== 'GET' && spec.method !== 'HEAD' ? spec.body : undefined,
+          headers: variant.headers,
+          body: variant.body && spec.method !== 'GET' && spec.method !== 'HEAD' ? variant.body : undefined,
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         })
         await response.arrayBuffer()
@@ -129,6 +158,7 @@ export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> 
       errorRate: total > 0 ? round(failed / total) : 0,
       errors,
       series,
+      ...(rows.length > 0 ? { datasetRows: rows.length } : {}),
     },
   }
 }

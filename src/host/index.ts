@@ -43,6 +43,10 @@ import {
   webFlowPatch,
   perfScenarioCreate,
   perfScenarioPatch,
+  perfDatasetCreate,
+  perfDatasetPatch,
+  perfPlanCreate,
+  perfPlanPatch,
   deviceCreate,
   devicePatch,
   appScriptCreate,
@@ -90,6 +94,9 @@ import {
   type SqlSnippet,
   type WebFlow,
   type PerfScenario,
+  type PerfResult,
+  type PerfDataset,
+  type PerfPlan,
   type DeviceRecord,
   type AppScript,
   type Doc,
@@ -244,11 +251,12 @@ type DomainFacility = {
 type CounterKind =
   | 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
   | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow' | 'perf' | 'device' | 'app' | 'exp' | 'sql'
+  | 'pdata' | 'pplan'
 
 const PREFIX: Record<
   CounterKind,
   'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'
-  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL'
+  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN'
 > = {
   doc: 'DOC',
   tp: 'TP',
@@ -272,6 +280,8 @@ const PREFIX: Record<
   app: 'APP',
   exp: 'EXP',
   sql: 'SQL',
+  pdata: 'PDATA',
+  pplan: 'PPLAN',
 }
 
 const nowIso = () => new Date().toISOString()
@@ -571,7 +581,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     name: '演示项目',
     counters: {
       doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0,
+      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0,
     },
     createdAt: at,
     updatedAt: at,
@@ -1264,6 +1274,69 @@ export function apply(ctx: {
     return domain.table<T>(tableName)
   }
 
+  /**
+   * 执行一个压测场景并落 RUN 记录（v1.13 抽出）：手动压测路由与压测计划调度共用同一实现。
+   * 场景绑定数据集时按行轮换替换 {{变量}}；每一行拼出的 URL 都会先做回环/白名单校验。
+   */
+  const runPerfScenarioShared = async (scenario: PerfScenario): Promise<{ run: Run; result: PerfResult }> => {
+    if (!domain) throw new HttpError(503, '测试资产存储尚未就绪')
+    let rows: Array<Record<string, string>> = []
+    if (scenario.datasetId) {
+      const dataset = (await tableOf<PerfDataset>('perfdatasets').get(scenario.datasetId)) ?? null
+      if (!dataset) throw new HttpError(404, `压测数据集不存在：${scenario.datasetId}`)
+      rows = dataset.rows
+    }
+    const startedAt = nowIso()
+    let outcome: { perf: PerfResult }
+    try {
+      outcome = await runPerf({
+        method: scenario.method,
+        url: scenario.url,
+        headers: scenario.headers,
+        body: scenario.body,
+        vus: scenario.vus,
+        durationSec: scenario.durationSec,
+        rows,
+      })
+    } catch (error) {
+      throw new HttpError(422, error instanceof Error ? error.message : '压测执行失败')
+    }
+    const finishedAt = nowIso()
+    const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+    const status: Run['status'] = outcome.perf.total === 0 ? 'error' : outcome.perf.failed === 0 ? 'passed' : 'failed'
+    const run: Run = {
+      id: runId,
+      projectId: DEFAULT_PROJECT_ID,
+      kind: 'perf',
+      interfaceId: null,
+      environmentId: null,
+      dataRow: null,
+      request: {
+        method: scenario.method,
+        url: scenario.url,
+        headers: scenario.headers,
+        body: scenario.body,
+      },
+      response: null,
+      assertions: [],
+      extracted: {},
+      steps: [],
+      artifacts: [],
+      defectId: null,
+      analysis: null,
+      perf: outcome.perf,
+      status,
+      error: outcome.perf.total === 0 ? '压测未发出任何请求' : null,
+      startedAt,
+      finishedAt,
+      createdAt: startedAt,
+      updatedAt: finishedAt,
+      createdBy: 'human',
+    }
+    await tableOf<Run>('runs').put(runId, run)
+    return { run, result: outcome.perf }
+  }
+
   const runSuiteScenariosShared = async (
     scenarioIds: string[],
     environmentId: string,
@@ -1405,11 +1478,96 @@ export function apply(ctx: {
     }
 
     const startScheduler = async (): Promise<void> => {
-      schedulerInfo = () => ({ scheduledTimers: planTimers.size })
+      schedulerInfo = () => ({ scheduledTimers: planTimers.size + perfPlanTimers.size })
       if (!domain) return
       for (const plan of await collect(tableOf<Plan>('plans'))) {
         if (plan.enabled) schedulePlan(plan)
       }
+      for (const plan of await collect(tableOf<PerfPlan>('perfplans'))) {
+        if (plan.enabled) schedulePerfPlan(plan)
+      }
+    }
+
+    /* ---------------- 压测计划调度（v1.13）：cron 到点执行压测场景 ---------------- */
+
+    const perfPlanTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+    const perfPlanScheduleError = (plan: PerfPlan): string | null => {
+      if (!plan.enabled) return null
+      if (!plan.scenarioId) return '尚未绑定压测场景'
+      try {
+        cronNext(plan.cron)
+        return null
+      } catch (error) {
+        return errorText(error)
+      }
+    }
+
+    const perfPlanNextRunAt = (plan: PerfPlan): Date | null => {
+      if (!plan.enabled) return null
+      if (perfPlanScheduleError(plan)) return null
+      try {
+        return cronNext(plan.cron)
+      } catch {
+        return null
+      }
+    }
+
+    const clearPerfPlanTimer = (planId: string): void => {
+      const timer = perfPlanTimers.get(planId)
+      if (timer) {
+        clearTimeout(timer)
+        perfPlanTimers.delete(planId)
+      }
+    }
+
+    const schedulePerfPlan = (plan: PerfPlan): void => {
+      clearPerfPlanTimer(plan.id)
+      const nextAt = perfPlanNextRunAt(plan)
+      if (!nextAt) return
+      const delay = Math.max(1_000, Math.min(nextAt.getTime() - Date.now(), MAX_PLAN_TIMER_DELAY))
+      const timer = setTimeout(() => {
+        void tickPerfPlan(plan.id)
+      }, delay)
+      timer.unref?.()
+      perfPlanTimers.set(plan.id, timer)
+    }
+
+    const tickPerfPlan = async (planId: string): Promise<void> => {
+      perfPlanTimers.delete(planId)
+      const plan = (await tableOf<PerfPlan>('perfplans').get(planId)) ?? null
+      if (!plan || !plan.enabled) return
+      const error = perfPlanScheduleError(plan)
+      if (error) {
+        await tableOf<PerfPlan>('perfplans').put(planId, { ...plan, lastError: error, updatedAt: nowIso() })
+        return
+      }
+      const nextAt = perfPlanNextRunAt(plan)
+      if (nextAt && Date.now() + 2_000 < nextAt.getTime()) {
+        schedulePerfPlan(plan)
+        return
+      }
+      try {
+        const scenario = (await tableOf<PerfScenario>('perfscenarios').get(plan.scenarioId)) ?? null
+        if (!scenario) throw new HttpError(422, `压测场景不存在：${plan.scenarioId}`)
+        const executed = await runPerfScenarioShared(scenario)
+        await tableOf<PerfPlan>('perfplans').put(planId, {
+          ...plan,
+          lastRunId: executed.run.id,
+          lastRunAt: nowIso(),
+          lastError: null,
+          updatedAt: nowIso(),
+        })
+      } catch (tickError) {
+        await tableOf<PerfPlan>('perfplans').put(planId, {
+          ...plan,
+          lastRunAt: nowIso(),
+          lastError: errorText(tickError),
+          updatedAt: nowIso(),
+        })
+      }
+      const fresh = (await tableOf<PerfPlan>('perfplans').get(planId)) ?? null
+      if (fresh) schedulePerfPlan(fresh)
     }
 
   if (ctx.tools) {
@@ -1503,7 +1661,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.12.0',
+        version: '1.13.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1738,6 +1896,11 @@ export function apply(ctx: {
           'GET|POST /qa/api/perf/scenarios',
           'GET|PATCH|DELETE /qa/api/perf/scenarios/:id',
           'POST /qa/api/perf/scenarios/:id/run',
+          'GET|POST /qa/api/perf/datasets',
+          'GET|PATCH|DELETE /qa/api/perf/datasets/:id',
+          'GET|POST /qa/api/perf/plans',
+          'GET|PATCH|DELETE /qa/api/perf/plans/:id',
+          'POST /qa/api/perf/plans/:id/run',
           'GET|POST /qa/api/devices',
           'GET /qa/api/devices/detect',
           'GET|PATCH|DELETE /qa/api/devices/:id',
@@ -2127,7 +2290,7 @@ export function apply(ctx: {
         name: input.data.name,
         counters: {
           doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0,
+          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0,
         },
         createdAt: at,
         updatedAt: at,
@@ -3415,6 +3578,10 @@ export function apply(ctx: {
       } catch (error) {
         throw new HttpError(422, error instanceof Error ? error.message : '压测地址不合法')
       }
+      if (input.data.datasetId) {
+        const dataset = (await tableOf<PerfDataset>('perfdatasets').get(input.data.datasetId)) ?? null
+        if (!dataset) throw new HttpError(422, `压测数据集不存在：${input.data.datasetId}`)
+      }
       const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'perf')
       const at = nowIso()
       const scenario: PerfScenario = {
@@ -3427,6 +3594,7 @@ export function apply(ctx: {
         body: input.data.body ?? null,
         vus: input.data.vus ?? 5,
         durationSec: input.data.durationSec ?? 10,
+        datasetId: input.data.datasetId ?? null,
         meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
       }
       await tableOf<PerfScenario>('perfscenarios').put(id, scenario)
@@ -3455,6 +3623,10 @@ export function apply(ctx: {
               throw new HttpError(422, error instanceof Error ? error.message : '压测地址不合法')
             }
           }
+          if (input.data.datasetId) {
+            const dataset = (await tableOf<PerfDataset>('perfdatasets').get(input.data.datasetId)) ?? null
+            if (!dataset) throw new HttpError(422, `压测数据集不存在：${input.data.datasetId}`)
+          }
           const updated: PerfScenario = {
             ...existing,
             ...(input.data.description !== undefined ? { description: input.data.description } : {}),
@@ -3464,6 +3636,7 @@ export function apply(ctx: {
             ...(input.data.body !== undefined ? { body: input.data.body } : {}),
             ...(input.data.vus !== undefined ? { vus: input.data.vus } : {}),
             ...(input.data.durationSec !== undefined ? { durationSec: input.data.durationSec } : {}),
+            ...(input.data.datasetId !== undefined ? { datasetId: input.data.datasetId } : {}),
             meta: { ...existing.meta, updatedAt: nowIso() },
           }
           await table.put(scenarioId, updated)
@@ -3485,54 +3658,188 @@ export function apply(ctx: {
         const scenarioId = decodeURIComponent(runMatch[1])
         const scenario = (await tableOf<PerfScenario>('perfscenarios').get(scenarioId)) ?? null
         if (!scenario) throw new HttpError(404, `压测场景不存在：${scenarioId}`)
-        const startedAt = nowIso()
-        let outcome
-        try {
-          outcome = await runPerf({
-            method: scenario.method,
-            url: scenario.url,
-            headers: scenario.headers,
-            body: scenario.body,
-            vus: scenario.vus,
-            durationSec: scenario.durationSec,
-          })
-        } catch (error) {
-          throw new HttpError(422, error instanceof Error ? error.message : '压测执行失败')
+        const executed = await runPerfScenarioShared(scenario)
+        send(res, 200, { ok: true, run: executed.run, result: executed.result })
+        return
+      }
+    }
+
+    /* ---------------- 压测数据集与压测计划（v1.13） ---------------- */
+
+    const listPerfDatasets = async (): Promise<PerfDataset[]> => {
+      const rows: PerfDataset[] = []
+      for await (const [, item] of tableOf<PerfDataset>('perfdatasets').entries()) rows.push(item)
+      return rows.sort((a, b) => a.id.localeCompare(b.id))
+    }
+
+    if (method === 'GET' && path === '/qa/api/perf/datasets') {
+      send(res, 200, { ok: true, items: await listPerfDatasets() })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/perf/datasets') {
+      const input = perfDatasetCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'pdata')
+      const at = nowIso()
+      const dataset: PerfDataset = {
+        id,
+        name: input.data.name,
+        description: input.data.description ?? '',
+        rows: input.data.rows,
+        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+      }
+      await tableOf<PerfDataset>('perfdatasets').put(id, dataset)
+      send(res, 201, { ok: true, item: dataset })
+      return
+    }
+
+    {
+      const datasetMatch = /^\/qa\/api\/perf\/datasets\/([^/]+)$/.exec(path)
+      if (datasetMatch) {
+        const datasetId = decodeURIComponent(datasetMatch[1])
+        const table = tableOf<PerfDataset>('perfdatasets')
+        const existing = (await table.get(datasetId)) ?? null
+        if (!existing) throw new HttpError(404, `压测数据集不存在：${datasetId}`)
+        if (method === 'GET') {
+          send(res, 200, { ok: true, item: existing })
+          return
         }
-        const finishedAt = nowIso()
-        const runId = await nextEntityId(store, DEFAULT_PROJECT_ID, 'run')
-        const status: Run['status'] = outcome.perf.total === 0 ? 'error' : outcome.perf.failed === 0 ? 'passed' : 'failed'
-        const run: Run = {
-          id: runId,
-          projectId: DEFAULT_PROJECT_ID,
-          kind: 'perf',
-          interfaceId: null,
-          environmentId: null,
-          dataRow: null,
-          request: {
-            method: scenario.method,
-            url: scenario.url,
-            headers: scenario.headers,
-            body: scenario.body,
-          },
-          response: null,
-          assertions: [],
-          extracted: {},
-          steps: [],
-          artifacts: [],
-          defectId: null,
-          analysis: null,
-          perf: outcome.perf,
-          status,
-          error: outcome.perf.total === 0 ? '压测未发出任何请求' : null,
-          startedAt,
-          finishedAt,
-          createdAt: startedAt,
-          updatedAt: finishedAt,
-          createdBy: 'human',
+        if (method === 'PATCH') {
+          const input = perfDatasetPatch.safeParse(await readJson(req))
+          if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+          const updated: PerfDataset = {
+            ...existing,
+            ...(input.data.name !== undefined ? { name: input.data.name } : {}),
+            ...(input.data.description !== undefined ? { description: input.data.description } : {}),
+            ...(input.data.rows !== undefined ? { rows: input.data.rows } : {}),
+            meta: { ...existing.meta, updatedAt: nowIso() },
+          }
+          await table.put(datasetId, updated)
+          send(res, 200, { ok: true, item: updated })
+          return
         }
-        await tableOf<Run>('runs').put(runId, run)
-        send(res, 200, { ok: true, run, result: outcome.perf })
+        if (method === 'DELETE') {
+          const referenced = (await collect(tableOf<PerfScenario>('perfscenarios'))).filter((scenario) => scenario.datasetId === datasetId)
+          if (referenced.length > 0) {
+            throw new HttpError(409, `数据集仍被压测场景引用：${referenced.map((item) => item.id).join('、')}；请先在场景里解绑`)
+          }
+          await table.delete?.(datasetId)
+          send(res, 200, { ok: true })
+          return
+        }
+        throw new HttpError(404, '未知的压测数据集路由')
+      }
+    }
+
+    const listPerfPlans = async (): Promise<Array<PerfPlan & { nextRunAt: string | null }>> => {
+      const rows: Array<PerfPlan & { nextRunAt: string | null }> = []
+      for await (const [, plan] of tableOf<PerfPlan>('perfplans').entries()) {
+        rows.push({ ...plan, nextRunAt: perfPlanNextRunAt(plan)?.toISOString() ?? null })
+      }
+      return rows.sort((a, b) => a.id.localeCompare(b.id))
+    }
+
+    if (method === 'GET' && path === '/qa/api/perf/plans') {
+      send(res, 200, { ok: true, items: await listPerfPlans() })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/perf/plans') {
+      const input = perfPlanCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const scenario = (await tableOf<PerfScenario>('perfscenarios').get(input.data.scenarioId)) ?? null
+      if (!scenario) throw new HttpError(422, `压测场景不存在：${input.data.scenarioId}`)
+      try {
+        cronNext(input.data.cron)
+      } catch (error) {
+        throw new HttpError(422, `cron 表达式不合法：${errorText(error)}`)
+      }
+      const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'pplan')
+      const at = nowIso()
+      const plan: PerfPlan = {
+        id,
+        name: input.data.name,
+        scenarioId: input.data.scenarioId,
+        cron: input.data.cron,
+        enabled: input.data.enabled ?? true,
+        lastRunAt: null,
+        lastRunId: null,
+        lastError: null,
+        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+      }
+      await tableOf<PerfPlan>('perfplans').put(id, plan)
+      schedulePerfPlan(plan)
+      send(res, 201, { ok: true, item: plan })
+      return
+    }
+
+    {
+      const planMatch = /^\/qa\/api\/perf\/plans\/([^/]+)$/.exec(path)
+      if (planMatch) {
+        const planId = decodeURIComponent(planMatch[1])
+        const table = tableOf<PerfPlan>('perfplans')
+        const existing = (await table.get(planId)) ?? null
+        if (!existing) throw new HttpError(404, `压测计划不存在：${planId}`)
+        if (method === 'GET') {
+          send(res, 200, { ok: true, item: existing })
+          return
+        }
+        if (method === 'PATCH') {
+          const input = perfPlanPatch.safeParse(await readJson(req))
+          if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+          if (input.data.scenarioId) {
+            const scenario = (await tableOf<PerfScenario>('perfscenarios').get(input.data.scenarioId)) ?? null
+            if (!scenario) throw new HttpError(422, `压测场景不存在：${input.data.scenarioId}`)
+          }
+          if (input.data.cron) {
+            try {
+              cronNext(input.data.cron)
+            } catch (error) {
+              throw new HttpError(422, `cron 表达式不合法：${errorText(error)}`)
+            }
+          }
+          const updated: PerfPlan = {
+            ...existing,
+            ...(input.data.name !== undefined ? { name: input.data.name } : {}),
+            ...(input.data.scenarioId !== undefined ? { scenarioId: input.data.scenarioId } : {}),
+            ...(input.data.cron !== undefined ? { cron: input.data.cron } : {}),
+            ...(input.data.enabled !== undefined ? { enabled: input.data.enabled } : {}),
+            meta: { ...existing.meta, updatedAt: nowIso() },
+          }
+          await table.put(planId, updated)
+          schedulePerfPlan(updated)
+          send(res, 200, { ok: true, item: updated })
+          return
+        }
+        if (method === 'DELETE') {
+          clearPerfPlanTimer(planId)
+          await table.delete?.(planId)
+          send(res, 200, { ok: true })
+          return
+        }
+        throw new HttpError(404, '未知的压测计划路由')
+      }
+    }
+
+    {
+      const planRunMatch = /^\/qa\/api\/perf\/plans\/([^/]+)\/run$/.exec(path)
+      if (planRunMatch && method === 'POST') {
+        const planId = decodeURIComponent(planRunMatch[1])
+        const plan = (await tableOf<PerfPlan>('perfplans').get(planId)) ?? null
+        if (!plan) throw new HttpError(404, `压测计划不存在：${planId}`)
+        const scenario = (await tableOf<PerfScenario>('perfscenarios').get(plan.scenarioId)) ?? null
+        if (!scenario) throw new HttpError(422, `压测场景不存在：${plan.scenarioId}`)
+        const executed = await runPerfScenarioShared(scenario)
+        const updated: PerfPlan = {
+          ...plan,
+          lastRunId: executed.run.id,
+          lastRunAt: nowIso(),
+          lastError: null,
+          updatedAt: nowIso(),
+        }
+        await tableOf<PerfPlan>('perfplans').put(planId, updated)
+        send(res, 200, { ok: true, run: executed.run, result: executed.result, item: updated })
         return
       }
     }

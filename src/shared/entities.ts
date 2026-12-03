@@ -59,6 +59,8 @@ export const projectSchema = z.object({
     exp: z.number().int().nonnegative().default(0),
     clar: z.number().int().nonnegative().default(0),
     sql: z.number().int().nonnegative().default(0),
+    pdata: z.number().int().nonnegative().default(0),
+    pplan: z.number().int().nonnegative().default(0),
   }),
   ...meta,
 })
@@ -324,6 +326,8 @@ export const perfScenarioSchema = z.object({
   body: z.string().max(200_000).nullable().default(null),
   vus: z.number().int().min(1).max(50).default(5),
   durationSec: z.number().int().min(1).max(120).default(10),
+  /** 绑定的压测数据集（v1.13）：请求按数据行轮换替换 {{key}} 占位符。 */
+  datasetId: z.string().regex(/^PDATA-\d{3,}$/).nullable().default(null),
   meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
 })
 export const perfScenarioCreate = z.object({
@@ -335,6 +339,7 @@ export const perfScenarioCreate = z.object({
   body: z.string().max(200_000).nullable().optional(),
   vus: z.number().int().min(1).max(50).optional(),
   durationSec: z.number().int().min(1).max(120).optional(),
+  datasetId: z.string().regex(/^PDATA-\d{3,}$/).nullable().optional(),
 })
 export const perfScenarioPatch = z.object({
   description: z.string().max(500).optional(),
@@ -344,8 +349,57 @@ export const perfScenarioPatch = z.object({
   body: z.string().max(200_000).nullable().optional(),
   vus: z.number().int().min(1).max(50).optional(),
   durationSec: z.number().int().min(1).max(120).optional(),
+  datasetId: z.string().regex(/^PDATA-\d{3,}$/).nullable().optional(),
 })
 export type PerfScenario = z.infer<typeof perfScenarioSchema>
+
+/** 压测数据集（v1.13）：每行是一组 {{变量}} 值，压测时按请求轮换使用。 */
+export const perfDatasetSchema = z.object({
+  id: z.string().regex(/^PDATA-\d{3,}$/),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).default(''),
+  rows: z.array(z.record(z.string(), z.string())).min(1).max(500),
+  meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
+})
+export const perfDatasetCreate = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).optional(),
+  rows: z.array(z.record(z.string(), z.string())).min(1).max(500),
+})
+export const perfDatasetPatch = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().max(500).optional(),
+  rows: z.array(z.record(z.string(), z.string())).min(1).max(500).optional(),
+})
+export type PerfDataset = z.infer<typeof perfDatasetSchema>
+
+/** 压测计划（v1.13）：按 cron 定时执行压测场景。 */
+export const perfPlanSchema = z.object({
+  id: z.string().regex(/^PPLAN-\d{3,}$/),
+  name: z.string().trim().min(1).max(120),
+  scenarioId: z.string().regex(/^PERF-\d{3,}$/),
+  cron: z.string().trim().min(1).max(120),
+  enabled: z.boolean().default(true),
+  lastRunAt: z.string().nullable().default(null),
+  lastRunId: z.string().regex(/^RUN-\d{3,}$/).nullable().default(null),
+  lastError: z.string().max(500).nullable().default(null),
+  /** 计划本身的最后修改时间（与 meta.updatedAt 同步，便于列表排序）。 */
+  updatedAt: z.string().optional(),
+  meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
+})
+export const perfPlanCreate = z.object({
+  name: z.string().trim().min(1).max(120),
+  scenarioId: z.string().regex(/^PERF-\d{3,}$/),
+  cron: z.string().trim().min(1).max(120),
+  enabled: z.boolean().optional(),
+})
+export const perfPlanPatch = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  scenarioId: z.string().regex(/^PERF-\d{3,}$/).optional(),
+  cron: z.string().trim().min(1).max(120).optional(),
+  enabled: z.boolean().optional(),
+})
+export type PerfPlan = z.infer<typeof perfPlanSchema>
 
 /** 单次压测汇总（写入 Run.perf）。分位数与逐秒序列为 v1.9 新增，全部 optional 以兼容旧运行记录。 */
 export const perfSeriesPointSchema = z.object({
@@ -376,6 +430,8 @@ export const perfResultSchema = z.object({
   errors: z.record(z.string(), z.number().int().nonnegative()).default({}),
   /** 逐秒吞吐/延迟序列，用于压测报告的吞吐与分位图。 */
   series: z.array(perfSeriesPointSchema).max(600).optional(),
+  /** 本次压测使用的数据行数（v1.13，数据驱动压测）。 */
+  datasetRows: z.number().int().nonnegative().optional(),
 })
 export type PerfResult = z.infer<typeof perfResultSchema>
 
@@ -1142,7 +1198,7 @@ export function formatId(
   prefix:
     | 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN'
     | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW'
-    | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL',
+    | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN',
   n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }
