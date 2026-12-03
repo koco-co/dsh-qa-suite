@@ -6,21 +6,21 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 ## 是什么
 
 `dsh-qa-suite` 是一个装进 DeepSeek Harness 的 AI 测试工作台：在 DSH 侧栏新增唯一入口
-「测试工作台」，进入后顶部菜单切换 测试管理 / 接口自动化 / web自动化测试 / App自动化 /
-性能测试 / 数据库测试 / 缺陷管理 / 设置，左侧子菜单随模块变化；「设置」页可开关顶部菜单与
-子菜单（测试管理与接口自动化默认开启且不可关闭）。v1 覆盖 **需求 → 测试点 → 用例 →
-接口 / Web 执行 → 报告 → 缺陷** 的纵向闭环。
+「测试工作台」，进入后顶部菜单切换 项目测试管理 / 接口自动化测试 / web自动化测试 /
+APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理 / 设置，左侧子菜单随模块变化；「设置」页可开关
+顶部菜单与子菜单（项目测试管理与接口自动化测试默认开启且不可关闭，其余默认显示）。v1 覆盖
+**需求 → 测试点 → 用例 → 接口 / Web 执行 → 报告 → 缺陷** 的纵向闭环。
 
 - **Host 半边**（`src/host/index.ts` → `dist/host/index.js`）：数据存储域、本地 HTTP API、
   后续的执行器 / 后台任务 / QA 工具。
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（v1.11.0：概览快捷入口 + UI 对齐 DSH 原生 + 7 模块真实可用）
+## 当前状态（v1.12.0：公共 SQL 模板库 + 概览快捷入口 + UI 对齐 DSH 原生 + 7 模块真实可用）
 
-- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v8，JSON per-record），已建
+- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v15，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
-  scenarios/runs/defects/webscripts/settings/smoke` 表。
+  scenarios/runs/defects/webscripts/settings/smoke/sqlsnippets` 等表。
 - 本地 API：`/qa/api/health`、`/qa/api/bootstrap`、`/qa/api/overview`，M1 资产 CRUD，
   M2 的 `interfaces`（含 `/import` OpenAPI 3 导入去重）、`environments`、
   `/execute`（5 种断言 + JSONPath/Regex 变量提取，仅回环地址）、`runs` 运行记录，
@@ -185,6 +185,14 @@ DSH 插件包详情页。本文件由插件注册表的 `meta.detail` 引用，�
 - AI 会话再扩两处：项目概览「整理需求」把文档/模块/规则/测试点/待澄清作为内置上下文，新开测试模式会话产出草稿；性能概览「AI 会话」带入压测场景与最近结果，明确声明未接外部引擎时不伪造指标。
 - `GET /qa/api/overview` modules 增 `testpointCount`/`openClarificationCount`，真实计数用于概览与需要跟进面板。
 - 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（client smoke 755 断言）全绿；`pnpm test:web` 通过；真实宿主 4 概览页 0 console error，快捷按钮/模态/抽屉/AI 会话均实测；版本 1.11.0。
+
+## v1.12.0（2026-12-03，公共 SQL 模板库）
+
+- 数据库测试最后一个「规划中」页落地为真实「公共 SQL」模板库：新增实体 `SqlSnippet`（`SQL-###`）与域表 `sqlsnippets`（域 v15，兼容 1–14 自动升级）；字段 name/description/connectionId/sql/meta；宿主 CRUD `GET|POST /qa/api/sqlsnippets`、`GET|PATCH|DELETE /qa/api/sqlsnippets/:id`，支持按关键词与连接过滤、返回 `counts{total,withConnection,withParams}`，归属连接不存在 404。
+- 页面：搜索 + 连接筛选 + 4 KPI（模板总数/已绑定连接/含绑定参数/最近更新）+ 表格（编号/名称与 SQL 摘要/适用连接/参数标签/更新时间/操作 运行·编辑·删除）+ 新建/编辑模态 + 空态 CTA。
+- SQL 查询页补齐：`{{name}}` 绑定参数（JSON 对象替换，缺参数给明确错误）、「从公共 SQL 载入」、「另存为公共 SQL」；公共 SQL 「运行」经 v1.11 跨页动作桥跳到 SQL 查询页，等连接列表加载后自动执行并展示结果。
+- 参数占位在客户端替换、host 仍走既有 `sqlite3 -readonly` 只读校验，不新增执行通道、不引入 MySQL/PG 方言（ADR-0049）。
+- 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（client smoke **769 断言**、host smoke 含 v1.12 公共 SQL 段）全绿；真实宿主 GUI 走通 新建→列表→运行（自动执行）→参数执行→另存→编辑→删除，0 console error；版本 1.12.0。
 
 ## v1.10.1（2026-12-03，新手可用性收口）
 

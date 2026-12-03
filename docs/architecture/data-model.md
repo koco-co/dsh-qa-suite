@@ -554,7 +554,7 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - 只读实现：host 通过系统 `sqlite3` CLI 的 `-readonly -json` 模式执行（可用 `QA_SUITE_SQLITE3` 覆盖路径），不引入原生模块、不连接远程数据库；执行超时 10s、返回体上限 8MB、最多 200 行。
 - 路由：`GET|POST /qa/api/db/connections`、`DELETE /qa/api/db/connections/:id`、`GET .../:id/tables`（sqlite_master 中 table/view，排除 sqlite_*）、`GET .../:id/tables/:table`（PRAGMA table_info + 前 5 行样例 + COUNT）、`POST /qa/api/db/query { connectionId, sql, limit≤200 }`。
 - SQL 守卫：仅允许 `SELECT / WITH / EXPLAIN / PRAGMA` 开头、单条语句；写操作即使绕过守卫也会被 CLI `-readonly` 拒绝；错误统一 422。
-- 范围：v1.4 仅 SQLite；MySQL/PostgreSQL、表字段映射与断言节点、公共 SQL 推迟（见 roadmap）。
+- 范围：v1.4 仅 SQLite；MySQL/PostgreSQL、表字段映射与断言节点仍推迟（见 roadmap）；公共 SQL 模板库已在 v1.12 补齐（见 §36、ADR-0049）。
 
 ## 28. 增补（2026-12-03，v1.5 Web 公共流程与状态）
 
@@ -613,3 +613,11 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - **环境变量批量导入与密钥轮换**：`POST /qa/api/environments/import` `{environmentId, variables[1..100]{key,value,secret?}}`；secret 变量写 DSH 凭据（`QA_SUITE_<ENV>_<KEY>`）、存储域只存掩码；`POST /qa/api/environments/:id/rotate-secret` `{key,value}` 仅允许 secret 变量（422「环境变量 X 不是密钥变量」）。
 - **缺陷指派**：`Defect.assignee≤40`（默认空）；`GET /qa/api/defects` 支持 `assignee` 精确过滤；创建/补丁可带 assignee；页面缺陷列表增「指派」列与「按指派人筛选」、新建表单「指派给」、详情显示指派。
 - 版本：`1.8.1-dev.0`；health 版本同步；测试：host smoke 新增 v1.8c 段（源码/经验/需求覆盖/审计/环境导入轮换/缺陷指派），client smoke 644 断言。
+
+## 36. 增补（2026-12-03，v1.12 公共 SQL 模板库）
+
+- 新增实体 `SqlSnippet`（编号 `SQL-###`，域表 `sqlsnippets`，域版本升至 **15**，compatibleVersions 1–14）：`{ id, projectId, name(1..120), description(≤500, 默认空), connectionId: DB-### | null, sql(trim 1..20000), meta{createdAt,updatedAt,createdBy: human|ai} }`。
+- 路由：`GET /qa/api/sqlsnippets`（`q` 匹配名称/SQL/说明，`connectionId` 精确过滤，按 `meta.updatedAt` 倒序，返回 `{ok,items,counts{total,withConnection,withParams}}`）、`POST /qa/api/sqlsnippets`（`nextEntityId(store, projectId, 'sql')`，`connectionId` 不存在 404）、`GET|PATCH|DELETE /qa/api/sqlsnippets/:id`；project counters 新增 `sql`；health tables 增 `sqlSnippets`。
+- 参数占位约定 `{{name}}`：`client` 在执行前用「绑定参数」JSON 对象替换，再调用既有 `POST /qa/api/db/query`；host 仍用 `sqlite3 -readonly` + `assertReadOnlySql` 只读校验，不新增查询通道、不引入 MySQL/PostgreSQL 方言（ADR-0049）。
+- 页面：数据库测试 → 公共 SQL（列表/搜索/连接筛选/4 KPI/新建与编辑模态/运行·编辑·删除）；SQL 查询页增「从公共 SQL 载入」「另存为公共 SQL」「绑定参数」。公共 SQL「运行」通过 v1.11 跨页动作桥 `requestPageAction('db','sql-query','db:query-sql',{sql,connectionId,autoRun})` 跳转，查询页等连接列表加载后自动执行。
+- 版本 `1.12.0`；host smoke 覆盖 CRUD/过滤/参数统计/404/422/删除，client smoke 769 断言；真实宿主 GUI 全流程通过。

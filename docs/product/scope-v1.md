@@ -117,6 +117,14 @@ APP 自动化、性能测试、数据库测试模块；依赖图谱的交互编�
 - AI 会话联动扩展：项目概览「整理需求」、性能概览「AI 会话」均新开测试模式会话并自动发送内置上下文；实测性能概览会话标题与「## 内置上下文」内容正确。
 - 真实宿主 GUI 4 页 0 console error，截图存 `artifacts/ui-audit/after-v111/`（15 张，不入库）；`GET /qa/api/overview` modules 跟踪字段由 host smoke 断言。
 
+### 5.7 v1.12 验收记录（2026-12-03）
+
+- 版本 `1.12.0`，health 同步；`pnpm typecheck` / `pnpm build` / `pnpm test`（host smoke 含 v1.12 段 + client smoke **769 断言**）全绿。
+- 公共 SQL 模板库落地：`SQL-###` 实体与 `sqlsnippets` 表（存储域 v15，1–14 自动升级）；宿主 CRUD 支持关键词/连接过滤与 `counts{total,withConnection,withParams}`，归属连接不存在 404；页面含 4 KPI、搜索与连接筛选、新建/编辑模态、运行/编辑/删除、空态 CTA；数据库模块不再有「规划中」页面。
+- SQL 查询页补齐 `{{name}}` 绑定参数、「从公共 SQL 载入」「另存为公共 SQL」；公共 SQL「运行」经 v1.11 跨页动作桥跳到查询页并等连接数据加载后自动执行（ADR-0049）。
+- 真实宿主 GUI 全流程（Playwright，`artifacts/ui-audit/after-v112/`，不入库）：API 预置无参数模板 → GUI 新建参数化模板 → 列表参数标签展示 → 运行自动执行出结果 → 参数模板预填并绑定 `{"role":"buyer"}` 执行 → 另存为公共 SQL → 编辑改名 → 删除；全程 0 console error，断言全部通过。
+- 未变项：MySQL/PostgreSQL 连接、字段映射断言、Prometheus/JMeter、APP 真机投屏等外部依赖仍按 roadmap 推迟；其余本地可交付项继续在后续版本推进。
+
 ## 6. 里程碑（按 10–20h/周估算）
 
 | 里程碑 | 预计 | 交付 |
