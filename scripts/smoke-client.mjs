@@ -414,7 +414,7 @@ for (const expected of ['上传文档', '导入中…', '已导入', '.docx']) {
 }
 
 // v1.4：数据库测试（本机 SQLite 只读）页面与文案。
-for (const expected of ['新建数据库连接', '数据库文件路径', 'v1.9 只读访问本机 SQLite 文件', 'MySQL/PostgreSQL 远程连接属 v2 推迟项', '测试连接', '表结构', 'SQL 查询', '执行查询', '只读执行（SELECT / WITH / EXPLAIN / PRAGMA）']) {
+for (const expected of ['新建数据库连接', '数据库文件路径', 'v1.9 只读访问本机 SQLite 文件', 'MySQL/PostgreSQL 远程连接属 v2 推迟项', '测试连接', '表结构', 'SQL 查询', '执行查询', '只读执行（SELECT / WITH / EXPLAIN / PRAGMA）', '另存为公共 SQL', '从公共 SQL 载入', '绑定参数', '缺少绑定参数', '新建 SQL', '公共 SQL']) {
   assert(clientBundleText.includes(expected), `db UI is missing ${JSON.stringify(expected)}`)
 }
 const renderDbView = (pageId) =>
@@ -426,7 +426,8 @@ const renderDbView = (pageId) =>
 for (const [pageId, expectedList] of [
   ['connections', ['数据库测试', '数据库连接', '新建连接', '文件路径']],
   ['schema', ['表结构与映射', '数据库连接', '表结构']],
-  ['sql-query', ['SQL 查询', '执行查询', '只读执行']],
+  ['sql-query', ['SQL 查询', '执行查询', '只读执行', '另存为公共 SQL', '从公共 SQL 载入']],
+  ['shared-sql', ['公共 SQL', '模板总数', '新建 SQL', '已绑定连接', '含绑定参数']],
 ]) {
   const html = renderDbView(pageId)
   for (const expected of expectedList) {

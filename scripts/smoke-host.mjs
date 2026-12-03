@@ -1149,7 +1149,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.11.0' &&
+  health2.body.version === '1.12.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
@@ -1341,6 +1341,48 @@ const dbMissing = await api('/qa/api/db/connections', {
 })
 expect(dbMissing.status === 422, `不存在的文件应 422，实际 ${dbMissing.status}`)
 console.log(`- v1.4: 数据库表=${dbTables.body.tables.length} 查询行=${dbQuery.body.rows.length} 写操作拒绝=yes`)
+
+// v1.12：公共 SQL 模板（只读查询复用 + 参数占位）
+const snippetCreated = await api('/qa/api/sqlsnippets', {
+  method: 'POST',
+  body: JSON.stringify({
+    name: '用户角色分布',
+    description: 'smoke',
+    connectionId: 'DB-001',
+    sql: "SELECT role, COUNT(*) AS total FROM users WHERE role = '{{role}}' GROUP BY role",
+  }),
+})
+expect(snippetCreated.status === 201 && snippetCreated.body.item.id === 'SQL-001', `公共 SQL 创建失败：${JSON.stringify(snippetCreated.body).slice(0, 200)}`)
+expect(snippetCreated.body.item.connectionId === 'DB-001' && snippetCreated.body.item.meta.createdBy === 'human', '公共 SQL 初始字段异常')
+const snippetList = await api('/qa/api/sqlsnippets')
+expect(snippetList.status === 200 && snippetList.body.items.length === 1 && snippetList.body.counts.total === 1, '公共 SQL 列表异常')
+expect(snippetList.body.counts.withConnection === 1 && snippetList.body.counts.withParams === 1, `公共 SQL 统计异常：${JSON.stringify(snippetList.body.counts)}`)
+const snippetSearch = await api('/qa/api/sqlsnippets?q=' + encodeURIComponent('角色'))
+expect(snippetSearch.body.items.length === 1, '公共 SQL 关键词过滤失败')
+const snippetMiss = await api('/qa/api/sqlsnippets?connectionId=DB-999')
+expect(snippetMiss.body.items.length === 0, '公共 SQL 连接过滤失败')
+const snippetBadDb = await api('/qa/api/sqlsnippets', {
+  method: 'POST',
+  body: JSON.stringify({ name: '坏连接', connectionId: 'DB-999', sql: 'SELECT 1' }),
+})
+expect(snippetBadDb.status === 404, `公共 SQL 绑定不存在连接应 404，实际 ${snippetBadDb.status}`)
+const snippetPatched = await api('/qa/api/sqlsnippets/SQL-001', {
+  method: 'PATCH',
+  body: JSON.stringify({ name: '用户角色分布（改）', sql: 'SELECT role, COUNT(*) AS total FROM users GROUP BY role' }),
+})
+expect(snippetPatched.status === 200 && snippetPatched.body.item.name === '用户角色分布（改）', '公共 SQL 更新失败')
+const snippetGet = await api('/qa/api/sqlsnippets/SQL-001')
+expect(snippetGet.body.item.sql.includes('GROUP BY role') && snippetGet.body.item.meta.createdAt, '公共 SQL 详情异常')
+const snippetAfterPatch = await api('/qa/api/sqlsnippets')
+expect(snippetAfterPatch.body.counts.withParams === 0, '公共 SQL 参数统计未随更新变化')
+const snippetMissing = await api('/qa/api/sqlsnippets/SQL-001', { method: 'PATCH', body: JSON.stringify({ name: '' }) })
+expect(snippetMissing.status === 422, `空名称应 422，实际 ${snippetMissing.status}`)
+const snippetDeleted = await api('/qa/api/sqlsnippets/SQL-001', { method: 'DELETE' })
+expect(snippetDeleted.status === 200, '公共 SQL 删除失败')
+const snippetAfter = await api('/qa/api/sqlsnippets')
+expect(snippetAfter.body.items.length === 0, '公共 SQL 删除后仍存在')
+console.log('- v1.12: 公共 SQL=SQL-001 参数统计/过滤/更新/删除=ok')
+
 await api('/qa/api/db/connections/DB-001', { method: 'DELETE' })
 const dbListAfter = await api('/qa/api/db/connections')
 expect(dbListAfter.body.items.length === 0, '数据库连接删除失败')
