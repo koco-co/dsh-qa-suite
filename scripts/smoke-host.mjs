@@ -1149,7 +1149,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.12.0' &&
+  health2.body.version === '1.13.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
@@ -1428,6 +1428,49 @@ expect(perfPatched.status === 200 && perfPatched.body.item.vus === 3, '压测场
 await api('/qa/api/perf/scenarios/PERF-001', { method: 'DELETE' })
 expect((await api('/qa/api/perf/scenarios')).body.items.length === 0, '压测场景删除失败')
 console.log(`- v1.6: 压测场景=PERF-001 执行=${perfRun.body.run.id} 总请求=${perfRun.body.result.total} RPS=${perfRun.body.result.rps} 非回环拒绝=yes`)
+
+// v1.13：压测数据集 + 数据驱动压测 + 压测计划
+const pdataCreated = await api('/qa/api/perf/datasets', {
+  method: 'POST',
+  body: JSON.stringify({ name: '搜索关键词', description: 'smoke', rows: [{ q: 'demo' }, { q: 'bad' }] }),
+})
+expect(pdataCreated.status === 201 && pdataCreated.body.item.id === 'PDATA-001', `压测数据集创建失败：${JSON.stringify(pdataCreated.body).slice(0, 200)}`)
+const pdataList = await api('/qa/api/perf/datasets')
+expect(pdataList.body.items.length === 1 && pdataList.body.items[0].rows.length === 2, '压测数据集列表/行数异常')
+const pdataPatched = await api('/qa/api/perf/datasets/PDATA-001', { method: 'PATCH', body: JSON.stringify({ description: 'smoke2' }) })
+expect(pdataPatched.status === 200 && pdataPatched.body.item.description === 'smoke2', '压测数据集更新失败')
+const p13DataScenario = await api('/qa/api/perf/scenarios', {
+  method: 'POST',
+  body: JSON.stringify({ name: '数据驱动搜索', url: 'http://127.0.0.1:4173/api/search?q={{q}}', vus: 1, durationSec: 1, datasetId: 'PDATA-001' }),
+})
+expect(p13DataScenario.status === 201 && p13DataScenario.body.item.datasetId === 'PDATA-001', `数据驱动场景创建失败：${JSON.stringify(p13DataScenario.body).slice(0, 200)}`)
+const p13DataRun = await api('/qa/api/perf/scenarios/PERF-002/run', { method: 'POST', body: JSON.stringify({}) })
+expect(p13DataRun.status === 200 && p13DataRun.body.result.datasetRows === 2 && p13DataRun.body.run.perf.datasetRows === 2, `数据驱动压测未按行轮换：${JSON.stringify(p13DataRun.body).slice(0, 300)}`)
+const p13PlanCreated = await api('/qa/api/perf/plans', {
+  method: 'POST',
+  body: JSON.stringify({ name: '夜间基线', scenarioId: 'PERF-002', cron: '0 3 * * *', enabled: true }),
+})
+expect(p13PlanCreated.status === 201 && p13PlanCreated.body.item.id === 'PPLAN-001', `压测计划创建失败：${JSON.stringify(p13PlanCreated.body).slice(0, 200)}`)
+const p13PlanList = await api('/qa/api/perf/plans')
+expect(p13PlanList.body.items.length === 1 && typeof p13PlanList.body.items[0].nextRunAt === 'string', '压测计划列表/下次执行时间异常')
+const p13PlanBadCron = await api('/qa/api/perf/plans', { method: 'POST', body: JSON.stringify({ name: '坏 cron', scenarioId: 'PERF-002', cron: 'bad' }) })
+expect(p13PlanBadCron.status === 422, `非法 cron 应 422，实际 ${p13PlanBadCron.status}`)
+const p13PlanRun = await api('/qa/api/perf/plans/PPLAN-001/run', { method: 'POST', body: JSON.stringify({}) })
+expect(p13PlanRun.status === 200 && p13PlanRun.body.item.lastRunId === p13PlanRun.body.run.id && p13PlanRun.body.result.datasetRows === 2, `压测计划立即执行失败：${JSON.stringify(p13PlanRun.body).slice(0, 300)}`)
+const p13PlanPatched = await api('/qa/api/perf/plans/PPLAN-001', { method: 'PATCH', body: JSON.stringify({ enabled: true, cron: '0 4 * * *' }) })
+expect(p13PlanPatched.status === 200 && p13PlanPatched.body.item.enabled === true, '压测计划更新失败')
+const pdataBusy = await api('/qa/api/perf/datasets/PDATA-001', { method: 'DELETE' })
+expect(pdataBusy.status === 409, `被引用数据集删除应 409，实际 ${pdataBusy.status}`)
+const scenarioUnbind = await api('/qa/api/perf/scenarios/PERF-002', { method: 'PATCH', body: JSON.stringify({ datasetId: null }) })
+expect(scenarioUnbind.status === 200 && scenarioUnbind.body.item.datasetId === null, '场景解绑数据集失败')
+const pdataDeleted = await api('/qa/api/perf/datasets/PDATA-001', { method: 'DELETE' })
+expect(pdataDeleted.status === 200, '压测数据集删除失败')
+const p13PlanDeleted = await api('/qa/api/perf/plans/PPLAN-001', { method: 'DELETE' })
+expect(p13PlanDeleted.status === 200, '压测计划删除失败')
+await api('/qa/api/perf/scenarios/PERF-002', { method: 'DELETE' })
+expect((await api('/qa/api/perf/scenarios')).body.items.length === 0, '压测场景清理失败')
+console.log(`- v1.13: 数据集=PDATA-001 行=2 数据驱动行数=${p13DataRun.body.result.datasetRows} 计划=PPLAN-001 立即执行=${p13PlanRun.body.run.id} 引用保护=409`)
+
 
 const ledger = await api('/qa/api/defects/export')
 expect(ledger.status === 200 && ledger.body.count >= 1, '缺陷台账导出失败')
