@@ -71,3 +71,9 @@
 ## 6. 后续
 
 roadmap 本地可交付项已全部落地；随后做最终全量回归（全页一致性扫描、真实宿主逐页截图、`pnpm test` 复核）并汇总最终报告，再通知验收。外部硬件/服务依赖保持推迟并逐条登记。
+## 7. 最终全量回归（2026-12-03）
+
+- `pnpm typecheck` / `pnpm build` / `pnpm test`（host smoke 全段 + client smoke **817 断言**）exit 0；`node scripts/smoke-web.mjs` exit 0（真实 Chrome 158：通过运行 + 预期失败运行 + PDF 123817 bytes 证据链）。
+- 真实宿主 GUI 终验：CLI 审计宿主 `127.0.0.1:7801`，`/qa/api/health` version **1.16.0**、storage `qa_suite` v18、19 个 `qa.*` 工具、preset test-mode ok。
+- 全插件 **61 页**逐页 GUI 回归（Playwright + Chrome headless 1600×1000，截图 63 张存 `artifacts/ui-audit/after-v116-final/`，不入库）：`pageCount=61`、`noTitle=[]`、`overflow=[]`、`disabled=[]`（无禁用无原因按钮）、`placeholders=[]`（无裸占位）、`noSub=[]`、`errors=[]`（0 console error）；规划中页恰为 3 个（Web 探索测试、APP 设备工作台、环境与模拟），其余页面真实可用。
+- 终验截图复核：缺陷看板 4 列可见（待处理 1 / 处理中 0 / 已解决 0 / 已关闭 1，含 BUG-002、BUG-001 卡片与状态按钮）；追溯矩阵 KPI、三行（商品搜索 / 账号认证 / 未归属模块）、四档状态与筛选正常。
