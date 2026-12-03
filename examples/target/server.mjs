@@ -225,6 +225,36 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { total: orders.length, items: orders })
     }
 
+    // Prometheus 兼容桩（v1.15）：供「服务器数据采集」页面本地联调，按 PromQL 关键字生成确定性的合成序列。
+    if (route === 'GET /metrics/api/v1/query_range' || route === 'GET /metrics/api/v1/query') {
+      const expr = String(url.searchParams.get('query') ?? 'up')
+      const nowSec = Math.floor(Date.now() / 1000)
+      const end = Number(url.searchParams.get('end') ?? nowSec) || nowSec
+      const start = Number(url.searchParams.get('start') ?? end - 900) || end - 900
+      const step = Math.max(1, Number(url.searchParams.get('step') ?? 60) || 60)
+      const count = route.endsWith('query_range') ? Math.min(120, Math.max(1, Math.floor((end - start) / step) + 1)) : 1
+      const key = expr.toLowerCase()
+      const profile = key.includes('network') || key.includes('node_')
+        ? { base: 40, amp: 12, name: 'node_network_receive_bytes_total' }
+        : key.includes('mysql')
+          ? { base: 12, amp: 5, name: 'mysql_global_status_threads_connected' }
+          : key.includes('redis')
+            ? { base: 900, amp: 120, name: 'redis_commands_processed_total' }
+            : key.includes('up')
+              ? { base: 1, amp: 0, name: 'up' }
+              : { base: 100, amp: 20, name: 'custom_metric' }
+      const seriesCount = profile.amp === 0 ? 1 : 2
+      const result = Array.from({ length: seriesCount }, (_, seriesIndex) => {
+        const instance = seriesIndex === 0 ? 'A-host' : 'B-host'
+        const values = Array.from({ length: count }, (_, index) => {
+          const at = route.endsWith('query_range') ? start + index * step : end
+          const wave = profile.amp === 0 ? 1 : profile.base + profile.amp * Math.sin(index / 3.5 + seriesIndex * 1.7)
+          return [at, Number(wave.toFixed(2))]
+        })
+        return { metric: { __name__: profile.name, instance, job: 'muser-lab' }, values }
+      })
+      return json(res, 200, { status: 'success', data: { resultType: route.endsWith('query_range') ? 'matrix' : 'vector', result } })
+    }
     return json(res, 404, { code: 'NOT_FOUND', message: `无此路由：${route}` })
   } catch (error) {
     return json(res, 500, { code: 'INTERNAL', message: error instanceof Error ? error.message : String(error) })

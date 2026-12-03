@@ -20,6 +20,7 @@ import {
   perfScenarioSchema,
   perfDatasetSchema,
   perfPlanSchema,
+  perfCollectorSchema,
   deviceSchema,
   appScriptSchema,
   appFlowSchema,
@@ -51,8 +52,8 @@ export const settingSchema = z.object({
 
 export const domainSpec = {
   name: 'qa_suite',
-  version: 17,
-  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+  version: 18,
+  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
   layout: 'per-record' as const,
   tables: {
     projects: { valueSchema: projectSchema },
@@ -74,6 +75,7 @@ export const domainSpec = {
   perfscenarios: { valueSchema: perfScenarioSchema },
   perfdatasets: { valueSchema: perfDatasetSchema },
   perfplans: { valueSchema: perfPlanSchema },
+  perfcollectors: { valueSchema: perfCollectorSchema },
   devices: { valueSchema: deviceSchema },
   appscripts: { valueSchema: appScriptSchema },
   appflows: { valueSchema: appFlowSchema },

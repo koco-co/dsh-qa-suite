@@ -61,6 +61,7 @@ export const projectSchema = z.object({
     sql: z.number().int().nonnegative().default(0),
     pdata: z.number().int().nonnegative().default(0),
     pplan: z.number().int().nonnegative().default(0),
+    pcoll: z.number().int().nonnegative().default(0),
     aflow: z.number().int().nonnegative().default(0),
   }),
   ...meta,
@@ -401,6 +402,44 @@ export const perfPlanPatch = z.object({
   enabled: z.boolean().optional(),
 })
 export type PerfPlan = z.infer<typeof perfPlanSchema>
+
+/** 服务器数据采集面板（v1.15）：一条 PromQL 查询 + 展示单位/分类，保存后可复用。 */
+export const PERF_PANEL_CATEGORY = z.enum(['network', 'mysql', 'redis', 'custom'])
+export const perfCollectorPanelSchema = z.object({
+  id: z.string().regex(/^PANEL-\d{3,}$/),
+  name: z.string().trim().min(1).max(120),
+  expr: z.string().trim().min(1).max(2_000),
+  category: PERF_PANEL_CATEGORY.default('custom'),
+  unit: z.string().max(40).default(''),
+})
+export type PerfCollectorPanel = z.infer<typeof perfCollectorPanelSchema>
+
+/**
+ * 服务器数据采集器（v1.15）：Prometheus 兼容 HTTP 数据源（/api/v1/query_range）。
+ * 只允许回环地址（与接口/压测一致）；本机可用 examples/target 的 /metrics 桩验证链路。
+ */
+export const perfCollectorSchema = z.object({
+  id: z.string().regex(/^PCOLL-\d{3,}$/),
+  projectId: z.string().regex(/^PROJ-\d{3,}$/).nullable().default(null),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).default(''),
+  baseUrl: z.string().trim().min(1).max(1_000),
+  panels: z.array(perfCollectorPanelSchema).max(12).default([]),
+  meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
+})
+export const perfCollectorCreate = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).optional(),
+  baseUrl: z.string().trim().min(1).max(1_000),
+})
+export const perfCollectorPatch = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().max(500).optional(),
+  baseUrl: z.string().trim().min(1).max(1_000).optional(),
+  panels: z.array(perfCollectorPanelSchema).max(12).optional(),
+})
+export type PerfCollector = z.infer<typeof perfCollectorSchema>
+
 
 /** 单次压测汇总（写入 Run.perf）。分位数与逐秒序列为 v1.9 新增，全部 optional 以兼容旧运行记录。 */
 export const perfSeriesPointSchema = z.object({
@@ -1224,7 +1263,7 @@ export function formatId(
   prefix:
     | 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN'
     | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW'
-    | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'AFLOW',
+    | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'PCOLL' | 'AFLOW',
   n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }

@@ -47,6 +47,8 @@ import {
   perfDatasetPatch,
   perfPlanCreate,
   perfPlanPatch,
+  perfCollectorCreate,
+  perfCollectorPatch,
   deviceCreate,
   devicePatch,
   appScriptCreate,
@@ -99,6 +101,7 @@ import {
   type PerfResult,
   type PerfDataset,
   type PerfPlan,
+  type PerfCollector,
   type DeviceRecord,
   type AppScript,
   type AppFlow,
@@ -254,12 +257,12 @@ type DomainFacility = {
 type CounterKind =
   | 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
   | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow' | 'perf' | 'device' | 'app' | 'exp' | 'sql'
-  | 'pdata' | 'pplan' | 'aflow'
+  | 'pdata' | 'pplan' | 'pcoll' | 'aflow'
 
 const PREFIX: Record<
   CounterKind,
   'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'
-  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'AFLOW'
+  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'PCOLL' | 'AFLOW'
 > = {
   doc: 'DOC',
   tp: 'TP',
@@ -285,6 +288,7 @@ const PREFIX: Record<
   sql: 'SQL',
   pdata: 'PDATA',
   pplan: 'PPLAN',
+  pcoll: 'PCOLL',
   aflow: 'AFLOW',
 }
 
@@ -585,7 +589,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     name: '演示项目',
     counters: {
       doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, aflow: 0,
+      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, pcoll: 0, aflow: 0,
     },
     createdAt: at,
     updatedAt: at,
@@ -1657,6 +1661,9 @@ export function apply(ctx: {
               sqlSnippets: domain.table<SqlSnippet>('sqlsnippets').size,
               webFlows: domain.table<WebFlow>('webflows').size,
               perfScenarios: domain.table<PerfScenario>('perfscenarios').size,
+              perfDatasets: domain.table<PerfDataset>('perfdatasets').size,
+              perfPlans: domain.table<PerfPlan>('perfplans').size,
+              perfCollectors: domain.table<PerfCollector>('perfcollectors').size,
               devices: domain.table<DeviceRecord>('devices').size,
               appScripts: domain.table<AppScript>('appscripts').size,
               appFlows: domain.table<AppFlow>('appflows').size,
@@ -1666,7 +1673,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.14.0',
+        version: '1.15.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1906,6 +1913,10 @@ export function apply(ctx: {
           'GET|POST /qa/api/perf/plans',
           'GET|PATCH|DELETE /qa/api/perf/plans/:id',
           'POST /qa/api/perf/plans/:id/run',
+          'GET|POST /qa/api/perf/collectors',
+          'GET|PATCH|DELETE /qa/api/perf/collectors/:id',
+          'POST /qa/api/perf/collectors/:id/query',
+          'POST /qa/api/perf/collectors/:id/test',
           'GET|POST /qa/api/devices',
           'GET /qa/api/devices/detect',
           'GET|PATCH|DELETE /qa/api/devices/:id',
@@ -2298,7 +2309,7 @@ export function apply(ctx: {
         name: input.data.name,
         counters: {
           doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, aflow: 0,
+          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, pcoll: 0, aflow: 0,
         },
         createdAt: at,
         updatedAt: at,
@@ -3849,6 +3860,183 @@ export function apply(ctx: {
         await tableOf<PerfPlan>('perfplans').put(planId, updated)
         send(res, 200, { ok: true, run: executed.run, result: executed.result, item: updated })
         return
+      }
+    }
+
+    /* ---------------- 服务器数据采集（v1.15）：Prometheus 兼容 HTTP 查询 ---------------- */
+
+    const listPerfCollectors = async (): Promise<PerfCollector[]> => {
+      const rows: PerfCollector[] = []
+      for await (const [, item] of tableOf<PerfCollector>('perfcollectors').entries()) rows.push(item)
+      return rows.sort((a, b) => a.id.localeCompare(b.id))
+    }
+
+    const collectorUrl = (raw: string): URL => {
+      try {
+        return assertUrlAllowed(raw)
+      } catch (error) {
+        throw new HttpError(422, `采集器地址不可用：${errorText(error)}`)
+      }
+    }
+
+    interface PromPoint { t: number; v: number }
+    interface PromSeries { metric: Record<string, string>; points: PromPoint[] }
+
+    const promValue = (value: unknown): PromPoint | null => {
+      if (!Array.isArray(value) || value.length < 2) return null
+      const t = Number(value[0])
+      const v = Number(value[1])
+      if (!Number.isFinite(t) || !Number.isFinite(v)) return null
+      return { t, v }
+    }
+
+    const normalizePromResult = (payload: unknown): PromSeries[] => {
+      const body = payload as { status?: string; error?: string; data?: { resultType?: string; result?: unknown[] } }
+      if (!body || body.status !== 'success') throw new HttpError(424, `采集器返回失败：${body?.error ?? '未知错误'}`)
+      const result = Array.isArray(body.data?.result) ? body.data?.result ?? [] : []
+      const series: PromSeries[] = []
+      for (const raw of result) {
+        const item = raw as { metric?: Record<string, string>; values?: unknown[]; value?: unknown }
+        const points: PromPoint[] = []
+        if (Array.isArray(item.values)) {
+          for (const point of item.values) {
+            const parsed = promValue(point)
+            if (parsed) points.push(parsed)
+          }
+        } else {
+          const parsed = promValue(item.value)
+          if (parsed) points.push(parsed)
+        }
+        if (points.length > 0) series.push({ metric: item.metric ?? {}, points })
+      }
+      return series.slice(0, 8)
+    }
+
+    interface PromStats { count: number; min: number; max: number; avg: number; last: number }
+
+    const queryPrometheus = async (
+      collector: PerfCollector,
+      expr: string,
+      rangeSeconds: number,
+      stepSeconds: number,
+    ): Promise<{ series: PromSeries[]; stats: PromStats; query: { expr: string; start: number; end: number; step: number } }> => {
+      const base = collectorUrl(collector.baseUrl)
+      const url = new URL(base.toString().replace(/\/+$/, '') + '/api/v1/query_range')
+      const end = Math.floor(Date.now() / 1000)
+      const start = end - rangeSeconds
+      url.searchParams.set('query', expr)
+      url.searchParams.set('start', String(start))
+      url.searchParams.set('end', String(end))
+      url.searchParams.set('step', String(stepSeconds))
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 6_000)
+      let payload: unknown
+      try {
+        const response = await fetch(url, { signal: controller.signal })
+        if (!response.ok) throw new HttpError(424, `采集器返回 HTTP ${response.status}`)
+        payload = await response.json()
+      } catch (error) {
+        if (error instanceof HttpError) throw error
+        throw new HttpError(424, `采集器查询失败：${errorText(error)}`)
+      } finally {
+        clearTimeout(timer)
+      }
+      const series = normalizePromResult(payload)
+      const values = series.flatMap((item) => item.points.map((point) => point.v))
+      const stats: PromStats = values.length > 0
+        ? {
+            count: values.length,
+            min: Math.min(...values),
+            max: Math.max(...values),
+            avg: values.reduce((sum, item) => sum + item, 0) / values.length,
+            last: values[values.length - 1] ?? 0,
+          }
+        : { count: 0, min: 0, max: 0, avg: 0, last: 0 }
+      return { series, stats, query: { expr, start, end, step: stepSeconds } }
+    }
+
+    const readQueryParams = (body: Record<string, unknown>): { expr: string; rangeSeconds: number; stepSeconds: number } => {
+      const expr = typeof body.expr === 'string' ? body.expr.trim() : ''
+      if (!expr || expr.length > 2_000) throw new HttpError(422, 'PromQL 表达式不能为空且不超过 2000 字符')
+      const range = Number(body.rangeSeconds ?? 900)
+      const step = Number(body.stepSeconds ?? 60)
+      if (!Number.isFinite(range) || range < 60 || range > 86_400) throw new HttpError(422, '时间范围需在 60–86400 秒之间')
+      if (!Number.isFinite(step) || step < 5 || step > 3_600) throw new HttpError(422, '步长需在 5–3600 秒之间')
+      return { expr, rangeSeconds: Math.round(range), stepSeconds: Math.round(step) }
+    }
+
+    if (method === 'GET' && path === '/qa/api/perf/collectors') {
+      send(res, 200, { ok: true, items: await listPerfCollectors() })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/perf/collectors') {
+      const input = perfCollectorCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      collectorUrl(input.data.baseUrl)
+      const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'pcoll')
+      const at = nowIso()
+      const collector: PerfCollector = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        name: input.data.name,
+        description: input.data.description ?? '',
+        baseUrl: input.data.baseUrl,
+        panels: [],
+        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+      }
+      await tableOf<PerfCollector>('perfcollectors').put(id, collector)
+      send(res, 201, { ok: true, item: collector })
+      return
+    }
+
+    {
+      const collectorMatch = /^\/qa\/api\/perf\/collectors\/([^/]+)(?:\/(query|test))?$/.exec(path)
+      if (collectorMatch) {
+        const collectorId = decodeURIComponent(collectorMatch[1])
+        const action = collectorMatch[2] ?? ''
+        const table = tableOf<PerfCollector>('perfcollectors')
+        const existing = (await table.get(collectorId)) ?? null
+        if (!existing) throw new HttpError(404, `性能采集器不存在：${collectorId}`)
+        if (method === 'POST' && action === 'query') {
+          const params = readQueryParams((await readJson(req)) as Record<string, unknown>)
+          const result = await queryPrometheus(existing, params.expr, params.rangeSeconds, params.stepSeconds)
+          send(res, 200, { ok: true, collectorId, fetchedAt: nowIso(), ...result })
+          return
+        }
+        if (method === 'POST' && action === 'test') {
+          const startedAt = Date.now()
+          const result = await queryPrometheus(existing, 'up', 300, 60)
+          send(res, 200, { ok: true, collectorId, latencyMs: Date.now() - startedAt, samples: result.stats.count, series: result.series.length })
+          return
+        }
+        if (action) throw new HttpError(404, '未知的采集器操作')
+        if (method === 'GET') {
+          send(res, 200, { ok: true, item: existing })
+          return
+        }
+        if (method === 'PATCH') {
+          const input = perfCollectorPatch.safeParse(await readJson(req))
+          if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+          if (input.data.baseUrl) collectorUrl(input.data.baseUrl)
+          const updated: PerfCollector = {
+            ...existing,
+            ...(input.data.name !== undefined ? { name: input.data.name } : {}),
+            ...(input.data.description !== undefined ? { description: input.data.description } : {}),
+            ...(input.data.baseUrl !== undefined ? { baseUrl: input.data.baseUrl } : {}),
+            ...(input.data.panels !== undefined ? { panels: input.data.panels } : {}),
+            meta: { ...existing.meta, updatedAt: nowIso() },
+          }
+          await table.put(collectorId, updated)
+          send(res, 200, { ok: true, item: updated })
+          return
+        }
+        if (method === 'DELETE') {
+          await table.delete?.(collectorId)
+          send(res, 200, { ok: true })
+          return
+        }
+        throw new HttpError(404, '未知的采集器路由')
       }
     }
 
