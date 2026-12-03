@@ -1020,7 +1020,7 @@ window.__ModuleLoader__.load({
     .qa-search-wrap { position:relative; display:inline-flex; align-items:center; min-width:0; }
     .qa-search-wrap-grow { flex:1 1 220px; min-width:160px; }
     .qa-search-ico { position:absolute; left:11px; color:var(--dsw-alias-label-tertiary,#91888b); pointer-events:none; z-index:1; }
-    .qa-search-input { padding-left:32px !important; width:100%; box-sizing:border-box; }
+    .qa-search-input { padding-left:32px !important; width:100%; box-sizing:border-box; height:34px; border-radius:var(--dsw-radius-md,12px); border:.5px solid var(--dsw-alias-border-l4,#d9dde3); background:var(--dsw-alias-bg-layer-1,#fff); font-size:13px; color:var(--dsw-alias-label-primary,#161616); }
 
     /* DSH 风格 Tooltip（简洁文案 + 无底色纯 i 图标，悬停展开详细说明） */
     .qa-info-tip { position:relative; display:inline-flex; align-items:center; vertical-align:middle; margin-left:5px; outline:none; }
