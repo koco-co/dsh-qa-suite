@@ -15,6 +15,7 @@
 | [product/report-v1.13.md](product/report-v1.13.md) | v1.13.0 交付报告：压测数据集、数据驱动压测、压测计划与验证证据 | 已交付（2026-12-03） |
 | [product/report-v1.14.md](product/report-v1.14.md) | v1.14.0 交付报告：APP 公共流程、串行套件、批量回归/报告/覆盖只读页与验证证据 | 已交付（2026-12-03） |
 | [product/report-v1.15.md](product/report-v1.15.md) | v1.15.0 交付报告：服务器数据采集（Prometheus 兼容 HTTP 数据源）、PromQL 面板与性能概览迷你曲线 | 已交付（2026-12-03） |
+| [product/report-v1.16.md](product/report-v1.16.md) | v1.16.0 交付报告：追溯矩阵（模块矩阵/用例追溯）、缺陷看板视图、跨页接口动作与验证证据 | 已交付（2026-12-03） |
 | [architecture/overview.md](architecture/overview.md) | 插件架构、数据流、执行引擎、AI 集成 | 已确认（Round 3，2026-12-02；M3/M4 增补 ADR-0017~0022） |
 | [architecture/data-model.md](architecture/data-model.md) | 实体、字段、状态机、存储映射 | 已确认（2026-12-02 评审；M3/M4 增补 §3.8.1/§10、域 v8） |
 | [DETAIL.md](DETAIL.md) | 插件包详情页（DSH 注册表 `meta.detail` 引用） | 持续维护 |

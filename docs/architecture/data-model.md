@@ -653,3 +653,10 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - 本地验证桩：`examples/target/server.mjs` 提供 `GET /metrics/api/v1/query_range` 与 `GET /metrics/api/v1/query`，按 query 关键字生成确定性合成序列（network 约 40、mysql 约 12、redis 约 900、up=1）。
 - 页面：性能 → 服务器数据采集（采集器 CRUD、PromQL 查询、SVG 折线、面板保存/运行/删除）；性能概览 KPI 与底部采集器迷你曲线改为真实数据；无采集器时诚实空态 + 新建入口。
 - 版本 `1.15.0`；client smoke 799 断言、host smoke v1.15 段（CRUD/连接测试/查询/非白名单 422/面板）；真实宿主 GUI 全流程 0 console error。
+
+## 40. v1.16 追溯矩阵与缺陷看板（无表结构变化）
+
+- v1.16 为纯 client 派生视图：追溯矩阵由 docs / functionmodules / businessrules / testpoints / cases 五个既有集合按 `moduleId` 与 `testPointId` 关联计算，不新增集合、不写库；缺陷看板直接复用 `defects` 集合与既有状态机（open/in_progress/resolved/closed）。
+- 存储域仍为 **v18**（compatibleVersions 1–17），表结构未变；跨页动作 `api:open-interface` 通过 client CustomEvent 携带 `{ interfaceId }`，不落库。
+- 版本 `1.16.0`；client smoke **817 断言**、host smoke 全段通过；真实宿主 GUI 缺陷看板 4 列/追溯矩阵 3 行（含未归属模块）/用例追溯 38 行/跨页接口抽屉，0 console error。
+

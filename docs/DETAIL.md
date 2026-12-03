@@ -16,7 +16,7 @@ APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理 / 设置，�
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（v1.15.0：服务器数据采集 Prometheus 兼容 + APP 本地五页 + 压测数据集/计划 + 公共 SQL + UI 对齐 DSH 原生 + 7 模块真实可用）
+## 当前状态（v1.16.0：追溯矩阵与缺陷看板 + 服务器数据采集 Prometheus 兼容 + APP 本地五页 + 压测数据集/计划 + 公共 SQL + UI 对齐 DSH 原生 + 7 模块真实可用）
 
 - 宿主侧打开 `qa_suite` 存储域（`storageDomain` v18，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
@@ -208,6 +208,14 @@ APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理 / 设置，�
 - 串行套件复用既有 `suites` 表：`Suite.kind` 增 `app`，新增 `appScriptIds: APP-###[]`（最多 20）；创建/更新时校验脚本存在（404「APP 脚本不存在」）；执行接口明确返回 422「APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）」，不伪造执行与运行记录。
 - 页面：APP 公共流程（CRUD + 查看/复制 + 空态 CTA）、APP 串行套件（勾选脚本编排、脚本顺序查看、执行按钮禁用并标注 v2）、批量回归（按 APP 套件派生回归批次/在线设备/待接入状态）、测试报告（资产就绪度 + 「APP 尚无执行记录」诚实空态）、功能覆盖（按 Android/iOS 平台统计脚本与套件编排覆盖率，执行覆盖标注 v2）；仅设备工作台、环境与模拟保留规划中页。
 - 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（client smoke **794 断言**、host smoke 含 v1.14 段：公共流程 CRUD、app 套件创建/引用校验 404/执行 422）全绿；真实宿主 GUI 走通 新建 APP 脚本 → 新建公共流程 → 串行套件勾选脚本 → 批量回归 → 测试报告诚实空态 → 功能覆盖；0 console error；版本 1.14.0。
+
+## v1.16.0（2026-12-03，追溯矩阵与缺陷看板）
+
+- 项目测试管理新增「追溯矩阵」页（只读派生）：模块矩阵把 需求文档 → 功能模块 → 业务规则 / 测试点 / 测试用例 串成一行，KPI 展示测试点关联用例、缺测试设计模块、用例关联测试点覆盖率；追溯状态分 complete（完整）/ partial（部分）/ missing（缺测试点或缺用例）/ no-design（无测试设计）四档；「用例追溯」tab 逐条列出 38 条用例的测试点/接口/节点流，并支持「查看接口」跨页打开接口详情抽屉。
+- 缺陷管理新增「列表视图 / 看板视图」切换：看板按 待处理 / 处理中 / 已解决 / 已关闭 四列展示缺陷卡片（严重级徽标、标题、指派、关联运行、更新时间、详情与合法状态流转按钮），点击卡片或标题打开缺陷详情抽屉；列表视图与新手指引保持不变。
+- 复用并扩展 v1.11 跨页动作桥：`requestPageAction('api','interfaces','api:open-interface',{ interfaceId })` 携带 payload，接口管理页用 `usePageAction` 消费后直接打开对应接口的详情抽屉。
+- 无存储域变更（域仍 **v18**、表结构不变），纯 client 派生视图，不新增运行时依赖；全插件规划中页仍为 3 个（APP 设备工作台/环境与模拟 + Web 探索测试）。
+- 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（client smoke **817 断言**、host smoke 全段含 v1.16 检查）全绿；真实宿主 GUI（Playwright，截图 `artifacts/ui-audit/after-v116/`）验证缺陷看板 4 列/2 卡片/详情抽屉、追溯矩阵 3 行（含未归属模块）/KPI/8 列表头、用例追溯 38 行/9 列表头、跨页接口抽屉，全程 0 console error；版本 1.16.0。
 
 ## v1.15.0（2026-12-03，服务器数据采集 Prometheus 兼容）
 
