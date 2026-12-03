@@ -130,6 +130,14 @@ export function createScenarioModule(kit: ClientKit) {
   /** 与 host 的 scenarioStepInput 上限一致（steps.max(30)）。 */
   const MAX_SCENARIO_STEPS = 30
 
+  function MethodPill({ method }: { method: string }): JSX.Element {
+    const upper = String(method || 'GET').toUpperCase()
+    const key = upper === 'FIX' || upper === 'WAIT' || upper === 'GET' || upper === 'POST' || upper === 'PUT' || upper === 'PATCH' || upper === 'DELETE'
+      ? upper.toLowerCase()
+      : 'wait'
+    return h('span', { className: `qa-method-pill qa-method-${key}` }, upper)
+  }
+
   const scenarioRunUrl = (scenarioId: string): string => `scenario://${scenarioId}`
 
   const runsOfScenario = (runs: ScenarioRunRecord[], scenarioId: string): ScenarioRunRecord[] =>
@@ -596,17 +604,31 @@ export function createScenarioModule(kit: ClientKit) {
       : false
 
     const [nameError, setNameError] = useState('')
+    const [editorTab, setEditorTab] = useState<'flow' | 'config' | 'runs'>(props.scenarioId ? 'flow' : 'config')
+    const duplicateStep = (index: number): void => {
+      setSteps((prev) => {
+        if (prev.length >= MAX_SCENARIO_STEPS) return prev
+        const target = prev[index]
+        if (!target) return prev
+        const copy: StepDraft = { ...target, name: target.name ? `${target.name}（副本）` : '' }
+        const next = prev.slice()
+        next.splice(index + 1, 0, copy)
+        return next
+      })
+    }
     const save = async (): Promise<void> => {
       setError(null)
       setMessage(null)
       setNameError('')
       const trimmedName = name.trim()
       if (!trimmedName) {
+        setEditorTab('config')
         setNameError('请填写节点流名称')
         return
       }
       for (let index = 0; index < steps.length; index += 1) {
         if (steps[index].kind === 'request' && !steps[index].interfaceId) {
+          setEditorTab('flow')
           setError(`第 ${index + 1} 步是调用接口，请选择接口。`)
           return
         }
@@ -675,7 +697,10 @@ export function createScenarioModule(kit: ClientKit) {
     }
 
     const apiItems = apis.data?.items ?? []
+    const apiMap = new Map<string, ApiItem>(apiItems.map((item) => [item.id, item]))
     const envItems = envs.data?.items ?? []
+    const fixtureItems = fixtures.data?.items ?? []
+    const activeFixture = fixtureId ? fixtureItems.find((f) => f.id === fixtureId) ?? null : null
     const historyRuns = runs.data?.items ?? []
     const envName = (id: string | null | undefined): string => {
       if (!id) return '—'
@@ -712,167 +737,231 @@ export function createScenarioModule(kit: ClientKit) {
             React.Fragment,
             null,
             h(
-              DrawerSection,
-              { title: '基本信息' },
+              'div',
+              { className: 'qa-tabs', role: 'tablist', style: { marginBottom: 4 } },
               h(
-                Field,
-                { label: '名称' },
-                h('input', {
-                  className: `qa-input${nameError ? ' qa-input-err' : ''}`,
-                  value: name,
-                  maxLength: 120,
-                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setName(event.target.value); if (nameError) setNameError('') },
-                  placeholder: '例如：登录后修改收货地址',
-                }),
-                nameError ? h('div', { className: 'qa-field-err' }, nameError) : null,
+                'button',
+                { type: 'button', role: 'tab', 'aria-selected': editorTab === 'config', className: `qa-tab${editorTab === 'config' ? ' qa-tab-active' : ''}`, onClick: () => setEditorTab('config') },
+                '用例配置',
               ),
               h(
-                Field,
-                { label: '说明（可选）' },
-                h('textarea', { value: description, maxLength: 2000, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(event.target.value), placeholder: '节点流用途 / 前置条件…' }),
+                'button',
+                { type: 'button', role: 'tab', 'aria-selected': editorTab === 'flow', className: `qa-tab${editorTab === 'flow' ? ' qa-tab-active' : ''}`, onClick: () => setEditorTab('flow') },
+                `节点流（${steps.length}）`,
               ),
               h(
-                Field,
-                { label: '测试夹具（可选）' },
-                h(
-                  QaSelect,
-                  { value: fixtureId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setFixtureId(event.target.value), 'aria-label': '测试夹具' },
-                  h('option', { value: '' }, '不使用夹具'),
-                  (fixtures.data?.items ?? []).map((fixture) => h('option', { key: fixture.id, value: fixture.id }, `${fixture.id} ${fixture.name}`)),
-                ),
+                'button',
+                { type: 'button', role: 'tab', 'aria-selected': editorTab === 'runs', className: `qa-tab${editorTab === 'runs' ? ' qa-tab-active' : ''}`, onClick: () => setEditorTab('runs') },
+                `运行记录（${historyRuns.length}）`,
               ),
             ),
-            h(
-              DrawerSection,
-              { title: `步骤（${steps.length}）` },
-              steps.length === 0
-                ? h('div', { className: 'qa-hint' }, '还没有步骤，点「添加步骤」开始编排。')
-                : h(
-                    'div',
-                    { className: 'qa-stack' },
-                    steps.map((step, index) =>
-                      h(
-                        'div',
-                        { key: index, className: 'qa-step-editor' },
-                        h(
-                          'div',
-                          { className: 'qa-step-editor-head' },
-                          h('span', { className: 'qa-flow-node' }, `N${index + 1}`),
-                          h(
-                            QaSelect,
-                            {
-                              value: step.kind,
-                              onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
-                                updateStep(index, { kind: event.target.value === 'wait' ? 'wait' : 'request' }),
-                              'aria-label': `第 ${index + 1} 步类型`,
-                            },
-                            h('option', { value: 'request' }, '调用接口'),
-                            h('option', { value: 'wait' }, '等待'),
-                          ),
-                          h(
-                            'div',
-                            { className: 'qa-flow-actions' },
-                            h('button', { type: 'button', className: 'qa-btn', disabled: index === 0, onClick: () => moveStep(index, -1) }, '上移'),
-                            h('button', { type: 'button', className: 'qa-btn', disabled: index === steps.length - 1, onClick: () => moveStep(index, 1) }, '下移'),
-                            h('button', { type: 'button', className: 'qa-btn', onClick: () => removeStep(index) }, '删除'),
-                          ),
-                        ),
-                        step.kind === 'request'
-                          ? h(
-                              'div',
-                              { className: 'qa-step-grid' },
-                              h(
-                                Field,
-                                { label: '接口' },
-                                h(
-                                  QaSelect,
-                                  {
-                                    value: step.interfaceId,
-                                    onChange: (event: React.ChangeEvent<HTMLSelectElement>) => updateStep(index, { interfaceId: event.target.value }),
-                                    'aria-label': `第 ${index + 1} 步接口`,
-                                  },
-                                  h('option', { value: '' }, apiItems.length > 0 ? '选择接口…' : '还没有接口'),
-                                  apiItems.map((api) => h('option', { key: api.id, value: api.id }, `${api.method} ${api.path}`)),
-                                ),
-                              ),
-                              h(
-                                Field,
-                                { label: '步骤名（可空，留空自动）' },
-                                h('input', {
-                                  value: step.name,
-                                  maxLength: 120,
-                                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => updateStep(index, { name: event.target.value }),
-                                  placeholder: '例如：前置 用户登录',
-                                }),
-                              ),
-                            )
-                          : h(
-                              Field,
-                              { label: '等待毫秒（0–10000）' },
-                              h('input', {
-                                type: 'number',
-                                min: 0,
-                                max: WAIT_MAX_MS,
-                                step: 100,
-                                value: step.waitMs,
-                                onChange: (event: React.ChangeEvent<HTMLInputElement>) => updateStep(index, { waitMs: event.target.value }),
-                                'aria-label': `第 ${index + 1} 步等待毫秒`,
-                              }),
-                            ),
-                        step.kind === 'request' && apiItems.length === 0
-                          ? h('div', { className: 'qa-hint' }, '还没有接口，先去「接口资产 → 接口管理」导入或登记接口。')
-                          : null,
-                      ),
+            editorTab === 'config'
+              ? h(
+                  DrawerSection,
+                  { title: '基本信息' },
+                  h(
+                    Field,
+                    { label: '名称' },
+                    h('input', {
+                      className: `qa-input${nameError ? ' qa-input-err' : ''}`,
+                      value: name,
+                      maxLength: 120,
+                      onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setName(event.target.value); if (nameError) setNameError('') },
+                      placeholder: '例如：登录后修改收货地址',
+                    }),
+                    nameError ? h('div', { className: 'qa-field-err' }, nameError) : null,
+                  ),
+                  h(
+                    Field,
+                    { label: '说明（可选）' },
+                    h('textarea', { value: description, maxLength: 2000, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(event.target.value), placeholder: '节点流用途 / 前置条件…' }),
+                  ),
+                  h(
+                    Field,
+                    { label: '测试夹具（可选）' },
+                    h(
+                      QaSelect,
+                      { value: fixtureId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setFixtureId(event.target.value), 'aria-label': '测试夹具' },
+                      h('option', { value: '' }, '不使用夹具'),
+                      fixtureItems.map((fixture) => h('option', { key: fixture.id, value: fixture.id }, `${fixture.id} ${fixture.name}`)),
                     ),
                   ),
-              h(
-                'div',
-                { className: 'qa-row' },
-                h(
-                  'button',
-                  { type: 'button', className: 'qa-btn', disabled: steps.length >= MAX_SCENARIO_STEPS, onClick: addStep },
-                  '添加步骤',
-                ),
-                h('span', { className: 'qa-hint' }, `步骤按 N1、N2… 顺序串行执行（最多 ${MAX_SCENARIO_STEPS} 个）。`),
-              ),
-            ),
-            h(
-              DrawerSection,
-              { title: '执行' },
-              current
-                ? h(
-                    React.Fragment,
-                    null,
-                    envItems.length === 0 ? h('div', { className: 'qa-hint' }, '还没有测试环境，先去「执行分析 → 测试环境」创建一个。') : null,
+                )
+              : null,
+            editorTab === 'flow'
+              ? h(
+                  React.Fragment,
+                  null,
+                  current
+                    ? h(
+                        DrawerSection,
+                        { title: '快速调试' },
+                        envItems.length === 0 ? h('div', { className: 'qa-hint' }, '还没有测试环境，先去「执行分析 → 测试环境」创建一个。') : null,
+                        h(
+                          'div',
+                          { className: 'qa-row', style: { alignItems: 'flex-end' } },
+                          h(
+                            Field,
+                            { label: '执行环境' },
+                            h(
+                              QaSelect,
+                              { value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value), 'aria-label': '执行环境' },
+                              h('option', { value: '' }, '选择执行环境…'),
+                              envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} ${env.name}`)),
+                            ),
+                          ),
+                          h(
+                            'button',
+                            { type: 'button', className: 'qa-btn qa-btn-primary', disabled: running || !environmentId || dirty, onClick: () => { void execute() } },
+                            running ? '执行中…' : outcome ? '再次执行' : '运行节点流',
+                          ),
+                        ),
+                        dirty
+                          ? h('div', { className: 'qa-hint' }, '检测到未保存修改，请先点击底部「保存」后再执行。')
+                          : h('div', { className: 'qa-hint' }, '按节点顺序串行执行，失败即停，变量以 {{name}} 自动传递。'),
+                      )
+                    : null,
+                  h(
+                    DrawerSection,
+                    { title: `步骤编排（${steps.length}）` },
+                    activeFixture
+                      ? h(
+                          React.Fragment,
+                          null,
+                          h(
+                            'div',
+                            { className: 'qa-fixture-card' },
+                            h(
+                              'div',
+                              { className: 'qa-row', style: { alignItems: 'center', gap: 8 } },
+                              h(MethodPill, { method: 'FIX' }),
+                              h('strong', { style: { fontSize: 13 } }, `${activeFixture.id} ${activeFixture.name}`),
+                              h('span', { className: 'qa-hint' }, `前置夹具（${Array.isArray(activeFixture.steps) ? activeFixture.steps.length : 0} 步）`),
+                            ),
+                            h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => setEditorTab('config') }, '切换夹具'),
+                          ),
+                          steps.length > 0 ? h('div', { className: 'qa-flow-connector' }, '↓') : null,
+                        )
+                      : null,
+                    steps.length === 0
+                      ? h('div', { className: 'qa-hint' }, '还没有步骤，点击「添加步骤」开始编排。')
+                      : h(
+                          'div',
+                          { className: 'qa-stack', style: { gap: 0 } },
+                          steps.map((step, index) => {
+                            const boundApi = step.kind === 'request' && step.interfaceId ? apiMap.get(step.interfaceId) : null
+                            return h(
+                              React.Fragment,
+                              { key: index },
+                              h(
+                                'div',
+                                { className: 'qa-step-editor' },
+                                h(
+                                  'div',
+                                  { className: 'qa-step-editor-head' },
+                                  h('span', { className: 'qa-flow-node' }, `N${index + 1}`),
+                                  h(MethodPill, { method: step.kind === 'wait' ? 'WAIT' : boundApi?.method ?? 'REQ' }),
+                                  boundApi
+                                    ? h('span', { className: 'qa-mono qa-hint qa-ellipsis', style: { maxWidth: 200 }, title: boundApi.path }, boundApi.path)
+                                    : null,
+                                  h(
+                                    QaSelect,
+                                    {
+                                      value: step.kind,
+                                      onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
+                                        updateStep(index, { kind: event.target.value === 'wait' ? 'wait' : 'request' }),
+                                      'aria-label': `第 ${index + 1} 步类型`,
+                                    },
+                                    h('option', { value: 'request' }, '调用接口'),
+                                    h('option', { value: 'wait' }, '等待'),
+                                  ),
+                                  h(
+                                    'div',
+                                    { className: 'qa-flow-actions' },
+                                    h('button', { type: 'button', className: 'qa-btn', disabled: steps.length >= MAX_SCENARIO_STEPS, onClick: () => duplicateStep(index) }, '复制'),
+                                    h('button', { type: 'button', className: 'qa-btn', disabled: index === 0, onClick: () => moveStep(index, -1) }, '上移'),
+                                    h('button', { type: 'button', className: 'qa-btn', disabled: index === steps.length - 1, onClick: () => moveStep(index, 1) }, '下移'),
+                                    h('button', { type: 'button', className: 'qa-btn', onClick: () => removeStep(index) }, '删除'),
+                                  ),
+                                ),
+                                step.kind === 'request'
+                                  ? h(
+                                      'div',
+                                      { className: 'qa-step-grid' },
+                                      h(
+                                        Field,
+                                        { label: '接口' },
+                                        h(
+                                          QaSelect,
+                                          {
+                                            value: step.interfaceId,
+                                            onChange: (event: React.ChangeEvent<HTMLSelectElement>) => updateStep(index, { interfaceId: event.target.value }),
+                                            'aria-label': `第 ${index + 1} 步接口`,
+                                          },
+                                          h('option', { value: '' }, apiItems.length > 0 ? '选择接口…' : '还没有接口'),
+                                          apiItems.map((api) => h('option', { key: api.id, value: api.id }, `${api.method} ${api.path}`)),
+                                        ),
+                                      ),
+                                      h(
+                                        Field,
+                                        { label: '步骤名（可空，留空自动）' },
+                                        h('input', {
+                                          value: step.name,
+                                          maxLength: 120,
+                                          onChange: (event: React.ChangeEvent<HTMLInputElement>) => updateStep(index, { name: event.target.value }),
+                                          placeholder: '例如：前置 用户登录',
+                                        }),
+                                      ),
+                                    )
+                                  : h(
+                                      Field,
+                                      { label: '等待毫秒（0–10000）' },
+                                      h('input', {
+                                        type: 'number',
+                                        min: 0,
+                                        max: WAIT_MAX_MS,
+                                        step: 100,
+                                        value: step.waitMs,
+                                        onChange: (event: React.ChangeEvent<HTMLInputElement>) => updateStep(index, { waitMs: event.target.value }),
+                                        'aria-label': `第 ${index + 1} 步等待毫秒`,
+                                      }),
+                                    ),
+                                step.kind === 'request' && apiItems.length === 0
+                                  ? h('div', { className: 'qa-hint' }, '还没有接口，先去「接口资产 → 接口管理」导入或登记接口。')
+                                  : null,
+                              ),
+                              index < steps.length - 1 ? h('div', { className: 'qa-flow-connector' }, '↓') : null,
+                            )
+                          }),
+                        ),
                     h(
                       'div',
-                      { className: 'qa-row', style: { alignItems: 'flex-end' } },
-                      h(
-                        Field,
-                        { label: '执行环境' },
-                        h(
-                          QaSelect,
-                          { value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value), 'aria-label': '执行环境' },
-                          h('option', { value: '' }, '选择执行环境…'),
-                          envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} ${env.name}`)),
-                        ),
-                      ),
+                      { className: 'qa-row', style: { marginTop: 10 } },
                       h(
                         'button',
-                        { type: 'button', className: 'qa-btn qa-btn-primary', disabled: running || !environmentId || dirty, onClick: () => { void execute() } },
-                        running ? '执行中…' : outcome ? '再次执行' : '执行',
+                        { type: 'button', className: 'qa-btn', disabled: steps.length >= MAX_SCENARIO_STEPS, onClick: addStep },
+                        '添加步骤',
                       ),
+                      h('span', { className: 'qa-hint' }, `步骤按 N1、N2… 顺序串行执行（最多 ${MAX_SCENARIO_STEPS} 个）。`),
                     ),
-                    dirty
-                      ? h('div', { className: 'qa-hint' }, '有未保存的修改：保存后再执行。')
-                      : h('div', { className: 'qa-hint' }, '执行使用已保存的节点流；失败即停止，变量以 {{name}} 传递。'),
-                  )
-                : h('div', { className: 'qa-hint' }, '保存节点流后可选择执行环境并执行。'),
-            ),
-            outcome
-              ? h(DrawerSection, { title: '执行结果' }, h(ScenarioResultView, { data: runToResultData(outcome), envName: envName(outcome.environmentId) }))
+                  ),
+                  outcome
+                    ? h(DrawerSection, { title: '执行结果' }, h(ScenarioResultView, { data: runToResultData(outcome), envName: envName(outcome.environmentId) }))
+                    : null,
+                )
               : null,
-            current ? h(DrawerSection, { title: '历史执行' }, h(ScenarioHistory, { scenarioId: current.id, runs: historyRuns, envName })) : null,
+            editorTab === 'runs'
+              ? h(
+                  React.Fragment,
+                  null,
+                  outcome
+                    ? h(DrawerSection, { title: '本次执行结果' }, h(ScenarioResultView, { data: runToResultData(outcome), envName: envName(outcome.environmentId) }))
+                    : null,
+                  current
+                    ? h(DrawerSection, { title: '历史执行' }, h(ScenarioHistory, { scenarioId: current.id, runs: historyRuns, envName }))
+                    : h(Empty, { text: '保存节点流并执行后，将在此展示历史运行记录。' }),
+                )
+              : null,
           ),
       h(
         'div',
@@ -887,6 +976,7 @@ export function createScenarioModule(kit: ClientKit) {
   function ScenarioPage(): JSX.Element {
     const list = useLoad<{ items: ScenarioRecord[] }>(() => call('/qa/api/scenarios?limit=100'), [])
     const interfaces = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
+    const fixtures = useLoad<{ items: FixtureItem[] }>(() => call('/qa/api/fixtures'), [])
     const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
     const runs = useLoad<{ items: ScenarioRunRecord[] }>(() => call('/qa/api/runs?kind=scenario&limit=100'), [])
     const [editor, setEditor] = useState<{ mode: 'create' } | { mode: 'edit'; id: string } | null>(null)
@@ -894,12 +984,25 @@ export function createScenarioModule(kit: ClientKit) {
     const [resultTarget, setResultTarget] = useState<ScenarioRecord | null>(null)
     const [generateTargetId, setGenerateTargetId] = useState<string>('')
     const [generateOpen, setGenerateOpen] = useState(false)
+    const [query, setQuery] = useState('')
+    const [statusFilter, setStatusFilter] = useState<'all' | 'confirmed' | 'draft'>('all')
     const [error, setError] = useState<string | null>(null)
     /** 后台执行：本页会话内启动的 run 即时列表；服务端 active 运行在下方合并展示。 */
     const [bgRuns, setBgRuns] = useState<Record<string, ScenarioRunRecord>>({})
     const [bgNotice, setBgNotice] = useState<string | null>(null)
 
     const items = list.data?.items ?? []
+    const apiMap = new Map<string, ApiItem>((interfaces.data?.items ?? []).map((item) => [item.id, item]))
+    const fixtureMap = new Map<string, FixtureItem>((fixtures.data?.items ?? []).map((item) => [item.id, item]))
+    const keyword = query.trim().toLowerCase()
+    const filteredItems = items.filter((item) => {
+      if (statusFilter !== 'all' && item.status !== statusFilter) return false
+      if (keyword) {
+        const hay = `${item.id} ${item.name} ${item.description ?? ''}`.toLowerCase()
+        if (!hay.includes(keyword)) return false
+      }
+      return true
+    })
     const allRuns = runs.data?.items ?? []
     // 后台执行面板：服务端未结束的节点流运行 + 本页刚启动的运行（保留已取消/完成行做即时反馈）。
     const liveById = new Map<string, ScenarioRunRecord>()
@@ -1053,47 +1156,123 @@ export function createScenarioModule(kit: ClientKit) {
         { className: 'qa-panel' },
         h(
           'div',
-          { className: 'qa-panel-head' },
-          h('h3', null, `节点流（${items.length}）`),
-          h('button', { className: 'qa-btn', onClick: reloadAll }, '刷新'),
+          { className: 'qa-panel-head', style: { flexWrap: 'wrap', gap: 10 } },
+          h('h3', null, `节点流（${filteredItems.length}${filteredItems.length !== items.length ? ` / ${items.length}` : ''}）`),
+          h(
+            'div',
+            { className: 'qa-row', style: { gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
+            h('input', {
+              className: 'qa-input',
+              style: { width: 220 },
+              value: query,
+              onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
+              placeholder: '搜索节点流编号、名称或说明…',
+              'aria-label': '搜索节点流',
+            }),
+            h(
+              QaSelect,
+              {
+                value: statusFilter,
+                onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setStatusFilter(event.target.value as 'all' | 'confirmed' | 'draft'),
+                'aria-label': '筛选节点流状态',
+              },
+              h('option', { value: 'all' }, '全部状态'),
+              h('option', { value: 'confirmed' }, '已确认'),
+              h('option', { value: 'draft' }, '草稿'),
+            ),
+            h('button', { className: 'qa-btn', onClick: reloadAll }, '刷新'),
+          ),
         ),
         list.loading && items.length === 0
           ? h(Empty, { text: '加载中…' })
           : items.length === 0
             ? h(Empty, { text: '还没有节点流，新建一个从两个接口开始。' })
-            : h(
-                'table',
-                { className: 'qa-table' },
-                h(
-                  'thead',
-                  null,
-                  h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '步骤数'), h('th', null, '状态'), h('th', null, '更新时间'), h('th', null, '操作')),
+            : filteredItems.length === 0
+              ? h(Empty, { text: '没有匹配的节点流，请调整搜索关键字或状态筛选。' })
+              : h(
+                  'table',
+                  { className: 'qa-table' },
+                  h(
+                    'thead',
+                    null,
+                    h('tr', null, h('th', null, '编号'), h('th', null, '节点流与链路预览'), h('th', null, '步骤'), h('th', null, '最近执行'), h('th', null, '状态'), h('th', null, '操作')),
+                  ),
+                  h(
+                    'tbody',
+                    null,
+                    filteredItems.map((scenario) => {
+                      const latest = latestByScenario.get(scenario.id)
+                      const boundFixture = scenario.fixtureId ? fixtureMap.get(scenario.fixtureId) : null
+                      const chainNodes: Array<{ method: string; label: string }> = []
+                      if (boundFixture) chainNodes.push({ method: 'FIX', label: boundFixture.name })
+                      for (const st of scenario.steps.slice(0, 4)) {
+                        if (st.kind === 'wait') {
+                          chainNodes.push({ method: 'WAIT', label: `${st.waitMs}ms` })
+                        } else {
+                          const api = st.interfaceId ? apiMap.get(st.interfaceId) : null
+                          chainNodes.push({
+                            method: api?.method ?? 'REQ',
+                            label: api?.path ?? st.name ?? '未绑定接口',
+                          })
+                        }
+                      }
+                      const overflow = scenario.steps.length - 4
+                      return h(
+                        'tr',
+                        { key: scenario.id },
+                        h('td', { className: 'qa-mono' }, scenario.id),
+                        h(
+                          'td',
+                          null,
+                          h('div', { style: { fontWeight: 500 } }, scenario.name),
+                          scenario.description ? h('div', { className: 'qa-hint' }, scenario.description) : null,
+                          chainNodes.length > 0
+                            ? h(
+                                'div',
+                                { className: 'qa-flow-chain' },
+                                chainNodes.map((node, idx) =>
+                                  h(
+                                    React.Fragment,
+                                    { key: idx },
+                                    idx > 0 ? h('span', { className: 'qa-flow-arrow' }, '→') : null,
+                                    h(
+                                      'span',
+                                      { className: 'qa-flow-chip', title: `${node.method} ${node.label}` },
+                                      h(MethodPill, { method: node.method }),
+                                      h('span', { className: 'qa-flow-chip-text' }, node.label),
+                                    ),
+                                  ),
+                                ),
+                                overflow > 0 ? h('span', { className: 'qa-hint' }, `+${overflow} 步`) : null,
+                              )
+                            : null,
+                        ),
+                        h('td', { className: 'qa-hint' }, `${scenario.steps.length} 步`),
+                        h(
+                          'td',
+                          null,
+                          latest
+                            ? h(
+                                'div',
+                                { className: 'qa-row', style: { alignItems: 'center', gap: 6 } },
+                                h(Badge, { status: latest.status }),
+                                h('span', { className: 'qa-hint' }, nowText(latest.startedAt)),
+                              )
+                            : h('span', { className: 'qa-hint' }, '未执行'),
+                        ),
+                        h('td', null, h(Badge, { status: scenario.status })),
+                        h(
+                          'td',
+                          { className: 'qa-table-actions', style: { flexWrap: 'wrap' } },
+                          h('button', { className: 'qa-btn', onClick: () => setEditor({ mode: 'edit', id: scenario.id }) }, '打开编排'),
+                          h('button', { className: 'qa-btn', onClick: () => setExecuteTarget(scenario) }, '执行'),
+                          latest ? h('button', { className: 'qa-btn', onClick: () => setResultTarget(scenario) }, '查看结果') : null,
+                          scenario.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => { void confirmScenario(scenario) } }, '确认') : null,
+                        ),
+                      )
+                    }),
+                  ),
                 ),
-                h(
-                  'tbody',
-                  null,
-                  items.map((scenario) => {
-                    const latest = latestByScenario.get(scenario.id)
-                    return h(
-                      'tr',
-                      { key: scenario.id },
-                      h('td', { className: 'qa-mono' }, scenario.id),
-                      h('td', null, scenario.name, scenario.description ? h('div', { className: 'qa-hint' }, scenario.description) : null),
-                      h('td', { className: 'qa-hint' }, `${scenario.steps.length} 个步骤`),
-                      h('td', null, h(Badge, { status: scenario.status })),
-                      h('td', { className: 'qa-hint' }, nowText(scenario.updatedAt)),
-                      h(
-                        'td',
-                        { className: 'qa-table-actions', style: { flexWrap: 'wrap' } },
-                        h('button', { className: 'qa-btn', onClick: () => setEditor({ mode: 'edit', id: scenario.id }) }, '打开编排'),
-                        h('button', { className: 'qa-btn', onClick: () => setExecuteTarget(scenario) }, '执行'),
-                        latest ? h('button', { className: 'qa-btn', onClick: () => setResultTarget(scenario) }, '查看结果') : null,
-                        scenario.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => { void confirmScenario(scenario) } }, '确认') : null,
-                      ),
-                    )
-                  }),
-                ),
-              ),
       ),
       editor
         ? h(ScenarioEditor, {
