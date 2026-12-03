@@ -15,6 +15,7 @@ import {
   environmentSchema,
   fixtureSchema,
   dbConnectionSchema,
+  sqlSnippetSchema,
   webFlowSchema,
   perfScenarioSchema,
   deviceSchema,
@@ -47,8 +48,8 @@ export const settingSchema = z.object({
 
 export const domainSpec = {
   name: 'qa_suite',
-  version: 14,
-  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+  version: 15,
+  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
   layout: 'per-record' as const,
   tables: {
     projects: { valueSchema: projectSchema },
@@ -65,6 +66,7 @@ export const domainSpec = {
     scenarios: { valueSchema: scenarioSchema },
     fixtures: { valueSchema: fixtureSchema },
   dbconnections: { valueSchema: dbConnectionSchema },
+  sqlsnippets: { valueSchema: sqlSnippetSchema },
   webflows: { valueSchema: webFlowSchema },
   perfscenarios: { valueSchema: perfScenarioSchema },
   devices: { valueSchema: deviceSchema },

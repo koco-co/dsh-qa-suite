@@ -37,6 +37,8 @@ import {
   dataDrivenRequest,
   dbConnectionCreate,
   dbQueryRequest,
+  sqlSnippetCreate,
+  sqlSnippetPatch,
   webFlowCreate,
   webFlowPatch,
   perfScenarioCreate,
@@ -85,6 +87,7 @@ import {
   type ExperienceRecord,
   type AuditLogRecord,
   type DbConnection,
+  type SqlSnippet,
   type WebFlow,
   type PerfScenario,
   type DeviceRecord,
@@ -240,12 +243,12 @@ type DomainFacility = {
 
 type CounterKind =
   | 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
-  | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow' | 'perf' | 'device' | 'app' | 'exp'
+  | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow' | 'perf' | 'device' | 'app' | 'exp' | 'sql'
 
 const PREFIX: Record<
   CounterKind,
   'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'
-  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP'
+  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL'
 > = {
   doc: 'DOC',
   tp: 'TP',
@@ -268,6 +271,7 @@ const PREFIX: Record<
   device: 'DEV',
   app: 'APP',
   exp: 'EXP',
+  sql: 'SQL',
 }
 
 const nowIso = () => new Date().toISOString()
@@ -567,7 +571,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     name: '演示项目',
     counters: {
       doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0,
+      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0,
     },
     createdAt: at,
     updatedAt: at,
@@ -1488,6 +1492,7 @@ export function apply(ctx: {
               plans: domain.table<Plan>('plans').size,
               clarifications: domain.table<Clarification>('clarifications').size,
               dbConnections: domain.table<DbConnection>('dbconnections').size,
+              sqlSnippets: domain.table<SqlSnippet>('sqlsnippets').size,
               webFlows: domain.table<WebFlow>('webflows').size,
               perfScenarios: domain.table<PerfScenario>('perfscenarios').size,
               devices: domain.table<DeviceRecord>('devices').size,
@@ -1498,7 +1503,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.11.0',
+        version: '1.12.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1726,6 +1731,8 @@ export function apply(ctx: {
           'GET /qa/api/db/connections/:id/tables',
           'GET /qa/api/db/connections/:id/tables/:table',
           'POST /qa/api/db/query',
+          'GET|POST /qa/api/sqlsnippets',
+          'GET|PATCH|DELETE /qa/api/sqlsnippets/:id',
           'GET|POST /qa/api/weflows',
           'GET|PATCH|DELETE /qa/api/weflows/:id',
           'GET|POST /qa/api/perf/scenarios',
@@ -2120,7 +2127,7 @@ export function apply(ctx: {
         name: input.data.name,
         counters: {
           doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0,
+          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0,
         },
         createdAt: at,
         updatedAt: at,
@@ -3235,6 +3242,92 @@ export function apply(ctx: {
         throw new HttpError(422, error instanceof Error ? error.message : 'SQL 执行失败')
       }
       return
+    }
+
+    /* ---------------- 数据库测试：公共 SQL 模板（v1.12） ---------------- */
+
+    const sqlSnippets = tableOf<SqlSnippet>('sqlsnippets')
+    const assertDbConnectionExists = async (connectionId: string | null | undefined): Promise<void> => {
+      if (!connectionId) return
+      const connection = await tableOf<DbConnection>('dbconnections').get(connectionId)
+      if (!connection) throw new HttpError(404, `数据库连接不存在：${connectionId}`)
+    }
+
+    if (method === 'GET' && path === '/qa/api/sqlsnippets') {
+      const keyword = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+      const connectionId = (url.searchParams.get('connectionId') ?? '').trim()
+      const all = await collect(sqlSnippets)
+      const items = all
+        .filter((item) => {
+          if (connectionId && item.connectionId !== connectionId) return false
+          if (!keyword) return true
+          return `${item.id} ${item.name} ${item.description} ${item.sql}`.toLowerCase().includes(keyword)
+        })
+        .sort((a, b) => b.meta.updatedAt.localeCompare(a.meta.updatedAt))
+      send(res, 200, {
+        ok: true,
+        items,
+        counts: {
+          total: all.length,
+          withConnection: all.filter((item) => item.connectionId !== null).length,
+          withParams: all.filter((item) => /\{\{\s*[A-Za-z_][A-Za-z0-9_]{0,40}\s*\}\}/.test(item.sql)).length,
+        },
+      })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/sqlsnippets') {
+      const input = sqlSnippetCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      await assertDbConnectionExists(input.data.connectionId ?? null)
+      const at = nowIso()
+      const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'sql')
+      const snippet: SqlSnippet = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        name: input.data.name,
+        description: input.data.description ?? '',
+        connectionId: input.data.connectionId ?? null,
+        sql: input.data.sql,
+        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+      }
+      await sqlSnippets.put(id, snippet)
+      send(res, 201, { ok: true, item: snippet })
+      return
+    }
+
+    {
+      const snippetMatch = /^\/qa\/api\/sqlsnippets\/([^/]+)$/.exec(path)
+      if (snippetMatch) {
+        const snippetId = decodeURIComponent(snippetMatch[1])
+        const existing = (await sqlSnippets.get(snippetId)) ?? null
+        if (!existing) throw new HttpError(404, `公共 SQL 不存在：${snippetId}`)
+        if (method === 'GET') {
+          send(res, 200, { ok: true, item: existing })
+          return
+        }
+        if (method === 'PATCH') {
+          const input = sqlSnippetPatch.safeParse(await readJson(req))
+          if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+          if (input.data.connectionId !== undefined) await assertDbConnectionExists(input.data.connectionId)
+          const updated: SqlSnippet = {
+            ...existing,
+            ...(input.data.name !== undefined ? { name: input.data.name } : {}),
+            ...(input.data.description !== undefined ? { description: input.data.description } : {}),
+            ...(input.data.connectionId !== undefined ? { connectionId: input.data.connectionId } : {}),
+            ...(input.data.sql !== undefined ? { sql: input.data.sql } : {}),
+            meta: { ...existing.meta, updatedAt: nowIso() },
+          }
+          await sqlSnippets.put(snippetId, updated)
+          send(res, 200, { ok: true, item: updated })
+          return
+        }
+        if (method === 'DELETE') {
+          await sqlSnippets.delete?.(snippetId)
+          send(res, 200, { ok: true })
+          return
+        }
+      }
     }
 
     /* ---------------- Web 公共流程（v1.5）：可复用步骤片段 ---------------- */

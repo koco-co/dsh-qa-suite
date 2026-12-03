@@ -37,35 +37,39 @@ window.__ModuleLoader__.load({
       if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('qa:navigate', { detail: { moduleId, pageId } }))
     }
     /** 概览快捷按钮的跨页动作：导航到目标页后，由目标页消费 action 打开导入/新建模态。 */
-    let pendingPageAction: { action: string; deadline: number } | null = null
-    function requestPageAction(moduleId: string, pageId: string, action: string): void {
-      pendingPageAction = { action, deadline: Date.now() + 5000 }
+    let pendingPageAction: { action: string; payload?: unknown; deadline: number } | null = null
+    function requestPageAction(moduleId: string, pageId: string, action: string, payload?: unknown): void {
+      pendingPageAction = { action, payload, deadline: Date.now() + 5000 }
       navigateWorkbench(moduleId, pageId)
       if (typeof window === 'undefined') return
       const notify = (): void => {
-        window.dispatchEvent(new CustomEvent('qa:page-action', { detail: { action } }))
+        window.dispatchEvent(new CustomEvent('qa:page-action', { detail: { action, payload } }))
       }
       notify()
       window.setTimeout(notify, 120)
     }
-    function consumePageAction(action: string): boolean {
+    /** 消费动作并返回 payload；未匹配返回 null（payload 为 undefined 也返回对象，便于区分）。 */
+    function consumePageAction(action: string): { payload: unknown } | null {
       const pending = pendingPageAction
-      if (!pending || pending.action !== action || pending.deadline < Date.now()) return false
+      if (!pending || pending.action !== action || pending.deadline < Date.now()) return null
       pendingPageAction = null
-      return true
+      return { payload: pending.payload }
     }
     /** 目标页消费跨页动作：挂载时先查 pending，再监听事件（面板常驻、页面不重新挂载的场景）。 */
-    function usePageAction(action: string, handler: () => void): void {
+    function usePageAction<T = undefined>(action: string, handler: (payload: T) => void): void {
       const handlerRef = React.useRef(handler)
       handlerRef.current = handler
       useEffect(() => {
-        if (consumePageAction(action)) {
-          handlerRef.current()
+        const pending = consumePageAction(action)
+        if (pending) {
+          handlerRef.current(pending.payload as T)
           return
         }
         const onPageAction = (event: Event): void => {
-          const detail = (event as CustomEvent<{ action?: string }>).detail
-          if (detail?.action === action && consumePageAction(action)) handlerRef.current()
+          const detail = (event as CustomEvent<{ action?: string; payload?: unknown }>).detail
+          if (detail?.action !== action) return
+          const current = consumePageAction(action)
+          if (current) handlerRef.current(current.payload as T)
         }
         window.addEventListener('qa:page-action', onPageAction)
         return () => window.removeEventListener('qa:page-action', onPageAction)
@@ -8896,7 +8900,7 @@ window.__ModuleLoader__.load({
               { id: 'connections', labelKey: 'pageDbConnections', subtitle: '登记本机 SQLite 数据库连接（MySQL/PostgreSQL 属 v2）。' },
               { id: 'schema', labelKey: 'pageDbSchema', subtitle: '查看表结构与字段，维护字段映射约定。' },
               { id: 'sql-query', labelKey: 'pageDbSqlQuery', subtitle: '执行单条只读 SQL（SELECT / WITH / EXPLAIN / PRAGMA）。' },
-              { id: 'shared-sql', labelKey: 'pageDbSharedSql', subtitle: '公共 SQL 资产（规划中）。' },
+              { id: 'shared-sql', labelKey: 'pageDbSharedSql', subtitle: '保存并复用只读 SQL 模板，可绑定连接一键运行。', ownHead: true },
             ],
           },
         ],
@@ -10049,6 +10053,324 @@ window.__ModuleLoader__.load({
       rowCount: number
     }
 
+    /* ---------------- 数据库测试：公共 SQL 模板（v1.12） ---------------- */
+
+    interface SqlSnippetItem {
+      id: string
+      name: string
+      description: string
+      connectionId: string | null
+      sql: string
+      meta: { createdAt: string; updatedAt: string; createdBy: 'human' | 'ai' }
+    }
+
+    interface SqlSnippetListData {
+      items: SqlSnippetItem[]
+      counts: { total: number; withConnection: number; withParams: number }
+    }
+
+    const SQL_PARAM_RE = /\{\{\s*([A-Za-z_][A-Za-z0-9_]{0,40})\s*\}\}/g
+
+    /** 收集 SQL 中的 {{变量}} 名称（去重，保持出现顺序）；列表用它展示绑定参数。 */
+    function sqlParamNames(sql: string): string[] {
+      const names: string[] = []
+      for (const match of sql.matchAll(SQL_PARAM_RE)) {
+        const name = match[1]
+        if (name && !names.includes(name)) names.push(name)
+      }
+      return names
+    }
+
+    /** 把 {{name}} 替换为参数值；缺参数时抛可读错误，避免把占位符原样发给 SQLite。 */
+    function bindSqlParams(sql: string, params: Record<string, unknown>): string {
+      return sql.replace(SQL_PARAM_RE, (_raw, name: string) => {
+        if (!(name in params)) throw new Error(`缺少绑定参数：${name}（在「绑定参数」里填写 JSON 对象）`)
+        const value = params[name]
+        if (value === null || value === undefined) return 'NULL'
+        return String(value)
+      })
+    }
+
+    function DbSharedSqlPage(): JSX.Element {
+      const snippets = useLoad<SqlSnippetListData>(() => call('/qa/api/sqlsnippets'), [])
+      const connections = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
+      const [query, setQuery] = useState('')
+      const [filterConnection, setFilterConnection] = useState('')
+      const [draft, setDraft] = useState<{ name: string; description: string; connectionId: string; sql: string }>({
+        name: '',
+        description: '',
+        connectionId: '',
+        sql: '',
+      })
+      const [editorOpen, setEditorOpen] = useState(false)
+      const [editingId, setEditingId] = useState<string | null>(null)
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const [notice, setNotice] = useState<string | null>(null)
+      const items = snippets.data?.items ?? []
+      const connectionItems = connections.data?.items ?? []
+      const counts = snippets.data?.counts ?? { total: 0, withConnection: 0, withParams: 0 }
+      const connectionsById = new Map(connectionItems.map((item) => [item.id, item] as const))
+      const keyword = query.trim().toLowerCase()
+      const visible = items.filter((item) => {
+        if (filterConnection && item.connectionId !== filterConnection) return false
+        if (!keyword) return true
+        return `${item.id} ${item.name} ${item.description} ${item.sql}`.toLowerCase().includes(keyword)
+      })
+      const latest = items.reduce((acc, item) => (item.meta.updatedAt > acc ? item.meta.updatedAt : acc), '')
+
+      function openCreate(): void {
+        setEditingId(null)
+        setDraft({
+          name: '',
+          description: '',
+          connectionId: filterConnection,
+          sql: "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+        })
+        setError(null)
+        setNotice(null)
+        setEditorOpen(true)
+      }
+
+      function openEdit(item: SqlSnippetItem): void {
+        setEditingId(item.id)
+        setDraft({ name: item.name, description: item.description, connectionId: item.connectionId ?? '', sql: item.sql })
+        setError(null)
+        setNotice(null)
+        setEditorOpen(true)
+      }
+
+      async function save(): Promise<void> {
+        setBusy(true)
+        setError(null)
+        try {
+          const body = JSON.stringify({
+            name: draft.name.trim(),
+            description: draft.description.trim(),
+            connectionId: draft.connectionId || null,
+            sql: draft.sql.trim(),
+          })
+          if (editingId) await call(`/qa/api/sqlsnippets/${editingId}`, { method: 'PATCH', body })
+          else await call('/qa/api/sqlsnippets', { method: 'POST', body })
+          setEditorOpen(false)
+          setNotice(editingId ? '已保存修改' : '已新建公共 SQL')
+          snippets.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      async function remove(item: SqlSnippetItem): Promise<void> {
+        if (!window.confirm(`删除公共 SQL「${item.name}」？该操作不可撤销。`)) return
+        setError(null)
+        try {
+          await call(`/qa/api/sqlsnippets/${item.id}`, { method: 'DELETE' })
+          setNotice(`已删除 ${item.id}`)
+          snippets.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      }
+
+      function run(item: SqlSnippetItem): void {
+        if (!item.connectionId) {
+          setError('该公共 SQL 还没有绑定数据库连接：先编辑绑定连接，再到 SQL 查询页执行。')
+          return
+        }
+        requestPageAction('db', 'sql-query', 'db:query-sql', { sql: item.sql, connectionId: item.connectionId, autoRun: true })
+      }
+
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(PageHead, {
+          title: '公共 SQL',
+          subtitle: '保存常用只读 SQL 模板；可绑定数据库连接，一键在「SQL 查询」页带参运行。',
+          actions: h(
+            React.Fragment,
+            null,
+            h(QaButton, { size: 'sm', onClick: () => { snippets.reload(); connections.reload() } }, '刷新'),
+            h(QaButton, { size: 'sm', variant: 'primary', onClick: openCreate }, '新建 SQL'),
+          ),
+        }),
+        h(ErrorBanner, { error: snippets.error ?? connections.error ?? error }),
+        notice ? h('div', { className: 'qa-hint' }, notice) : null,
+        h(
+          'div',
+          { className: 'qa-kpis' },
+          h(StatCard, { label: '模板总数', value: counts.total, hint: '公共 SQL 模板' }),
+          h(StatCard, { label: '已绑定连接', value: counts.withConnection, hint: '可直接一键运行' }),
+          h(StatCard, { label: '含绑定参数', value: counts.withParams, hint: 'SQL 内含 {{变量}}' }),
+          h(StatCard, {
+            label: '最近更新',
+            value: latest ? new Date(latest).toLocaleDateString() : '—',
+            hint: latest ? nowText(latest) : '还没有模板',
+          }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, `公共 SQL（${visible.length}/${items.length}）`),
+            h(
+              'div',
+              { className: 'qa-row' },
+              h('input', {
+                className: 'qa-input',
+                placeholder: '搜索名称、描述或 SQL',
+                value: query,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
+                style: { width: 240 },
+              }),
+              h(
+                'select',
+                {
+                  className: 'qa-input',
+                  value: filterConnection,
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setFilterConnection(event.target.value),
+                  'aria-label': '按数据库连接筛选',
+                },
+                h('option', { value: '' }, '全部连接'),
+                connectionItems.map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)),
+              ),
+            ),
+          ),
+          visible.length === 0
+            ? h(Empty, {
+                text: items.length === 0 ? '还没有公共 SQL 模板' : '没有匹配的公共 SQL',
+                hint:
+                  items.length === 0
+                    ? '把常用只读查询保存成模板，之后可绑定连接一键复用到 SQL 查询页。'
+                    : '换一个关键词或筛选条件。',
+                action:
+                  items.length === 0
+                    ? h(QaButton, { variant: 'primary', onClick: openCreate }, '新建公共 SQL')
+                    : h(QaButton, { onClick: () => { setQuery(''); setFilterConnection('') } }, '清空筛选'),
+              })
+            : h(
+                'div',
+                { style: { overflowX: 'auto' } },
+                h(
+                  'table',
+                  { className: 'qa-table' },
+                  h(
+                    'thead',
+                    null,
+                    h(
+                      'tr',
+                      null,
+                      h('th', null, '编号'),
+                      h('th', null, '名称'),
+                      h('th', null, '适用连接'),
+                      h('th', null, '参数'),
+                      h('th', null, '更新时间'),
+                      h('th', null, '操作'),
+                    ),
+                  ),
+                  h(
+                    'tbody',
+                    null,
+                    visible.map((item) => {
+                      const paramNames = sqlParamNames(item.sql)
+                      const connection = item.connectionId ? connectionsById.get(item.connectionId) : undefined
+                      return h(
+                        'tr',
+                        { key: item.id },
+                        h('td', { className: 'qa-nowrap qa-mono' }, item.id),
+                        h(
+                          'td',
+                          { className: 'qa-col-title' },
+                          h('div', { className: 'qa-ellipsis', title: item.name }, item.name),
+                          h('div', { className: 'qa-hint qa-ellipsis', title: item.sql }, item.description || item.sql.slice(0, 90)),
+                        ),
+                        h('td', { className: 'qa-nowrap' }, connection ? `${connection.id} · ${connection.name}` : h('span', { className: 'qa-hint' }, '未绑定')),
+                        h(
+                          'td',
+                          null,
+                          paramNames.length === 0
+                            ? h('span', { className: 'qa-hint' }, '—')
+                            : paramNames.map((name) => h('span', { key: name, className: 'qa-tag' }, `{{${name}}}`)),
+                        ),
+                        h('td', { className: 'qa-nowrap qa-hint' }, nowText(item.meta.updatedAt)),
+                        h(
+                          'td',
+                          { className: 'qa-nowrap' },
+                          h(
+                            'div',
+                            { className: 'qa-table-actions' },
+                            h(QaButton, { size: 'sm', onClick: () => run(item), title: item.connectionId ? '在 SQL 查询页带参运行' : '先编辑并绑定数据库连接' }, '运行'),
+                            h(QaButton, { size: 'sm', onClick: () => openEdit(item) }, '编辑'),
+                            h(QaButton, { size: 'sm', variant: 'danger', onClick: () => { void remove(item) } }, '删除'),
+                          ),
+                        ),
+                      )
+                    }),
+                  ),
+                ),
+              ),
+        ),
+        editorOpen
+          ? h(
+              QaModal,
+              {
+                title: editingId ? `编辑公共 SQL · ${editingId}` : '新建公共 SQL',
+                description: '公共 SQL 只保存只读模板；执行仍走「SQL 查询」页的单条只读校验。',
+                onClose: () => setEditorOpen(false),
+                footer: h(
+                  React.Fragment,
+                  null,
+                  h(QaButton, { onClick: () => setEditorOpen(false) }, '取消'),
+                  h(
+                    QaButton,
+                    {
+                      variant: 'primary',
+                      disabled: busy || draft.name.trim() === '' || draft.sql.trim() === '',
+                      onClick: () => { void save() },
+                    },
+                    busy ? '保存中…' : '保存',
+                  ),
+                ),
+              },
+              h(
+                'div',
+                { className: 'qa-form' },
+                h(Field, { label: '名称' }, h('input', {
+                  className: 'qa-input',
+                  value: draft.name,
+                  placeholder: '例如：近 7 天订单数',
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, name: event.target.value }),
+                })),
+                h(Field, { label: '适用数据库连接（可选）' }, h('select', {
+                  className: 'qa-input',
+                  value: draft.connectionId,
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setDraft({ ...draft, connectionId: event.target.value }),
+                },
+                  h('option', { value: '' }, '未绑定（运行时选连接）'),
+                  connectionItems.map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)),
+                )),
+                h(Field, { label: '说明（可选）' }, h('input', {
+                  className: 'qa-input',
+                  value: draft.description,
+                  placeholder: '这个查询用来验证什么？',
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, description: event.target.value }),
+                })),
+                h(Field, { label: 'SQL' }, h('textarea', {
+                  style: { minHeight: 180 },
+                  value: draft.sql,
+                  placeholder: "SELECT COUNT(*) AS total FROM orders WHERE created_at >= '{{since}}'",
+                  onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDraft({ ...draft, sql: event.target.value }),
+                })),
+                h('div', { className: 'qa-hint' }, "绑定参数用 {{name}} 占位；字符串参数请写在单引号里（如 '{{since}}'），运行时在 SQL 查询页填写 JSON 参数。"),
+              ),
+            )
+          : null,
+      )
+    }
+
     function DbConnectionsPage(): JSX.Element {
       const list = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
       const [showCreate, setShowCreate] = useState(false)
@@ -10317,36 +10639,137 @@ window.__ModuleLoader__.load({
       return String(value)
     }
 
+    interface SqlQueryResult {
+      rows: Array<Record<string, unknown>>
+      rowCount: number
+      ms: number
+    }
+
     function DbQueryPage(): JSX.Element {
       const connections = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
+      const snippets = useLoad<SqlSnippetListData>(() => call('/qa/api/sqlsnippets'), [])
       const [connectionId, setConnectionId] = useState('')
       const [sql, setSql] = useState("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      const [paramsText, setParamsText] = useState('{}')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
-      const [result, setResult] = useState<{ rows: Array<Record<string, unknown>>; rowCount: number; ms: number } | null>(null)
+      const [notice, setNotice] = useState<string | null>(null)
+      const [result, setResult] = useState<SqlQueryResult | null>(null)
+      const [saveOpen, setSaveOpen] = useState(false)
+      const [pendingAutoRun, setPendingAutoRun] = useState<{ sql: string; connectionId: string } | null>(null)
+      const [saveName, setSaveName] = useState('')
+      const [saveDescription, setSaveDescription] = useState('')
+      const [saving, setSaving] = useState(false)
       const items = connections.data?.items ?? []
-      const selectedId = connectionId || items[0]?.id || ''
+      const selectedId = items.some((item) => item.id === connectionId) ? connectionId : items[0]?.id ?? ''
       const columns = result && result.rows.length > 0 ? Object.keys(result.rows[0]) : []
-      async function run(): Promise<void> {
+      const boundParams = sqlParamNames(sql)
+
+      function parseParams(text: string): Record<string, unknown> {
+        const trimmed = text.trim()
+        if (!trimmed) return {}
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(trimmed)
+        } catch {
+          throw new Error('绑定参数必须是 JSON 对象，例如 {"since":"2026-01-01"}')
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('绑定参数必须是 JSON 对象')
+        return parsed as Record<string, unknown>
+      }
+
+      async function run(overrides?: { connectionId?: string; sql?: string; paramsText?: string }): Promise<void> {
+        const runConnectionId = overrides?.connectionId ?? selectedId
+        const runSql = overrides?.sql ?? sql
+        const runParamsText = overrides?.paramsText ?? paramsText
         setBusy(true)
         setError(null)
+        setNotice(null)
         setResult(null)
         try {
+          if (!runConnectionId) throw new Error('先登记数据库连接')
+          const bound = bindSqlParams(runSql, parseParams(runParamsText))
           const data = await call('/qa/api/db/query', {
             method: 'POST',
-            body: JSON.stringify({ connectionId: selectedId, sql }),
+            body: JSON.stringify({ connectionId: runConnectionId, sql: bound }),
           })
-          setResult(data as typeof result)
+          setResult(data as SqlQueryResult)
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err))
         } finally {
           setBusy(false)
         }
       }
+
+      function loadSnippet(id: string): void {
+        const snippet = (snippets.data?.items ?? []).find((item) => item.id === id)
+        if (!snippet) return
+        setSql(snippet.sql)
+        if (snippet.connectionId && items.some((item) => item.id === snippet.connectionId)) setConnectionId(snippet.connectionId)
+        setParamsText('{}')
+        setResult(null)
+        setError(null)
+        setNotice(`已载入 ${snippet.id} · ${snippet.name}`)
+      }
+
+      async function saveSnippet(): Promise<void> {
+        setSaving(true)
+        setError(null)
+        try {
+          await call('/qa/api/sqlsnippets', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: saveName.trim(),
+              description: saveDescription.trim(),
+              connectionId: selectedId || null,
+              sql: sql.trim(),
+            }),
+          })
+          setSaveOpen(false)
+          setSaveName('')
+          setSaveDescription('')
+          setNotice('已另存为公共 SQL，可在「公共 SQL」页绑定连接并复用。')
+          snippets.reload()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setSaving(false)
+        }
+      }
+
+      usePageAction<{ sql?: string; connectionId?: string; autoRun?: boolean }>('db:query-sql', (payload) => {
+        const nextSql = payload?.sql ?? ''
+        if (!nextSql) return
+        const nextConnectionId = payload?.connectionId && items.some((item) => item.id === payload.connectionId) ? payload.connectionId : ''
+        setSql(nextSql)
+        if (nextConnectionId) setConnectionId(nextConnectionId)
+        setParamsText('{}')
+        setError(null)
+        setResult(null)
+        if (payload?.autoRun && sqlParamNames(nextSql).length === 0) {
+          setNotice('已从公共 SQL 载入，正在执行…')
+          setPendingAutoRun({ sql: nextSql, connectionId: nextConnectionId })
+        } else {
+          setNotice('已从公共 SQL 载入；填写绑定参数后点「执行查询」。')
+        }
+      })
+
+      // 跨页自动执行要等连接列表就绪：跳转瞬间 items 还是空，直接 run 会误报「先登记数据库连接」。
+      useEffect(() => {
+        if (!pendingAutoRun || !connections.data) return
+        const target = pendingAutoRun.connectionId || connections.data.items[0]?.id || ''
+        if (!target) return
+        setPendingAutoRun(null)
+        setConnectionId(target)
+        void run({ connectionId: target, sql: pendingAutoRun.sql, paramsText: '{}' })
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [pendingAutoRun, connections.data])
+
       return h(
         'div',
         { className: 'qa-stack' },
-        h(ErrorBanner, { error: connections.error ?? error }),
+        h(ErrorBanner, { error: connections.error ?? snippets.error ?? error }),
+        notice ? h('div', { className: 'qa-hint' }, notice) : null,
         items.length === 0
           ? h(
               'div',
@@ -10362,7 +10785,34 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'qa-panel-head' },
             h('h3', null, 'SQL 查询'),
-            h('span', { className: 'qa-hint' }, '只读执行（SELECT / WITH / EXPLAIN / PRAGMA），单条语句，最多返回 200 行'),
+            h(
+              'div',
+              { className: 'qa-row' },
+              h(
+                'select',
+                {
+                  className: 'qa-input',
+                  value: '',
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => loadSnippet(event.target.value),
+                  'aria-label': '从公共 SQL 载入',
+                },
+                h('option', { value: '' }, '从公共 SQL 载入…'),
+                (snippets.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)),
+              ),
+              h(
+                QaButton,
+                {
+                  size: 'sm',
+                  disabled: sql.trim() === '' || selectedId === '',
+                  title: selectedId === '' ? '先登记数据库连接' : sql.trim() === '' ? '请输入 SQL' : '把当前 SQL 保存为公共模板',
+                  onClick: () => {
+                    setError(null)
+                    setSaveOpen(true)
+                  },
+                },
+                '另存为公共 SQL',
+              ),
+            ),
           ),
           h(
             'div',
@@ -10371,9 +10821,30 @@ window.__ModuleLoader__.load({
           ),
           h(Field, { label: 'SQL' }, h('textarea', { style: { minHeight: 120 }, value: sql, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSql(event.target.value), placeholder: 'SELECT * FROM users LIMIT 20' })),
           h(
+            Field,
+            { label: boundParams.length > 0 ? `绑定参数（JSON 对象）· 当前 SQL 需要 ${boundParams.join('、')}` : '绑定参数（JSON 对象，可选）' },
+            h('textarea', {
+              style: { minHeight: 64 },
+              value: paramsText,
+              onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setParamsText(event.target.value),
+              placeholder: '{"since":"2026-01-01"}',
+            }),
+          ),
+          h('div', { className: 'qa-hint' }, '只读执行（SELECT / WITH / EXPLAIN / PRAGMA），单条语句，最多返回 200 行；{{name}} 用绑定参数替换，字符串参数写在单引号内。'),
+          h(
             'div',
             { className: 'qa-form-actions' },
-            h('button', { type: 'button', className: 'qa-btn qa-btn-primary', onClick: () => { void run() }, disabled: busy || !selectedId || sql.trim() === '', title: !selectedId ? '先登记数据库连接' : sql.trim() === '' ? '请输入 SQL' : '只读执行当前 SQL' }, busy ? '执行中…' : '执行查询'),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'qa-btn qa-btn-primary',
+                onClick: () => { void run() },
+                disabled: busy || !selectedId || sql.trim() === '',
+                title: !selectedId ? '先登记数据库连接' : sql.trim() === '' ? '请输入 SQL' : '只读执行当前 SQL',
+              },
+              busy ? '执行中…' : '执行查询',
+            ),
             h('span', { className: 'qa-hint' }, '只允许单条只读语句；写操作会被拒绝。'),
           ),
         ),
@@ -10394,6 +10865,43 @@ window.__ModuleLoader__.load({
                       h('tbody', null, result.rows.map((row, index) => h('tr', { key: index }, columns.map((column) => h('td', { key: column, className: 'qa-mono' }, renderDbValue(row[column])))))),
                     ),
                   ),
+            )
+          : null,
+        saveOpen
+          ? h(
+              QaModal,
+              {
+                title: '另存为公共 SQL',
+                description: '保存到「公共 SQL」，后续可绑定连接并一键复用。',
+                onClose: () => setSaveOpen(false),
+                footer: h(
+                  React.Fragment,
+                  null,
+                  h(QaButton, { onClick: () => setSaveOpen(false) }, '取消'),
+                  h(
+                    QaButton,
+                    { variant: 'primary', disabled: saving || saveName.trim() === '', onClick: () => { void saveSnippet() } },
+                    saving ? '保存中…' : '保存',
+                  ),
+                ),
+              },
+              h(
+                'div',
+                { className: 'qa-form' },
+                h(Field, { label: '名称' }, h('input', {
+                  className: 'qa-input',
+                  value: saveName,
+                  placeholder: '例如：近 7 天订单数',
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => setSaveName(event.target.value),
+                })),
+                h(Field, { label: '说明（可选）' }, h('input', {
+                  className: 'qa-input',
+                  value: saveDescription,
+                  placeholder: '这个查询用来验证什么？',
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => setSaveDescription(event.target.value),
+                })),
+                h('div', { className: 'qa-hint' }, `将保存到当前连接：${selectedId || '未选择'}`),
+              ),
             )
           : null,
       )
@@ -12549,12 +13057,7 @@ window.__ModuleLoader__.load({
       'db:sql-query': DbQueryPage,
       // 视频里存在、但依赖外部能力（adb/模拟器、Prometheus/JMeter、MySQL/PG）的页面：
       // 统一渲染「规划中」说明页，给出推迟原因与当前替代能力，不给不可用的假入口。
-      'db:shared-sql': () => h(PlannedPage, {
-        title: '公共 SQL',
-        reason: '公共 SQL 需要保存与复用查询模板。按 ADR-0033，v1 数据库测试只做 SQLite 只读查询，模板库与多数据库方言要等 MySQL/PostgreSQL 支持后再设计。',
-        now: ['SQL 查询页可对已登记的 SQLite 连接执行只读单条 SELECT（支持绑定参数）', '数据库连接页可登记连接并测试连通性', '表结构与映射页可浏览 SQLite 表结构'],
-        links: [{ label: '去 SQL 查询', moduleId: 'db', pageId: 'sql-query' }],
-      }),
+      'db:shared-sql': DbSharedSqlPage,
       'app:device-workbench': () => h(PlannedPage, {
         title: '设备工作台',
         reason: '设备投屏、自由操控与视觉识别依赖 adb + 设备镜像流（scrcpy 类链路），宿主与 v1 插件都不内置该链路；因此不做无法操作的「黑屏投屏」。',

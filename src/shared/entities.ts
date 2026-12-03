@@ -58,6 +58,7 @@ export const projectSchema = z.object({
     plan: z.number().int().nonnegative().default(0),
     exp: z.number().int().nonnegative().default(0),
     clar: z.number().int().nonnegative().default(0),
+    sql: z.number().int().nonnegative().default(0),
   }),
   ...meta,
 })
@@ -668,6 +669,33 @@ export const dbQueryRequest = z.object({
   limit: z.number().int().min(1).max(200).default(100),
 })
 
+/** 数据库测试：公共 SQL 模板（v1.12），保存常用只读查询并按连接复用。 */
+export const sqlSnippetSchema = z.object({
+  id: z.string().regex(/^SQL-\d{3,}$/),
+  projectId: z.string(),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).default(''),
+  connectionId: z.string().regex(/^DB-\d{3,}$/).nullable(),
+  sql: z.string().trim().min(1).max(20_000),
+  meta: z.object({
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    createdBy: z.enum(['human', 'ai']).default('human'),
+  }),
+})
+export const sqlSnippetCreate = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).optional(),
+  connectionId: z.string().regex(/^DB-\d{3,}$/).nullable().optional(),
+  sql: z.string().trim().min(1).max(20_000),
+})
+export const sqlSnippetPatch = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().max(500).optional(),
+  connectionId: z.string().regex(/^DB-\d{3,}$/).nullable().optional(),
+  sql: z.string().trim().min(1).max(20_000).optional(),
+})
+
 
 /** Web 公共流程（v1.5）：可复用的步骤片段，v1 仅做资产登记与复制使用。 */
 export const webFlowSchema = z.object({
@@ -1035,6 +1063,7 @@ export type WebFlow = z.infer<typeof webFlowSchema>
 
 
 export type DbConnection = z.infer<typeof dbConnectionSchema>
+export type SqlSnippet = z.infer<typeof sqlSnippetSchema>
 export type DbConnectionCreate = z.infer<typeof dbConnectionCreate>
 export type DbQueryRequest = z.infer<typeof dbQueryRequest>
 export type Scenario = z.infer<typeof scenarioSchema>
@@ -1113,7 +1142,7 @@ export function formatId(
   prefix:
     | 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN'
     | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW'
-    | 'PERF' | 'DEV' | 'APP' | 'EXP',
+    | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL',
   n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }
