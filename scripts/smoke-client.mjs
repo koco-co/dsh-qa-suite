@@ -238,6 +238,7 @@ const MUST_INCLUDE = [
   '回归清单',
   '覆盖审计',
   '需求覆盖',
+  '追溯矩阵',
   '公共规范',
   '数据库设计',
   '数据与知识库',
@@ -319,6 +320,14 @@ for (const expected of [
   '服务器数据采集',
   'AI 会话',
   'qa:page-action',
+  // v1.16：追溯矩阵 + 缺陷看板 + 跨页 payload 动作。
+  '追溯矩阵',
+  '模块矩阵',
+  '用例追溯',
+  '列表视图',
+  '看板视图',
+  '测试点→用例',
+  'api:open-interface',
 ]) {
   assert(clientBundleText.includes(expected), `workbench bundle is missing ${JSON.stringify(expected)}`)
 }
@@ -663,6 +672,7 @@ const pageCases = [
   ['testsuite', 'source', ['源码与版本']],
   ['testsuite', 'experience', ['经验沉淀']],
   ['testsuite', 'requirement-coverage', ['需求覆盖']],
+  ['testsuite', 'traceability', ['追溯矩阵', '模块矩阵', '用例追溯', '缺测试设计模块', '用例关联测试点']],
   ['testsuite', 'knowledge', ['知识库', '模块知识卡片']],
   ['testsuite', 'business-analysis', ['业务分析', 'AI 分析此版本', '功能模块']],
   ['testsuite', 'change-impact', ['变更影响', '分析变更影响', '可能受影响的模块']],
@@ -720,6 +730,8 @@ for (const expected of [
   '新建缺陷',
   '暂无缺陷',
   '严重级分布',
+  '列表视图',
+  '看板视图',
 ]) {
   assert(defectHtml.includes(expected), `defect:defects render is missing ${JSON.stringify(expected)}`)
 }
