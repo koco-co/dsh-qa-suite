@@ -26,7 +26,45 @@ window.__ModuleLoader__.load({
     const rawH = React.createElement
     const h = ((type: any, props: any, ...children: any[]) => {
       if (type === 'form' && props) {
-        return rawH(type, { noValidate: true, ...props }, ...children)
+        const origSubmit = props.onSubmit
+        const wrappedSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
+          const formEl = event.currentTarget
+          formEl.querySelectorAll('.qa-auto-field-err').forEach((n) => n.remove())
+          formEl.querySelectorAll('.qa-input-err').forEach((n) => n.classList.remove('qa-input-err'))
+          const requiredEls = Array.from(formEl.querySelectorAll('input[required], textarea[required], select[required]')) as Array<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
+          let firstInvalid: HTMLElement | null = null
+          for (const el of requiredEls) {
+            if (el.disabled) continue
+            if (String(el.value ?? '').trim() === '') {
+              const targetVisual = el.closest('.qa-select-wrap')?.querySelector('.qa-select-trigger') as HTMLElement | null
+              const errTarget = targetVisual ?? el
+              errTarget.classList.add('qa-input-err')
+              const fieldWrap = el.closest('.qa-field') ?? el.closest('label') ?? el.parentElement
+              const labelText = fieldWrap?.querySelector('label')?.textContent?.replace(/[（(].*?[）)]/g, '').trim() || el.getAttribute('aria-label') || '此项'
+              const errDiv = document.createElement('div')
+              errDiv.className = 'qa-field-err qa-auto-field-err'
+              errDiv.textContent = `请填写${labelText}`
+              const anchor = el.closest('.qa-select-wrap') ?? el.closest('.qa-search-wrap') ?? el
+              anchor.insertAdjacentElement('afterend', errDiv)
+              const clearOnce = (): void => {
+                errTarget.classList.remove('qa-input-err')
+                errDiv.remove()
+                el.removeEventListener('input', clearOnce)
+                el.removeEventListener('change', clearOnce)
+              }
+              el.addEventListener('input', clearOnce)
+              el.addEventListener('change', clearOnce)
+              if (!firstInvalid) firstInvalid = errTarget
+            }
+          }
+          if (firstInvalid) {
+            event.preventDefault()
+            firstInvalid.focus?.()
+            return
+          }
+          if (typeof origSubmit === 'function') origSubmit(event)
+        }
+        return rawH(type, { noValidate: true, ...props, onSubmit: wrappedSubmit }, ...children)
       }
       if (
         type === 'button' &&
@@ -2589,35 +2627,71 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'qa-panel-head qa-followup-panel-head' },
               h('h3', null, '需要跟进'),
-              h(
-                'div',
-                { className: 'qa-row', style: { alignItems: 'center', gap: 8 } },
-                h('span', { className: 'qa-hint' }, '待澄清 ' + openClarifications + ' 项 · 草稿规则 ' + draftRules + ' 条'),
-                h(QaNavButton, { moduleId: 'testsuite', pageId: 'clarifications', size: 'sm' }, '查看全部待澄清事项'),
-              ),
-            ),
-            h(
-              'div',
-              { className: 'qa-followup-actions' },
-              h(QaNavButton, { moduleId: 'testsuite', pageId: 'testpoints', size: 'sm' }, '待确认测试点 ' + draftTps),
-              h(QaNavButton, { moduleId: 'testsuite', pageId: 'cases', size: 'sm' }, '待确认用例 ' + draftCases),
-              h(QaNavButton, { moduleId: 'testsuite', pageId: 'business-rules', size: 'sm' }, '草稿业务规则 ' + draftRules),
               h(QaNavButton, { moduleId: 'api', pageId: 'reports', size: 'sm' }, '查看测试报告'),
             ),
             h(
               'div',
-              { className: 'qa-progress-body' },
-              h('div', { className: 'qa-hint' }, '草稿业务规则 ' + draftRules + ' 条 · 待确认测试点 ' + draftTps + ' 条 · 待确认用例 ' + draftCases + ' 条'),
+              { style: { padding: '14px 18px 16px', display: 'flex', flexDirection: 'column', gap: 14 } },
+              h(
+                'div',
+                { style: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 } },
+                [
+                  { label: '待确认测试点', count: draftTps, moduleId: 'testsuite', pageId: 'testpoints' },
+                  { label: '待确认用例', count: draftCases, moduleId: 'testsuite', pageId: 'cases' },
+                  { label: '草稿业务规则', count: draftRules, moduleId: 'testsuite', pageId: 'business-rules' },
+                  { label: '待澄清事项', count: openClarifications, moduleId: 'testsuite', pageId: 'clarifications' },
+                ].map((metric) =>
+                  h(
+                    'button',
+                    {
+                      key: metric.label,
+                      type: 'button',
+                      onClick: () => navigateWorkbench(metric.moduleId, metric.pageId),
+                      style: {
+                        border: '.5px solid var(--dsw-alias-border-l2,#e5e7eb)',
+                        borderRadius: 12,
+                        background: 'var(--dsw-alias-bg-layer-1,#fafafa)',
+                        padding: '10px 14px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        cursor: 'pointer',
+                        font: 'inherit',
+                        textAlign: 'left',
+                      },
+                    },
+                    h('span', { style: { fontSize: 13, color: 'var(--dsw-alias-label-secondary,#555)' } }, metric.label),
+                    h('strong', { style: { fontSize: 16, fontWeight: 600, color: metric.count > 0 ? 'var(--dsw-alias-state-business-primary,#d97757)' : 'var(--dsw-alias-label-primary,#161616)' } }, String(metric.count)),
+                  ),
+                ),
+              ),
               failedRuns.length > 0
                 ? h(
                     'div',
-                    { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-                    h('div', { className: 'qa-hint' }, '最近失败运行 ' + failedRuns.length + ' 条：'),
+                    { style: { display: 'flex', flexDirection: 'column', gap: 6, borderTop: '.5px solid var(--dsw-alias-border-l1,#eceef2)', paddingTop: 10 } },
+                    h('div', { style: { fontSize: 12.5, fontWeight: 500, color: 'var(--dsw-alias-label-secondary,#555)' } }, `最近失败运行（${failedRuns.length}）`),
                     failedRuns.slice(0, 3).map((run) =>
-                      h('div', { key: run.id, className: 'qa-hint' }, h('span', { className: 'qa-mono' }, run.id), ' · ' + run.kind + ' · ', h(Badge, { status: run.status }), ' · ' + nowText(run.startedAt)),
+                      h(
+                        'div',
+                        {
+                          key: run.id,
+                          style: {
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            padding: '6px 10px',
+                            borderRadius: 8,
+                            background: 'var(--dsw-alias-bg-layer-1,#fafafa)',
+                            fontSize: 12.5,
+                          },
+                        },
+                        h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 8 } }, h('span', { className: 'qa-mono' }, run.id), h('span', { className: 'qa-hint' }, run.kind), h(Badge, { status: run.status })),
+                        h('span', { className: 'qa-hint' }, nowText(run.startedAt)),
+                      ),
                     ),
                   )
-                : h('div', { className: 'qa-hint' }, '没有失败运行；缺陷 ' + (counts?.openDefects ?? 0) + ' 个未关闭。'),
+                : h('div', { className: 'qa-hint', style: { borderTop: '.5px solid var(--dsw-alias-border-l1,#eceef2)', paddingTop: 10 } }, `近期无失败运行 · 当前未关闭缺陷 ${counts?.openDefects ?? 0} 个。`),
             ),
           ),
         ),
@@ -10144,10 +10218,15 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, '手工映射'), h('span', { className: 'qa-hint' }, '字段名推断不准时手工补充；手工映射视为人工确认（已确认），可删除')),
           h(
             'div',
-            { className: 'qa-row', style: { alignItems: 'flex-end', flexWrap: 'wrap' } },
+            { className: 'qa-panel-head' },
+            h('h3', null, '手工映射', h(QaInfoTip, { text: '字段名推断不准时手工补充；手工映射视为人工确认，可随时删除。' })),
+            h('button', { type: 'button', className: 'qa-btn qa-btn-primary qa-btn-sm', disabled: mapBusy, onClick: () => { void createMapping() } }, mapBusy ? '保存中…' : '新增映射'),
+          ),
+          h(
+            'div',
+            { style: { padding: '16px 18px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, alignItems: 'end' } },
             h(
               Field,
               { label: '源接口' },
@@ -10156,7 +10235,7 @@ window.__ModuleLoader__.load({
                 nodes.map((node) => h('option', { key: node.id, value: node.id }, `${node.id} ${node.method} ${node.path}`)),
               ),
             ),
-            h(Field, { label: '源字段' }, h('input', { value: mapField, placeholder: '例如 data.token 或 items[].product_id', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setMapField(event.target.value) })),
+            h(Field, { label: '源字段' }, h('input', { className: 'qa-input', value: mapField, placeholder: '例如 data.token', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setMapField(event.target.value) })),
             h(
               Field,
               { label: '目标接口' },
@@ -10165,7 +10244,7 @@ window.__ModuleLoader__.load({
                 nodes.map((node) => h('option', { key: node.id, value: node.id }, `${node.id} ${node.method} ${node.path}`)),
               ),
             ),
-            h(Field, { label: '目标参数' }, h('input', { value: mapParam, placeholder: '例如 product_id', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setMapParam(event.target.value) })),
+            h(Field, { label: '目标参数' }, h('input', { className: 'qa-input', value: mapParam, placeholder: '例如 product_id', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setMapParam(event.target.value) })),
             h(
               Field,
               { label: '参数位置' },
@@ -10173,9 +10252,8 @@ window.__ModuleLoader__.load({
                 ['path', 'query', 'header', 'body'].map((value) => h('option', { key: value, value }, value)),
               ),
             ),
-            h('button', { className: 'qa-btn qa-btn-primary', disabled: mapBusy, onClick: () => { void createMapping() } }, mapBusy ? '保存中…' : '新增映射'),
           ),
-          mapMessage ? h('div', { className: 'qa-hint' }, mapMessage) : null,
+          mapMessage ? h('div', { className: 'qa-hint', style: { padding: '0 18px 14px' } }, mapMessage) : null,
         ),
         h(
           'div',
@@ -10534,29 +10612,54 @@ window.__ModuleLoader__.load({
     }): JSX.Element {
       return h(
         'div',
-        { className: 'qa-stack' },
+        { className: 'qa-stack', style: { gap: 16 } },
         h(
           'div',
           { className: 'qa-panel' },
           h(
             'div',
             { className: 'qa-panel-head' },
-            h('h3', null, props.title),
-            h('span', { className: 'qa-hint' }, props.subtitle),
+            h('h3', null, props.title, h(QaInfoTip, { text: props.subtitle })),
+            props.links && props.links.length > 0
+              ? h(
+                  'div',
+                  { className: 'qa-row' },
+                  props.links.map((link) => h(QaNavButton, { key: `${link.moduleId}:${link.pageId}`, moduleId: link.moduleId, pageId: link.pageId, size: 'sm' }, link.label)),
+                )
+              : null,
           ),
-          ...props.sections.map((section) =>
-            h(
-              'div',
-              { key: section.heading, className: 'qa-drawer-section' },
-              h('h4', null, section.heading),
+          h(
+            'div',
+            { style: { padding: '18px 20px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 } },
+            props.sections.map((section, idx) =>
               h(
-                'ul',
-                { className: 'qa-gap-list' },
-                ...section.items.map((item, index) => h('li', { key: index }, item)),
+                'div',
+                {
+                  key: section.heading,
+                  style: {
+                    border: '.5px solid var(--dsw-alias-border-l2,#e5e7eb)',
+                    borderRadius: 14,
+                    background: 'var(--dsw-alias-bg-layer-1,#fafafa)',
+                    padding: '16px 18px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  },
+                },
+                h(
+                  'div',
+                  { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+                  h('span', { className: 'qa-qs-step-badge' }, String(idx + 1)),
+                  h('h4', { style: { margin: 0, fontSize: 14, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, section.heading),
+                ),
+                h(
+                  'ul',
+                  { style: { margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13, lineHeight: 1.7, color: 'var(--dsw-alias-label-secondary,#555)' } },
+                  section.items.map((item, index) => h('li', { key: index }, item)),
+                ),
               ),
             ),
           ),
-          props.links && props.links.length > 0 ? h(QaQuickLinks, { links: props.links }) : null,
         ),
       )
     }

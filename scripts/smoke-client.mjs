@@ -263,7 +263,7 @@ for (const unexpected of MUST_EXCLUDE) {
 assert(!mainHtml.includes('undefined'), 'workbench render leaked undefined values')
 assert(!mainHtml.includes('这个页面还没有实现'), 'default workbench page must be implemented (快速开始)')
 // 快速开始与概览快捷入口
-for (const expected of ['录入需求文档', '整理需求与测试点', '整理需求', '需求整理记录', '知识库', '查看测试点', '查看全部待澄清事项', '测试设计进度', '功能需求进度']) {
+for (const expected of ['录入需求文档', '整理需求与测试点', '整理需求', '需求整理记录', '知识库', '查看测试点', '待澄清事项', '测试设计进度', '功能需求进度']) {
   assert(mainHtml.includes(expected), 'project overview is missing quick action ' + JSON.stringify(expected))
 }
 assert(!mainHtml.includes('QA'), 'workbench render must not contain the old QA term')
@@ -321,7 +321,7 @@ for (const expected of [
   '可导入 CSV',
   '整理需求',
   '需求整理记录',
-  '查看全部待澄清事项',
+  '待澄清事项',
   '查看测试点',
   '导入接口文档',
   '配置测试环境',
