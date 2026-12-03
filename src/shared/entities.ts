@@ -139,7 +139,7 @@ export const businessRuleSchema = z.object({
 
 /** 工作台设置：顶部模块与左侧子菜单显隐（功能测试/接口测试锁定开启）。 */
 export const WORKSPACE_SETTINGS_KEY = 'workspace'
-export const LOCKED_MODULES = ['functional', 'api'] as const
+export const LOCKED_MODULES = ['functional'] as const
 
 export const workspaceSettingsSchema = z.object({
   modules: z.record(z.string(), z.boolean()).default({}),
@@ -765,23 +765,49 @@ export const interfaceImport = z.object({
 
 
 /** 数据库连接（数据库测试模块）：v1 仅本机 SQLite 文件，只读访问。 */
-export const DB_CONNECTION_KIND = z.enum(['sqlite'])
+export const DB_CONNECTION_KIND = z.enum(['sqlite', 'mysql', 'postgresql'])
 export const dbConnectionSchema = z.object({
   id: z.string().regex(/^DB-\d{3,}$/),
+  projectId: z.string().default('default'),
+  environmentId: z.string().nullable().default(null),
   name: z.string().trim().min(1).max(120),
-  kind: DB_CONNECTION_KIND,
-  path: z.string().trim().min(1).max(500),
+  kind: DB_CONNECTION_KIND.default('sqlite'),
+  path: z.string().max(500).default(''),
+  host: z.string().max(255).default(''),
+  port: z.number().int().min(1).max(65535).nullable().default(null),
+  username: z.string().max(120).default(''),
+  database: z.string().max(120).default(''),
+  passwordCredentialKey: z.string().max(160).default(''),
   note: z.string().max(500).default(''),
   meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
 })
 export const dbConnectionCreate = z.object({
   name: z.string().trim().min(1).max(120),
-  path: z.string().trim().min(1).max(500),
+  kind: DB_CONNECTION_KIND.default('sqlite'),
+  environmentId: z.string().nullable().optional(),
+  path: z.string().max(500).optional(),
+  host: z.string().max(255).optional(),
+  port: z.number().int().min(1).max(65535).nullable().optional(),
+  username: z.string().max(120).optional(),
+  password: z.string().max(500).optional(),
+  database: z.string().max(120).optional(),
+  note: z.string().max(500).optional(),
+})
+export const dbConnectionPatch = z.object({
+  kind: DB_CONNECTION_KIND.optional(),
+  environmentId: z.string().nullable().optional(),
+  path: z.string().max(500).optional(),
+  host: z.string().max(255).optional(),
+  port: z.number().int().min(1).max(65535).nullable().optional(),
+  username: z.string().max(120).optional(),
+  password: z.string().max(500).optional(),
+  database: z.string().max(120).optional(),
   note: z.string().max(500).optional(),
 })
 export const dbQueryRequest = z.object({
   connectionId: z.string().regex(/^DB-\d{3,}$/),
   sql: z.string().trim().min(1).max(20_000),
+  params: z.array(z.unknown()).optional(),
   limit: z.number().int().min(1).max(200).default(100),
 })
 

@@ -36,7 +36,7 @@ for (const entry of ['index', 'preset-agent']) {
     platform: 'node',
     format: 'esm',
     target: 'node22',
-    external: ['node:*', 'yaml', 'ajv', 'playwright-core'],
+    external: ['node:*', 'yaml', 'ajv', 'playwright-core', 'mysql2', 'mysql2/promise', 'pg'],
     legalComments: 'none',
     logLevel: 'warning',
   })

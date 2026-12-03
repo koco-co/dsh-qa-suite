@@ -52,8 +52,8 @@ export const settingSchema = z.object({
 
 export const domainSpec = {
   name: 'qa_suite',
-  version: 18,
-  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+  version: 19,
+  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
   layout: 'per-record' as const,
   tables: {
     projects: { valueSchema: projectSchema },

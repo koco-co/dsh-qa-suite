@@ -36,6 +36,7 @@ import {
   executeRequest,
   dataDrivenRequest,
   dbConnectionCreate,
+  dbConnectionPatch,
   dbQueryRequest,
   sqlSnippetCreate,
   sqlSnippetPatch,
@@ -155,6 +156,7 @@ import {
 } from './web.js'
 import { extractDocxText, isDocxFileName } from './docx.js'
 import { assertReadOnlySql, checkSqliteFile, describeSqliteTable, listSqliteTables, runSqlite } from './sqlite.js'
+import { describeDbTable, listDbTables, runDbQuery, testDbConnection, type DbConnectConfig } from './db.js'
 
 /** 失败三因归类展示名（运行报告/页面共用）。 */
 const ANALYSIS_CAUSE_LABEL: Record<string, string> = {
@@ -578,6 +580,64 @@ async function collect<T>(table: KvTable<T>): Promise<T[]> {
   return out
 }
 
+const GLOBAL_UNSCOPED_TABLES = new Set(['projects', 'settings', 'smoke'])
+
+function resolveActiveProjectId(req: IncomingMessage, url: URL): string {
+  const rawId = String(req.headers['x-qa-workspace'] ?? url.searchParams.get('workspaceId') ?? '').trim()
+  const rawName = decodeURIComponent(String(req.headers['x-qa-workspace-name'] ?? '').trim())
+  // 历史演示数据（projectId = default）归属到默认/主工作区（dsh-qa-suite）；其余工作区按 workspaceId 严格隔离。
+  if (!rawId || rawId === DEFAULT_PROJECT_ID || rawName === 'dsh-qa-suite') return DEFAULT_PROJECT_ID
+  return rawId
+}
+
+function createScopedDomain(rawDomain: Domain, activeProjectId: string): Domain {
+  const cache = new Map<string, KvTable<unknown>>()
+  const recordMatches = (value: unknown): boolean => {
+    if (!value || typeof value !== 'object') return activeProjectId === DEFAULT_PROJECT_ID
+    const pid = (value as Record<string, unknown>).projectId
+    const effective = typeof pid === 'string' && pid.trim() ? pid.trim() : DEFAULT_PROJECT_ID
+    return effective === activeProjectId
+  }
+  return {
+    table<T>(tableName: string): KvTable<T> {
+      if (GLOBAL_UNSCOPED_TABLES.has(tableName)) return rawDomain.table<T>(tableName)
+      const cached = cache.get(tableName)
+      if (cached) return cached as KvTable<T>
+      const underlying = rawDomain.table<T>(tableName)
+      const wrapped: KvTable<T> = {
+        get size() {
+          return underlying.size
+        },
+        async get(key: string) {
+          const val = await underlying.get(key)
+          if (val === undefined) return undefined
+          return recordMatches(val) ? val : undefined
+        },
+        async put(key: string, value: T) {
+          const stamped =
+            value && typeof value === 'object'
+              ? ({ ...(value as Record<string, unknown>), projectId: activeProjectId } as T)
+              : value
+          await underlying.put(key, stamped)
+        },
+        async delete(key: string): Promise<void> {
+          const existing = await underlying.get(key)
+          if (existing === undefined || !recordMatches(existing)) return
+          await underlying.delete?.(key)
+        },
+        async *entries() {
+          for await (const [k, v] of underlying.entries()) {
+            if (recordMatches(v)) yield [k, v]
+          }
+        },
+      }
+      cache.set(tableName, wrapped as KvTable<unknown>)
+      return wrapped
+    },
+    close: rawDomain.close,
+  }
+}
+
 async function ensureDefaultProject(domain: Domain): Promise<void> {
   const projects = domain.table<Project>('projects')
   const existing = await projects.get(DEFAULT_PROJECT_ID)
@@ -637,7 +697,7 @@ type SettingsRow = { key: string; value: unknown }
 
 /** 设置数据结构版本：v2 = 7 个顶部模块默认全部显示（ADR-0017 修订）。 */
 const SETTINGS_VERSION = 2
-const NON_LOCKED_MODULES = ['web', 'app', 'perf', 'db', 'defect']
+const NON_LOCKED_MODULES = ['api', 'web', 'app', 'perf', 'db', 'defect']
 
 async function getWorkspaceSettings(domain: Domain): Promise<WorkspaceSettings> {
   const row = await domain.table<SettingsRow>('settings').get(WORKSPACE_SETTINGS_KEY)
@@ -1716,25 +1776,27 @@ export function apply(ctx: {
     if (req.headers['x-qa-token'] !== token) throw new HttpError(401, '缺少或无效的本机令牌')
     await ready
     if (!domain) throw new HttpError(503, `存储域不可用：${openError?.message ?? '未知错误'}`)
-    const store = domain
+    const activeProjectId = resolveActiveProjectId(req, url)
+    const store = createScopedDomain(domain, activeProjectId)
+    const tableOf = <T>(tableName: string): KvTable<T> => store.table<T>(tableName)
 
-    const projects = domain.table<Project>('projects')
-    const docs = domain.table<Doc>('docs')
-    const testpoints = domain.table<TestPoint>('testpoints')
-    const cases = domain.table<TestCase>('cases')
-    const functionModules = domain.table<FunctionModule>('functionmodules')
-    const businessRules = domain.table<BusinessRule>('businessrules')
-    const interfaces = domain.table<Interface>('interfaces')
-    const environments = domain.table<Environment>('environments')
-  const webscripts = domain.table<WebScript>('webscripts')
-    const scenarios = domain.table<Scenario>('scenarios')
-    const runs = domain.table<Run>('runs')
-    const fixtures = domain.table<Fixture>('fixtures')
-    const suites = domain.table<Suite>('suites')
-    const plans = domain.table<Plan>('plans')
-    const clarifications = domain.table<Clarification>('clarifications')
-    const defects = domain.table<Defect>('defects')
-    const smoke = domain.table<{ id: string; at: string; note: string }>('smoke')
+    const projects = store.table<Project>('projects')
+    const docs = store.table<Doc>('docs')
+    const testpoints = store.table<TestPoint>('testpoints')
+    const cases = store.table<TestCase>('cases')
+    const functionModules = store.table<FunctionModule>('functionmodules')
+    const businessRules = store.table<BusinessRule>('businessrules')
+    const interfaces = store.table<Interface>('interfaces')
+    const environments = store.table<Environment>('environments')
+    const webscripts = store.table<WebScript>('webscripts')
+    const scenarios = store.table<Scenario>('scenarios')
+    const runs = store.table<Run>('runs')
+    const fixtures = store.table<Fixture>('fixtures')
+    const suites = store.table<Suite>('suites')
+    const plans = store.table<Plan>('plans')
+    const clarifications = store.table<Clarification>('clarifications')
+    const defects = store.table<Defect>('defects')
+    const smoke = store.table<{ id: string; at: string; note: string }>('smoke')
 
     const idMatch = (base: string): string | null => {
       if (!path.startsWith(`${base}/`)) return null
@@ -2208,7 +2270,7 @@ export function apply(ctx: {
       const allRules = await collect(businessRules)
       const project = allProjects.find((p) => p.id === DEFAULT_PROJECT_ID) ?? null
       const allRuns = (await collect(runs)).sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-      const allDefects = await collect(domain.table<Defect>('defects'))
+      const allDefects = await collect(store.table<Defect>('defects'))
       const allClarifications = await collect(clarifications)
       const overview: Overview = {
         project,
@@ -2805,7 +2867,7 @@ export function apply(ctx: {
         count: input.data.count,
         focus: input.data.focus,
       })
-      const scenarioTable = domain.table<Scenario>('scenarios')
+      const scenarioTable = store.table<Scenario>('scenarios')
       const scenarioId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'scenario')
       const at = nowIso()
       const scenario: Scenario = {
@@ -3342,89 +3404,206 @@ export function apply(ctx: {
       return connection
     }
 
-    if (method === 'GET' && path === '/qa/api/db/connections') {
-      send(res, 200, { ok: true, items: await dbConnections() })
-      return
-    }
-
-    // 保存前的连通性检查：只校验文件头并列出表，不写入存储域，避免用户登记坏路径。
-    if (method === 'POST' && path === '/qa/api/db/connections/test') {
-      const input = dbConnectionCreate.safeParse(await readJson(req))
-      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
-      try {
-        const fullPath = checkSqliteFile(input.data.path)
-        const { tables } = await listSqliteTables(fullPath)
-        send(res, 200, { ok: true, path: fullPath, tables, count: tables.length })
-      } catch (error) {
-        throw new HttpError(422, error instanceof Error ? error.message : '数据库文件无效')
-      }
-      return
-    }
-
-    if (method === 'POST' && path === '/qa/api/db/connections') {
-      const input = dbConnectionCreate.safeParse(await readJson(req))
-      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
-      let fullPath = ''
-      try {
-        fullPath = checkSqliteFile(input.data.path)
-      } catch (error) {
-        throw new HttpError(422, error instanceof Error ? error.message : '数据库文件无效')
-      }
-      const existing = await dbConnections()
-      const duplicate = existing.find((item) => item.path === fullPath)
-      if (duplicate) throw new HttpError(409, `该数据库已登记：${duplicate.id}`)
-      const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'db')
-      const at = nowIso()
-      const connection: DbConnection = {
-        id,
-        name: input.data.name,
-        kind: 'sqlite',
-        path: fullPath,
-        note: input.data.note ?? '',
-        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
-      }
-      await tableOf<DbConnection>('dbconnections').put(id, connection)
-      send(res, 201, { ok: true, item: connection })
-      return
-    }
-
-    const dbMatch = /^\/qa\/api\/db\/connections\/([^/]+)(?:\/(.*))?$/.exec(path)
-    if (dbMatch) {
-      const connection = await requireDbConnection(decodeURIComponent(dbMatch[1]))
-      const segments = dbMatch[2] ? dbMatch[2].split('/').map((part) => decodeURIComponent(part)) : []
-      try {
-        if (method === 'DELETE' && segments.length === 0) {
-          await tableOf<DbConnection>('dbconnections').delete?.(connection.id)
-          send(res, 200, { ok: true })
-          return
+      const dbCredentialName = (id: string): string => `qa_suite.db.${id}.password`
+      const toConnectConfig = async (connection: DbConnection, overridePassword?: string): Promise<DbConnectConfig> => {
+        let password = overridePassword ?? ''
+        if (!overridePassword && connection.passwordCredentialKey) {
+          if (!ctx.credentials) throw new HttpError(503, '当前宿主未提供凭据服务，无法读取数据库密码')
+          const resolved = await ctx.credentials.resolve(connection.passwordCredentialKey)
+          password = resolved?.value ?? ''
         }
-        if (method === 'GET' && segments[0] === 'tables' && segments.length === 1) {
-          send(res, 200, { ok: true, ...(await listSqliteTables(connection.path)) })
-          return
+        return {
+          kind: connection.kind ?? 'sqlite',
+          path: connection.path,
+          host: connection.host,
+          port: connection.port,
+          username: connection.username,
+          password,
+          database: connection.database,
         }
-        if (method === 'GET' && segments[0] === 'tables' && segments.length === 2) {
-          send(res, 200, { ok: true, ...(await describeSqliteTable(connection.path, segments[1])) })
-          return
-        }
-      } catch (error) {
-        throw new HttpError(422, error instanceof Error ? error.message : '数据库读取失败')
       }
-      throw new HttpError(404, '未知的数据库测试路由')
-    }
 
-    if (method === 'POST' && path === '/qa/api/db/query') {
-      const input = dbQueryRequest.safeParse(await readJson(req))
-      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
-      const connection = await requireDbConnection(input.data.connectionId)
-      try {
-        assertReadOnlySql(input.data.sql)
-        const result = await runSqlite(connection.path, input.data.sql, input.data.limit)
-        send(res, 200, { ok: true, ...result })
-      } catch (error) {
-        throw new HttpError(422, error instanceof Error ? error.message : 'SQL 执行失败')
+      const normalizeConnectionView = (c: DbConnection) => ({
+        ...c,
+        kind: c.kind ?? 'sqlite',
+        environmentId: c.environmentId ?? null,
+        hasPassword: Boolean(c.passwordCredentialKey),
+      })
+
+      if (method === 'GET' && path === '/qa/api/db/connections') {
+        const envId = (url.searchParams.get('envId') ?? '').trim()
+        const kind = (url.searchParams.get('kind') ?? '').trim()
+        const q = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+        const items = (await dbConnections())
+          .filter((item) => {
+            if (envId && item.environmentId !== envId) return false
+            if (kind && (item.kind ?? 'sqlite') !== kind) return false
+            if (q && !`${item.name} ${item.host ?? ''} ${item.database ?? ''} ${item.path ?? ''} ${item.note ?? ''}`.toLowerCase().includes(q)) {
+              return false
+            }
+            return true
+          })
+          .map(normalizeConnectionView)
+        send(res, 200, { ok: true, items })
+        return
       }
-      return
-    }
+
+      // 保存前的连通性检查：不写入存储域；支持 SQLite / MySQL / PostgreSQL。
+      if (method === 'POST' && path === '/qa/api/db/connections/test') {
+        const rawBody = (await readJson(req)) as Record<string, unknown>
+        const input = dbConnectionCreate.safeParse(rawBody)
+        if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+        const kind = input.data.kind ?? 'sqlite'
+        let password = input.data.password ?? ''
+        const existingId = typeof rawBody.connectionId === 'string' ? rawBody.connectionId.trim() : ''
+        if (!password && existingId) {
+          const existingConn = await tableOf<DbConnection>('dbconnections').get(existingId)
+          if (existingConn?.passwordCredentialKey && ctx.credentials) {
+            const resolved = await ctx.credentials.resolve(existingConn.passwordCredentialKey)
+            password = resolved?.value ?? ''
+          }
+        }
+        try {
+          const result = await testDbConnection({
+            kind,
+            path: input.data.path,
+            host: input.data.host,
+            port: input.data.port,
+            username: input.data.username,
+            password,
+            database: input.data.database,
+          })
+          send(res, 200, { ok: true, ...result })
+        } catch (error) {
+          throw new HttpError(422, error instanceof Error ? error.message : '数据库连接测试失败')
+        }
+        return
+      }
+
+      if (method === 'POST' && path === '/qa/api/db/connections') {
+        const input = dbConnectionCreate.safeParse(await readJson(req))
+        if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+        const kind = input.data.kind ?? 'sqlite'
+        let fullPath = ''
+        if (kind === 'sqlite') {
+          try {
+            fullPath = checkSqliteFile(input.data.path ?? '')
+          } catch (error) {
+            throw new HttpError(422, error instanceof Error ? error.message : '数据库文件无效')
+          }
+          const existing = await dbConnections()
+          const duplicate = existing.find((item) => (item.kind ?? 'sqlite') === 'sqlite' && item.path === fullPath)
+          if (duplicate) throw new HttpError(409, `该数据库已登记：${duplicate.id}`)
+        } else {
+          if (!input.data.host?.trim()) throw new HttpError(422, '请填写数据库主机地址')
+          if (!input.data.database?.trim()) throw new HttpError(422, '请填写数据库名')
+          if (!input.data.username?.trim()) throw new HttpError(422, '请填写数据库用户名')
+        }
+        const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'db')
+        const at = nowIso()
+        let passwordCredentialKey = ''
+        if (kind !== 'sqlite' && input.data.password) {
+          if (!ctx.credentials) throw new HttpError(503, '当前宿主未提供凭据服务，无法安全保存数据库密码')
+          passwordCredentialKey = dbCredentialName(id)
+          await ctx.credentials.set(passwordCredentialKey, input.data.password)
+        }
+        const connection: DbConnection = {
+          id,
+          projectId: activeProjectId,
+          environmentId: input.data.environmentId ?? null,
+          name: input.data.name,
+          kind,
+          path: fullPath,
+          host: (input.data.host ?? '').trim(),
+          port: kind === 'sqlite' ? null : (input.data.port ?? (kind === 'postgresql' ? 5432 : 3306)),
+          username: (input.data.username ?? '').trim(),
+          database: (input.data.database ?? '').trim(),
+          passwordCredentialKey,
+          note: input.data.note ?? '',
+          meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+        }
+        await tableOf<DbConnection>('dbconnections').put(id, connection)
+        send(res, 201, { ok: true, item: normalizeConnectionView(connection) })
+        return
+      }
+
+      const dbMatch = /^\/qa\/api\/db\/connections\/([^/]+)(?:\/(.*))?$/.exec(path)
+      if (dbMatch) {
+        const connection = await requireDbConnection(decodeURIComponent(dbMatch[1]))
+        const segments = dbMatch[2] ? dbMatch[2].split('/').map((part) => decodeURIComponent(part)) : []
+        try {
+          if (method === 'PATCH' && segments.length === 0) {
+            const input = dbConnectionPatch.safeParse(await readJson(req))
+            if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+            const nextKind = input.data.kind ?? connection.kind ?? 'sqlite'
+            let nextPath = connection.path
+            if (nextKind === 'sqlite' && input.data.path !== undefined) {
+              nextPath = checkSqliteFile(input.data.path)
+            }
+            let passwordCredentialKey = connection.passwordCredentialKey ?? ''
+            if (nextKind !== 'sqlite' && input.data.password) {
+              if (!ctx.credentials) throw new HttpError(503, '当前宿主未提供凭据服务，无法安全更新数据库密码')
+              passwordCredentialKey = dbCredentialName(connection.id)
+              await ctx.credentials.set(passwordCredentialKey, input.data.password)
+            }
+            const updated: DbConnection = {
+              ...connection,
+              kind: nextKind,
+              environmentId: input.data.environmentId !== undefined ? input.data.environmentId : (connection.environmentId ?? null),
+              path: nextKind === 'sqlite' ? nextPath : '',
+              host: input.data.host !== undefined ? input.data.host.trim() : (connection.host ?? ''),
+              port: nextKind === 'sqlite' ? null : (input.data.port !== undefined ? input.data.port : (connection.port ?? (nextKind === 'postgresql' ? 5432 : 3306))),
+              username: input.data.username !== undefined ? input.data.username.trim() : (connection.username ?? ''),
+              database: input.data.database !== undefined ? input.data.database.trim() : (connection.database ?? ''),
+              passwordCredentialKey,
+              note: input.data.note !== undefined ? input.data.note : connection.note,
+              meta: { ...connection.meta, updatedAt: nowIso() },
+            }
+            await tableOf<DbConnection>('dbconnections').put(connection.id, updated)
+            send(res, 200, { ok: true, item: normalizeConnectionView(updated) })
+            return
+          }
+          if (method === 'DELETE' && segments.length === 0) {
+            if (connection.passwordCredentialKey) {
+              await ctx.credentials?.unset(connection.passwordCredentialKey).catch(() => {})
+            }
+            await tableOf<DbConnection>('dbconnections').delete?.(connection.id)
+            send(res, 200, { ok: true })
+            return
+          }
+          if (method === 'GET' && segments[0] === 'tables' && segments.length === 1) {
+            const cfg = await toConnectConfig(connection)
+            send(res, 200, { ok: true, ...(await listDbTables(cfg)) })
+            return
+          }
+          if (method === 'GET' && segments[0] === 'tables' && segments.length === 2) {
+            const cfg = await toConnectConfig(connection)
+            const filterColumn = url.searchParams.get('filterColumn') ?? undefined
+            const filterValue = url.searchParams.get('filterValue') ?? undefined
+            const page = Number(url.searchParams.get('page') ?? '1') || 1
+            const pageSize = Number(url.searchParams.get('pageSize') ?? '20') || 20
+            send(res, 200, { ok: true, ...(await describeDbTable(cfg, segments[1], { filterColumn, filterValue, page, pageSize })) })
+            return
+          }
+        } catch (error) {
+          throw new HttpError(422, error instanceof Error ? error.message : '数据库读取失败')
+        }
+        throw new HttpError(404, '未知的数据库测试路由')
+      }
+
+      if (method === 'POST' && path === '/qa/api/db/query') {
+        const input = dbQueryRequest.safeParse(await readJson(req))
+        if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+        const connection = await requireDbConnection(input.data.connectionId)
+        try {
+          const cfg = await toConnectConfig(connection)
+          const result = await runDbQuery(cfg, input.data.sql, { params: input.data.params, limit: input.data.limit })
+          send(res, 200, { ok: true, ...result })
+        } catch (error) {
+          throw new HttpError(422, error instanceof Error ? error.message : 'SQL 执行失败')
+        }
+        return
+      }
 
     /* ---------------- 数据库测试：公共 SQL 模板（v1.12） ---------------- */
 
@@ -4395,7 +4574,7 @@ export function apply(ctx: {
     if (method === 'GET' && path === '/qa/api/backup') {
       const tables: Record<string, Record<string, unknown>> = {}
       for (const name of Object.keys(domainSpec.tables)) {
-        const table = domain.table<Record<string, unknown>>(name)
+        const table = store.table<Record<string, unknown>>(name)
         const rows: Record<string, unknown> = {}
         for await (const [key, value] of table.entries()) rows[key] = value as Record<string, unknown>
         tables[name] = rows
@@ -4417,7 +4596,7 @@ export function apply(ctx: {
       }
       const counts: Record<string, number> = {}
       for (const name of Object.keys(domainSpec.tables)) {
-        const table = domain.table<Record<string, unknown>>(name)
+        const table = store.table<Record<string, unknown>>(name)
         const rows = (backup.tables[name] ?? {}) as Record<string, unknown>
         const keys: string[] = []
         for await (const [key] of table.entries()) keys.push(key)
