@@ -27,6 +27,7 @@ export interface ApiItem {
   status: string
   source: string
   headers: Record<string, string>
+  body?: string
   assertions: ApiAssertion[]
   extracts: ApiExtract[]
   params?: Array<{ name: string; in: string }>

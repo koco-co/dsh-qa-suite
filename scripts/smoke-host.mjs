@@ -915,6 +915,40 @@ expect(
 )
 credentials.set('QA_SUITE_ENV_002_SECRETTOKEN', 'sekret-123')
 
+/* ---------- 接口请求体：PATCH 保存、调试执行与节点流请求步骤 ---------- */
+
+const definedBody = '{"username":"demo","password":"demo123"}'
+const bodyPatch = await api('/qa/api/interfaces/API-007', { method: 'PATCH', body: JSON.stringify({ body: definedBody }) })
+expect(bodyPatch.status === 200 && bodyPatch.body.item.body === definedBody, `接口请求体保存失败：${JSON.stringify(bodyPatch.body)}`)
+const bodyRead = await api('/qa/api/interfaces/API-007')
+expect(bodyRead.body.item.body === definedBody, '接口请求体未持久化')
+
+const bodyRun = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: 'API-007', environmentId: 'ENV-002' }) })
+expect(
+  bodyRun.body.run.status === 'passed' &&
+    bodyRun.body.run.request.body === definedBody &&
+    bodyRun.body.run.response.status === 200 &&
+    bodyRun.body.run.response.bodyPreview.includes('"username":"demo"'),
+  `调试执行未携带接口请求体：${JSON.stringify(bodyRun.body.run)}`,
+)
+
+const bodyScenario = await api('/qa/api/scenarios', {
+  method: 'POST',
+  body: JSON.stringify({ name: '登录请求体节点流', steps: [{ kind: 'request', interfaceId: 'API-007', name: '登录' }] }),
+})
+const bodyScenarioRun = await api(`/qa/api/scenarios/${bodyScenario.body.item.id}/execute`, {
+  method: 'POST',
+  body: JSON.stringify({ environmentId: 'ENV-002' }),
+})
+expect(
+  bodyScenarioRun.status === 200 &&
+    bodyScenarioRun.body.run.status === 'passed' &&
+    bodyScenarioRun.body.run.steps[0].request.body === definedBody &&
+    bodyScenarioRun.body.run.steps[0].response.status === 200 &&
+    bodyScenarioRun.body.run.steps[0].response.bodyPreview.includes('"username":"demo"'),
+  `节点流请求步骤未携带接口请求体：${JSON.stringify(bodyScenarioRun.body.run)}`,
+)
+
 const congestionScenario = await api('/qa/api/scenarios', {
   method: 'POST',
   body: JSON.stringify({ name: '并发占位', steps: [{ nodeId: 'N1', name: '等待', waitMs: 1500, kind: 'wait' }] }),
@@ -1742,6 +1776,13 @@ expect(bugByAssignee.status === 200 && bugByAssignee.body.items.length === 1, '�
 const bugByNone = await api('/qa/api/defects?assignee=%E6%9D%8E%E5%9B%9B')
 expect(bugByNone.status === 200 && bugByNone.body.items.length === 0, '按指派筛选缺陷未生效')
 console.log(`- v1.8c: 源码提交=${sourceOverview.body.commits.length} 经验=EXP-001 需求覆盖=ok 审计=${auditList.body.items.length} 环境导入/轮换=ok 缺陷指派=ok`)
+
+// 手工创建接口时也应接受并返回请求体。
+const bodyCreated = await api('/qa/api/interfaces', {
+  method: 'POST',
+  body: JSON.stringify({ name: '请求体创建校验', method: 'POST', path: '/api/auth/login', body: '{"username":"demo"}' }),
+})
+expect(bodyCreated.status === 201 && bodyCreated.body.item.body === '{"username":"demo"}', `手工创建接口未保存请求体：${JSON.stringify(bodyCreated.body)}`)
 
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })

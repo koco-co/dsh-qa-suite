@@ -95,10 +95,12 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
 
     let urlText: string
     let headers: Record<string, string>
+    let body: string | null
     try {
       urlText = substitutePathParams(substituteVars(joinUrl(environment.baseUrl, iface.path), variables), variables)
       headers = { ...iface.headers }
       for (const key of Object.keys(headers)) headers[key] = substituteVars(headers[key], variables)
+      body = iface.body && iface.body.trim() ? substituteVars(iface.body, variables) : null
     } catch (err) {
       status = 'error'
       error = `第 ${index + 1} 步「${step.name}」失败：${err instanceof Error ? err.message : String(err)}`
@@ -121,7 +123,7 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
       method: iface.method,
       url: urlText,
       headers,
-      body: null as string | null,
+      body,
     }
     const outcome = await executeApi({
       method: stepRequest.method,

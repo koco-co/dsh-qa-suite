@@ -1861,7 +1861,8 @@ export function apply(ctx: {
       urlText = substitutePathParams(substitute(urlText, variables), variables)
       const headers: Record<string, string> = { ...(iface?.headers ?? {}), ...(data.headers ?? {}) }
       for (const key of Object.keys(headers)) headers[key] = substitute(headers[key], variables)
-      const body = data.body === undefined ? null : data.body === null ? null : substitute(data.body, variables)
+      const definedBody = data.body === undefined ? (iface?.body?.trim() ? iface.body : null) : data.body
+      const body = definedBody === null ? null : substitute(definedBody, variables)
       const method = (data.method ?? iface?.method ?? 'GET').toUpperCase()
       const assertions = data.assertions ?? iface?.assertions ?? []
       const extracts = data.extracts ?? iface?.extracts ?? []
@@ -2824,6 +2825,7 @@ export function apply(ctx: {
           module: item.module,
           summary: item.summary,
           headers: {},
+          body: '',
           assertions: [],
           extracts: [],
           params: item.params,
@@ -2864,6 +2866,7 @@ export function apply(ctx: {
         module: input.data.module ?? '默认',
         summary: input.data.summary ?? '',
         headers: input.data.headers ?? {},
+        body: input.data.body ?? '',
         assertions: input.data.assertions ?? [],
         extracts: input.data.extracts ?? [],
         params: input.data.params ?? [],

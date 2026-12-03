@@ -858,12 +858,24 @@ export function createInterfacesSection(kit: ClientKit) {
     const [bodyText, setBodyText] = useState('')
     const [variablesText, setVariablesText] = useState('{}')
     const [requestError, setRequestError] = useState<string | null>(null)
+    const [savingBody, setSavingBody] = useState(false)
     useEffect(() => {
       const current = detail.data?.item
       if (!current) return
       setHeadersText(JSON.stringify(current.headers ?? {}, null, 2))
-      const bodyParams = (current.params ?? []).filter((param) => param.in === 'body')
-      setBodyText(bodyParams.length > 0 ? JSON.stringify(Object.fromEntries(bodyParams.map((param) => [param.name, ''])), null, 2) : '')
+      const definedBody = (current.body ?? '').trim()
+      if (definedBody) {
+        let pretty = definedBody
+        try {
+          pretty = JSON.stringify(JSON.parse(definedBody), null, 2)
+        } catch {
+          pretty = definedBody
+        }
+        setBodyText(pretty)
+      } else {
+        const bodyParams = (current.params ?? []).filter((param) => param.in === 'body')
+        setBodyText(bodyParams.length > 0 ? JSON.stringify(Object.fromEntries(bodyParams.map((param) => [param.name, ''])), null, 2) : '')
+      }
       setVariablesText('{}')
       setRequestError(null)
     }, [detail.data?.item?.id])
@@ -958,6 +970,21 @@ export function createInterfacesSection(kit: ClientKit) {
       }
     }
 
+    /** 把调试区当前请求体保存为接口定义，供批量运行与节点流执行复用。 */
+    const saveInterfaceBody = async (): Promise<void> => {
+      setSavingBody(true)
+      setActionError(null)
+      try {
+        await call(`/qa/api/interfaces/${props.apiId}`, { method: 'PATCH', body: JSON.stringify({ body: bodyText.trim() }) })
+        detail.reload()
+        props.onChanged()
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setSavingBody(false)
+      }
+    }
+
     const confirmButton = isDraft
       ? h('button', { className: 'qa-btn qa-btn-primary', disabled: confirming, onClick: confirmItem }, confirming ? '确认中…' : '确认')
       : null
@@ -1008,6 +1035,10 @@ export function createInterfacesSection(kit: ClientKit) {
               { title: '请求定义' },
               h('div', { className: 'qa-hint' }, '请求头'),
               h('pre', { className: 'qa-code' }, JSON.stringify(item.headers ?? {}, null, 2)),
+              h('div', { className: 'qa-hint' }, '请求体'),
+              item.body && item.body.trim()
+                ? h('pre', { className: 'qa-code' }, item.body)
+                : h('div', { className: 'qa-hint' }, '该接口未配置请求体；可在「调试」标签编辑后保存为接口请求体，节点流执行时会自动发送。'),
               h('div', { className: 'qa-hint' }, `断言（${assertions.length}）`),
               assertions.length > 0
                 ? h(
@@ -1097,6 +1128,16 @@ export function createInterfacesSection(kit: ClientKit) {
                   onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setVariablesText(event.target.value),
                   placeholder: '{"username":"demo"}',
                 }),
+              ),
+              h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
+                h('span', { className: 'qa-hint' }, '调试请求体默认带出接口定义；修改后可保存回接口，批量运行与节点流执行都会复用。'),
+                h(
+                  'button',
+                  { type: 'button', className: 'qa-btn qa-btn-sm', disabled: savingBody, onClick: () => { void saveInterfaceBody() } },
+                  savingBody ? '保存中…' : '保存为接口请求体',
+                ),
               ),
               requestError ? h('div', { className: 'qa-error' }, requestError) : null,
               h('div', { className: 'qa-hint' }, '请求体按原始文本发送（JSON 建议格式化）；请求头 / 变量为空时沿用接口定义与环境变量。'),

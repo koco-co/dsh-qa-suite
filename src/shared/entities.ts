@@ -179,6 +179,8 @@ export const interfaceSchema = z.object({
   module: z.string().max(80),
   summary: z.string().max(2000),
   headers: z.record(z.string(), z.string()).default({}),
+  /** 接口定义的请求体原文（JSON 或文本，支持 {{变量}} 替换）；空串表示不发送请求体。 */
+  body: z.string().max(200_000).default(''),
   assertions: z.array(assertionSchema).max(20).default([]),
   extracts: z.array(extractRuleSchema).max(20).default([]),
   /** OpenAPI 导入时解析出的请求参数（用于依赖图谱推断；手工接口可为空）。 */
@@ -703,6 +705,7 @@ export const interfaceCreate = z.object({
   module: z.string().trim().max(80).optional(),
   summary: z.string().max(2000).optional(),
   headers: z.record(z.string(), z.string()).optional(),
+  body: z.string().max(200_000).optional(),
   assertions: z.array(assertionSchema).max(20).optional(),
   extracts: z.array(extractRuleSchema).max(20).optional(),
   params: z.array(paramSchema).max(100).optional(),
@@ -716,6 +719,7 @@ export const interfacePatch = z.object({
   module: z.string().trim().max(80).optional(),
   summary: z.string().max(2000).optional(),
   headers: z.record(z.string(), z.string()).optional(),
+  body: z.string().max(200_000).optional(),
   assertions: z.array(assertionSchema).max(20).optional(),
   extracts: z.array(extractRuleSchema).max(20).optional(),
   params: z.array(paramSchema).max(100).optional(),

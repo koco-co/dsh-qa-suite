@@ -373,6 +373,10 @@ for (const expected of [
   assert(clientBundleText.includes(expected), 'api-cases step detail is missing ' + JSON.stringify(expected))
 }
 
+// 接口详情抽屉支持把调试请求体保存为接口定义（供批量运行与节点流复用）。
+for (const expected of ['保存为接口请求体', '该接口未配置请求体；可在「调试」标签编辑后保存为接口请求体，节点流执行时会自动发送。']) {
+  assert(clientBundleText.includes(expected), 'interface body editor is missing ' + JSON.stringify(expected))
+}
 
 // 「依赖图谱」页（api:dependency-graph）不是默认激活子页，SSR 到不了；
 // 改为断言构建产物确实带页面骨架、tabs、KPI、筛选器、空态与数据端点。
