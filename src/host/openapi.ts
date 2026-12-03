@@ -26,6 +26,8 @@ export interface ImportedInterface {
   summary: string
   params: ImportedParam[]
   responseFields: string[]
+  /** 由请求体 schema 的 example/default/enum/type 推导出的 JSON 示例；无请求体时为空。 */
+  body?: string
 }
 
 export interface ImportResult {
@@ -46,6 +48,16 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : ''
 
 const MAX_FIELDS = 100
 const MAX_DEPTH = 2
+const MAX_BODY_EXAMPLE_DEPTH = 4
+const MAX_BODY_EXAMPLE_PROPS = 30
+const MAX_BODY_LENGTH = 200_000
+
+/** JSON 请求体内容（application/json 优先，其次任意 content 的首项）。 */
+function jsonContentOf(doc: Record<string, unknown>, op: Record<string, unknown>): unknown {
+  const requestBody = asRecord(resolveRef(doc, op.requestBody))
+  const content = asRecord(requestBody.content)
+  return content['application/json'] ?? content['application/*+json'] ?? content['*/*'] ?? Object.values(content)[0]
+}
 
 /** 解析文档内 $ref（#/components/...）。 */
 function resolveRef(doc: Record<string, unknown>, node: unknown, depth = 0): unknown {
@@ -109,6 +121,66 @@ function collectFields(
   }
 }
 
+/** 从 schema 推导请求体示例：优先 example/default/enum，其次按 type 生成占位值。 */
+function sampleFromSchema(doc: Record<string, unknown>, schema: unknown, depth = 0): unknown {
+  if (depth > MAX_BODY_EXAMPLE_DEPTH) return undefined
+  const raw = mergeSchema(doc, schema)
+  if (Object.keys(raw).length === 0) return undefined
+  if (raw.example !== undefined) return raw.example
+  if (raw.default !== undefined) return raw.default
+  const enumValues = asArray(raw.enum)
+  if (enumValues.length > 0) return enumValues[0]
+  const composition = asArray(raw.oneOf).length > 0 ? asArray(raw.oneOf) : asArray(raw.anyOf)
+  if (composition.length > 0) return sampleFromSchema(doc, composition[0], depth + 1)
+  const type = text(raw.type) || (raw.properties !== undefined ? 'object' : raw.items !== undefined ? 'array' : '')
+  if (type === 'object' || raw.properties !== undefined) {
+    const out: Record<string, unknown> = {}
+    for (const [name, child] of Object.entries(asRecord(raw.properties))) {
+      if (Object.keys(out).length >= MAX_BODY_EXAMPLE_PROPS) break
+      const value = sampleFromSchema(doc, child, depth + 1)
+      if (value !== undefined) out[name] = value
+    }
+    return out
+  }
+  if (type === 'array' || raw.items !== undefined) {
+    const value = sampleFromSchema(doc, raw.items, depth + 1)
+    return [value === undefined ? null : value]
+  }
+  if (type === 'string') {
+    const format = text(raw.format)
+    if (format === 'date-time') return '2024-01-01T00:00:00.000Z'
+    if (format === 'date') return '2024-01-01'
+    if (format === 'email') return 'user@example.com'
+    if (format === 'uuid') return '00000000-0000-4000-8000-000000000000'
+    return 'string'
+  }
+  if (type === 'integer' || type === 'number') return 0
+  if (type === 'boolean') return false
+  return undefined
+}
+
+/** 生成请求体示例 JSON 文本；文档未给出任何可用信息时返回空串。 */
+function bodyExampleOf(doc: Record<string, unknown>, op: Record<string, unknown>): string {
+  const json = asRecord(jsonContentOf(doc, op))
+  let sample: unknown
+  if (json.example !== undefined) {
+    sample = json.example
+  } else {
+    const first = Object.values(asRecord(json.examples))[0]
+    if (first !== undefined) {
+      const holder = asRecord(resolveRef(doc, first))
+      if (holder.value !== undefined) sample = holder.value
+    }
+  }
+  if (sample === undefined) sample = sampleFromSchema(doc, json.schema)
+  if (sample === undefined) return ''
+  try {
+    return JSON.stringify(sample, null, 2).slice(0, MAX_BODY_LENGTH)
+  } catch {
+    return ''
+  }
+}
+
 /** 请求参数：parameters（path/query/header）+ 路径占位符 + JSON 请求体字段。 */
 function collectParams(doc: Record<string, unknown>, op: Record<string, unknown>, path: string): ImportedParam[] {
   const params: ImportedParam[] = []
@@ -126,15 +198,10 @@ function collectParams(doc: Record<string, unknown>, op: Record<string, unknown>
     push(text(param.name), where)
   }
   for (const match of path.matchAll(/\{([^}]+)\}/g)) push(match[1], 'path')
-  const requestBody = asRecord(resolveRef(doc, op.requestBody))
-  const content = asRecord(requestBody.content)
-  const json =
-    content['application/json'] ?? content['application/*+json'] ?? content['*/*'] ?? Object.values(content)[0]
+  const json = jsonContentOf(doc, op)
   if (json !== undefined) {
-    const schema = asRecord(json).schema
-    collectFields(doc, schema, '', [])
     const fields: string[] = []
-    collectFields(doc, schema, '', fields)
+    collectFields(doc, asRecord(json).schema, '', fields)
     for (const field of fields) push(field, 'body')
   }
   return params
@@ -198,6 +265,7 @@ export function parseOpenApi(content: string): ImportResult {
         summary: summary.slice(0, 2000),
         params: collectParams(doc, op, path),
         responseFields: collectResponseFields(doc, op),
+        body: bodyExampleOf(doc, op),
       })
     }
     if (Object.keys(item).filter((key) => !METHODS.includes(key as (typeof METHODS)[number])).length > 0) {

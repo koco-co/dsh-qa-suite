@@ -368,8 +368,24 @@ expect(
   targetImport.body.items.every((item) => item.params.length > 0 || item.responseFields.length > 0),
   `靶场接口应解析出参数/响应字段：${JSON.stringify(targetImport.body.items)}`,
 )
+const importedLogin = targetImport.body.items.find((item) => item.method === 'POST' && item.path === '/api/auth/login')
+expect(
+  importedLogin &&
+    typeof importedLogin.body === 'string' &&
+    importedLogin.body.includes('"username": "demo"') &&
+    importedLogin.body.includes('"password": "demo123"'),
+  `OpenAPI 请求体示例未导入：${JSON.stringify(importedLogin)}`,
+)
 const reimport = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: targetSpec }) })
 expect(reimport.body.imported === 0 && reimport.body.skippedExisting === 20, `重复导入应全部跳过：${JSON.stringify(reimport.body)}`)
+const clearedBody = await api(`/qa/api/interfaces/${importedLogin.id}`, { method: 'PATCH', body: JSON.stringify({ body: '' }) })
+expect(clearedBody.body.item.body === '', '清空请求体失败')
+const refill = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: targetSpec }) })
+const refilledBody = await api(`/qa/api/interfaces/${importedLogin.id}`)
+expect(
+  refill.body.imported === 0 && refill.body.enriched >= 1 && refilledBody.body.item.body.includes('"username": "demo"'),
+  `重复导入应补全空请求体：${JSON.stringify(refill.body)}`,
+)
 
 const deps = await api('/qa/api/dependencies')
 expect(deps.status === 200 && deps.body.ok === true, `依赖图谱接口失败：${deps.status}`)

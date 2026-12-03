@@ -62,6 +62,10 @@
                   "username",
                   "password"
                 ]
+              },
+              "example": {
+                "username": "demo",
+                "password": "demo123"
               }
             }
           }

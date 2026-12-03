@@ -2796,15 +2796,16 @@ export function apply(ctx: {
         const key = `${item.method} ${item.path}`
         const duplicate = existingByKey.get(key)
         if (duplicate) {
-          // 已存在的接口：补全依赖图谱字段（只在原值为空时写入，避免覆盖人工维护）。
-          if (
-            (duplicate.params.length === 0 && item.params.length > 0) ||
-            (duplicate.responseFields.length === 0 && item.responseFields.length > 0)
-          ) {
+          // 已存在的接口：补全依赖图谱字段与请求体示例（只在原值为空时写入，避免覆盖人工维护）。
+          const fillParams = duplicate.params.length === 0 && item.params.length > 0
+          const fillResponseFields = duplicate.responseFields.length === 0 && item.responseFields.length > 0
+          const fillBody = duplicate.body.trim() === '' && (item.body ?? '').trim() !== ''
+          if (fillParams || fillResponseFields || fillBody) {
             const next: Interface = {
               ...duplicate,
-              params: duplicate.params.length === 0 ? item.params : duplicate.params,
-              responseFields: duplicate.responseFields.length === 0 ? item.responseFields : duplicate.responseFields,
+              params: fillParams ? item.params : duplicate.params,
+              responseFields: fillResponseFields ? item.responseFields : duplicate.responseFields,
+              body: fillBody ? (item.body as string) : duplicate.body,
               updatedAt: nowIso(),
             }
             await interfaces.put(next.id, next)
@@ -2825,7 +2826,7 @@ export function apply(ctx: {
           module: item.module,
           summary: item.summary,
           headers: {},
-          body: '',
+          body: item.body ?? '',
           assertions: [],
           extracts: [],
           params: item.params,
