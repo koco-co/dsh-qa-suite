@@ -30,6 +30,7 @@ export interface ExecOutcome {
   ok: boolean
   status: number | null
   ms: number
+  responseHeaders: Record<string, string>
   bodyPreview: string
   assertions: AssertionOutcome[]
   extracted: Record<string, string>
@@ -174,6 +175,7 @@ export async function executeApi(spec: ExecRequest, signal?: AbortSignal): Promi
       ok: false,
       status: null,
       ms: 0,
+      responseHeaders: {},
       bodyPreview: '',
       assertions: [],
       extracted: {},
@@ -184,6 +186,7 @@ export async function executeApi(spec: ExecRequest, signal?: AbortSignal): Promi
   const method = spec.method.toUpperCase()
   const timeoutMs = Math.min(Math.max(spec.timeoutMs ?? TIMEOUT_MS, 1000), 60_000)
   let status: number | null = null
+  const responseHeaders: Record<string, string> = {}
   let bodyText = ''
   let error: string | null = null
   try {
@@ -196,6 +199,9 @@ export async function executeApi(spec: ExecRequest, signal?: AbortSignal): Promi
       redirect: 'follow',
     })
     status = res.status
+    res.headers.forEach((value, key) => {
+      responseHeaders[key] = value
+    })
     bodyText = await res.text()
     if (bodyText.length > MAX_BODY_CHARS) {
       bodyText = bodyText.slice(0, MAX_BODY_CHARS)
@@ -226,6 +232,7 @@ export async function executeApi(spec: ExecRequest, signal?: AbortSignal): Promi
     ok,
     status,
     ms: Math.round(ms),
+    responseHeaders,
     bodyPreview: bodyText.slice(0, PREVIEW_CHARS),
     assertions,
     extracted,

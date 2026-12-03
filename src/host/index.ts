@@ -969,6 +969,25 @@ export function apply(ctx: {
       extracted: Object.fromEntries(
         Object.entries(step.extracted).map(([key, value]) => [key, redactText(value, secrets) ?? value]),
       ),
+      ...(step.request
+        ? {
+            request: {
+              method: step.request.method,
+              url: redactText(step.request.url, secrets) ?? step.request.url,
+              headers: redactHeaders(step.request.headers ?? {}, secrets),
+              body: redactText(step.request.body ?? null, secrets),
+            },
+          }
+        : {}),
+      ...(step.response
+        ? {
+            response: {
+              status: step.response.status,
+              headers: redactHeaders(step.response.headers ?? {}, secrets),
+              bodyPreview: redactText(step.response.bodyPreview ?? '', secrets) ?? '',
+            },
+          }
+        : {}),
     }))
 
   const presetState: { state: 'pending' | 'ok' | 'error' | 'skipped'; error: string | null } = {
@@ -1315,7 +1334,15 @@ export function apply(ctx: {
       createdBy: 'human',
     }
     await runTable.put(runId, run)
-    return { run, result: outcome }
+    return {
+      run,
+      result: {
+        ...outcome,
+        steps: run.steps,
+        extracted: run.extracted,
+        error: run.error,
+      },
+    }
   }
 
   /** 写一条审计日志（只读展示用；写失败不影响主流程）。 */

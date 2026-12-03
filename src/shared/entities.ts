@@ -255,6 +255,23 @@ export const runStepSchema = z.object({
     .max(30)
     .default([]),
   extracted: z.record(z.string(), z.string()).default({}),
+  request: z
+    .object({
+      method: z.string(),
+      url: z.string(),
+      headers: z.record(z.string(), z.string()).default({}),
+      body: z.string().nullable().default(null),
+    })
+    .nullable()
+    .optional(),
+  response: z
+    .object({
+      status: z.number().int().nullable(),
+      headers: z.record(z.string(), z.string()).default({}),
+      bodyPreview: z.string().default(''),
+    })
+    .nullable()
+    .optional(),
   error: z.string().nullable().default(null),
 })
 

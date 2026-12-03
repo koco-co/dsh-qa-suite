@@ -117,15 +117,26 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
       break
     }
 
-    const outcome = await executeApi({
+    const stepRequest = {
       method: iface.method,
       url: urlText,
       headers,
-      body: null,
+      body: null as string | null,
+    }
+    const outcome = await executeApi({
+      method: stepRequest.method,
+      url: stepRequest.url,
+      headers: stepRequest.headers,
+      body: stepRequest.body,
       assertions: step.assertions.length > 0 ? step.assertions : iface.assertions,
       extracts: step.extracts.length > 0 ? step.extracts : iface.extracts,
       timeoutMs: spec.timeoutMs,
     }, signal)
+    const stepResponse = {
+      status: outcome.status,
+      headers: outcome.responseHeaders,
+      bodyPreview: outcome.bodyPreview,
+    }
     if (signal?.aborted) {
       status = 'canceled'
       error = '执行已取消'
@@ -139,6 +150,8 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
         ms: outcome.ms,
         assertions: outcome.assertions,
         extracted: outcome.extracted,
+        request: stepRequest,
+        response: stepResponse,
         error: '执行已取消',
       })
       break
@@ -158,6 +171,8 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
       ms: outcome.ms,
       assertions: outcome.assertions,
       extracted: outcome.extracted,
+      request: stepRequest,
+      response: stepResponse,
       error: outcome.error,
     })
 

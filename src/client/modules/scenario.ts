@@ -74,6 +74,17 @@ export interface ScenarioRunStep {
   ms: number
   assertions: RunAssertion[]
   extracted: Record<string, string>
+  request?: {
+    method: string
+    url: string
+    headers?: Record<string, string>
+    body?: string | null
+  } | null
+  response?: {
+    status: number | null
+    headers?: Record<string, string>
+    bodyPreview?: string
+  } | null
   error: string | null
 }
 
@@ -161,15 +172,60 @@ export function createScenarioModule(kit: ClientKit) {
     return Array.from(merged.entries())
   }
 
-  /** 执行结果：总状态 + 逐节点进度流水（失败节点默认展开断言明细）。 */
+  /** 尝试将字符串按 JSON 美化缩进；非 JSON 原样返回。 */
+  const formatBodyPreview = (raw: string | null | undefined): { text: string; isJson: boolean } => {
+    const text = (raw ?? '').trim()
+    if (!text) return { text: '', isJson: false }
+    try {
+      const parsed = JSON.parse(text)
+      return { text: JSON.stringify(parsed, null, 2), isJson: true }
+    } catch {
+      return { text: raw ?? '', isJson: false }
+    }
+  }
+
+  /** 执行结果：总状态 + 逐节点进度流水（点击单步展开断言、原始请求头/请求体与响应体 JSON）。 */
   function ScenarioResultView(props: { data: ScenarioResultData; envName: string }): JSX.Element {
     const data = props.data
     const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+    const [stepTab, setStepTab] = useState<Record<string, 'assert' | 'request' | 'response'>>({})
+    const [copiedKey, setCopiedKey] = useState<string | null>(null)
     const extracted = mergeExtracted(data.steps)
     const isOpen = (step: ScenarioRunStep, index: number): boolean => {
       const key = `${step.nodeId}-${index}`
       const saved = expanded[key]
       return typeof saved === 'boolean' ? saved : step.status !== 'passed'
+    }
+    const toggleStep = (step: ScenarioRunStep, index: number): void => {
+      const key = `${step.nodeId}-${index}`
+      setExpanded((prev) => {
+        const current = typeof prev[key] === 'boolean' ? prev[key] : step.status !== 'passed'
+        return { ...prev, [key]: !current }
+      })
+    }
+    const copyText = (key: string, text: string): void => {
+      if (!text) return
+      const nav = typeof navigator !== 'undefined' ? navigator : null
+      if (nav?.clipboard?.writeText) {
+        void nav.clipboard.writeText(text).then(() => {
+          setCopiedKey(key)
+          setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1500)
+        }).catch(() => undefined)
+      }
+    }
+    const renderHeadersTable = (headers: Record<string, string> | undefined, emptyText: string): JSX.Element => {
+      const entries = Object.entries(headers ?? {})
+      if (entries.length === 0) return h('div', { className: 'qa-hint' }, emptyText)
+      return h(
+        'table',
+        { className: 'qa-table qa-step-kv-table' },
+        h('thead', null, h('tr', null, h('th', null, 'Header'), h('th', null, '值'))),
+        h(
+          'tbody',
+          null,
+          entries.map(([k, v]) => h('tr', { key: k }, h('td', { className: 'qa-mono' }, k), h('td', { className: 'qa-mono qa-break' }, v))),
+        ),
+      )
     }
     return h(
       'div',
@@ -188,10 +244,16 @@ export function createScenarioModule(kit: ClientKit) {
         : h(
             'div',
             { className: 'qa-flow' },
-            data.steps.map((step, index) =>
-              h(
+            data.steps.map((step, index) => {
+              const key = `${step.nodeId}-${index}`
+              const open = isOpen(step, index)
+              const hasHttpDetail = Boolean(step.request || step.response)
+              const activeTab = stepTab[key] ?? 'assert'
+              const reqBody = formatBodyPreview(step.request?.body)
+              const resBody = formatBodyPreview(step.response?.bodyPreview)
+              return h(
                 'div',
-                { key: `${step.nodeId}-${index}`, className: 'qa-flow-item' },
+                { key, className: 'qa-flow-item' },
                 h(
                   'div',
                   { className: 'qa-flow-rail' },
@@ -203,7 +265,19 @@ export function createScenarioModule(kit: ClientKit) {
                   { className: 'qa-flow-body' },
                   h(
                     'div',
-                    { className: 'qa-flow-line' },
+                    {
+                      className: 'qa-flow-line qa-flow-line-clickable',
+                      role: 'button',
+                      tabIndex: 0,
+                      onClick: () => toggleStep(step, index),
+                      onKeyDown: (e: React.KeyboardEvent) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          toggleStep(step, index)
+                        }
+                      },
+                    },
+                    step.request?.method ? h(MethodPill, { method: step.request.method }) : null,
                     h('span', { className: 'qa-flow-title' }, step.name || step.nodeId),
                     h('span', { className: 'qa-hint' }, STEP_KIND_LABEL[step.kind] ?? step.kind),
                     h(Badge, { status: step.status }),
@@ -212,48 +286,145 @@ export function createScenarioModule(kit: ClientKit) {
                     h(
                       'button',
                       {
+                        type: 'button',
                         className: 'qa-flow-toggle',
-                        onClick: () => {
-                          const key = `${step.nodeId}-${index}`
-                          setExpanded((prev) => {
-                            const current = typeof prev[key] === 'boolean' ? prev[key] : step.status !== 'passed'
-                            return { ...prev, [key]: !current }
-                          })
+                        onClick: (e: React.MouseEvent) => {
+                          e.stopPropagation()
+                          toggleStep(step, index)
                         },
                       },
-                      isOpen(step, index) ? '收起' : '展开',
+                      open ? '收起' : '查看明细',
                     ),
                   ),
-                  isOpen(step, index)
+                  open
                     ? h(
                         'div',
                         { className: 'qa-flow-detail' },
-                        step.error ? h('div', { className: 'qa-error' }, step.error) : null,
-                        step.assertions.length > 0
+                        step.kind === 'request'
                           ? h(
-                              React.Fragment,
-                              null,
-                              h('div', { className: 'qa-hint' }, `断言（${step.assertions.length}）`),
-                              h(AssertionsTable, { items: step.assertions }),
-                            )
-                          : h('div', { className: 'qa-hint' }, '本次节点没有断言。'),
-                        Object.keys(step.extracted ?? {}).length > 0
-                          ? h(
-                              React.Fragment,
-                              null,
-                              h('div', { className: 'qa-hint' }, '提取变量'),
+                              'div',
+                              { className: 'qa-step-detail-tabs' },
                               h(
-                                'dl',
-                                { className: 'qa-kv' },
-                                Object.entries(step.extracted ?? {}).map(([key, value]) => h(Kv, { key, label: key }, h('span', { className: 'qa-mono' }, String(value)))),
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: `qa-step-detail-tab${activeTab === 'assert' ? ' qa-step-detail-tab-active' : ''}`,
+                                  onClick: () => setStepTab((prev) => ({ ...prev, [key]: 'assert' })),
+                                },
+                                `断言与变量${step.assertions.length > 0 ? ` (${step.assertions.length})` : ''}`,
+                              ),
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: `qa-step-detail-tab${activeTab === 'request' ? ' qa-step-detail-tab-active' : ''}`,
+                                  onClick: () => setStepTab((prev) => ({ ...prev, [key]: 'request' })),
+                                },
+                                '请求详情',
+                              ),
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: `qa-step-detail-tab${activeTab === 'response' ? ' qa-step-detail-tab-active' : ''}`,
+                                  onClick: () => setStepTab((prev) => ({ ...prev, [key]: 'response' })),
+                                },
+                                '响应详情',
                               ),
                             )
                           : null,
+                        activeTab === 'assert' || step.kind !== 'request'
+                          ? h(
+                              React.Fragment,
+                              null,
+                              step.error ? h('div', { className: 'qa-error' }, step.error) : null,
+                              step.assertions.length > 0
+                                ? h(
+                                    React.Fragment,
+                                    null,
+                                    h('div', { className: 'qa-hint' }, `断言（${step.assertions.length}）`),
+                                    h(AssertionsTable, { items: step.assertions }),
+                                  )
+                                : h('div', { className: 'qa-hint' }, '本次节点没有断言。'),
+                              Object.keys(step.extracted ?? {}).length > 0
+                                ? h(
+                                    React.Fragment,
+                                    null,
+                                    h('div', { className: 'qa-hint' }, '提取变量'),
+                                    h(
+                                      'dl',
+                                      { className: 'qa-kv' },
+                                      Object.entries(step.extracted ?? {}).map(([k, v]) => h(Kv, { key: k, label: k }, h('span', { className: 'qa-mono' }, String(v)))),
+                                    ),
+                                  )
+                                : null,
+                            )
+                          : activeTab === 'request'
+                            ? !hasHttpDetail || !step.request
+                              ? h('div', { className: 'qa-hint' }, '该历史执行记录未采集原始请求明细，重新执行节点流后即可查看。')
+                              : h(
+                                  'div',
+                                  { className: 'qa-step-http-panel' },
+                                  h(
+                                    'div',
+                                    { className: 'qa-step-url-bar' },
+                                    h(MethodPill, { method: step.request.method }),
+                                    h('span', { className: 'qa-mono qa-break' }, step.request.url),
+                                  ),
+                                  h('div', { className: 'qa-step-subhead' }, '请求头（Headers）'),
+                                  renderHeadersTable(step.request.headers, '无自定义请求头。'),
+                                  h(
+                                    'div',
+                                    { className: 'qa-step-subhead-row' },
+                                    h('span', { className: 'qa-step-subhead' }, `请求体${reqBody.isJson ? '（JSON）' : ''}`),
+                                    reqBody.text
+                                      ? h(
+                                          'button',
+                                          { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => copyText(`req-${key}`, reqBody.text) },
+                                          copiedKey === `req-${key}` ? '已复制' : '复制',
+                                        )
+                                      : null,
+                                  ),
+                                  reqBody.text
+                                    ? h('pre', { className: 'qa-code qa-step-pre' }, reqBody.text)
+                                    : h('div', { className: 'qa-hint' }, '（无请求体）'),
+                                )
+                            : !hasHttpDetail || !step.response
+                              ? h('div', { className: 'qa-hint' }, '该历史执行记录未采集原始响应明细，重新执行节点流后即可查看。')
+                              : h(
+                                  'div',
+                                  { className: 'qa-step-http-panel' },
+                                  h(
+                                    'div',
+                                    { className: 'qa-step-url-bar' },
+                                    h('span', { className: 'qa-hint' }, 'HTTP 状态码'),
+                                    h('span', { className: 'qa-mono' }, step.response.status == null ? '—' : String(step.response.status)),
+                                    h('span', { className: 'qa-hint' }, '耗时'),
+                                    h('span', { className: 'qa-mono' }, `${Math.round(step.ms)}ms`),
+                                  ),
+                                  h('div', { className: 'qa-step-subhead' }, '响应头（Headers）'),
+                                  renderHeadersTable(step.response.headers, '无响应头记录。'),
+                                  h(
+                                    'div',
+                                    { className: 'qa-step-subhead-row' },
+                                    h('span', { className: 'qa-step-subhead' }, `响应体${resBody.isJson ? '（JSON）' : ''}`),
+                                    resBody.text
+                                      ? h(
+                                          'button',
+                                          { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => copyText(`res-${key}`, resBody.text) },
+                                          copiedKey === `res-${key}` ? '已复制' : resBody.isJson ? '复制 JSON' : '复制',
+                                        )
+                                      : null,
+                                  ),
+                                  resBody.text
+                                    ? h('pre', { className: 'qa-code qa-step-pre' }, resBody.text)
+                                    : h('div', { className: 'qa-hint' }, '（空响应体）'),
+                                ),
                       )
                     : null,
                 ),
-              ),
-            ),
+              )
+            }),
           ),
       extracted.length > 0
         ? h(
