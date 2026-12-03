@@ -3871,37 +3871,71 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** 导入接口文档：本地文件用 File.text() 读文本；在线地址直接 fetch，跨域/失败给出明确提示。 */
+      const DEFAULT_IMPORT_PROMPT =
+        '请按 qa-api-case-orchestration 的接口文档导入流程解析以下资料，在当前工作区按方法与路径登记接口。' +
+        'OpenAPI / Swagger / Postman 文档优先直接解析入库，其他非标准格式逐条整理后登记；' +
+        '保留请求参数、响应示例与来源信息，不覆盖已手工编辑的字段；完成后按实际结果汇总新增、跳过与需确认的接口。'
+      const [importAiPrompt, setImportAiPrompt] = useState(DEFAULT_IMPORT_PROMPT)
+      const [importUrlError, setImportUrlError] = useState('')
+      const [importFileError, setImportFileError] = useState('')
+
+      /** 导入接口文档：本地文件用 File.text() 读文本；支持直导或交给测试模式 AI 解析。 */
       const readFile = async (file: File | null): Promise<void> => {
         if (!file) return
         setError(null)
+        setImportFileError('')
         try {
           const text = await file.text()
           setContent(text)
           setFileName(file.name)
-          setImportTab('paste')
-          setMessage(`已读取 ${file.name}（${text.length} 字符），确认后点「解析并导入草稿」`)
+          setMessage(`已读取 ${file.name}（${text.length} 字符）`)
         } catch (err) {
-          setError(`读取文件失败：${err instanceof Error ? err.message : String(err)}`)
+          setImportFileError(`读取文件失败：${err instanceof Error ? err.message : String(err)}`)
         }
       }
-      const fetchUrl = async (): Promise<void> => {
-        setError(null)
-        setMessage(null)
+
+      const importViaAi = async (): Promise<void> => {
+        setImportUrlError('')
+        setImportFileError('')
+        if (importTab === 'url') {
+          if (!importUrl.trim()) {
+            setImportUrlError('请填写在线文档地址')
+            return
+          }
+        } else {
+          if (!content.trim() && !fileName) {
+            setImportFileError('请先上传本地接口文档文件')
+            return
+          }
+        }
+        setBusy(true)
         try {
-          const response = await fetch(importUrl)
-          if (!response.ok) throw new Error(`HTTP ${response.status}`)
-          const text = await response.text()
-          setContent(text)
-          setImportTab('paste')
-          setMessage(`已读取在线地址（${text.length} 字符），确认后点「解析并导入草稿」`)
+          const snippet = content.length > 16000 ? `${content.slice(0, 16000)}\n...(已截断，原文共 ${content.length} 字符)` : content
+          const ctxLines =
+            importTab === 'url'
+              ? [`- 导入方式：在线文档地址`, `- 文档地址：${importUrl.trim()}`]
+              : [`- 导入方式：本地文件`, `- 文件名：${fileName || '未命名文档'}`, `- 文档内容：\n\`\`\`\n${snippet}\n\`\`\``]
+          await startTestModeAiTask({
+            title: `导入接口文档${fileName ? `：${fileName}` : ''}`,
+            skill: 'qa-api-case-orchestration',
+            instruction: importAiPrompt.trim() || DEFAULT_IMPORT_PROMPT,
+            context: ctxLines.join('\n'),
+          })
+          setShowImport(false)
+          setMessage('已打开测试模式新会话并预填接口文档与任务说明，确认后即可发送解析。')
         } catch (err) {
-          setError(`读取在线地址失败（可能是跨域限制）：${err instanceof Error ? err.message : String(err)}。可先把文件下载到本地，用「本地文件」导入。`)
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
         }
       }
 
       const doImport = async (event?: React.FormEvent): Promise<void> => {
         event?.preventDefault()
+        if (!content.trim()) {
+          setImportFileError('请先选择 OpenAPI / Postman 文件')
+          return
+        }
         setBusy(true)
         setError(null)
         setMessage(null)
@@ -3909,6 +3943,7 @@ window.__ModuleLoader__.load({
           const data = await call('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content }) })
           setMessage(`导入完成：新增 ${data.imported} 个，已存在跳过 ${data.skippedExisting} 个（${data.title}${data.version ? ' ' + data.version : ''}）`)
           setContent('')
+          setFileName('')
           setShowImport(false)
           list.reload()
         } catch (err) {
@@ -4069,42 +4104,99 @@ window.__ModuleLoader__.load({
                 QaModal,
                 {
                   title: '导入接口文档',
-                  description: '支持 OpenAPI 3 / Postman Collection（JSON / YAML）。导入的接口为草稿来源，确认后再生成用例与编排执行。',
+                  description: `资料和任务说明将发送到当前工作区的测试模式对话。`,
+                  wide: true,
                   onClose: () => setShowImport(false),
                   footer: h(
                     'div',
-                    { className: 'qa-row', style: { justifyContent: 'flex-end' } },
-                    h(QaButton, { onClick: () => setShowImport(false) }, '取消'),
-                    h(QaButton, { variant: 'primary', disabled: busy || content.trim().length === 0, onClick: () => { void doImport() } }, busy ? '解析中…' : '解析并导入草稿'),
+                    { className: 'qa-row', style: { justifyContent: 'space-between', width: '100%' } },
+                    content.trim().length > 0
+                      ? h(QaButton, { disabled: busy, onClick: () => { void doImport() } }, '直接解析 OpenAPI')
+                      : h('span', null),
+                    h(
+                      'div',
+                      { className: 'qa-row' },
+                      h(QaButton, { onClick: () => setShowImport(false) }, '取消'),
+                      h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { void importViaAi() } }, busy ? '准备中…' : '解析并进入 AI 对话 →'),
+                    ),
                   ),
                 },
                 h(
                   'div',
-                  { className: 'qa-tabs', role: 'tablist' },
-                  h('button', { type: 'button', role: 'tab', 'aria-selected': importTab === 'paste', className: `qa-seg-item${importTab === 'paste' ? ' qa-seg-item-active' : ''}`, onClick: () => setImportTab('paste') }, '粘贴内容'),
-                  h('button', { type: 'button', role: 'tab', 'aria-selected': importTab === 'file', className: `qa-seg-item${importTab === 'file' ? ' qa-seg-item-active' : ''}`, onClick: () => setImportTab('file') }, '本地文件'),
-                  h('button', { type: 'button', role: 'tab', 'aria-selected': importTab === 'url', className: `qa-seg-item${importTab === 'url' ? ' qa-seg-item-active' : ''}`, onClick: () => setImportTab('url') }, '在线地址'),
-                ),
-                importTab === 'paste'
-                  ? h(Field, { label: 'OpenAPI 3 或 Postman Collection 原文' }, h('textarea', { style: { minHeight: 160 }, value: content, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setContent(e.target.value), placeholder: '{"openapi":"3.0.0","paths":{…}}' }))
-                  : importTab === 'file'
+                  { className: 'qa-stack', style: { gap: 14 } },
+                  h(
+                    'div',
+                    { className: 'qa-tabs', role: 'tablist' },
+                    h('button', { type: 'button', role: 'tab', 'aria-selected': importTab !== 'url', className: `qa-tab${importTab !== 'url' ? ' qa-tab-active' : ''}`, onClick: () => { setImportTab('file'); setImportUrlError('') } }, '本地文件'),
+                    h('button', { type: 'button', role: 'tab', 'aria-selected': importTab === 'url', className: `qa-tab${importTab === 'url' ? ' qa-tab-active' : ''}`, onClick: () => { setImportTab('url'); setImportFileError('') } }, '在线地址'),
+                  ),
+                  importTab === 'url'
                     ? h(
-                        Field,
-                        { label: '选择 OpenAPI / Postman 文件（.json / .yaml / .yml）' },
-                        h('input', { type: 'file', accept: '.json,.yaml,.yml,application/json,text/yaml', onChange: (event: React.ChangeEvent<HTMLInputElement>) => { void readFile(event.target.files?.[0] ?? null) } }),
-                        fileName ? h('div', { className: 'qa-hint' }, `已选择：${fileName}`) : null,
+                        'div',
+                        { className: 'qa-field' },
+                        h('label', null, '在线文档地址'),
+                        h('input', {
+                          className: `qa-input${importUrlError ? ' qa-input-err' : ''}`,
+                          value: importUrl,
+                          onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setImportUrl(event.target.value); if (importUrlError) setImportUrlError('') },
+                          placeholder: 'https://example.com/openapi.json',
+                          'aria-label': '在线接口文档地址',
+                        }),
+                        importUrlError
+                          ? h('div', { className: 'qa-field-err' }, importUrlError)
+                          : h('div', { className: 'qa-hint' }, '可以填写文档分享页、Swagger UI 或原始 JSON / YAML 地址。'),
                       )
                     : h(
-                        Field,
-                        { label: '在线地址' },
+                        'div',
+                        { className: 'qa-field' },
+                        h('label', null, '上传本地接口文档'),
                         h(
                           'div',
-                          { className: 'qa-row', style: { alignItems: 'center' } },
-                          h('input', { className: 'qa-input', style: { flex: 1 }, value: importUrl, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setImportUrl(event.target.value), placeholder: 'https://example.com/openapi.json', 'aria-label': '在线接口文档地址' }),
-                          h(QaButton, { onClick: () => { void fetchUrl() }, disabled: importUrl.trim().length === 0 }, '读取'),
+                          {
+                            style: {
+                              border: `1px dashed ${importFileError ? 'var(--dsw-alias-state-error-primary,#dc2626)' : 'var(--dsw-alias-border-l3,#d5d9e0)'}`,
+                              borderRadius: 12,
+                              padding: '14px 16px',
+                              background: 'var(--dsw-alias-bg-layer-1,#fafafa)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 12,
+                              flexWrap: 'wrap',
+                            },
+                          },
+                          h(
+                            'div',
+                            { style: { minWidth: 0 } },
+                            h('div', { style: { fontSize: 13, fontWeight: 500, color: 'var(--dsw-alias-label-primary,#161616)' } }, fileName || '支持 JSON、YAML、Markdown、文本、Word、PDF'),
+                            h('div', { className: 'qa-hint' }, content ? `已加载 ${content.length} 字符` : '点击右侧选择本地接口文档文件'),
+                          ),
+                          h(
+                            'label',
+                            { className: 'qa-btn qa-btn-sm qa-file-btn', style: { margin: 0 } },
+                            '选择文件',
+                            h('input', {
+                              type: 'file',
+                              accept: '.json,.yaml,.yml,.md,.txt,.doc,.docx,.pdf',
+                              style: { display: 'none' },
+                              onChange: (event: React.ChangeEvent<HTMLInputElement>) => { void readFile(event.target.files?.[0] ?? null) },
+                            }),
+                          ),
                         ),
+                        importFileError ? h('div', { className: 'qa-field-err' }, importFileError) : null,
                       ),
-                h('div', { className: 'qa-hint' }, '格式说明：OpenAPI 3.x（JSON / YAML）、Postman Collection v2.1（JSON）。Word / PDF 需求文档请到「项目文档」导入，本版不直接解析。'),
+                  h(
+                    'div',
+                    { className: 'qa-field' },
+                    h('label', null, '▾ 发给 AI 的任务说明'),
+                    h('textarea', {
+                      className: 'qa-input qa-textarea',
+                      style: { minHeight: 112 },
+                      value: importAiPrompt,
+                      onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setImportAiPrompt(event.target.value),
+                    }),
+                  ),
+                ),
               )
             : null,
         ),
@@ -4586,102 +4678,36 @@ window.__ModuleLoader__.load({
       meta: { createdAt: string; updatedAt: string; createdBy?: string }
     }
 
-    /** 「生成用例」抽屉：用 AI 根据接口定义或节点流步骤生成用例草稿（只写 draft，ADR-0023）。 */
+    /** 「生成用例」弹窗（复刻视频布局）：AI 自动分析测试范围 + 预执行环境 + 可选项目数据库。 */
     function GenerateCasesDrawer(props: { target: 'interface' | 'scenario'; targetId: string; targetName: string; onClose: () => void }): JSX.Element {
-      const [count, setCount] = useState('3')
-      const [focus, setFocus] = useState('')
       const [envId, setEnvId] = useState('')
-      const [busy, setBusy] = useState(false)
-      const [runAction, setRunAction] = useState<{ busy: string; error: string | null; analysis: string | null; defectId: string | null }>({
-        busy: '',
-        error: null,
-        analysis: null,
-        defectId: null,
-      })
-      const [error, setError] = useState<string | null>(null)
-      // AI 会话联动：新开「测试模式」会话，自动带入接口/节点流上下文并发送。
+      const [dbId, setDbId] = useState('')
       const [aiBusy, setAiBusy] = useState(false)
       const [aiError, setAiError] = useState<string | null>(null)
-      const [aiSessionId, setAiSessionId] = useState<string | null>(null)
       const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
-      const [result, setResult] = useState<{
-        created: Array<{ id: string; title: string; priority: string; steps: string[] }>
-        model: string
-        notes: string | null
-        run: { id: string; status: string; error?: string | null; steps?: Array<{ name: string; status: string; ms: number; error?: string | null }> } | null
-        scenario: { id: string; name: string } | null
-      } | null>(null)
-      const submit = async (execute: boolean): Promise<void> => {
-        setBusy(true)
-        setError(null)
-        try {
-          const base =
-            props.target === 'interface'
-              ? `/qa/api/interfaces/${encodeURIComponent(props.targetId)}`
-              : `/qa/api/scenarios/${encodeURIComponent(props.targetId)}`
-          if (execute && !envId) {
-            setError('生成并运行需要先选择执行环境')
-            setBusy(false)
-            return
-          }
-          const data = await call(`${base}/${execute ? 'generate-and-run' : 'generate-cases'}`, {
-            method: 'POST',
-            body: JSON.stringify({
-              count: Number(count),
-              focus: focus.trim() || undefined,
-              environmentId: execute ? envId : undefined,
-            }),
-          })
-          setResult({
-            created: (data.created ?? []) as Array<{ id: string; title: string; priority: string; steps: string[] }>,
-            model: String(data.model ?? ''),
-            notes: (data.notes as string | null) ?? null,
-            run: (data.run as { id: string; status: string } | undefined) ?? null,
-            scenario: (data.scenario as { id: string; name: string } | undefined) ?? null,
-          })
-        } catch (err) {
-          setError(err instanceof Error ? err.message : String(err))
-        } finally {
-          setBusy(false)
-        }
-      }
-      const analyzeRun = async (runId: string): Promise<void> => {
-        setRunAction({ busy: runId, error: null, analysis: null, defectId: null })
-        try {
-          const data = await call(`/qa/api/runs/${encodeURIComponent(runId)}/analyze`, { method: 'POST' })
-          const analysis = (data.analysis ?? data.run?.analysis) as { summary?: string; rootCause?: string } | undefined
-          setRunAction({
-            busy: '',
-            error: null,
-            analysis: analysis ? `${analysis.summary ?? ''}${analysis.rootCause ? `\n根因：${analysis.rootCause}` : ''}`.trim() : null,
-            defectId: null,
-          })
-        } catch (err) {
-          setRunAction({ busy: '', error: err instanceof Error ? err.message : String(err), analysis: null, defectId: null })
-        }
-      }
-
-      const createDefect = async (runId: string): Promise<void> => {
-        setRunAction({ busy: runId, error: null, analysis: null, defectId: null })
-        try {
-          const data = await call('/qa/api/defects', { method: 'POST', body: JSON.stringify({ runId }) })
-          setRunAction({ busy: '', error: null, analysis: null, defectId: String(data.item?.id ?? '') })
-        } catch (err) {
-          setRunAction({ busy: '', error: err instanceof Error ? err.message : String(err), analysis: null, defectId: null })
-        }
-      }
+      const dbs = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
+      const envItems = envs.data?.items ?? []
+      const dbItems = dbs.data?.items ?? []
 
       const launchAiSession = async (): Promise<void> => {
         setAiBusy(true)
         setAiError(null)
-        setAiSessionId(null)
         try {
-          const task =
+          const baseTask =
             props.target === 'interface'
               ? await buildInterfaceAiTask(props.targetId, props.targetName)
               : await buildScenarioAiTask(props.targetId, props.targetName)
-          const sessionId = await startTestModeAiTask(task)
-          setAiSessionId(sessionId)
+          const selectedEnv = envItems.find((e) => e.id === envId) ?? null
+          const selectedDb = dbItems.find((d) => d.id === dbId) ?? null
+          const extraCtx = [
+            selectedEnv ? `- 预执行环境：${selectedEnv.id} ${selectedEnv.name}（${selectedEnv.baseUrl}）` : '- 预执行环境：未指定（仅生成用例草稿，不发起接口请求）',
+            selectedDb ? `- 项目数据库：${selectedDb.id} ${selectedDb.name}（可结合表结构补充数据库断言）` : '- 项目数据库：仅接口测试',
+          ].join('\n')
+          await startTestModeAiTask({
+            ...baseTask,
+            context: `${baseTask.context}\n\n### 执行与断言选项\n${extraCtx}`,
+          })
+          props.onClose()
         } catch (err) {
           setAiError(err instanceof Error ? err.message : String(err))
         } finally {
@@ -4690,175 +4716,77 @@ window.__ModuleLoader__.load({
       }
 
       return h(
-        Drawer,
-        { title: '生成用例', subtitle: `${props.targetId} · ${props.targetName}`, wide: true, onClose: props.onClose },
-        h(ErrorBanner, { error }),
+        QaModal,
+        {
+          title: '生成用例',
+          description: `${props.targetId} · ${props.targetName}`,
+          wide: true,
+          onClose: props.onClose,
+          footer: h(
+            'div',
+            { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+            h(QaButton, { onClick: props.onClose }, '暂不生成'),
+            h(QaButton, { variant: 'primary', disabled: aiBusy, onClick: () => { void launchAiSession() } }, aiBusy ? '正在进入对话…' : '开始 AI 生成'),
+          ),
+        },
         h(
           'div',
-          { className: 'qa-panel' },
+          { className: 'qa-stack', style: { gap: 14 } },
+          h(ErrorBanner, { error: aiError }),
           h(
             'div',
-            { className: 'qa-panel-head' },
-            h('h3', { className: 'qa-panel-title' }, 'AI 会话联动'),
-            h('span', { className: 'qa-hint' }, '新开「测试模式」会话，自动带入上下文后发送'),
+            { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary,#70696b)', paddingBottom: 8, borderBottom: '.5px solid var(--dsw-alias-border-l1,#e9e9e9)' } },
+            '接口分析 → 自动整理测试范围 → 用例生成 → 预执行验证',
           ),
           h(
             'div',
-            { className: 'qa-panel-body' },
+            { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+            h('strong', { style: { fontSize: 13.5, color: 'var(--dsw-alias-label-primary,#161616)' } }, 'AI 自动分析测试范围'),
             h(
               'div',
-              { className: 'qa-row' },
-              h(QaButton, { variant: 'primary', disabled: aiBusy, onClick: () => void launchAiSession() }, aiBusy ? '正在新开会话…' : '让 AI 在会话中生成'),
-              h('span', { className: 'qa-hint' }, '工作台会切到新会话；生成结果以草稿写回，需要人工确认。'),
+              { className: 'qa-hint', style: { margin: 0 } },
+              'AI 核对接口文档与已有覆盖，生成正常 / 边界 / 异常 / 安全用例草稿并支持按所选环境预执行；已排除场景继续跳过，不阻塞主链路。',
             ),
-            aiError ? h('div', { className: 'qa-error' }, aiError) : null,
-            aiSessionId ? h('div', { className: 'qa-hint' }, '已新开会话：' + aiSessionId) : null,
+          ),
+          h(
+            'div',
+            { className: 'qa-field' },
+            h('label', null, '预执行环境'),
+            h(
+              QaSelect,
+              { value: envId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvId(event.target.value), 'aria-label': '预执行环境' },
+              h('option', { value: '' }, envItems.length > 0 ? '未选择环境（仅生成草稿）' : '未配置环境'),
+              envItems.map((item) => h('option', { key: item.id, value: item.id }, `${item.name}（${item.baseUrl}）`)),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'qa-field' },
+            h('label', null, '项目数据库（可选）'),
+            h(
+              QaSelect,
+              { value: dbId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setDbId(event.target.value), 'aria-label': '项目数据库' },
+              h('option', { value: '' }, '仅接口测试'),
+              dbItems.map((item) => h('option', { key: item.id, value: item.id }, `${item.name}（${item.kind ?? 'sqlite'}）`)),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 } },
+            h('span', { className: 'qa-hint', style: { flex: '1 1 260px' } }, '可先完成分析和用例生成；未配置或无法读取环境时，不执行接口请求，也不切换到其他环境。'),
+            h(
+              QaButton,
+              {
+                size: 'sm',
+                onClick: () => {
+                  props.onClose()
+                  navigateWorkbench('api', 'environments')
+                },
+              },
+              '配置测试环境',
+            ),
           ),
         ),
-        result === null
-          ? h(
-              'form',
-              { className: 'qa-form', onSubmit: (event: React.FormEvent) => event.preventDefault() },
-              h(
-                'div',
-                { className: 'qa-hint' },
-                props.target === 'interface'
-                  ? 'AI 会先分析接口的方法、路径、参数与响应字段，再给出覆盖正常 / 边界 / 异常场景的用例步骤。'
-                  : 'AI 会先分析节点流的步骤、接口与断言，再给出覆盖主流程 / 失败中断 / 边界条件的端到端步骤。',
-              ),
-              h('div', { className: 'qa-hint' }, '生成结果只保存为草稿，需要人工确认。'),
-              h(
-                Field,
-                { label: '生成数量' },
-                h(
-                  QaSelect,
-                  { className: 'qa-select', value: count, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setCount(event.target.value), 'aria-label': '生成数量' },
-                  ['1', '2', '3', '5'].map((value) => h('option', { key: value, value }, `${value} 条`)),
-                ),
-              ),
-              h(Field, { label: '关注点（可选）' }, h('input', { value: focus, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setFocus(event.target.value), placeholder: '例如：优先覆盖异常与边界' })),
-              h(
-                Field,
-                { label: '执行环境（生成并运行必填）' },
-                h(
-                  QaSelect,
-                  { className: 'qa-select', value: envId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvId(event.target.value) },
-                  h('option', { value: '' }, '不运行 / 请选择环境…'),
-                  (envs.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} ${item.name}`)),
-                ),
-              ),
-              h('div', { className: 'qa-hint' }, '「生成并运行」会先建一条草稿节点流再立即执行（接口场景为单节点；节点流场景直接执行原流程），执行记录可在测试报告查看。'),
-              h(
-                'div',
-                { className: 'qa-form-actions' },
-                h('button', { type: 'button', className: 'qa-btn', onClick: props.onClose }, '取消'),
-                h('button', { type: 'button', className: 'qa-btn', disabled: busy, onClick: () => void submit(false) }, busy ? '生成中…' : '只生成'),
-                h('button', { type: 'button', className: 'qa-btn qa-btn-primary', disabled: busy, onClick: () => void submit(true) }, busy ? '执行中…' : '生成并运行'),
-              ),
-            )
-          : h(
-              React.Fragment,
-              null,
-              h('div', { className: 'qa-hint' }, `已生成 ${result.created.length} 条用例草稿（模型 ${result.model}）。在「测试用例」页确认后才会生效。`),
-              result.notes ? h('div', { className: 'qa-hint' }, result.notes) : null,
-              result.run
-                ? h(
-                    'div',
-                    { className: 'qa-panel' },
-                    h(
-                      'div',
-                      { className: 'qa-panel-head' },
-                      h('h3', null, `已生成并运行 ${result.run.id}`),
-                      h(Badge, { status: result.run.status }),
-                    ),
-                    result.scenario ? h('div', { className: 'qa-hint' }, `已创建草稿节点流 ${result.scenario.id}「${result.scenario.name}」，可到「用例编排 → 测试用例」继续编排。`) : null,
-                    result.run.error ? h('div', { className: 'qa-hint' }, `失败原因：${result.run.error}`) : null,
-                    result.run.steps && result.run.steps.length > 0
-                      ? h(
-                          'table',
-                          { className: 'qa-table' },
-                          h('thead', null, h('tr', null, h('th', null, '节点'), h('th', null, '状态'), h('th', null, '耗时'))),
-                          h(
-                            'tbody',
-                            null,
-                            result.run.steps.map((step) =>
-                              h(
-                                'tr',
-                                { key: step.name },
-                                h('td', null, step.name),
-                                h('td', null, h(Badge, { status: step.status })),
-                                h('td', { className: 'qa-mono' }, `${step.ms} ms`),
-                              ),
-                            ),
-                          ),
-                        )
-                      : null,
-                    result.run.status !== 'passed'
-                      ? h(
-                          'div',
-                          { className: 'qa-stack', style: { gap: 6 } },
-                          h(
-                            'div',
-                            { className: 'qa-row', style: { gap: 8 } },
-                            h(
-                              'button',
-                              {
-                                className: 'qa-btn qa-btn-sm',
-                                disabled: runAction.busy !== '',
-                                onClick: () => void analyzeRun(result.run?.id as string),
-                              },
-                              runAction.busy === result.run?.id ? '分析中…' : runAction.analysis ? '重新归因' : 'AI 失败归因',
-                            ),
-                            h(
-                              'button',
-                              {
-                                className: 'qa-btn qa-btn-sm',
-                                disabled: runAction.busy !== '',
-                                onClick: () => void createDefect(result.run?.id as string),
-                              },
-                              '一键建缺陷',
-                            ),
-                          ),
-                          runAction.error ? h('div', { className: 'qa-hint' }, runAction.error) : null,
-                          runAction.analysis ? h('div', { className: 'qa-analysis-summary' }, runAction.analysis) : null,
-                          runAction.defectId
-                            ? h('div', { className: 'qa-hint' }, `已创建缺陷 ${runAction.defectId}，可到「缺陷管理」查看并按状态流转。`)
-                            : null,
-                        )
-                      : null,
-                  )
-                : null,
-              h(
-                'div',
-                { className: 'qa-panel' },
-                h('div', { className: 'qa-panel-head' }, h('h3', null, '生成的用例')),
-                h(
-                  'table',
-                  { className: 'qa-table' },
-                  h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '标题'), h('th', null, '优先级'), h('th', null, '步骤'))),
-                  h(
-                    'tbody',
-                    null,
-                    result.created.map((item) =>
-                      h(
-                        'tr',
-                        { key: item.id },
-                        h('td', { className: 'qa-mono' }, item.id),
-                        h('td', null, item.title),
-                        h('td', null, item.priority),
-                        h('td', { className: 'qa-hint' }, `${item.steps.length} 步`),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              h(
-                'div',
-                { className: 'qa-form-actions' },
-                h('button', { type: 'button', className: 'qa-btn', onClick: () => setResult(null) }, '再生成一批'),
-                h('button', { type: 'button', className: 'qa-btn qa-btn-primary', onClick: props.onClose }, '完成'),
-              ),
-            ),
       )
     }
 
