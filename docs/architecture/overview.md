@@ -43,12 +43,13 @@ DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
 
 ### 2.2 Web Client 侧（`src/client/`）
 由 `scripts/build.mjs` 通过 esbuild 打包为单文件 IIFE（`dist/client/client.js`），避免顶层词法声明污染 combo 脚本作用域；React 18.3.1 通过 `ModuleLoader` factory 内 `req('react')` 外部化：
-- `client.tsx`：主入口、统一 `h` 封装（全站表单行内红框校验、表格横向滚动包装、搜索框图标、按钮语义图标）、主面板框架、运行记录页与设置/指南等跨模块共享视图。
+- `client.tsx`：主入口、统一 `h` 封装（全站表单行内红框校验、表格横向滚动包装、搜索框图标、按钮语义图标）、主面板框架与设置/指南等跨模块共享视图。
 - `kit.ts`：`ClientKit` 共享上下文类型与运行态组件套件（数据请求、加载与轮询、通用抽屉、表格、表单及结果面板），各业务模块按需解构。
 - `modules/`：按业务域拆分的页面模块，统一以 `createXxxModule(kit)` 形式注入共享上下文：
   - `modules/api.ts` / `modules/functional.ts` 仅保留组合职责，分别聚合 `modules/api/` 与 `modules/functional/` 下的业务域子模块。
   - `modules/api/`：`types`、`interfaces`（接口管理、单接口调试与详情抽屉）、`environments`（测试环境）、`overview`（接口概览与覆盖率）、`dependency`（接口依赖图谱）、`automation`（业务流程、测试夹具、测试套件与执行计划）。
   - `modules/functional/`：`types`、`overview`、`docs`、`testpoints`、`cases`、`modules`（功能模块与业务规则）、`quality`（待澄清、覆盖审计与追溯矩阵）、`data`（知识库数据、设置、源码与经验沉淀）、`knowledge`（知识库、业务分析与变更影响）。
+  - `modules/runs.ts`：运行记录页（接口调试、批量列表、汇总报告与 newman 导入），由 `kit` 注入 `RunDrawer` 与运行态组件。
   - `modules/run-detail.ts`：运行详情里的 AI 失败归因与多格式报告导出，由 `RunDrawer` 注入运行记录与回写回调；`modules/run-types.ts` 收口 `RunRecord` / `RunAnalysis` / `RunAssertion` / `RunStepResult` 跨模块类型。
   - `modules/scenario.ts`（节点流编排与运行抽屉）、`web.ts`、`db.ts`、`perf.ts`、`app.ts`、`defect.ts` 仍为单文件模块。
 - `styles.ts`：全局 CSS 与 DSH 主题 token 样式表。
