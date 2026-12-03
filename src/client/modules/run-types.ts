@@ -1,0 +1,63 @@
+import type { PerfResultData } from './perf.js'
+
+/** 单条断言结果：接口、节点流与 Web 用例共用。 */
+export interface RunAssertion {
+  type: string
+  ok: boolean
+  expected: unknown
+  actual: unknown
+  message: string
+}
+
+/** AI 失败归因结果：只引用执行证据，不修改用例与断言。 */
+export interface RunAnalysis {
+  cause?: 'case' | 'env' | 'product' | string
+  summary: string
+  rootCause: string
+  evidence: string[]
+  suggestions: string[]
+  model: string
+  at: string
+}
+
+/** 运行记录里的单步骤结果（节点流 / Web 用例）。 */
+export interface RunStepResult {
+  index: number
+  nodeId: string
+  name: string
+  kind: string
+  status: string
+  statusCode: number | null
+  ms: number
+  assertions?: RunAssertion[]
+  extracted?: Record<string, string>
+  error: string | null
+}
+
+/** 一次运行记录：单接口调试、节点流、Web 用例与性能压测共用。 */
+export interface RunRecord {
+  id: string
+  kind: string
+  status: string
+  startedAt: string
+  finishedAt?: string | null
+  interfaceId: string | null
+  environmentId: string | null
+  request: { method: string; url: string; headers?: Record<string, string>; body?: string | null }
+  response: { status: number | null; ms: number; bodyPreview: string } | null
+  assertions: RunAssertion[]
+  extracted: Record<string, string>
+  error: string | null
+  /** 一键创建缺陷后回填的缺陷编号。 */
+  defectId: string | null
+  /** 人工触发的 AI 失败归因结果。 */
+  analysis: RunAnalysis | null
+  /** 节点流 / Web 用例的逐步骤执行结果（kind=scenario|web 时存在）。 */
+  steps?: RunStepResult[]
+  /** Web 运行证据相对路径（截图 / trace）。 */
+  artifacts?: string[]
+  /** 数据驱动执行时本行使用的数据（JSON 文本）。 */
+  dataRow?: string | null
+  /** 性能压测汇总（kind=perf 时存在）。 */
+  perf?: PerfResultData | null
+}

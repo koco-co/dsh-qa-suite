@@ -21,6 +21,8 @@ import { createAppModule } from './modules/app.js'
 import { createWebModule } from './modules/web.js'
 import { createApiModule } from './modules/api.js'
 import { createFunctionalModule } from './modules/functional.js'
+import { createRunDetailSection } from './modules/run-detail.js'
+import type { RunAnalysis, RunAssertion, RunRecord, RunStepResult } from './modules/run-types.js'
 
 interface QaModuleLoader {
   load(mod: { id: string; factory: (req: (id: string) => unknown) => unknown }): void
@@ -1017,25 +1019,6 @@ window.__ModuleLoader__.load({
       expr: string
     }
 
-    interface RunAssertion {
-      type: string
-      ok: boolean
-      expected: unknown
-      actual: unknown
-      message: string
-    }
-
-    /** AI 失败归因结果：只引用执行证据，不修改用例与断言。 */
-    interface RunAnalysis {
-      cause?: 'case' | 'env' | 'product' | string
-      summary: string
-      rootCause: string
-      evidence: string[]
-      suggestions: string[]
-      model: string
-      at: string
-    }
-
     type DefectStatus = 'open' | 'in_progress' | 'resolved' | 'closed'
 
     interface DefectRecord {
@@ -1051,47 +1034,6 @@ window.__ModuleLoader__.load({
       assignee: string
       createdAt: string
       updatedAt: string
-    }
-
-    interface RunRecord {
-      id: string
-      kind: string
-      status: string
-      startedAt: string
-      finishedAt?: string | null
-      interfaceId: string | null
-      environmentId: string | null
-      request: { method: string; url: string; headers?: Record<string, string>; body?: string | null }
-      response: { status: number | null; ms: number; bodyPreview: string } | null
-      assertions: RunAssertion[]
-      extracted: Record<string, string>
-      error: string | null
-      /** 一键创建缺陷后回填的缺陷编号。 */
-      defectId: string | null
-      /** 人工触发的 AI 失败归因结果。 */
-      analysis: RunAnalysis | null
-      /** 节点流 / Web 用例的逐步骤执行结果（kind=scenario|web 时存在）。 */
-      steps?: RunStepResult[]
-      /** Web 运行证据相对路径（截图 / trace）。 */
-      artifacts?: string[]
-      /** 数据驱动执行时本行使用的数据（JSON 文本）。 */
-      dataRow?: string | null
-      /** 性能压测汇总（kind=perf 时存在）。 */
-      perf?: PerfResultData | null
-    }
-
-    /** 运行记录里的单步骤结果（节点流 / Web 用例）。 */
-    interface RunStepResult {
-      index: number
-      nodeId: string
-      name: string
-      kind: string
-      status: string
-      statusCode: number | null
-      ms: number
-      assertions?: RunAssertion[]
-      extracted?: Record<string, string>
-      error: string | null
     }
 
     /** JSON.stringify 的展示兜底：undefined / 循环引用不抛错。 */
@@ -1548,102 +1490,16 @@ window.__ModuleLoader__.load({
       RunDrawer: (p: any) => h(RunDrawer, p),
     })
 
-    function AnalysisPanel({ analysis }: { analysis: RunAnalysis }): JSX.Element {
-      const evidence = analysis.evidence ?? []
-      const suggestions = analysis.suggestions ?? []
-      const cause = analysis.cause ?? 'product'
-      const causeLabel = cause === 'case' ? '用例问题' : cause === 'env' ? '环境问题' : '产品缺陷'
-      return h(
-        'div',
-        { className: 'qa-analysis-panel' },
-        h('div', { className: 'qa-analysis-title' }, '失败归因'),
-        h('div', { className: 'qa-analysis-cause' }, '归类：', h('span', { className: `qa-cause qa-cause-${cause}` }, causeLabel)),
-        analysis.summary ? h('p', { className: 'qa-analysis-summary' }, analysis.summary) : null,
-        h(
-          'div',
-          { className: 'qa-analysis-block' },
-          h('h5', null, '根因'),
-          h('p', { className: 'qa-analysis-text' }, analysis.rootCause || '证据不足'),
-        ),
-        h(
-          'div',
-          { className: 'qa-analysis-block' },
-          h('h5', null, '证据'),
-          evidence.length > 0
-            ? h('ul', { className: 'qa-analysis-list' }, evidence.map((item, index) => h('li', { key: index }, item)))
-            : h('div', { className: 'qa-analysis-muted' }, '没有可引用的证据。'),
-        ),
-        h(
-          'div',
-          { className: 'qa-analysis-block' },
-          h('h5', null, '建议'),
-          suggestions.length > 0
-            ? h('ul', { className: 'qa-analysis-list' }, suggestions.map((item, index) => h('li', { key: index }, item)))
-            : h('div', { className: 'qa-analysis-muted' }, '暂无排查建议。'),
-        ),
-        h('div', { className: 'qa-analysis-foot' }, `由 ${analysis.model} 生成，仅基于执行证据`),
-      )
-    }
-
-    /** AI 失败归因区：失败的运行可分析 / 重新分析；通过的运行只给灰色提示。 */
-    function AnalysisSection(props: { run: RunRecord; onChange: (run: RunRecord) => void }): JSX.Element {
-      const [busy, setBusy] = useState(false)
-      const [error, setError] = useState<string | null>(null)
-      const run = props.run
-      const analysis = run.analysis ?? null
-
-      if (run.status === 'passed') {
-        return h(DrawerSection, { title: 'AI 失败归因' }, h('div', { className: 'qa-analysis-muted' }, '通过的运行无需归因'))
-      }
-
-      const analyze = async (): Promise<void> => {
-        setBusy(true)
-        setError(null)
-        try {
-          const data = await call(`/qa/api/runs/${encodeURIComponent(run.id)}/analyze`, { method: 'POST' })
-          // host 返回的 run 已带 analysis，优先整体替换本地缓存。
-          props.onChange((data.run as RunRecord | undefined) ?? { ...run, analysis: data.analysis as RunAnalysis })
-        } catch (err) {
-          setError(err instanceof Error ? err.message : String(err))
-        } finally {
-          setBusy(false)
-        }
-      }
-
-      return h(
-        DrawerSection,
-        { title: 'AI 失败归因' },
-        h(
-          'div',
-          { className: 'qa-analysis-actions' },
-          h(
-            'button',
-            { className: 'qa-btn qa-btn-primary', disabled: busy, onClick: analyze },
-            busy ? '分析中…' : analysis ? '重新分析' : '快速归因',
-          ),
-          h(
-            'button',
-            {
-              className: 'qa-btn',
-              disabled: busy,
-              onClick: () => {
-                setError(null)
-                void startTestModeAiTask(buildFailureTriageAiTask(run)).catch((err: unknown) =>
-                  setError(err instanceof Error ? err.message : String(err)),
-                )
-              },
-              title: '新开测试模式会话并预填本次失败上下文，确认后发送排查',
-            },
-            '在测试模式排查',
-          ),
-          h('span', { className: 'qa-hint' }, '只读执行证据，不改动用例与断言'),
-        ),
-        h(ErrorBanner, { error }),
-        analysis
-          ? h(AnalysisPanel, { analysis })
-          : h('div', { className: 'qa-analysis-muted' }, '尚未分析：可让 AI 基于本次执行证据给出失败归因。'),
-      )
-    }
+    const { AnalysisSection, ReportExportSection } = createRunDetailSection({
+      h,
+      useState,
+      call,
+      DrawerSection,
+      ErrorBanner,
+      startTestModeAiTask,
+      buildFailureTriageAiTask,
+      downloadFile,
+    })
 
     /** 缺陷区：一键创建；已有缺陷时按 run.defectId 拉取状态并做合法流转。 */
     function DefectSection(props: { run: RunRecord; onChange: (run: RunRecord) => void }): JSX.Element {
@@ -1786,54 +1642,6 @@ window.__ModuleLoader__.load({
       anchor.click()
       anchor.remove()
       URL.revokeObjectURL(url)
-    }
-
-    /** 运行报告导出区：按格式请求 host 生成报告并下载，不依赖宿主文件系统。 */
-    function ReportExportSection({ run }: { run: RunRecord }): JSX.Element {
-      const [busy, setBusy] = useState<string | null>(null)
-      const [error, setError] = useState<string | null>(null)
-      const formats: Array<{ value: 'md' | 'json' | 'html' | 'pdf'; label: string }> = [
-        { value: 'md', label: '导出 Markdown' },
-        { value: 'json', label: '导出 JSON' },
-        { value: 'html', label: '导出 HTML' },
-        { value: 'pdf', label: '导出 PDF' },
-      ]
-      const exportAs = async (format: 'md' | 'json' | 'html' | 'pdf'): Promise<void> => {
-        setBusy(format)
-        setError(null)
-        try {
-          const data = await call(`/qa/api/runs/${encodeURIComponent(run.id)}/report?format=${format}`)
-          if (format === 'pdf') {
-            const binary = window.atob(String(data.contentBase64 ?? ''))
-            const bytes = new Uint8Array(binary.length)
-            for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-            downloadFile(String(data.filename ?? `${run.id}.pdf`), new Blob([bytes], { type: 'application/pdf' }), 'application/pdf')
-          } else {
-            downloadFile(String(data.filename ?? `${run.id}.${format}`), String(data.content ?? ''), String(data.contentType ?? 'text/plain'))
-          }
-        } catch (err) {
-          setError(err instanceof Error ? err.message : String(err))
-        } finally {
-          setBusy(null)
-        }
-      }
-      return h(
-        DrawerSection,
-        { title: '导出报告' },
-        h(
-          'div',
-          { className: 'qa-row', style: { gap: 8, flexWrap: 'wrap' } },
-          formats.map((item) =>
-            h(
-              'button',
-              { key: item.value, className: 'qa-btn', disabled: busy !== null, onClick: () => exportAs(item.value) },
-              busy === item.value ? '生成中…' : item.label,
-            ),
-          ),
-        ),
-        h('div', { className: 'qa-hint' }, '报告包含请求/响应、断言明细、执行步骤、AI 归因与关联缺陷；PDF 由宿主用系统 Chrome 渲染（需本机安装 Google Chrome）。'),
-        h(ErrorBanner, { error }),
-      )
     }
 
     function RunDrawer(props: { runId: string; onClose: () => void; onRunChange?: () => void }): JSX.Element {
