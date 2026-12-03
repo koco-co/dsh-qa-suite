@@ -52,16 +52,16 @@ if (captured.id !== 'dsh-qa-suite') throw new Error(`unexpected module id: ${cap
 /** 词典：顶部菜单 + 全部子菜单（模块 id/page key 与契约固定）。 */
 const EXPECTED_ZH = {
   navWorkbench: '测试工作台',
-  navTestsuite: '项目测试管理',
-  navApi: '接口自动化测试',
-  navWeb: 'web自动化测试',
-  navApp: 'APP自动化测试',
+  navTestsuite: '功能测试',
+  navApi: '接口自动化',
+  navWeb: 'Web 自动化',
+  navApp: 'APP 自动化',
   navPerf: '性能测试',
-  navDb: '数据库测试',
+  navDb: '数据库配置',
   navDefect: '缺陷管理',
   navSettings: '设置',
   pageDefects: '缺陷列表',
-  pageTestsuiteOverview: '项目概览',
+  pageTestsuiteOverview: '快速开始',
   pageTestsuiteKnowledge: '知识库',
   pageTestsuiteDocs: '项目文档',
   pageTestsuiteStandards: '公共规范',
@@ -80,7 +80,7 @@ const EXPECTED_ZH = {
   pageTestsuiteCoverage: '覆盖审计',
   pageTestsuiteData: '数据与知识库',
   pageTestsuiteSettingsData: '项目设置与数据',
-  pageApiOverview: '测试概览',
+  pageApiOverview: '快速开始',
   pageApiInterfaceCoverage: '接口覆盖率',
   pageApiInterfaces: '接口管理',
   pageApiDependencyGraph: '依赖图谱',
@@ -92,7 +92,7 @@ const EXPECTED_ZH = {
   pageApiSuites: '测试套件',
   pageApiPlans: '执行计划',
   pageApiReports: '测试报告',
-  pageWebOverview: '测试概览',
+  pageWebOverview: '快速开始',
   pageWebExplore: '探索测试',
   pageWebEnv: '环境配置',
   pageWebCases: '自动化用例',
@@ -111,7 +111,7 @@ const EXPECTED_ZH = {
   pageAppRegressions: '批量回归',
   pageAppReports: '测试报告',
   pageAppCoverage: '功能覆盖',
-  pagePerfOverview: '测试概览',
+  pagePerfOverview: '快速开始',
   pagePerfEnvironments: '压测环境',
   pagePerfCollectors: '服务器数据采集',
   pagePerfDatasets: '压测数据集',
@@ -159,17 +159,21 @@ for (const key of client.inject) if (!ctx[key]) throw new Error(`missing injecte
 
 client.apply(ctx)
 
-// 只注册 2 个 slot：main:qa-workbench + sidebar:qa-workbench。
+// 注册 4 个 slot：main:qa-workbench + sidebar:qa-workbench + settings.section + settings.section.icon。
 const byName = (name) => registeredSlots.filter((slot) => slot.meta.name === name)
 const mains = byName('main')
 const sidebars = byName('sidebar.panellist')
+const settingsSections = byName('settings.section')
+const settingsIcons = byName('settings.section.icon')
 
 assert(
-  registeredSlots.length === 2,
-  `expected 2 slot registrations, got ${registeredSlots.length}: ${JSON.stringify(registeredSlots.map((slot) => slot.meta))}`,
+  registeredSlots.length === 4,
+  `expected 4 slot registrations, got ${registeredSlots.length}: ${JSON.stringify(registeredSlots.map((slot) => slot.meta))}`,
 )
 assert(mains.length === 1, `expected 1 main registration, got ${mains.length}`)
 assert(sidebars.length === 1, `expected 1 sidebar registration, got ${sidebars.length}`)
+assert(settingsSections.length === 1 && settingsSections[0].meta.id === 'qa-workbench-settings', 'expected settings.section registration')
+assert(settingsIcons.length === 1 && settingsIcons[0].meta.id === 'qa-workbench-settings', 'expected settings.section.icon registration')
 assert(mains[0].meta.key === 'qa-workbench', `main key mismatch: ${mains[0].meta.key}`)
 assert(typeof mains[0].component === 'function', 'main:qa-workbench must have a component')
 
@@ -209,21 +213,22 @@ for (const token of ['width="20"', 'height="20"', 'stroke="currentColor"', 'stro
 const renderPanel = () => renderToStaticMarkup(React.createElement(mains[0].component))
 const mainHtml = renderPanel()
 
-// ADR-0017 修订：7 个顶部模块默认全部显示（设置页仍可关），分组按视频 IA：PROJECT / DESIGN / CODE / QUALITY。
+// 7 个顶部模块默认全部显示（设置页仍可关），纯中文分组（已去除中英文混用 eyebrow）。
 const MUST_INCLUDE = [
-  '项目测试管理',
-  '接口自动化测试',
-  'web自动化测试',
-  'APP自动化测试',
+  '功能测试',
+  '接口自动化',
+  'Web 自动化',
+  'APP 自动化',
   '性能测试',
-  '数据库测试',
+  '数据库配置',
   '缺陷管理',
   '设置',
-  'PROJECT',
-  'DESIGN',
-  'CODE',
-  'QUALITY',
-  '项目概览',
+  '项目知识库',
+  '测试设计',
+  '代码分析',
+  '质量与数据',
+  '快速开始',
+  '测试概览',
   '知识库',
   '项目文档',
   '经验沉淀',
@@ -247,33 +252,34 @@ const MUST_INCLUDE = [
 for (const expected of MUST_INCLUDE) {
   assert(mainHtml.includes(expected), `workbench render is missing ${JSON.stringify(expected)}`)
 }
+assert(!mainHtml.includes('qa-subnav-eyebrow'), 'subnav must not render mixed EN/ZH eyebrows')
+assert(!mainHtml.includes('<select'), 'workbench render must not contain native <select> elements')
 
-// 默认激活页是「项目概览」：其它模块的子页不该被同时渲染（面板常驻但只渲染 active 页）。
+// 默认激活页是「快速开始」：其它模块的子页不该被同时渲染（面板常驻但只渲染 active 页）。
 const MUST_EXCLUDE = ['公共流程与状态', '设备管理', '压测场景', '数据库连接', '缺陷列表']
 for (const unexpected of MUST_EXCLUDE) {
   assert(!mainHtml.includes(unexpected), `default workbench render should not include hidden content ${JSON.stringify(unexpected)}`)
 }
 assert(!mainHtml.includes('undefined'), 'workbench render leaked undefined values')
-assert(!mainHtml.includes('这个页面还没有实现'), 'default workbench page must be implemented (项目概览)')
-// 概览快捷按钮（视频对齐）：刷新 / 整理需求 / 需求整理记录 / 知识库 / 查看测试点 + 待澄清面板入口。
-for (const expected of ['整理需求', '需求整理记录', '知识库', '查看测试点', '查看全部待澄清事项', '测试设计进度', '功能需求进度']) {
+assert(!mainHtml.includes('这个页面还没有实现'), 'default workbench page must be implemented (快速开始)')
+// 快速开始与概览快捷入口
+for (const expected of ['录入需求文档', '整理需求与测试点', '整理需求', '需求整理记录', '知识库', '查看测试点', '查看全部待澄清事项', '测试设计进度', '功能需求进度']) {
   assert(mainHtml.includes(expected), 'project overview is missing quick action ' + JSON.stringify(expected))
 }
 assert(!mainHtml.includes('QA'), 'workbench render must not contain the old QA term')
 
-// 顶部菜单顺序：项目测试管理 → 接口自动化测试 → web → APP → 性能 → 数据库 → 缺陷 → 设置（设置固定最后）。
-const TOP_ORDER = ['项目测试管理', '接口自动化测试', 'web自动化测试', 'APP自动化测试', '性能测试', '数据库测试', '缺陷管理', '设置']
+// 顶部菜单顺序：项目测试管理 → 接口自动化测试 → Web → APP → 性能 → 数据库 → 缺陷（设置已迁入 DSH 系统设置「测试工作台」）。
+const TOP_ORDER = ['功能测试', '接口自动化', 'Web 自动化', 'APP 自动化', '性能测试', '数据库配置', '缺陷管理']
 const positions = TOP_ORDER.map((label) => mainHtml.indexOf(label))
 assert(positions.every((value, index) => value >= 0 && (index === 0 || value > positions[index - 1])), `top menu order mismatch: ${JSON.stringify(positions)}`)
 
-// 设置页与开关提示必须在产物里（主面板默认不渲染设置页，用构建产物校验）。
+// 系统设置「测试工作台」树状开关必须在产物里。
 const clientBundle = await readFile(new URL('../dist/client/client.js', import.meta.url), 'utf8')
 const clientBundleText = clientBundle.replace(/\\u([0-9a-fA-F]{4})/g, (_all, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
 for (const expected of [
-  '顶部菜单',
-  '左侧子菜单',
-  '默认开启，不可关闭',
-  '修改立即保存',
+  'qa-tree-card',
+  'qa-workbench-settings',
+  '单独调整子菜单不影响父模块状态',
   '/qa/api/settings',
   '/qa/api/function-modules',
   '/qa/api/business-rules',
@@ -299,23 +305,28 @@ for (const expected of [
   '所属模块',
   '来源文档',
   '/qa/api/source/analyze',
-  // AI 会话联动（ADR-0044）：按钮 → 新开「测试模式」会话 + 自动发送内置上下文。
+  // AI 会话联动：按钮 → 新开「测试模式」会话 + 预填提示词草稿（不自动发送）。
   'AI 会话联动',
   '让 AI 在会话中生成',
   '在会话中分析此版本',
-  '内置上下文',
+  '当前上下文',
   'test-mode',
-  'sessions.using',
+  'startSession',
+  'qa-select-trigger',
+  '实验性',
   'Web 套件',
   '可导入 CSV',
   '整理需求',
   '需求整理记录',
   '查看全部待澄清事项',
   '查看测试点',
-  '导入文档',
-  '解析依赖图谱',
+  '导入接口文档',
   '配置测试环境',
-  '收起流程',
+  'qa-qs-flow',
+  'qa-qs-step-badge',
+  'qa-info-tip',
+  'qa-alert-actionable',
+  'qa-table-scroll',
   '新建场景',
   '服务器数据采集',
   'AI 会话',
@@ -422,10 +433,11 @@ for (const expected of ['上传文档', '导入中…', '已导入', '.docx']) {
   assert(clientBundleText.includes(expected), `docs import UI is missing ${JSON.stringify(expected)}`)
 }
 
-// v1.4：数据库测试（本机 SQLite 只读）页面与文案。
-for (const expected of ['新建数据库连接', '数据库文件路径', 'v1.9 只读访问本机 SQLite 文件', 'MySQL/PostgreSQL 远程连接属 v2 推迟项', '测试连接', '表结构', 'SQL 查询', '执行查询', '只读执行（SELECT / WITH / EXPLAIN / PRAGMA）', '另存为公共 SQL', '从公共 SQL 载入', '绑定参数', '缺少绑定参数', '新建 SQL', '公共 SQL']) {
+// 数据库配置（PostgreSQL / MySQL / SQLite 只读客户端）页面与文案。
+for (const expected of ['新建数据库连接', '数据库文件路径', 'PostgreSQL', 'MySQL', 'SQLite', '测试连接', '表结构', 'SQL 查询', '运行查询', 'AI 生成查询 SQL', '另存为公共 SQL', '绑定参数', '新建 SQL', '公共 SQL']) {
   assert(clientBundleText.includes(expected), `db UI is missing ${JSON.stringify(expected)}`)
 }
+assert(!clientBundleText.includes('window.confirm('), 'client bundle must not call native window.confirm')
 const renderDbView = (pageId) =>
   renderToStaticMarkup(
     React.createElement(mains[0].component, {
@@ -433,9 +445,9 @@ const renderDbView = (pageId) =>
     }),
   )
 for (const [pageId, expectedList] of [
-  ['connections', ['数据库测试', '数据库连接', '新建连接', '文件路径']],
-  ['schema', ['表结构与映射', '数据库连接', '表结构']],
-  ['sql-query', ['SQL 查询', '执行查询', '只读执行', '另存为公共 SQL', '从公共 SQL 载入']],
+  ['connections', ['数据库配置', '数据库连接', '新建连接', '连接列表']],
+  ['schema', ['表结构与映射', '重新读取', '暂无数据库连接']],
+  ['sql-query', ['SQL 查询', '运行查询', 'AI 生成查询 SQL', '另存为公共 SQL', '绑定参数']],
   ['shared-sql', ['公共 SQL', '模板总数', '新建 SQL', '已绑定连接', '含绑定参数']],
 ]) {
   const html = renderDbView(pageId)
@@ -462,7 +474,7 @@ for (const expected of ['公共流程与状态', '新建公共流程', '还没�
 for (const expected of ['新建压测场景', '开始压测', '压测结果', '压测记录', '执行引擎', '分位延迟', '逐秒吞吐', 'SLA 判定', 'Prometheus 兼容', '压测数据集', '新建数据集', 'CSV 导入', '压测计划', '新建压测计划', '立即执行', '新建采集器', '运行查询', '保存为面板']) {
   assert(clientBundleText.includes(expected), `perf UI is missing ${JSON.stringify(expected)}`)
 }
-for (const [pageId, expected] of [['overview', '执行引擎'], ['scenarios', '新建场景'], ['records', '压测记录'], ['datasets', '压测数据集'], ['plans', '压测计划'], ['collectors', '服务器数据采集']]) {
+for (const [pageId, expected] of [['overview', '快速开始'], ['scenarios', '新建场景'], ['records', '压测记录'], ['datasets', '压测数据集'], ['plans', '压测计划'], ['collectors', '服务器数据采集']]) {
   const html = renderToStaticMarkup(
     React.createElement(mains[0].component, {
       initialView: { moduleId: 'perf', pageId, settings: { modules: { perf: true }, submenus: {} } },
@@ -472,8 +484,8 @@ for (const [pageId, expected] of [['overview', '执行引擎'], ['scenarios', '�
   assert(!html.includes('这个页面还没有实现'), `perf:${pageId} 不应再是占位页`)
 }
 
-// v1.7：APP 自动化（设备管理/自动化用例）。
-for (const expected of ['设备管理', '刷新设备', '登记设备', '已登记设备', '检查执行环境', '可用设备', '占用中', '待授权', '登记为资产', '投屏与真机执行依赖 Appium', '新建脚本', '自动化用例']) {
+// APP 自动化（设备管理/自动化用例）。
+for (const expected of ['设备管理', '刷新设备', '登记设备', '已登记设备', '检查执行环境', '可用设备', '占用中', '待授权', '登记为资产', '真机投屏与自动执行处于实验阶段', '新建脚本', '自动化用例']) {
   assert(clientBundleText.includes(expected), `app UI is missing ${JSON.stringify(expected)}`)
 }
 for (const [pageId, expected] of [['devices', '设备管理'], ['cases', '新建脚本']]) {
@@ -486,8 +498,8 @@ for (const [pageId, expected] of [['devices', '设备管理'], ['cases', '新建
   assert(!html.includes('这个页面还没有实现'), `app:${pageId} 不应再是占位页`)
 }
 
-// v1.14：APP 公共流程 / 串行套件 / 批量回归 / 测试报告 / 功能覆盖。
-for (const expected of ['新建公共流程', '新建套件', '待接入 Appium（v2）', 'APP 尚无执行记录', '平台覆盖', '功能覆盖']) {
+// APP 公共流程 / 串行套件 / 批量回归 / 测试报告 / 功能覆盖。
+for (const expected of ['新建公共流程', '新建套件', '实验性', 'APP 尚无执行记录', '平台覆盖', '功能覆盖']) {
   assert(clientBundleText.includes(expected), `app v1.14 UI is missing ${JSON.stringify(expected)}`)
 }
 for (const [pageId, expected] of [
@@ -517,11 +529,11 @@ const renderView = (pageId) =>
 // web:cases「自动化用例」：模块/分组/标题/副标题/工具按钮/列表加载态（SSR 不跑 effects），且不残留占位页。
 const webCasesHtml = renderView('cases')
 for (const expected of [
-  'web自动化测试',
+  'Web 自动化',
   '工作台',
   '测试资产',
   '分析与配置',
-  '测试概览',
+  '快速开始',
   '探索测试',
   '环境配置',
   '自动化用例',
@@ -533,7 +545,7 @@ for (const expected of [
   '刷新',
   '新建脚本',
   '脚本列表',
-  '脚本以 TypeScript 源码保存，执行时由 host 启动 Playwright；运行结果同时写入「测试报告」。',
+  '脚本以 TypeScript 保存并支持一键回放，执行截图与日志会自动归档至「测试报告」。',
   '加载中…',
 ]) {
   assert(webCasesHtml.includes(expected), `web:cases render is missing ${JSON.stringify(expected)}`)
@@ -573,14 +585,14 @@ for (const expected of ['覆盖率分析', '脚本覆盖率', '未覆盖用例']
 {
   const html = renderView('explore')
   assert(html.includes('探索测试'), 'web:explore deferred page is missing 探索测试')
-  assert(html.includes('当前版本可直接使用'), 'web:explore should explain capability boundaries')
+  assert(html.includes('当前可以直接使用的能力'), 'web:explore should explain capability boundaries')
 }
 
 const webSuiteHtml = renderView('suite')
 for (const expected of ['测试套件', '新建套件', '把多个 Web 自动化用例组合起来按顺序批量执行']) {
   assert(webSuiteHtml.includes(expected), `web:suite render is missing ${JSON.stringify(expected)}`)
 }
-assert(!webSuiteHtml.includes('当前版本可直接使用'), 'web:suite must render a real page')
+assert(!webSuiteHtml.includes('当前可以直接使用的能力'), 'web:suite must render a real page')
 
 // 交互部分（新建/编辑抽屉、执行结果、证据图片）SSR 到不了，用构建产物断言关键文案与端点。
 for (const expected of [
@@ -651,7 +663,7 @@ assert(badgeClasses.size === 5, `six statuses should share 5 badge styles (faile
 const renderInitialView = (initialView) => renderToStaticMarkup(React.createElement(mains[0].component, { initialView }))
 // 接口测试概览（api:overview）：新增「执行进度 / 环境表现」两块面板。
 const apiOverviewHtml = renderInitialView({ moduleId: 'api', pageId: 'overview' })
-for (const expected of ['接口数量', '自动化用例', '执行次数', '执行通过率', '导入文档', '解析依赖图谱', '生成单接口用例', '盘点业务流', '查看测试报告', '配置测试环境', '全部测试环境', '收起流程', '执行进度', '环境表现', '最近测试活动']) {
+for (const expected of ['接口数量', '自动化用例', '执行次数', '执行通过率', '导入接口文档', '配置测试环境', '生成与编排用例', '执行与查看报告', '全部测试环境', '执行进度', '环境表现', '最近测试活动']) {
   assert(apiOverviewHtml.includes(expected), `api:overview render is missing ${JSON.stringify(expected)}`)
 }
 assert(!apiOverviewHtml.includes('undefined'), 'api:overview leaked undefined values')
@@ -700,18 +712,15 @@ for (const expected of [
   '测试报告',
   '运行记录',
   '全部状态',
-  '排队中',
-  '执行中',
-  '通过',
-  '失败',
-  '错误',
-  '已取消',
   '后台执行',
   '取消',
   '刷新',
   '接口调试',
 ]) {
   assert(apiReportsHtml.includes(expected), `api:reports render is missing ${JSON.stringify(expected)}`)
+}
+for (const expected of ['排队中', '执行中', '通过', '失败', '错误', '已取消']) {
+  assert(clientBundleText.includes(expected), `api:reports bundle is missing status option ${JSON.stringify(expected)}`)
 }
 assert(!apiReportsHtml.includes('这个页面还没有实现'), 'api:reports must render the real RunsTab')
 
@@ -757,9 +766,9 @@ for (const expected of [
   '待补接口',
   '最近执行 ',
   '导入接口文档',
-  '分析接口依赖',
+  '导入接口文档',
   '生成测试用例',
-  '执行与结果',
+  '执行与查看报告',
   '近 30 天',
   '导入接口文档',
   '解析并导入草稿',

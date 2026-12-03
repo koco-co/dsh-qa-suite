@@ -23,10 +23,134 @@ window.__ModuleLoader__.load({
   factory(req) {
     const React = req('react') as typeof import('react')
     const { useEffect, useState, useCallback } = React
-    const h = React.createElement
+    const rawH = React.createElement
+    const h = ((type: any, props: any, ...children: any[]) => {
+      if (
+        type === 'button' &&
+        props &&
+        typeof props.className === 'string' &&
+        props.className.includes('qa-btn') &&
+        children.length === 1 &&
+        typeof children[0] === 'string'
+      ) {
+        const icon = inferButtonIcon(children[0])
+        if (icon) return rawH(type, props, icon, children[0])
+      }
+      if (
+        type === 'table' &&
+        props &&
+        typeof props.className === 'string' &&
+        props.className.includes('qa-table') &&
+        !props['data-no-scroll-wrap']
+      ) {
+        return rawH('div', { className: 'qa-table-scroll' }, rawH(type, props, ...children))
+      }
+      if (
+        type === 'input' &&
+        props &&
+        !props['data-no-search-icon'] &&
+        (!props.type || props.type === 'text' || props.type === 'search') &&
+        ((typeof props.className === 'string' && props.className.includes('qa-filter-search')) ||
+          (typeof props.placeholder === 'string' && /搜索|查询/.test(props.placeholder)))
+      ) {
+        const outerStyle: React.CSSProperties = {}
+        const innerStyle = props.style ? { ...props.style } : undefined
+        if (innerStyle) {
+          if (innerStyle.flex !== undefined) { outerStyle.flex = innerStyle.flex; delete innerStyle.flex }
+          if (innerStyle.width !== undefined) { outerStyle.width = innerStyle.width; innerStyle.width = '100%' }
+          if (innerStyle.minWidth !== undefined) { outerStyle.minWidth = innerStyle.minWidth; delete innerStyle.minWidth }
+          if (innerStyle.maxWidth !== undefined) { outerStyle.maxWidth = innerStyle.maxWidth; delete innerStyle.maxWidth }
+        }
+        const wrapClass = `qa-search-wrap${typeof props.className === 'string' && props.className.includes('qa-filter-search') ? ' qa-search-wrap-grow' : ''}`
+        const searchIcon = rawH(
+          'svg',
+          { className: 'qa-search-ico', width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+          rawH('circle', { cx: 7, cy: 7, r: 4.5, stroke: 'currentColor', strokeWidth: 1.4 }),
+          rawH('path', { d: 'M10.5 10.5L13.5 13.5', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }),
+        )
+        return rawH(
+          'span',
+          { className: wrapClass, style: Object.keys(outerStyle).length > 0 ? outerStyle : undefined },
+          searchIcon,
+          rawH(type, { ...props, className: `${props.className ?? ''} qa-search-input`.trim(), style: innerStyle }),
+        )
+      }
+      return rawH(type, props, ...children)
+    }) as typeof React.createElement
+
+    /** 全局自定义确认弹窗桥：替代所有浏览器原生 window.confirm，必须点击内部按钮才能关闭。 */
+    interface ConfirmRequest {
+      title: string
+      message: string
+      confirmLabel: string
+      danger: boolean
+      resolve: (ok: boolean) => void
+    }
+    let activeConfirmRequest: ConfirmRequest | null = null
+    const confirmListeners = new Set<() => void>()
+    function qaConfirm(message: string, options?: { title?: string; confirmLabel?: string; danger?: boolean }): Promise<boolean> {
+      return new Promise<boolean>((resolve) => {
+        activeConfirmRequest = {
+          title: options?.title ?? '确认操作',
+          message,
+          confirmLabel: options?.confirmLabel ?? '确定删除',
+          danger: options?.danger ?? true,
+          resolve,
+        }
+        for (const fn of confirmListeners) fn()
+      })
+    }
+    function settleConfirm(ok: boolean): void {
+      const current = activeConfirmRequest
+      activeConfirmRequest = null
+      for (const fn of confirmListeners) fn()
+      current?.resolve(ok)
+    }
     // AI 会话联动：apply 阶段从宿主 ctx（sessions / uiWorkspace）装配；面板里的 AI 按钮
-    // 调用 startTestModeAiTask 即可“新开测试模式会话 + 自动发送内置上下文 + 切到会话页”。
+    // 调用 startTestModeAiTask 即可“新开测试模式会话 + 预填上下文提示词草稿（不自动发送）”。
     let aiSessionBridge: ((task: AiSessionTask) => Promise<string>) | null = null
+    /** 全局工作区切换桥：同步 DSH 宿主的工作区列表与当前选中工作区，供顶部右上角下拉框与测试模式会话联动。 */
+    interface WorkspaceOption {
+      workspaceId: string
+      title: string
+      path?: string
+    }
+    let workspaceSnapshot: { items: WorkspaceOption[]; activeId: string } = { items: [], activeId: '' }
+    const workspaceListeners = new Set<() => void>()
+    const notifyWorkspaceListeners = (): void => {
+      for (const listener of workspaceListeners) listener()
+    }
+    function setActiveWorkspaceId(workspaceId: string): void {
+      if (workspaceSnapshot.activeId === workspaceId) return
+      workspaceSnapshot = { ...workspaceSnapshot, activeId: workspaceId }
+      notifyWorkspaceListeners()
+    }
+    function useHostWorkspaces(): { items: WorkspaceOption[]; activeId: string; setActiveId: (id: string) => void } {
+      const [snap, setSnap] = useState(workspaceSnapshot)
+      useEffect(() => {
+        setSnap(workspaceSnapshot)
+        const onUpdate = (): void => setSnap(workspaceSnapshot)
+        workspaceListeners.add(onUpdate)
+        return () => {
+          workspaceListeners.delete(onUpdate)
+        }
+      }, [])
+      return { items: snap.items, activeId: snap.activeId, setActiveId: setActiveWorkspaceId }
+    }
+    /** 跨面板共享的工作台菜单开关状态：DSH 系统设置「测试工作台」与主面板实时同步。 */
+    let sharedSettingsSnap: { data: WorkspaceSettingsData | null; flash: string | null; error: string | null } = {
+      data: null,
+      flash: null,
+      error: null,
+    }
+    const settingsListeners = new Set<() => void>()
+    const notifySettingsListeners = (): void => {
+      for (const fn of settingsListeners) fn()
+    }
+    function publishSharedSettings(next: Partial<typeof sharedSettingsSnap>): void {
+      sharedSettingsSnap = { ...sharedSettingsSnap, ...next }
+      notifySettingsListeners()
+    }
     /** 工作台内部导航桥：页面里的 CTA 可直接跳到其它模块/子页，避免新手在只读页找不到下一步。 */
     let workbenchNavigator: ((moduleId: string, pageId: string) => void) | null = null
     function navigateWorkbench(moduleId: string, pageId: string): void {
@@ -567,13 +691,117 @@ window.__ModuleLoader__.load({
     .qa-error { border:.5px solid color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 35%, transparent); background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 7%, transparent); color:var(--dsw-alias-state-error-primary,#ec1313); padding:8px 12px; border-radius:var(--dsw-radius-md,12px); font-size:13px; }
     .qa-success { background:color-mix(in srgb, var(--dsw-alias-state-success-primary,#22c55e) 10%, transparent); color:color-mix(in srgb, var(--dsw-alias-state-success-primary,#22c55e) 70%, var(--dsw-alias-label-primary,#161616)); border:.5px solid color-mix(in srgb, var(--dsw-alias-state-success-primary,#22c55e) 32%, transparent); border-radius:var(--dsw-radius-md,12px); }
     .qa-ai-answer { background:var(--dsw-alias-bg-layer-1,#fafafa); border:.5px solid var(--dsw-alias-border-l2,#dedede); border-radius:var(--dsw-radius-lg,16px); color:var(--dsw-alias-label-primary,#161616); }
-    .qa-ai-launcher { position:fixed; right:24px; bottom:24px; z-index:40; height:34px; padding:0 14px; border-radius:999px; background:var(--dsw-alias-bg-base,#fff); border:.5px solid var(--dsw-alias-border-l3,#cfcfcf); color:var(--dsw-alias-label-secondary,#70696b); font-size:13px; font-weight:500; box-shadow:var(--dsw-shadow-lv2,0 4px 16px rgba(0,0,0,.12)); }
-    .qa-ai-launcher:hover { color:var(--dsw-alias-label-primary,#161616); background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.06)); }
-    .qa-ai-launcher:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary,#d97757); outline-offset:2px; }
     .qa-followup-actions { display:flex; flex-wrap:wrap; gap:8px; padding:0 16px 6px; }
     .qa-planned-links { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
     .qa-quick-links { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-    .qa-table select.qa-select { max-width:220px; }
+    /* DSH 原生风格自定义下拉选择（替换原生 <select>） */
+    .qa-select-wrap { position:relative; display:inline-flex; min-width:132px; max-width:100%; }
+    .qa-field > .qa-select-wrap, .qa-form > label > .qa-select-wrap { width:100%; }
+    .qa-select-trigger {
+      width:100%; height:34px; padding:0 10px 0 12px; border-radius:var(--dsw-radius-md,12px);
+      border:.5px solid var(--dsw-alias-border-l4,#d0d0d0); background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-base,#fff));
+      color:var(--dsw-alias-label-primary,#161616); font:inherit; font-size:13px; line-height:1;
+      display:inline-flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer;
+      text-align:left; transition:border-color .12s ease, background .12s ease; box-sizing:border-box;
+    }
+    .qa-select-trigger:hover:not(:disabled) { border-color:var(--dsw-alias-border-l3,#b5b5b5); background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.03)); }
+    .qa-select-trigger:focus-visible, .qa-select-trigger[aria-expanded="true"] { border-color:var(--dsw-alias-state-business-primary,#d97757); outline:none; }
+    .qa-select-trigger:disabled { opacity:.45; cursor:not-allowed; }
+    .qa-select-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1; }
+    .qa-select-chevron { flex:0 0 auto; color:var(--dsw-alias-label-secondary,#70696b); transition:transform .14s ease; }
+    .qa-select-trigger[aria-expanded="true"] .qa-select-chevron { transform:rotate(180deg); }
+    .qa-select-menu {
+      position:absolute; top:calc(100% + 6px); left:0; min-width:100%; width:max-content; max-width:340px; max-height:280px;
+      overflow-y:auto; z-index:1050; padding:6px; border-radius:var(--dsw-radius-lg,16px);
+      background:var(--dsw-alias-bg-layer-2,#fff);
+      box-shadow:var(--dsw-elevation-prominent,0 0 0 .5px rgba(0,0,0,.16), 0 4px 16px rgba(0,0,0,.08), 0 0 24px rgba(0,0,0,.06));
+      display:flex; flex-direction:column; gap:2px; box-sizing:border-box;
+    }
+    .qa-select-menu-up { top:auto; bottom:calc(100% + 6px); }
+    .qa-select-option {
+      width:100%; border:0; border-radius:10px; padding:8px 10px; background:transparent;
+      color:var(--dsw-alias-label-primary,#161616); font:inherit; font-size:13px; line-height:1.4;
+      display:flex; align-items:center; justify-content:space-between; gap:10px; text-align:left; cursor:pointer;
+      transition:background .1s ease;
+    }
+    .qa-select-option:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.06)); }
+    .qa-select-option-active { background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 10%, transparent); font-weight:500; }
+    .qa-select-option:disabled { opacity:.42; cursor:not-allowed; }
+    .qa-select-check { flex:0 0 auto; color:var(--dsw-alias-state-business-primary,#d97757); }
+    /* 实验性标签：对齐 DSH 内置「插件」页样式 */
+    .qa-exp-badge {
+      display:inline-flex; align-items:center; height:18px; padding:0 6px; border-radius:999px;
+      font-size:10.5px; font-weight:500; line-height:1; letter-spacing:.01em; flex:0 0 auto;
+      background:color-mix(in srgb, var(--dsw-alias-state-warn-primary,#f59e0b) 14%, transparent);
+      color:color-mix(in srgb, var(--dsw-alias-state-warn-primary,#f59e0b) 78%, var(--dsw-alias-label-primary,#161616));
+    }
+    /* 左侧二级导航：父菜单加粗主色可折叠，子菜单缩进次色，层级清晰 */
+    .qa-subnav-group { display:flex; flex-direction:column; gap:2px; margin-bottom:10px; }
+    .qa-subnav-title {
+      width:100%; border:0; background:transparent; padding:6px 8px; border-radius:8px;
+      display:flex; align-items:center; justify-content:space-between; gap:6px; cursor:pointer;
+      font:inherit; font-size:13.5px; font-weight:600; color:var(--dsw-alias-label-primary,#161616);
+      text-align:left; transition:background .12s ease;
+    }
+    .qa-subnav-title:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.05)); }
+    .qa-subnav-title-chevron { flex:0 0 auto; color:var(--dsw-alias-label-secondary,#70696b); transition:transform .14s ease; }
+    .qa-subnav-title-collapsed .qa-subnav-title-chevron { transform:rotate(-90deg); }
+    .qa-subnav-item {
+      display:flex; align-items:center; justify-content:space-between; gap:6px;
+      padding:0 10px 0 22px; font-size:13px; font-weight:400; color:var(--dsw-alias-label-secondary,#70696b);
+    }
+    .qa-subnav-item-active { font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-subnav-item-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    /* 系统设置「测试工作台」父子树状列表 */
+    .qa-tree-wrap { width:100%; max-width:100%; min-width:0; box-sizing:border-box; overflow-x:hidden; }
+    .qa-tree-wrap .qa-input { width:100%; max-width:100%; box-sizing:border-box; }
+    .qa-tree-card { width:100%; box-sizing:border-box; border:.5px solid var(--dsw-alias-border-l2,#dedede); border-radius:14px; background:var(--dsw-alias-bg-layer-2,#fff); overflow:hidden; }
+    .qa-topnav { flex-wrap:nowrap !important; overflow-x:auto; scrollbar-width:none; max-width:100%; }
+    .qa-topnav::-webkit-scrollbar { display:none; }
+    .qa-topnav-item { white-space:nowrap; flex:0 0 auto; padding:0 10px !important; font-size:13.5px !important; }
+    .qa-tree-parent { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 14px; border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); }
+    .qa-tree-parent:last-child { border-bottom:0; }
+    .qa-tree-parent-btn { display:flex; align-items:center; gap:8px; border:0; background:transparent; padding:0; cursor:pointer; color:var(--dsw-alias-label-primary,#161616); font:inherit; font-size:14px; font-weight:600; flex:1; text-align:left; min-width:0; }
+    .qa-tree-parent-meta { font-size:12px; font-weight:400; color:var(--dsw-alias-label-tertiary,#91888b); }
+    .qa-tree-children { background:var(--dsw-alias-bg-layer-1,#fafafa); padding:4px 14px 8px 34px; display:flex; flex-direction:column; gap:2px; border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); }
+    .qa-tree-child { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 0; font-size:13px; color:var(--dsw-alias-label-secondary,#70696b); }
+    /* 快速开始引导卡片：宽松舒展排版 + 同级主标题 */
+    .qa-qs-section { display:flex; flex-direction:column; gap:16px; margin-bottom:12px; }
+    .qa-qs-grid { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:16px; }
+    @media (max-width: 1180px) { .qa-qs-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+    .qa-qs-card {
+      display:flex; flex-direction:column; gap:12px; padding:20px; border-radius:var(--dsw-radius-lg,16px);
+      border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2,#dedede));
+      background:var(--dsw-alias-bg-layer-2,#fff); text-align:left; cursor:pointer; transition:border-color .14s ease, background .14s ease;
+      min-height:142px; box-sizing:border-box;
+    }
+    .qa-qs-card:hover { border-color:var(--dsw-alias-state-business-primary,#d97757); background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 3%, var(--dsw-alias-bg-layer-2,#fff)); }
+    .qa-qs-card-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .qa-qs-card-title { font-size:14.5px; font-weight:600; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-qs-card-tag { font-size:11px; padding:2px 8px; border-radius:999px; background:var(--dsw-alias-state-business-tertiary,#f6ded7); color:var(--dsw-alias-state-business-primary,#d97757); font-weight:500; flex:0 0 auto; }
+    .qa-qs-card-desc { font-size:13px; line-height:1.65; color:var(--dsw-alias-label-secondary,#70696b); flex:1; }
+    .qa-qs-card-cta { font-size:13px; font-weight:500; color:var(--dsw-alias-state-business-primary,#d97757); margin-top:2px; }
+    .qa-major-heading { font-size:20px; font-weight:600; line-height:1.35; color:var(--dsw-alias-label-primary,#161616); margin:0; display:flex; align-items:center; gap:8px; }
+    .qa-section-heading { font-size:20px; font-weight:600; line-height:1.35; color:var(--dsw-alias-label-primary,#161616); margin:16px 0 4px; display:flex; align-items:center; gap:8px; }
+    .qa-btn-icon { display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; }
+    .qa-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+    /* 顶部栏左右分区 + 侧边栏收起按钮 + 全局工作区切换器 */
+    .qa-workbench-top-left { display:flex; align-items:center; gap:8px; min-width:0; flex:1; }
+    .qa-workbench-top-right { display:flex; align-items:center; gap:8px; flex:0 0 auto; }
+    .qa-subnav-toggle {
+      width:30px; height:30px; padding:0; border-radius:8px; border:.5px solid transparent;
+      background:transparent; color:var(--dsw-alias-label-secondary,#70696b);
+      display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex:0 0 auto;
+      transition:background .12s ease, color .12s ease, border-color .12s ease;
+    }
+    .qa-subnav-toggle:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.06)); color:var(--dsw-alias-label-primary,#161616); }
+    .qa-subnav-toggle:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary,#d97757); outline-offset:1px; }
+    .qa-subnav-head { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:0 4px 8px 8px; margin-bottom:4px; border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); }
+    .qa-subnav-head-title { font-size:12px; font-weight:600; color:var(--dsw-alias-label-secondary,#70696b); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .qa-workspace-select .qa-select-wrap { min-width:156px; max-width:220px; }
+    .qa-workspace-select .qa-select-trigger { height:32px; border-radius:10px; font-size:12.5px; }
+    .qa-workspace-select .qa-select-menu { right:0; left:auto; }
+    .qa-table .qa-select-wrap { max-width:220px; }
     .qa-settings-rows { display:flex; flex-direction:column; }
     /* 开关：原生 36x20、拇指 16、强调色开启 */
     .qa-switch { position:relative; flex:0 0 auto; width:36px; height:20px; padding:2px; border:0; border-radius:999px; background:var(--dsw-alias-border-l3,#cfcfcf); cursor:pointer; transition:background .12s ease; }
@@ -711,6 +939,172 @@ window.__ModuleLoader__.load({
     .qa-content::-webkit-scrollbar-thumb { background:var(--dsw-alias-scrollbar-bg-l1,#e5e5e5); border-radius:999px; border:3px solid transparent; background-clip:content-box; }
     .qa-content::-webkit-scrollbar-track { background:transparent; }
 
+    /* ===== v1.17 导航图标、独立快速开始、响应式表格、Tooltip、抽屉/弹窗与数据库配置 ===== */
+    .qa-module, .qa-module-body, .qa-content, .qa-stack, .qa-panel { min-width:0; max-width:100%; box-sizing:border-box; }
+    .qa-module-body { overflow:hidden; }
+    .qa-content { overflow-y:auto; overflow-x:hidden; }
+    .qa-panel { overflow:visible; }
+    .qa-panel-head { border-top-left-radius:inherit; border-top-right-radius:inherit; }
+    .qa-table-scroll { width:100%; max-width:100%; overflow-x:auto; overflow-y:visible; -webkit-overflow-scrolling:touch; }
+    .qa-table-scroll::-webkit-scrollbar { height:8px; }
+    .qa-table-scroll::-webkit-scrollbar-thumb { background:var(--dsw-alias-scrollbar-bg-l1,#d8dce2); border-radius:999px; }
+    .qa-table-scroll > .qa-table { width:100%; min-width:max-content; }
+    .qa-drawer .qa-table-scroll > .qa-table { min-width:100%; }
+
+    /* 顶部栏视觉平衡与图标 */
+    .qa-workbench-top { padding:10px 20px; gap:14px; background:var(--dsw-alias-bg-base,#fff); }
+    .qa-topnav { gap:4px; padding:3px; border-radius:12px; }
+    .qa-topnav-item { display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 12px !important; border-radius:9px; font-size:13.5px !important; transition:background .12s ease, color .12s ease, box-shadow .12s ease; }
+    .qa-nav-ico { flex:0 0 auto; opacity:.78; }
+    .qa-topnav-item-active .qa-nav-ico, .qa-subnav-item-active .qa-nav-ico { opacity:1; }
+
+    /* 左侧边栏：独立父级「快速开始」（无图标）+ 子菜单左侧图标 */
+    .qa-subnav-parent-link {
+      width:100%; border:0; background:transparent; padding:8px 10px; border-radius:9px; margin-bottom:8px;
+      display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer;
+      font:inherit; font-size:13.5px; font-weight:600; color:var(--dsw-alias-label-primary,#161616);
+      text-align:left; transition:background .12s ease, color .12s ease;
+    }
+    .qa-subnav-parent-link:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.05)); }
+    .qa-subnav-parent-link-active { background:var(--dsw-specific-sidebar-nav-item-active,#ebeef2); color:var(--dsw-alias-label-primary,#161616); }
+    .qa-subnav-item-main { display:inline-flex; align-items:center; gap:7px; min-width:0; overflow:hidden; }
+    .qa-subnav-item { padding:0 10px 0 18px; }
+    .qa-core-pill { display:inline-flex; align-items:center; height:18px; padding:0 7px; border-radius:999px; font-size:11px; font-weight:500; background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 12%, transparent); color:var(--dsw-alias-state-business-primary,#d97757); }
+
+    /* 搜索框图标容器 */
+    .qa-search-wrap { position:relative; display:inline-flex; align-items:center; min-width:0; }
+    .qa-search-wrap-grow { flex:1 1 220px; min-width:160px; }
+    .qa-search-ico { position:absolute; left:11px; color:var(--dsw-alias-label-tertiary,#91888b); pointer-events:none; z-index:1; }
+    .qa-search-input { padding-left:32px !important; width:100%; box-sizing:border-box; }
+
+    /* DSH 风格 Tooltip（简洁文案 + i 图标，悬停展开详细说明） */
+    .qa-info-tip { position:relative; display:inline-flex; align-items:center; vertical-align:middle; margin-left:6px; outline:none; }
+    .qa-info-tip-btn {
+      width:20px; height:20px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center;
+      background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 6%, transparent);
+      color:var(--dsw-alias-label-secondary,#70696b); cursor:help; transition:background .12s ease, color .12s ease;
+    }
+    .qa-info-tip:hover .qa-info-tip-btn, .qa-info-tip:focus-within .qa-info-tip-btn {
+      background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 11%, transparent);
+      color:var(--dsw-alias-label-primary,#161616);
+    }
+    .qa-info-tip-pop {
+      position:absolute; left:0; top:calc(100% + 8px); z-index:1400; width:max-content; max-width:340px;
+      padding:10px 14px; border-radius:10px; background:#232325; color:#fff;
+      font-size:12.5px; font-weight:400; line-height:1.6; white-space:normal; text-align:left;
+      box-shadow:0 10px 28px rgba(0,0,0,.22); pointer-events:none; opacity:0; transform:translateY(-2px);
+      transition:opacity .14s ease, transform .14s ease;
+    }
+    .qa-info-tip:hover .qa-info-tip-pop, .qa-info-tip:focus-within .qa-info-tip-pop { opacity:1; transform:translateY(0); }
+
+    /* 快速开始步骤引导流：序号 + 箭头连接条 + 舒展间距 */
+    .qa-qs-section { gap:18px; margin-bottom:20px; }
+    .qa-qs-flow { display:flex; align-items:stretch; gap:10px; flex-wrap:nowrap; overflow-x:auto; padding:2px 2px 6px; }
+    .qa-qs-flow-item { display:flex; align-items:center; gap:10px; flex:1 1 0; min-width:210px; }
+    .qa-qs-card { flex:1 1 auto; gap:12px; padding:22px 20px; min-height:158px; border-radius:16px; }
+    .qa-qs-step-badge {
+      width:24px; height:24px; border-radius:999px; flex:0 0 auto;
+      background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 14%, transparent);
+      color:var(--dsw-alias-state-business-primary,#d97757); font-size:12.5px; font-weight:600;
+      display:inline-flex; align-items:center; justify-content:center;
+    }
+    .qa-qs-arrow {
+      flex:0 0 auto; width:24px; height:24px; border-radius:999px;
+      display:inline-flex; align-items:center; justify-content:center;
+      color:var(--dsw-alias-label-tertiary,#9aa0a6); background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 4%, transparent);
+    }
+    @media (max-width: 1080px) {
+      .qa-qs-flow { flex-wrap:wrap; gap:14px; }
+      .qa-qs-flow-item { flex:1 1 calc(50% - 14px); min-width:220px; }
+      .qa-qs-arrow { display:none; }
+    }
+
+    /* 报错分级：可跳转业务错误条 + 表单行内校验 */
+    .qa-alert-bar {
+      display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap;
+      padding:12px 16px; border-radius:12px;
+      border:1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary,#dc2626) 28%, transparent);
+      background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#dc2626) 6%, var(--dsw-alias-bg-base,#fff));
+      color:color-mix(in srgb, var(--dsw-alias-state-error-primary,#dc2626) 85%, #111);
+      font-size:13px; line-height:1.55;
+    }
+    .qa-alert-main { display:flex; align-items:center; gap:9px; min-width:0; flex:1 1 240px; }
+    .qa-alert-ico { flex:0 0 auto; }
+    .qa-alert-text { word-break:break-word; }
+    .qa-alert-jump {
+      flex:0 0 auto; height:30px; padding:0 12px; border-radius:8px; cursor:pointer; font:inherit; font-size:12.5px; font-weight:500;
+      border:1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary,#dc2626) 34%, transparent);
+      background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-state-error-primary,#b91c1c);
+      transition:background .12s ease, border-color .12s ease;
+    }
+    .qa-alert-jump:hover { background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#dc2626) 9%, var(--dsw-alias-bg-base,#fff)); }
+    .qa-input-err { border-color:var(--dsw-alias-state-error-primary,#dc2626) !important; background:color-mix(in srgb, #dc2626 3%, var(--dsw-alias-bg-layer-1,#fff)) !important; }
+    .qa-field-err { font-size:12px; color:var(--dsw-alias-state-error-primary,#dc2626); margin-top:3px; line-height:1.4; }
+
+    /* 弹窗与抽屉交互规范：标准右侧滑入抽屉 + 头部关闭按钮 */
+    @keyframes qaDrawerIn { from { transform:translateX(28px); opacity:.65; } to { transform:translateX(0); opacity:1; } }
+    @keyframes qaModalIn { from { transform:scale(.97); opacity:.7; } to { transform:scale(1); opacity:1; } }
+    .qa-drawer-mask { backdrop-filter:blur(2px); }
+    .qa-drawer { animation:qaDrawerIn .18s cubic-bezier(.16,1,.3,1); border-top-left-radius:14px; border-bottom-left-radius:14px; }
+    .qa-modal { animation:qaModalIn .14s cubic-bezier(.16,1,.3,1); max-height:calc(100vh - 48px); display:flex; flex-direction:column; }
+    .qa-modal-wide { width:min(620px, calc(100vw - 48px)); }
+    .qa-modal-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:10px; }
+    .qa-modal-body { overflow:auto; min-height:0; }
+    .qa-modal-close {
+      width:28px; height:28px; border-radius:8px; border:0; background:transparent; cursor:pointer; flex:0 0 auto;
+      display:inline-flex; align-items:center; justify-content:center; color:var(--dsw-alias-label-secondary,#70696b);
+      transition:background .12s ease, color .12s ease;
+    }
+    .qa-modal-close:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.07)); color:var(--dsw-alias-label-primary,#161616); }
+
+    /* 数据库配置（复刻视频 19:35 布局） */
+    .qa-db-kind-group { display:flex; gap:8px; flex-wrap:wrap; }
+    .qa-db-kind-btn {
+      height:34px; padding:0 14px; border-radius:10px; font:inherit; font-size:13px; font-weight:500; cursor:pointer;
+      border:1px solid var(--dsw-alias-border-l3,#d5d9e0); background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-secondary,#555);
+      display:inline-flex; align-items:center; gap:6px; transition:border-color .12s ease, color .12s ease, background .12s ease;
+    }
+    .qa-db-kind-btn-active {
+      border-color:var(--dsw-alias-state-business-primary,#d97757);
+      background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 8%, var(--dsw-alias-bg-base,#fff));
+      color:var(--dsw-alias-state-business-primary,#d97757);
+    }
+    .qa-db-form-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
+    @media (max-width: 640px) { .qa-db-form-grid { grid-template-columns:1fr; } }
+    .qa-db-pass-wrap { position:relative; display:flex; align-items:center; }
+    .qa-db-pass-wrap input { width:100%; padding-right:52px; box-sizing:border-box; }
+    .qa-db-pass-toggle {
+      position:absolute; right:8px; border:0; background:transparent; cursor:pointer; font-size:12px;
+      color:var(--dsw-alias-state-business-primary,#d97757); padding:2px 6px; border-radius:6px;
+    }
+    .qa-db-explorer { display:grid; grid-template-columns:250px minmax(0, 1fr); gap:16px; align-items:start; }
+    @media (max-width: 960px) { .qa-db-explorer { grid-template-columns:1fr; } }
+    .qa-db-tree-card {
+      border:.5px solid var(--dsw-alias-border-l2,#dedede); border-radius:14px; background:var(--dsw-alias-bg-layer-2,#fff);
+      padding:12px; display:flex; flex-direction:column; gap:10px; max-height:640px; overflow:hidden;
+    }
+    .qa-db-tree-list { overflow:auto; display:flex; flex-direction:column; gap:2px; min-height:120px; }
+    .qa-db-tree-item {
+      width:100%; border:0; background:transparent; padding:7px 10px; border-radius:8px; text-align:left; cursor:pointer;
+      font:inherit; font-size:13px; color:var(--dsw-alias-label-secondary,#555);
+      display:flex; align-items:center; gap:8px; transition:background .12s ease, color .12s ease;
+    }
+    .qa-db-tree-item:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.05)); color:var(--dsw-alias-label-primary,#161616); }
+    .qa-db-tree-item-active { background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 10%, transparent); color:var(--dsw-alias-state-business-primary,#d97757); font-weight:500; }
+    .qa-sql-editor-wrap {
+      display:grid; grid-template-columns:40px minmax(0, 1fr); border:.5px solid var(--dsw-alias-border-l3,#d5d9e0);
+      border-radius:12px; overflow:hidden; background:var(--dsw-alias-bg-layer-1,#fff);
+    }
+    .qa-sql-gutter {
+      padding:10px 8px; text-align:right; font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);
+      font-size:12px; line-height:1.65; color:var(--dsw-alias-label-tertiary,#9aa0a6);
+      background:var(--dsw-alias-card-fill,#fafafa); border-right:.5px solid var(--dsw-alias-border-l1,#eceef2); user-select:none;
+    }
+    .qa-sql-textarea {
+      border:0 !important; border-radius:0 !important; min-height:170px; width:100%; box-sizing:border-box;
+      padding:10px 12px; font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);
+      font-size:13px; line-height:1.65; resize:vertical; background:transparent; color:inherit; outline:none;
+    }
     `
 
     function ensureStyle(doc: Document): void {
@@ -731,12 +1125,16 @@ window.__ModuleLoader__.load({
         if (!boot.ok || !data?.token) throw new Error(data?.error ?? '无法获取本机令牌（请通过 127.0.0.1 打开）')
         cachedToken = data.token as string
       }
+      const activeWsId = workspaceSnapshot.activeId || ''
+      const activeWsName = workspaceSnapshot.items.find((w) => w.workspaceId === activeWsId)?.title ?? ''
       const res = await fetch(path, {
         ...init,
         headers: {
           'content-type': 'application/json',
           ...(init.headers as Record<string, string> | undefined),
           'x-qa-token': cachedToken as string,
+          ...(activeWsId ? { 'x-qa-workspace': activeWsId } : {}),
+          ...(activeWsName ? { 'x-qa-workspace-name': encodeURIComponent(activeWsName) } : {}),
         },
       })
       const data = await res.json().catch(() => ({}))
@@ -963,7 +1361,47 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'qa-field' }, h('label', null, props.label), props.children)
     }
 
-    /** 组件层：按钮（primary / 默认描边 / 危险），统一几何与禁用态。 */
+    /** 按钮前缀图标：对齐 DSH 原生（刷新 ↻ / 新建 + / 查询 🔍 / 导入 / 导出 / AI）。 */
+    function inferButtonIcon(label: React.ReactNode): JSX.Element | null {
+      if (typeof label !== 'string') return null
+      const text = label.trim()
+      if (!text) return null
+      const wrap = (path: React.ReactNode): JSX.Element =>
+        h('span', { className: 'qa-btn-icon', 'aria-hidden': 'true' }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none' }, path))
+      if (/^(刷新|重新读取|重新加载)/.test(text)) {
+        return wrap([
+          h('path', { key: 'a', d: 'M13.2 8a5.2 5.2 0 1 1-1.3-3.45', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }),
+          h('path', { key: 'b', d: 'M12.8 2.4v2.6h-2.6', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        ])
+      }
+      if (/^(\+?\s*)?(新建|新增|添加|登记)/.test(text)) {
+        return wrap(h('path', { d: 'M8 3.2v9.6M3.2 8h9.6', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' }))
+      }
+      if (/^(查询|执行查询|搜索|检索)/.test(text)) {
+        return wrap([
+          h('circle', { key: 'c', cx: 7.2, cy: 7.2, r: 4.2, stroke: 'currentColor', strokeWidth: 1.45 }),
+          h('path', { key: 'p', d: 'M10.4 10.4L13.4 13.4', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }),
+        ])
+      }
+      if (/^(导入|上传)/.test(text)) {
+        return wrap([
+          h('path', { key: 'a', d: 'M8 2.8v7.2M5.2 7.2L8 10l2.8-2.8', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+          h('path', { key: 'b', d: 'M3 12.6h10', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }),
+        ])
+      }
+      if (/^导出/.test(text)) {
+        return wrap([
+          h('path', { key: 'a', d: 'M8 10V2.8M5.2 5.6L8 2.8l2.8 2.8', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+          h('path', { key: 'b', d: 'M3 12.6h10', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }),
+        ])
+      }
+      if (/^(AI|整理需求|在测试模式)/.test(text)) {
+        return wrap(h('path', { d: 'M8 2.2l1.35 3.65L13 7.2l-3.65 1.35L8 12.2l-1.35-3.65L3 7.2l3.65-1.35L8 2.2z', stroke: 'currentColor', strokeWidth: 1.35, strokeLinejoin: 'round' }))
+      }
+      return null
+    }
+
+    /** 组件层：按钮（primary / 默认描边 / 危险），统一几何、图标与禁用态。 */
     function QaButton(props: {
       children?: React.ReactNode
       variant?: 'primary' | 'default' | 'danger'
@@ -976,7 +1414,149 @@ window.__ModuleLoader__.load({
       const cls = ['qa-btn', props.variant === 'primary' ? 'qa-btn-primary' : '', props.variant === 'danger' ? 'qa-btn-danger' : '', props.size === 'sm' ? 'qa-btn-sm' : '']
         .filter(Boolean)
         .join(' ')
-      return h('button', { type: props.type ?? 'button', className: cls, disabled: props.disabled, title: props.title, onClick: props.onClick }, props.children)
+      const icon = inferButtonIcon(props.children)
+      return h('button', { type: props.type ?? 'button', className: cls, disabled: props.disabled, title: props.title, onClick: props.onClick }, icon, props.children)
+    }
+
+    /** 组件层：DSH 原生弹窗风格下拉选择器（支持直接传入 <option> 子节点，完全替代原生 <select>）。 */
+    interface QaSelectOptionItem {
+      value: string
+      label: string
+      disabled?: boolean
+    }
+    function extractSelectOptions(children: React.ReactNode): QaSelectOptionItem[] {
+      const list: QaSelectOptionItem[] = []
+      const walk = (node: React.ReactNode): void => {
+        React.Children.forEach(node, (child) => {
+          if (child === null || child === undefined || typeof child === 'boolean') return
+          if (Array.isArray(child)) {
+            walk(child)
+            return
+          }
+          if (React.isValidElement(child)) {
+            if (child.type === 'option') {
+              const p = child.props as { value?: string | number; disabled?: boolean; children?: React.ReactNode }
+              const rawLabel = Array.isArray(p.children) ? p.children.join('') : String(p.children ?? '')
+              const val = p.value !== undefined ? String(p.value) : rawLabel
+              list.push({ value: val, label: rawLabel, disabled: Boolean(p.disabled) })
+            } else if ((child.props as { children?: React.ReactNode })?.children !== undefined) {
+              walk((child.props as { children?: React.ReactNode }).children)
+            }
+          }
+        })
+      }
+      walk(children)
+      return list
+    }
+    function QaSelect(props: {
+      value?: string
+      defaultValue?: string
+      disabled?: boolean
+      required?: boolean
+      className?: string
+      style?: React.CSSProperties
+      id?: string
+      'aria-label'?: string
+      title?: string
+      onChange?: (event: React.ChangeEvent<HTMLSelectElement>) => void
+      children?: React.ReactNode
+    }): JSX.Element {
+      const options = extractSelectOptions(props.children)
+      const [open, setOpen] = useState(false)
+      const [openUp, setOpenUp] = useState(false)
+      const wrapRef = React.useRef<HTMLDivElement | null>(null)
+      const currentValue = props.value !== undefined ? String(props.value) : props.defaultValue !== undefined ? String(props.defaultValue) : ''
+      const selected = options.find((opt) => opt.value === currentValue) ?? options[0] ?? null
+
+      useEffect(() => {
+        if (!open) return
+        const onDocClick = (event: MouseEvent): void => {
+          if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false)
+        }
+        const onKey = (event: KeyboardEvent): void => {
+          if (event.key === 'Escape') setOpen(false)
+        }
+        document.addEventListener('mousedown', onDocClick)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('mousedown', onDocClick)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [open])
+
+      const toggle = (): void => {
+        if (props.disabled) return
+        if (!open && wrapRef.current && typeof window !== 'undefined') {
+          const rect = wrapRef.current.getBoundingClientRect()
+          setOpenUp(window.innerHeight - rect.bottom < 220 && rect.top > 220)
+        }
+        setOpen((prev) => !prev)
+      }
+
+      const pick = (opt: QaSelectOptionItem): void => {
+        if (opt.disabled) return
+        setOpen(false)
+        if (props.onChange) {
+          props.onChange({
+            target: { value: opt.value },
+            currentTarget: { value: opt.value },
+          } as unknown as React.ChangeEvent<HTMLSelectElement>)
+        }
+      }
+
+      return h(
+        'div',
+        { ref: wrapRef, className: 'qa-select-wrap', style: props.style },
+        h(
+          'button',
+          {
+            type: 'button',
+            id: props.id,
+            className: 'qa-select-trigger',
+            disabled: props.disabled,
+            title: props.title ?? selected?.label,
+            'aria-label': props['aria-label'],
+            'aria-haspopup': 'listbox',
+            'aria-expanded': open,
+            onClick: toggle,
+          },
+          h('span', { className: 'qa-select-label' }, selected ? selected.label : '请选择'),
+          h(
+            'svg',
+            { className: 'qa-select-chevron', width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+            h('path', { d: 'M4.5 6.5L8 10L11.5 6.5', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+          ),
+        ),
+        open
+          ? h(
+              'div',
+              { className: `qa-select-menu${openUp ? ' qa-select-menu-up' : ''}`, role: 'listbox' },
+              options.map((opt, idx) => {
+                const isSelected = opt.value === currentValue
+                return h(
+                  'button',
+                  {
+                    key: `${opt.value}-${idx}`,
+                    type: 'button',
+                    role: 'option',
+                    'aria-selected': isSelected,
+                    disabled: opt.disabled,
+                    className: `qa-select-option${isSelected ? ' qa-select-option-active' : ''}`,
+                    onClick: () => pick(opt),
+                  },
+                  h('span', { className: 'qa-ellipsis' }, opt.label),
+                  isSelected
+                    ? h(
+                        'svg',
+                        { className: 'qa-select-check', width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                        h('path', { d: 'M3.5 8.5L6.5 11.5L12.5 5', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+                      )
+                    : null,
+                )
+              }),
+            )
+          : null,
+      )
     }
 
     /** 组件层：分段选择（时间范围等），选项不超过 4 个时使用。 */
@@ -1001,26 +1581,104 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 组件层：模态框（点遮罩 / ESC 关闭，与原生 DSH 模态同几何）。 */
-    function QaModal(props: { title: string; description?: string; onClose: () => void; footer?: React.ReactNode; children?: React.ReactNode }): JSX.Element {
-      useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent): void => {
-          if (event.key === 'Escape') props.onClose()
-        }
-        document.addEventListener('keydown', onKeyDown)
-        return () => document.removeEventListener('keydown', onKeyDown)
-      }, [props.onClose])
+    /** 组件层：模态框（禁用遮罩点击与 ESC 误关，必须通过内部操作按钮关闭）。 */
+    function QaModal(props: { title: string; description?: string; onClose: () => void; footer?: React.ReactNode; children?: React.ReactNode; wide?: boolean }): JSX.Element {
       return h(
         'div',
-        { className: 'qa-modal-mask', onClick: props.onClose },
+        { className: 'qa-modal-mask' },
         h(
           'div',
-          { className: 'qa-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': props.title, onClick: (event: React.MouseEvent) => event.stopPropagation() },
-          h('h3', { className: 'qa-modal-title' }, props.title),
-          props.description ? h('p', { className: 'qa-modal-desc' }, props.description) : null,
-          props.children,
+          {
+            className: `qa-modal${props.wide ? ' qa-modal-wide' : ''}`,
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': props.title,
+            onClick: (event: React.MouseEvent) => event.stopPropagation(),
+          },
+          h(
+            'div',
+            { className: 'qa-modal-head' },
+            h(
+              'div',
+              { style: { minWidth: 0 } },
+              h('h3', { className: 'qa-modal-title' }, props.title),
+              props.description ? h('p', { className: 'qa-modal-desc' }, props.description) : null,
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'qa-modal-close',
+                onClick: props.onClose,
+                'aria-label': '关闭弹窗',
+                title: '关闭',
+              },
+              h(
+                'svg',
+                { width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                h('path', { d: 'M4 4l8 8M12 4l-8 8', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' }),
+              ),
+            ),
+          ),
+          h('div', { className: 'qa-modal-body' }, props.children),
           props.footer ? h('div', { className: 'qa-modal-foot' }, props.footer) : null,
         ),
+      )
+    }
+
+    /** 全局确认弹窗渲染宿主。 */
+    function QaConfirmHost(): JSX.Element | null {
+      const [req, setReq] = useState<ConfirmRequest | null>(activeConfirmRequest)
+      useEffect(() => {
+        setReq(activeConfirmRequest)
+        const onChange = (): void => setReq(activeConfirmRequest)
+        confirmListeners.add(onChange)
+        return () => {
+          confirmListeners.delete(onChange)
+        }
+      }, [])
+      if (!req) return null
+      return h(
+        QaModal,
+        {
+          title: req.title,
+          onClose: () => settleConfirm(false),
+          footer: h(
+            React.Fragment,
+            null,
+            h('button', { type: 'button', className: 'qa-btn', onClick: () => settleConfirm(false) }, '取消'),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: req.danger ? 'qa-btn qa-btn-danger' : 'qa-btn qa-btn-primary',
+                onClick: () => settleConfirm(true),
+              },
+              req.confirmLabel,
+            ),
+          ),
+        },
+        h('p', { style: { margin: '4px 0 0', fontSize: 13.5, lineHeight: 1.65, color: 'var(--dsw-alias-label-secondary,#555)' } }, req.message),
+      )
+    }
+
+    /** DSH 风格信息提示气泡（简洁文案 + i 图标，悬停展示详细说明）。 */
+    function QaInfoTip(props: { text: string; label?: string }): JSX.Element {
+      return h(
+        'span',
+        { className: 'qa-info-tip', tabIndex: 0, 'aria-label': props.label ?? '详细说明' },
+        h(
+          'span',
+          { className: 'qa-info-tip-btn', 'aria-hidden': 'true' },
+          h(
+            'svg',
+            { width: 13, height: 13, viewBox: '0 0 16 16', fill: 'none' },
+            h('circle', { cx: 8, cy: 8, r: 6.25, stroke: 'currentColor', strokeWidth: 1.3 }),
+            h('path', { d: 'M8 7.2v3.6', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }),
+            h('circle', { cx: 8, cy: 5.1, r: 0.85, fill: 'currentColor' }),
+          ),
+        ),
+        h('span', { className: 'qa-info-tip-pop', role: 'tooltip' }, props.text),
       )
     }
 
@@ -1061,18 +1719,76 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 页面级头部：自带标题 + 副标题 + 右侧快捷按钮组（对齐内置「插件」页的页头）。 */
-    function PageHead(props: { title: string; subtitle?: string; actions?: React.ReactNode }): JSX.Element {
+    /** 页面级头部：自带标题 + 实验性标签 + 简洁副标题（长说明自动收敛为 i Tooltip）+ 右侧快捷按钮组。 */
+    function PageHead(props: { title: string; subtitle?: string; tooltip?: string; actions?: React.ReactNode }): JSX.Element {
+      const rawSub = props.subtitle ?? ''
+      const tipText = props.tooltip ?? (rawSub.length > 26 ? rawSub : '')
+      const displaySub = rawSub.length > 26 && !props.tooltip ? `${rawSub.slice(0, 22).replace(/[，。；：、]+$/, '')}` : rawSub
       return h(
         'div',
         { className: 'qa-content-head qa-page-head' },
         h(
           'div',
           { className: 'qa-page-head-text' },
-          h('h1', { className: 'qa-content-title' }, props.title),
-          props.subtitle ? h('p', { className: 'qa-content-sub' }, props.subtitle) : null,
+          h('h1', { className: 'qa-major-heading' }, props.title, h('span', { className: 'qa-exp-badge' }, '实验性')),
+          displaySub
+            ? h('p', { className: 'qa-content-sub' }, displaySub, tipText ? h(QaInfoTip, { text: tipText }) : null)
+            : null,
         ),
         props.actions ? h('div', { className: 'qa-page-actions' }, props.actions) : null,
+      )
+    }
+
+    /** 通用快速开始步骤引导条（带步骤序号 1. 2. 3. 与箭头连接，按模块动态配置步骤数）。 */
+    interface QuickStartCardDef {
+      title: string
+      tag: string
+      desc: string
+      cta: string
+      disabled?: boolean
+      onClick: () => void
+    }
+    function QuickStartGrid(props: { cards: QuickStartCardDef[] }): JSX.Element {
+      const arrowSvg = h(
+        'span',
+        { className: 'qa-qs-arrow', 'aria-hidden': 'true' },
+        h(
+          'svg',
+          { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none' },
+          h('path', { d: 'M3.5 8h9M9 4.5L12.5 8 9 11.5', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        ),
+      )
+      return h(
+        'div',
+        { className: 'qa-qs-section' },
+        h(
+          'div',
+          { className: 'qa-qs-flow', role: 'list', 'aria-label': '快速开始引导' },
+          props.cards.map((card, idx) =>
+            h(
+              'div',
+              { key: idx, className: 'qa-qs-flow-item', role: 'listitem' },
+              h(
+                'button',
+                { type: 'button', className: 'qa-qs-card', disabled: card.disabled, onClick: card.onClick },
+                h(
+                  'div',
+                  { className: 'qa-qs-card-head' },
+                  h(
+                    'span',
+                    { style: { display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 } },
+                    h('span', { className: 'qa-qs-step-badge' }, String(idx + 1)),
+                    h('span', { className: 'qa-qs-card-title' }, card.title),
+                  ),
+                  h('span', { className: 'qa-qs-card-tag' }, card.tag),
+                ),
+                h('div', { className: 'qa-qs-card-desc' }, card.desc),
+                h('div', { className: 'qa-qs-card-cta' }, card.cta),
+              ),
+              idx < props.cards.length - 1 ? arrowSvg : null,
+            ),
+          ),
+        ),
       )
     }
 
@@ -1156,24 +1872,100 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** AI 会话联动的任务载荷：标题、发给模型的指令、内置上下文（Markdown 纯文本）。 */
+    /** AI 会话联动的任务载荷：标题、推荐技能、发给模型的指令、内置上下文（Markdown 纯文本）。 */
     interface AiSessionTask {
       title: string
+      skill?: string
       instruction: string
       context: string
     }
 
-    /** 把任务拼成一条提示词：指令在前，内置上下文在后，便于模型先看要求再看证据。 */
+    /** 把任务拼成一条预填提示词：指令在前，内置上下文在后，便于用户审阅补充后再发送。 */
     function aiTaskPrompt(task: AiSessionTask): string {
-      return ['# ' + task.title, '', task.instruction, '', '## 内置上下文', task.context].join('\n')
+      const skillLine = task.skill ? `> 建议调用测试模式技能：\`${task.skill}\`\n` : ''
+      return ['# ' + task.title, '', skillLine + task.instruction, '', '## 当前上下文', task.context].join('\n')
     }
 
-    /** 新开「测试模式」会话并自动发送；返回会话 id。宿主未提供会话服务时抛出可读错误。 */
+    /** 新开「测试模式」会话并预填提示词草稿（不自动发送，由用户确认或补充后再发送）。 */
     async function startTestModeAiTask(task: AiSessionTask): Promise<string> {
       if (!aiSessionBridge) {
-        throw new Error('当前宿主未提供会话服务（ctx.sessions / ctx.uiWorkspace），无法自动新开测试模式会话；可改用「生成用例」按钮由宿主内置 AI 直接生成。')
+        throw new Error('当前页面未检测到 DSH 会话服务，请直接在左侧新建「测试模式」会话继续操作。')
       }
       return aiSessionBridge(task)
+    }
+
+    /** 构造失败排查任务上下文：运行摘要、请求响应与失败断言明细。 */
+    function buildFailureTriageAiTask(run: {
+      id: string
+      kind?: string
+      status: string
+      interfaceId?: string | null
+      request?: { url?: string; method?: string } | null
+      response?: { status?: number | null } | null
+      error?: string | null
+      assertions?: Array<{ ok?: boolean; type?: string; target?: string; expected?: unknown; actual?: unknown; message?: string }>
+    }): AiSessionTask {
+      const failedAssertions = (run.assertions ?? []).filter((a) => !a.ok)
+      const lines = [
+        '- 运行编号：' + run.id,
+        '- 类型与状态：' + (run.kind ?? 'api') + ' / ' + run.status,
+        run.interfaceId ? '- 关联接口：' + run.interfaceId : '',
+        run.request?.url ? '- 请求：' + (run.request.method ? run.request.method + ' ' : '') + run.request.url : '',
+        run.error ? '- 错误信息：' + run.error : '',
+        run.response ? '- 响应状态码：' + String(run.response.status ?? '—') : '',
+        failedAssertions.length > 0
+          ? '- 失败断言：\n' +
+            failedAssertions
+              .slice(0, 8)
+              .map((a) => `  - ${a.target || a.type || '断言'}：期望 ${String(a.expected ?? '—')}，实际 ${String(a.actual ?? '—')}${a.message ? `（${a.message}）` : ''}`)
+              .join('\n')
+          : '',
+      ].filter(Boolean)
+      return {
+        title: '排查运行失败：' + run.id,
+        skill: 'qa-failure-triage',
+        instruction:
+          '请基于本次运行记录，调用 qa_get_run 读取完整请求、响应、断言与日志证据，定位失败根因（环境凭据 / 前置数据 / 用例断言 / 系统缺陷），给出复现步骤与处理建议；如确认为系统缺陷，再向我确认是否创建缺陷单。',
+        context: lines.join('\n'),
+      }
+    }
+
+    /** 构造自然语言生成 SQL 任务上下文。 */
+    function buildDbSqlAiTask(connection: { id: string; name: string } | null, currentSql: string): AiSessionTask {
+      return {
+        title: 'AI 生成只读 SQL 查询',
+        skill: 'qa-db-sql-assistant',
+        instruction:
+          '请先查看当前数据库的表结构（qa_inspect_db_schema），然后根据我的查询需求编写一条只读 SQL，执行验证（qa_run_sql）并展示结果摘要。\n\n我的查询需求：（请在这里补充你要查什么，例如：查询最近 10 条状态异常的订单）',
+        context: [
+          connection ? `- 当前数据库连接：${connection.id}（${connection.name}）` : '- 当前未选择数据库连接，请先调用 qa_list_db_connections 查看可用连接。',
+          currentSql.trim() ? `- 编辑器当前 SQL：\n\`\`\`sql\n${currentSql.trim()}\n\`\`\`` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      }
+    }
+
+    /** 构造 AI 生成压测场景任务上下文。 */
+    function buildPerfScenarioAiTask(existingCount: number): AiSessionTask {
+      return {
+        title: 'AI 设计性能压测场景',
+        skill: 'qa-perf-analysis',
+        instruction:
+          '请先查看已有接口（qa_list_interfaces）、环境（qa_list_environments）与压测场景（qa_list_perf_scenarios），结合我的目标设计合理的并发数、持续时长与 SLA 阈值，用 qa_create_perf_scenario 创建场景草稿（不要自动发起压测）。\n\n我的压测目标：（请补充目标接口、预期并发与关注指标）',
+        context: `- 当前已有压测场景数量：${existingCount}`,
+      }
+    }
+
+    /** 构造 AI 生成 Web Playwright 脚本任务上下文。 */
+    function buildWebScriptAiTask(existingCount: number): AiSessionTask {
+      return {
+        title: 'AI 生成 Web 自动化脚本',
+        skill: 'qa-web-automation',
+        instruction:
+          '请先查看已有 Web 自动化脚本（qa_list_web_cases）与测试点（qa_list_test_points），为下面描述的页面流程编写稳定的 Playwright 脚本，优先使用语义化定位器并加上清晰断言，通过 qa_create_web_case 保存为草稿。\n\n目标页面与操作步骤：（请补充页面 URL 与要验证的操作）',
+        context: `- 当前已有 Web 脚本数量：${existingCount}`,
+      }
     }
 
     /** 构造接口生成用例的内置上下文：接口定义 + 已关联用例，避免模型重复造轮子。 */
@@ -1199,6 +1991,7 @@ window.__ModuleLoader__.load({
       ].join('\n')
       return {
         title: '为接口 ' + String(item.id ?? interfaceId) + ' ' + String(item.name ?? name ?? '') + ' 生成测试用例',
+        skill: 'qa-api-case-orchestration',
         instruction:
           '请基于上面的接口定义与已关联用例，设计覆盖正常 / 边界 / 异常 / 安全的接口测试用例，' +
           '用 qa_create_test_cases 写成草稿，必须传 interfaceId=' + String(item.id ?? interfaceId) + '（kind 选择 api，标题写清场景与预期），' +
@@ -1337,9 +2130,52 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function ErrorBanner({ error }: { error: string | null }): JSX.Element | null {
+    function resolveErrorAction(error: string): { label: string; moduleId: string; pageId: string } | null {
+      if (/未选择环境|缺少\s*url|base_?url|测试环境|环境不存在/.test(error)) {
+        return { label: '去配置测试环境', moduleId: 'api', pageId: 'environments' }
+      }
+      if (/数据库连接不存在|尚未配置数据库连接|未选择数据库连接/.test(error)) {
+        return { label: '去配置数据库连接', moduleId: 'db', pageId: 'connections' }
+      }
+      if (/没有接口|尚未导入接口/.test(error)) {
+        return { label: '去接口管理导入', moduleId: 'api', pageId: 'interfaces' }
+      }
+      if (/未登记设备|没有可用设备/.test(error)) {
+        return { label: '去设备管理', moduleId: 'app', pageId: 'devices' }
+      }
+      return null
+    }
+
+    function ErrorBanner({ error, action }: { error: string | null; action?: { label: string; moduleId: string; pageId: string } | null }): JSX.Element | null {
       if (!error) return null
-      return h('div', { className: 'qa-error' }, error)
+      const jump = action ?? resolveErrorAction(error)
+      return h(
+        'div',
+        { className: `qa-alert-bar${jump ? ' qa-alert-actionable' : ''}`, role: 'alert' },
+        h(
+          'div',
+          { className: 'qa-alert-main' },
+          h(
+            'svg',
+            { className: 'qa-alert-ico', width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+            h('circle', { cx: 8, cy: 8, r: 6.5, stroke: 'currentColor', strokeWidth: 1.4 }),
+            h('path', { d: 'M8 4.8v3.8', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' }),
+            h('circle', { cx: 8, cy: 11.2, r: 0.9, fill: 'currentColor' }),
+          ),
+          h('span', { className: 'qa-alert-text' }, error),
+        ),
+        jump
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'qa-alert-jump',
+                onClick: () => navigateWorkbench(jump.moduleId, jump.pageId),
+              },
+              `${jump.label} →`,
+            )
+          : null,
+      )
     }
 
     interface ApiAssertion {
@@ -1454,16 +2290,9 @@ window.__ModuleLoader__.load({
       onClose: () => void
       children?: React.ReactNode
     }): JSX.Element {
-      useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent): void => {
-          if (event.key === 'Escape') props.onClose()
-        }
-        document.addEventListener('keydown', onKeyDown)
-        return () => document.removeEventListener('keydown', onKeyDown)
-      }, [props.onClose])
       return h(
         'div',
-        { className: 'qa-drawer-mask', onClick: props.onClose },
+        { className: 'qa-drawer-mask' },
         h(
           'aside',
           {
@@ -1478,7 +2307,7 @@ window.__ModuleLoader__.load({
             { className: 'qa-drawer-head' },
             h(
               'div',
-              null,
+              { style: { minWidth: 0 } },
               h('h3', { className: 'qa-drawer-title' }, props.title),
               props.subtitle ? h('div', { className: 'qa-hint' }, props.subtitle) : null,
             ),
@@ -1486,7 +2315,7 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'qa-drawer-actions' },
               props.headerExtra ?? null,
-              h('button', { className: 'qa-btn', onClick: props.onClose, 'aria-label': '关闭' }, '关闭'),
+              h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: props.onClose, 'aria-label': '关闭' }, '关闭'),
             ),
           ),
           h('div', { className: 'qa-drawer-body' }, props.children),
@@ -1614,35 +2443,73 @@ window.__ModuleLoader__.load({
           setAiBusy(false)
         }
       }
+      const startFreeTestChat = async (): Promise<void> => {
+        setAiBusy(true)
+        setAiError(null)
+        setAiSessionId(null)
+        try {
+          const latestFailed = failedRuns[0]
+          const task: AiSessionTask = latestFailed
+            ? buildFailureTriageAiTask(latestFailed)
+            : {
+                title: '进入测试模式开始协作',
+                skill: 'qa-requirement-design',
+                instruction:
+                  '请根据我在下面补充的目标，结合当前工作台的测试资产与内置测试技能协助完成测试工作。\n\n我的测试目标：（例如：帮我把新需求拆成测试点 / 为登录接口设计异常用例 / 排查某次报错）',
+                context: [
+                  `- 需求文档：${counts?.docs ?? 0} 份`,
+                  `- 功能模块：${counts?.functionModules ?? 0} 个`,
+                  `- 业务规则：${counts?.businessRules ?? 0} 条`,
+                  `- 测试点：${counts?.testpoints ?? 0} 个`,
+                  `- 接口资产：${counts?.interfaces ?? 0} 个`,
+                ].join('\n'),
+              }
+          const sessionId = await startTestModeAiTask(task)
+          setAiSessionId(sessionId)
+        } catch (cause) {
+          setAiError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setAiBusy(false)
+        }
+      }
       return h(
         'div',
         { className: 'qa-grid', style: { gridTemplateColumns: '1fr' } },
         h(ErrorBanner, { error: overview.error ?? aiError }),
         h(PageHead, {
-          title: '项目概览',
-          subtitle: '项目测试资产总览：需求文档、功能模块、业务规则、测试点与近期执行表现。',
+          title: '快速开始',
+          subtitle: '聚焦功能测试全流程：从需求文档拆解业务规则、测试点与功能用例，并在下方查看当前设计进度。',
           actions: [
-            h(QaButton, { key: 'refresh', size: 'sm', onClick: refreshAll, title: '重新拉取项目概览与需求文档' }, '刷新'),
+            h(QaButton, { key: 'refresh', size: 'sm', onClick: refreshAll, title: '重新拉取功能测试资产与文档' }, '刷新'),
             h(QaButton, {
               key: 'organize',
               size: 'sm',
               onClick: () => { void organize() },
               disabled: aiBusy,
-              title: '新开「测试模式」会话，把需求文档整理成业务规则与测试点草稿',
-            }, aiBusy ? '整理中…' : '整理需求'),
+              title: '新开测试模式会话并预填提示词，把需求文档拆解为业务规则与测试点草稿',
+            }, aiBusy ? '准备中…' : '整理需求'),
             h(QaButton, { key: 'records', size: 'sm', onClick: () => setRecordsOpen(true), title: '查看最近的需求文档与整理结果' }, '需求整理记录'),
             h(QaNavButton, { key: 'knowledge', moduleId: 'testsuite', pageId: 'knowledge', size: 'sm' }, '知识库'),
             h(QaNavButton, { key: 'testpoints', moduleId: 'testsuite', pageId: 'testpoints', size: 'sm', variant: 'primary' }, '查看测试点'),
           ],
         }),
-        aiSessionId ? h('div', { className: 'qa-hint' }, '已新开会话：' + aiSessionId + '（测试模式）。整理结果会以草稿写回，需要人工确认。') : null,
+        aiSessionId ? h('div', { className: 'qa-hint' }, '已打开测试模式新会话并预填好提示词，你可以在输入框审阅或补充要求后发送。') : null,
+        h(QuickStartGrid, {
+          cards: [
+            { title: '录入需求文档', tag: '项目文档', desc: '上传 Word/Markdown 或粘贴 PRD，沉淀为功能测试设计的统一依据。', cta: '前往项目文档 →', onClick: () => navigateWorkbench('testsuite', 'docs') },
+            { title: '整理需求与测试点', tag: '测试模式', desc: '携带需求上下文进入测试模式，由你确认后生成业务规则与测试点草稿。', cta: '打开测试模式 →', disabled: aiBusy, onClick: () => { void organize() } },
+            { title: '维护与评审用例', tag: '测试设计', desc: '按功能模块管理测试用例步骤与预期结果，完成草稿评审与确认。', cta: '进入测试用例 →', onClick: () => navigateWorkbench('testsuite', 'cases') },
+            { title: '代码变更与回归', tag: '代码分析', desc: '结合提交记录评估受影响模块，快速梳理需要重点回归的范围。', cta: '查看变更影响 →', onClick: () => navigateWorkbench('testsuite', 'change-impact') },
+          ],
+        }),
+        h('h2', { className: 'qa-section-heading' }, '测试概览'),
         h(
           'div',
           { className: 'qa-grid' },
-          card('来源文档', counts?.docs, '项目文档中的 PRD / OpenAPI / 截图说明'),
-          card('功能模块', counts?.functionModules, '需求拆出的功能模块（MOD-）'),
-          card('业务规则', counts?.businessRules, '按模块维护的业务规则（BR-）'),
-          card('测试点', counts?.testpoints, '从需求拆出的验证点（TP-）'),
+          card('来源文档', counts?.docs, '项目文档中的 PRD / 接口说明'),
+          card('功能模块', counts?.functionModules, '按业务域拆分的功能模块'),
+          card('业务规则', counts?.businessRules, '按模块维护的核心业务规则'),
+          card('测试点', counts?.testpoints, '从需求与规则拆出的验证点'),
         ),
         h(
           'div',
@@ -1806,7 +2673,7 @@ window.__ModuleLoader__.load({
             })(),
           ),
         ),
-        h('div', { className: 'qa-hint' }, 'AI 生成走「测试模式」预设的 qa.* 工具（只写草稿）；环境密钥只存 DSH 凭据，运行记录自动脱敏。'),
+        h('div', { className: 'qa-hint' }, 'AI 生成的规则、测试点与用例默认以草稿保存，确认后才生效；敏感密钥加密托管，执行日志自动脱敏。'),
         recordsOpen
           ? h(
               QaModal,
@@ -2021,7 +2888,7 @@ window.__ModuleLoader__.load({
                   ),
                 ),
               )
-            : h(Empty, { text: '暂无文档：粘贴 PRD 或 OpenAPI 文本，M1 先存原文，M2 起接 AI 解析。' }),
+            : h(Empty, { text: '还没有需求文档', hint: '粘贴或上传 PRD、接口说明文档，保存后即可用 AI 拆解业务规则与测试点。' }),
           openForm
             ? h(
                 'form',
@@ -2168,7 +3035,7 @@ window.__ModuleLoader__.load({
                       h('td', null, h('input', { type: 'checkbox', checked: picked[tp.id] === true, 'aria-label': `选择测试点 ${tp.id}`, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setPicked((prev) => ({ ...prev, [tp.id]: event.target.checked })) })),
                       h('td', { className: 'qa-mono' }, tp.id),
                       h('td', null, tp.title, tp.description ? h('div', { className: 'qa-hint' }, tp.description.slice(0, 60)) : null, tp.docId ? h('div', { className: 'qa-hint qa-mono' }, `来源 ${tp.docId}`) : null),
-                      h('td', null, h('select', { className: 'qa-select', style: { minWidth: 150 }, value: tp.moduleId ?? '', 'aria-label': `设置 ${tp.id} 所属模块`, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { void assignModule(tp.id, event.target.value) } }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
+                      h('td', null, h(QaSelect, { className: 'qa-select', style: { minWidth: 150 }, value: tp.moduleId ?? '', 'aria-label': `设置 ${tp.id} 所属模块`, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { void assignModule(tp.id, event.target.value) } }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
                       h('td', null, CATEGORY_LABEL[tp.category] ?? tp.category),
                       h('td', null, tp.priority),
                       h('td', null, h(Badge, { status: tp.status })),
@@ -2177,7 +3044,7 @@ window.__ModuleLoader__.load({
                   ),
                 ),
               )
-            : h(Empty, { text: '暂无测试点：M2 起由 AI 从需求文档生成草稿，先手工建一条也可以。' }),
+            : h(Empty, { text: '还没有测试点', hint: '可以手工新建测试点，或在「快速开始」一键让 AI 从需求文档拆解草稿。' }),
           openForm
             ? h(
                 'form',
@@ -2186,14 +3053,14 @@ window.__ModuleLoader__.load({
                 h(
                   'div',
                   { className: 'qa-row' },
-                  h(Field, { label: '分类' }, h('select', { value: category, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setCategory(e.target.value) }, Object.entries(CATEGORY_LABEL).map(([value, label]) => h('option', { key: value, value }, label)))),
-                  h(Field, { label: '优先级' }, h('select', { value: priority, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setPriority(e.target.value) }, ['P0', 'P1', 'P2', 'P3'].map((value) => h('option', { key: value, value }, value)))),
+                  h(Field, { label: '分类' }, h(QaSelect, { value: category, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setCategory(e.target.value) }, Object.entries(CATEGORY_LABEL).map(([value, label]) => h('option', { key: value, value }, label)))),
+                  h(Field, { label: '优先级' }, h(QaSelect, { value: priority, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setPriority(e.target.value) }, ['P0', 'P1', 'P2', 'P3'].map((value) => h('option', { key: value, value }, value)))),
                 ),
                 h(
                   'div',
                   { className: 'qa-row' },
-                  h(Field, { label: '所属功能模块（可选）' }, h('select', { value: moduleId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setModuleId(e.target.value) }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
-                  h(Field, { label: '来源文档（可选）' }, h('select', { value: docId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setDocId(e.target.value) }, h('option', { value: '' }, '不关联'), (docs.data?.items ?? []).map((doc) => h('option', { key: doc.id, value: doc.id }, `${doc.id} ${doc.title}`)))),
+                  h(Field, { label: '所属功能模块（可选）' }, h(QaSelect, { value: moduleId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setModuleId(e.target.value) }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
+                  h(Field, { label: '来源文档（可选）' }, h(QaSelect, { value: docId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setDocId(e.target.value) }, h('option', { value: '' }, '不关联'), (docs.data?.items ?? []).map((doc) => h('option', { key: doc.id, value: doc.id }, `${doc.id} ${doc.title}`)))),
                 ),
                 h(Field, { label: '说明（可选）' }, h('textarea', { value: description, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value), placeholder: '业务规则 / 边界条件 / 预期结果…' })),
                 h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setOpenForm(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存草稿')),
@@ -2321,7 +3188,7 @@ window.__ModuleLoader__.load({
                         item.interfaceId ? h('span', { className: 'qa-mono' }, `来源接口 ${item.interfaceId}`) : null,
                         h('div', { className: 'qa-hint' }, item.steps.length > 0 ? `${item.steps.length} 个步骤` : '无步骤'),
                       ),
-                      h('td', null, h('select', { className: 'qa-select', style: { minWidth: 150 }, value: item.moduleId ?? '', 'aria-label': `设置 ${item.id} 所属模块`, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { void assignModule(item.id, event.target.value) } }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
+                      h('td', null, h(QaSelect, { className: 'qa-select', style: { minWidth: 150 }, value: item.moduleId ?? '', 'aria-label': `设置 ${item.id} 所属模块`, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { void assignModule(item.id, event.target.value) } }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
                       h('td', null, KIND_LABEL[item.kind] ?? item.kind),
                       h('td', null, item.priority),
                       h('td', null, h(Badge, { status: item.status })),
@@ -2330,7 +3197,7 @@ window.__ModuleLoader__.load({
                   ),
                 ),
               )
-            : h(Empty, { text: '暂无用例：M2 起由 AI 从测试点生成，手工建一条验证链路也可以。' }),
+            : h(Empty, { text: '还没有功能测试用例', hint: '可以手工新建用例，或结合已有测试点在测试模式中让 AI 批量生成草稿。' }),
           openForm
             ? h(
                 'form',
@@ -2339,10 +3206,10 @@ window.__ModuleLoader__.load({
                 h(
                   'div',
                   { className: 'qa-row' },
-                  h(Field, { label: '类型' }, h('select', { value: kind, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setKind(e.target.value) }, Object.entries(KIND_LABEL).map(([value, label]) => h('option', { key: value, value }, label)))),
-                  h(Field, { label: '优先级' }, h('select', { value: priority, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setPriority(e.target.value) }, ['P0', 'P1', 'P2', 'P3'].map((value) => h('option', { key: value, value }, value)))),
+                  h(Field, { label: '类型' }, h(QaSelect, { value: kind, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setKind(e.target.value) }, Object.entries(KIND_LABEL).map(([value, label]) => h('option', { key: value, value }, label)))),
+                  h(Field, { label: '优先级' }, h(QaSelect, { value: priority, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setPriority(e.target.value) }, ['P0', 'P1', 'P2', 'P3'].map((value) => h('option', { key: value, value }, value)))),
                 ),
-                h(Field, { label: '所属功能模块（可选）' }, h('select', { value: moduleId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setModuleId(e.target.value) }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
+                h(Field, { label: '所属功能模块（可选）' }, h(QaSelect, { value: moduleId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setModuleId(e.target.value) }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
                 h(Field, { label: '步骤（每行一步）' }, h('textarea', { value: stepsText, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setStepsText(e.target.value), placeholder: '打开登录页\n输入错误密码\n点击登录\n断言提示“用户名或密码错误”' })),
                 h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setOpenForm(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存草稿')),
               )
@@ -2596,7 +3463,7 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'qa-row', style: { alignItems: 'center' } },
               h(
-                'select',
+                QaSelect,
                 { className: 'qa-select', value: moduleFilter, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setModuleFilter(event.target.value), 'aria-label': '按功能模块筛选' },
                 h('option', { value: '' }, '全部模块'),
                 modules.map((module) => h('option', { key: module.id, value: module.id }, `${module.id} ${module.name}`)),
@@ -2641,7 +3508,7 @@ window.__ModuleLoader__.load({
                     Field,
                     { label: '所属功能模块' },
                     h(
-                      'select',
+                      QaSelect,
                       { value: moduleId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setModuleId(event.target.value) },
                       h('option', { value: '' }, '未指定模块'),
                       modules.map((module) => h('option', { key: module.id, value: module.id }, `${module.id} ${module.name}`)),
@@ -2750,25 +3617,25 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'qa-filter-bar' },
             h(
-              'select',
+              QaSelect,
               { className: 'qa-select', value: moduleFilter, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setModuleFilter(event.target.value), 'aria-label': '按功能模块筛选' },
               h('option', { value: '' }, '全部功能模块'),
               modules.map((module) => h('option', { key: module.id, value: module.id }, `${module.id} ${module.name}`)),
             ),
             h(
-              'select',
+              QaSelect,
               { className: 'qa-select', value: priorityFilter, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPriorityFilter(event.target.value), 'aria-label': '按优先级筛选' },
               h('option', { value: '' }, '全部优先级'),
               PRIORITY_OPTIONS.map((value) => h('option', { key: value, value }, value)),
             ),
             h(
-              'select',
+              QaSelect,
               { className: 'qa-select', value: statusFilter, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setStatusFilter(event.target.value), 'aria-label': '按状态筛选' },
               h('option', { value: '' }, '全部状态'),
               ['draft', 'confirmed'].map((value) => h('option', { key: value, value }, STATUS_LABEL[value] ?? value)),
             ),
             h(
-              'select',
+              QaSelect,
               { className: 'qa-select', value: reviewFilter, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setReviewFilter(event.target.value), 'aria-label': '按评审结论筛选' },
               h('option', { value: '' }, '全部评审结论'),
               ['pending', 'passed', 'rejected'].map((value) => h('option', { key: value, value }, REVIEW_LABEL[value] ?? value)),
@@ -2832,7 +3699,7 @@ window.__ModuleLoader__.load({
                     Field,
                     { label: '功能模块' },
                     h(
-                      'select',
+                      QaSelect,
                       { value: moduleId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setModuleId(event.target.value) },
                       h('option', { value: '' }, '未指定模块'),
                       modules.map((module) => h('option', { key: module.id, value: module.id }, `${module.id} ${module.name}`)),
@@ -2841,7 +3708,7 @@ window.__ModuleLoader__.load({
                   h(
                     Field,
                     { label: '优先级' },
-                    h('select', { value: priority, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPriority(event.target.value) }, PRIORITY_OPTIONS.map((value) => h('option', { key: value, value }, value))),
+                    h(QaSelect, { value: priority, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPriority(event.target.value) }, PRIORITY_OPTIONS.map((value) => h('option', { key: value, value }, value))),
                   ),
                 ),
                 h(Field, { label: '步骤（每行一步）' }, h('textarea', { value: stepsText, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setStepsText(event.target.value), placeholder: '打开登录页\n输入错误密码\n点击登录\n断言提示“用户名或密码错误”' })),
@@ -3062,19 +3929,19 @@ window.__ModuleLoader__.load({
               'aria-label': '搜索接口',
             }),
             h(
-              'select',
+              QaSelect,
               { className: 'qa-select', value: methodFilter, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setMethodFilter(event.target.value), 'aria-label': '按请求方法筛选' },
               h('option', { value: '' }, '全部方法'),
               methods.map((method) => h('option', { key: method, value: method }, method)),
             ),
             h(
-              'select',
+              QaSelect,
               { className: 'qa-select', value: moduleFilter, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setModuleFilter(event.target.value), 'aria-label': '按模块筛选' },
               h('option', { value: '' }, '全部模块'),
               modules.map((module) => h('option', { key: module, value: module }, module)),
             ),
             h(
-              'select',
+              QaSelect,
               { className: 'qa-select', value: sourceFilter, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setSourceFilter(event.target.value), 'aria-label': '按来源筛选' },
               h('option', { value: '' }, '全部来源'),
               sources.map((source) => h('option', { key: source, value: source }, SOURCE_LABEL[source] ?? source)),
@@ -3234,7 +4101,7 @@ window.__ModuleLoader__.load({
             Field,
             { label: '调试环境' },
             h(
-              'select',
+              QaSelect,
               { className: 'qa-select', value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value), 'aria-label': '调试环境' },
               h('option', { value: '' }, '不使用环境'),
               (envs.data?.items ?? []).map((env) => h('option', { key: env.id, value: env.id }, `${env.id} ${env.name}`)),
@@ -3486,7 +4353,7 @@ window.__ModuleLoader__.load({
                     Field,
                     { label: '环境' },
                     h(
-                      'select',
+                      QaSelect,
                       { className: 'qa-select', value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value), 'aria-label': '调试环境' },
                       h('option', { value: '' }, '不使用环境'),
                       (envs.data?.items ?? []).map((env) => h('option', { key: env.id, value: env.id }, `${env.id} ${env.name}`)),
@@ -3812,7 +4679,7 @@ window.__ModuleLoader__.load({
                 Field,
                 { label: '生成数量' },
                 h(
-                  'select',
+                  QaSelect,
                   { className: 'qa-select', value: count, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setCount(event.target.value), 'aria-label': '生成数量' },
                   ['1', '2', '3', '5'].map((value) => h('option', { key: value, value }, `${value} 条`)),
                 ),
@@ -3822,7 +4689,7 @@ window.__ModuleLoader__.load({
                 Field,
                 { label: '执行环境（生成并运行必填）' },
                 h(
-                  'select',
+                  QaSelect,
                   { className: 'qa-select', value: envId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvId(event.target.value) },
                   h('option', { value: '' }, '不运行 / 请选择环境…'),
                   (envs.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} ${item.name}`)),
@@ -4095,7 +4962,7 @@ window.__ModuleLoader__.load({
               Field,
               { label: '目标环境' },
               h(
-                'select',
+                QaSelect,
                 { className: 'qa-select', value: manageEnvId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setManageEnvId(e.target.value) },
                 h('option', { value: '' }, '请选择环境'),
                 items.map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)),
@@ -4233,8 +5100,8 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'qa-row' },
-              h(Field, { label: '接口' }, h('select', { value: interfaceId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setInterfaceId(e.target.value), required: true }, h('option', { value: '' }, '选择接口…'), (apis.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} ${item.method} ${item.path}`)))),
-              h(Field, { label: '环境（可选）' }, h('select', { value: environmentId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(e.target.value) }, h('option', { value: '' }, '不使用环境'), (envs.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} ${item.name}`)))),
+              h(Field, { label: '接口' }, h(QaSelect, { value: interfaceId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setInterfaceId(e.target.value), required: true }, h('option', { value: '' }, '选择接口…'), (apis.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} ${item.method} ${item.path}`)))),
+              h(Field, { label: '环境（可选）' }, h(QaSelect, { value: environmentId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(e.target.value) }, h('option', { value: '' }, '不使用环境'), (envs.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} ${item.name}`)))),
               h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy || !interfaceId, title: !interfaceId ? '先选择要执行的接口' : undefined }, busy ? '执行中…' : '执行'),
               h('span', { className: 'qa-hint', style: { alignSelf: 'flex-end', paddingBottom: 9 } }, interfaceId ? '执行会写入运行记录，可导出报告或做 AI 失败归因' : '第 1 步：先在上方选择接口；第 2 步：需要时选择环境；第 3 步：点执行'),
             ),
@@ -4276,7 +5143,7 @@ window.__ModuleLoader__.load({
               { className: 'qa-table-actions' },
               h('span', { className: 'qa-hint' }, '节点流 / Web 用例支持「后台执行」，完成后同样出现在此；未结束运行每 2 秒自动刷新，可取消。'),
               h(
-                'select',
+                QaSelect,
                 {
                   className: 'qa-select',
                   value: statusFilter,
@@ -4288,7 +5155,7 @@ window.__ModuleLoader__.load({
               items.some((item) => isRunActive(item.status)) ? h('span', { className: 'qa-run-poll-note' }, '自动刷新中…') : null,
               h('button', { className: 'qa-btn', onClick: () => list.reload() }, '刷新'),
               h(
-                'select',
+                QaSelect,
                 {
                   className: 'qa-select',
                   value: exportFormat,
@@ -4669,7 +5536,7 @@ window.__ModuleLoader__.load({
                 style: { width: 160 },
               }),
               h(
-                'select',
+                QaSelect,
                 {
                   className: 'qa-select',
                   value: statusFilter,
@@ -4682,7 +5549,7 @@ window.__ModuleLoader__.load({
                 ),
               ),
               h(
-                'select',
+                QaSelect,
                 {
                   className: 'qa-select',
                   value: severityFilter,
@@ -4715,7 +5582,7 @@ window.__ModuleLoader__.load({
                   Field,
                   { label: '严重级' },
                   h(
-                    'select',
+                    QaSelect,
                     { className: 'qa-select', value: severity, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setSeverity(event.target.value) },
                     Object.keys(DEFECT_SEVERITY_LABEL).map((value) => h('option', { key: value, value }, DEFECT_SEVERITY_LABEL[value])),
                   ),
@@ -4925,7 +5792,22 @@ window.__ModuleLoader__.load({
           h(
             'button',
             { className: 'qa-btn qa-btn-primary', disabled: busy, onClick: analyze },
-            busy ? '分析中…' : analysis ? '重新分析' : 'AI 失败归因',
+            busy ? '分析中…' : analysis ? '重新分析' : '快速归因',
+          ),
+          h(
+            'button',
+            {
+              className: 'qa-btn',
+              disabled: busy,
+              onClick: () => {
+                setError(null)
+                void startTestModeAiTask(buildFailureTriageAiTask(run)).catch((err: unknown) =>
+                  setError(err instanceof Error ? err.message : String(err)),
+                )
+              },
+              title: '新开测试模式会话并预填本次失败上下文，确认后发送排查',
+            },
+            '在测试模式排查',
           ),
           h('span', { className: 'qa-hint' }, '只读执行证据，不改动用例与断言'),
         ),
@@ -5623,7 +6505,7 @@ window.__ModuleLoader__.load({
               Field,
               { label: '执行环境' },
               h(
-                'select',
+                QaSelect,
                 { value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value), 'aria-label': '执行环境' },
                 h('option', { value: '' }, '选择执行环境…'),
                 envList.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} ${env.name}`)),
@@ -5947,7 +6829,7 @@ window.__ModuleLoader__.load({
                   Field,
                   { label: '测试夹具（可选）' },
                   h(
-                    'select',
+                    QaSelect,
                     { value: fixtureId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setFixtureId(event.target.value), 'aria-label': '测试夹具' },
                     h('option', { value: '' }, '不使用夹具'),
                     (fixtures.data?.items ?? []).map((fixture) => h('option', { key: fixture.id, value: fixture.id }, `${fixture.id} ${fixture.name}`)),
@@ -5971,7 +6853,7 @@ window.__ModuleLoader__.load({
                             { className: 'qa-step-editor-head' },
                             h('span', { className: 'qa-flow-node' }, `N${index + 1}`),
                             h(
-                              'select',
+                              QaSelect,
                               {
                                 value: step.kind,
                                 onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
@@ -5997,7 +6879,7 @@ window.__ModuleLoader__.load({
                                   Field,
                                   { label: '接口' },
                                   h(
-                                    'select',
+                                    QaSelect,
                                     {
                                       value: step.interfaceId,
                                       onChange: (event: React.ChangeEvent<HTMLSelectElement>) => updateStep(index, { interfaceId: event.target.value }),
@@ -6063,7 +6945,7 @@ window.__ModuleLoader__.load({
                           Field,
                           { label: '执行环境' },
                           h(
-                            'select',
+                            QaSelect,
                             { value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value), 'aria-label': '执行环境' },
                             h('option', { value: '' }, '选择执行环境…'),
                             envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} ${env.name}`)),
@@ -6196,7 +7078,7 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'qa-row', style: { gap: 8 } },
             h(
-              'select',
+              QaSelect,
               {
                 className: 'qa-select',
                 value: generateTargetId,
@@ -6350,6 +7232,8 @@ window.__ModuleLoader__.load({
       subtitleKey?: string
       /** 页面自带标题区（如依赖图谱），避免 shell 再渲染一遍标题/副标题。 */
       ownHead?: boolean
+      /** 实验性功能标记：在侧栏子菜单与页头展示「实验性」标签。 */
+      experimental?: boolean
     }
 
     /** 供 SSR 冒烟与深链预置初始视图：指定模块/子页并临时启用对应模块。 */
@@ -6648,15 +7532,13 @@ window.__ModuleLoader__.load({
         setInitialized(true)
       }, [initialized, script])
 
+      const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
       const save = async (): Promise<void> => {
-        if (!name.trim()) {
-          setError('请填写脚本名称。')
-          return
-        }
-        if (!source.trim()) {
-          setError('请填写脚本源码。')
-          return
-        }
+        const errs: Record<string, string> = {}
+        if (!name.trim()) errs.name = '请填写脚本名称'
+        if (!source.trim()) errs.source = '请填写脚本源码'
+        setFieldErrors(errs)
+        if (Object.keys(errs).length > 0) return
         setBusy(true)
         setError(null)
         try {
@@ -6680,7 +7562,13 @@ window.__ModuleLoader__.load({
         h(
           Field,
           { label: '脚本名称' },
-          h('input', { value: name, placeholder: '例如：首页冒烟巡检', onChange: (event) => setName(event.target.value) }),
+          h('input', {
+            className: `qa-input${fieldErrors.name ? ' qa-input-err' : ''}`,
+            value: name,
+            placeholder: '例如：首页冒烟巡检',
+            onChange: (event) => { setName(event.target.value); setFieldErrors((p) => ({ ...p, name: '' })) },
+          }),
+          fieldErrors.name ? h('div', { className: 'qa-field-err' }, fieldErrors.name) : null,
         ),
         h(
           Field,
@@ -6741,7 +7629,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'qa-hint' },
-          '执行时由 host 启动 Playwright（默认 headless、超时 60s），截图与 trace 会写入运行证据。',
+          '执行时自动启动无头浏览器（默认超时 60 秒），页面截图与操作轨迹会完整保存至测试报告。',
         ),
       )
 
@@ -6849,7 +7737,7 @@ window.__ModuleLoader__.load({
               Field,
               { label: '测试环境' },
               h(
-                'select',
+                QaSelect,
                 {
                   className: 'qa-select',
                   value: environmentId,
@@ -7053,12 +7941,26 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'qa-hint' },
-            '脚本以 TypeScript 源码保存，执行时由 host 启动 Playwright；运行结果同时写入「测试报告」。',
+            '脚本以 TypeScript 保存并支持一键回放，执行截图与日志会自动归档至「测试报告」。',
           ),
           h(
             'div',
             { className: 'qa-row' },
             h('button', { type: 'button', className: 'qa-btn', onClick: refresh, disabled: scriptsQuery.loading }, '刷新'),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'qa-btn',
+                onClick: () => {
+                  void startTestModeAiTask(buildWebScriptAiTask(scripts.length)).catch((err: unknown) =>
+                    setBgNotice(err instanceof Error ? err.message : String(err)),
+                  )
+                },
+                title: '新开测试模式会话并预填脚本生成提示词，确认后发送',
+              },
+              'AI 生成脚本',
+            ),
             h(
               'button',
               {
@@ -7516,8 +8418,8 @@ window.__ModuleLoader__.load({
         { className: 'qa-stack' },
         h(ErrorBanner, { error: overview.error ?? runs.error ?? apis.error ?? deps.error }),
         h(PageHead, {
-          title: '测试概览',
-          subtitle: '查看接口用例执行趋势、结果分布与环境表现；时间范围影响执行次数、通过率与趋势。',
+          title: '快速开始',
+          subtitle: '从常用接口测试步骤快速上手，或在下方查看执行趋势、通过率与环境表现。',
           actions: [
             h(QaSeg, {
               key: 'range',
@@ -7529,84 +8431,26 @@ window.__ModuleLoader__.load({
               ],
               onChange: (value: string) => setRangeDays(Number(value)),
             }),
-            h('select', {
+            h(QaSelect, {
               key: 'env',
               className: 'qa-select',
               value: envFilter,
               onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvFilter(event.target.value),
               'aria-label': '按测试环境筛选执行指标',
-              title: '只影响执行次数、通过率与趋势；接口数量仍为总量',
+              title: '按测试环境筛选执行次数、通过率与趋势',
             }, h('option', { value: '' }, '全部测试环境'), envItems.map((env) => h('option', { key: env.id, value: env.id }, env.id + ' ' + env.name))),
             h(QaButton, { key: 'refresh', size: 'sm', onClick: refreshAll, title: '重新拉取概览、运行、接口与环境' }, '刷新'),
-
           ],
         }),
-        h(
-          'div',
-          { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
-          h('span', { className: 'qa-hint' }, '使用流程：导入接口文档 → 分析接口依赖 → 生成测试用例 → 执行与结果；数值来自当前资产与所选时间范围。'),
-          h(QaButton, { size: 'sm', onClick: () => setShowFlow((value) => !value), title: showFlow ? '收起使用流程' : '展开使用流程' }, showFlow ? '收起流程' : '展开流程'),
-        ),
-        showFlow
-          ? h(
-              'div',
-              { className: 'qa-flow-steps', role: 'list', 'aria-label': '接口测试使用流程' },
-              h(
-                'div',
-                { className: 'qa-flow-step', role: 'listitem' },
-                h('span', { className: 'qa-flow-step-no' }, '1'),
-                h('span', { className: 'qa-flow-step-title' }, '导入接口文档'),
-                h('span', { className: 'qa-flow-step-value' }, String(counts?.interfaces ?? 0)),
-                h('span', { className: 'qa-flow-step-desc' }, 'OpenAPI / Postman 导入，落到接口管理待确认'),
-                h('div', { className: 'qa-flow-step-actions' }, stepAction('导入文档', () => requestPageAction('api', 'interfaces', 'api:import'), true)),
-              ),
-              h(
-                'div',
-                { className: 'qa-flow-step', role: 'listitem' },
-                h('span', { className: 'qa-flow-step-no' }, '2'),
-                h('span', { className: 'qa-flow-step-title' }, '分析接口依赖'),
-                h('span', { className: 'qa-flow-step-value' }, depCount === null ? '—' : String(depCount)),
-                h('span', { className: 'qa-flow-step-desc' }, '参数流向与全局拓扑，只读推断 + 手工确认映射'),
-                h('div', { className: 'qa-flow-step-actions' }, stepAction('解析依赖图谱', () => navigateWorkbench('api', 'dependencies'))),
-              ),
-              h(
-                'div',
-                { className: 'qa-flow-step', role: 'listitem' },
-                h('span', { className: 'qa-flow-step-no' }, '3'),
-                h('span', { className: 'qa-flow-step-title' }, '生成测试用例'),
-                h('span', { className: 'qa-flow-step-value' }, String(counts?.cases ?? 0)),
-                h('span', { className: 'qa-flow-step-desc' }, 'AI 生成草稿用例，人工确认后纳入执行'),
-                h(
-                  'div',
-                  { className: 'qa-flow-step-actions' },
-                  stepAction('生成单接口用例', () => navigateWorkbench('api', 'interfaces')),
-                  stepAction('盘点业务流', () => navigateWorkbench('api', 'business-flows')),
-                ),
-              ),
-              h(
-                'div',
-                { className: 'qa-flow-step', role: 'listitem' },
-                h('span', { className: 'qa-flow-step-no' }, '4'),
-                h('span', { className: 'qa-flow-step-title' }, '执行与结果'),
-                h('span', { className: 'qa-flow-step-value' }, String(settled.length)),
-                h('span', { className: 'qa-flow-step-desc' }, '最近 ' + rangeDays + ' 天已结束运行 · 通过率 ' + passRate),
-                h(
-                  'div',
-                  { className: 'qa-flow-step-actions' },
-                  stepAction('运行用例', () => navigateWorkbench('api', 'cases')),
-                  stepAction('查看测试报告', () => navigateWorkbench('api', 'reports')),
-                ),
-              ),
-            )
-          : null,
-        showFlow
-          ? h(
-              'div',
-              { className: 'qa-row', style: { alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-              h('span', { className: 'qa-hint' }, '配置测试环境：统一维护 baseUrl 与变量；密钥只存 DSH 凭据。'),
-              h(QaNavButton, { moduleId: 'api', pageId: 'environments', size: 'sm' }, '配置测试环境'),
-            )
-          : null,
+        h(QuickStartGrid, {
+          cards: [
+            { title: '导入接口文档', tag: '自动解析', desc: '上传或粘贴 Swagger / OpenAPI / Postman 文档，直接解析入库。', cta: '前往导入 →', onClick: () => requestPageAction('api', 'interfaces', 'api:import') },
+            { title: '配置测试环境', tag: '环境管理', desc: '统一维护服务地址、公共变量与凭据引用，供接口与用例复用。', cta: '去配置环境 →', onClick: () => navigateWorkbench('api', 'environments') },
+            { title: '生成与编排用例', tag: '测试模式', desc: '基于接口与依赖关系生成自动化用例草稿，人工确认后纳入执行。', cta: '进入接口管理 →', onClick: () => navigateWorkbench('api', 'interfaces') },
+            { title: '执行与查看报告', tag: '执行分析', desc: '按环境批量回放用例，查看通过率趋势与失败归因详情。', cta: '查看测试报告 →', onClick: () => navigateWorkbench('api', 'reports') },
+          ],
+        }),
+        h('h2', { className: 'qa-section-heading' }, '测试概览'),
         h(
           'div',
           { className: 'qa-grid' },
@@ -8137,7 +8981,7 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'qa-deps-catalog-filter' },
           h(
-            'select',
+            QaSelect,
             {
               className: 'qa-select qa-deps-catalog-select',
               value: props.selectedId ?? '',
@@ -8681,7 +9525,7 @@ window.__ModuleLoader__.load({
             onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
           }),
           h(
-            'select',
+            QaSelect,
             {
               className: 'qa-select',
               value: statusFilter,
@@ -8693,7 +9537,7 @@ window.__ModuleLoader__.load({
             h('option', { value: 'manual' }, '已确认'),
           ),
           h(
-            'select',
+            QaSelect,
             {
               className: 'qa-select',
               value: inFilter,
@@ -8718,7 +9562,7 @@ window.__ModuleLoader__.load({
             h(
               Field,
               { label: '源接口' },
-              h('select', { value: mapSource, 'aria-label': '源接口', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setMapSource(event.target.value) },
+              h(QaSelect, { value: mapSource, 'aria-label': '源接口', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setMapSource(event.target.value) },
                 h('option', { value: '' }, '选择源接口…'),
                 nodes.map((node) => h('option', { key: node.id, value: node.id }, `${node.id} ${node.method} ${node.path}`)),
               ),
@@ -8727,7 +9571,7 @@ window.__ModuleLoader__.load({
             h(
               Field,
               { label: '目标接口' },
-              h('select', { value: mapTarget, 'aria-label': '目标接口', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setMapTarget(event.target.value) },
+              h(QaSelect, { value: mapTarget, 'aria-label': '目标接口', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setMapTarget(event.target.value) },
                 h('option', { value: '' }, '选择目标接口…'),
                 nodes.map((node) => h('option', { key: node.id, value: node.id }, `${node.id} ${node.method} ${node.path}`)),
               ),
@@ -8736,7 +9580,7 @@ window.__ModuleLoader__.load({
             h(
               Field,
               { label: '参数位置' },
-              h('select', { value: mapIn, 'aria-label': '参数位置', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setMapIn(event.target.value) },
+              h(QaSelect, { value: mapIn, 'aria-label': '参数位置', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setMapIn(event.target.value) },
                 ['path', 'query', 'header', 'body'].map((value) => h('option', { key: value, value }, value)),
               ),
             ),
@@ -8852,7 +9696,7 @@ window.__ModuleLoader__.load({
               { id: 'source', labelKey: 'pageTestsuiteSource', subtitle: '查看源码仓库提交记录与工作区状态，作为变更分析与回归的依据。' },
               { id: 'business-analysis', labelKey: 'pageTestsuiteBusinessAnalysis', subtitle: '按功能模块梳理测试点、规则与代码证据，AI 可基于当前版本补充建议。' },
               { id: 'change-impact', labelKey: 'pageTestsuiteChangeImpact', subtitle: '基于最近一次提交 diff 分析变更风险与建议补充的测试，并可生成回归清单。' },
-              { id: 'regression', labelKey: 'pageTestsuiteRegression', subtitle: '按未关闭缺陷、近期失败运行与未覆盖模块派生回归清单，只读不写库。' },
+              { id: 'regression', labelKey: 'pageTestsuiteRegression', subtitle: '基于未关闭缺陷、近期失败记录与未覆盖模块自动整理待回归清单。' },
             ],
           },
           {
@@ -8926,7 +9770,7 @@ window.__ModuleLoader__.load({
             title: '工作台',
             items: [
               { id: 'overview', labelKey: 'pageWebOverview', subtitle: 'Web 自动化执行总览：脚本资产、回放趋势、通过率与最近活动。', ownHead: true },
-              { id: 'explore', labelKey: 'pageWebExplore', subtitle: 'AI 视觉探索测试（v2 推迟项）。' },
+              { id: 'explore', labelKey: 'pageWebExplore', subtitle: '基于视觉理解的页面自动探索测试。', experimental: true },
               { id: 'env', labelKey: 'pageWebEnv', subtitle: '维护 Web 执行环境与启动参数。' },
             ],
           },
@@ -8958,9 +9802,10 @@ window.__ModuleLoader__.load({
             eyebrow: 'DEVICES',
             title: '设备与环境',
             items: [
+              { id: 'quickstart', labelKey: 'pageAppQuickstart', subtitle: 'APP 自动化快速上手与资产概览。', ownHead: true },
               { id: 'devices', labelKey: 'pageAppDevices', subtitle: '登记安卓设备并探测 adb 执行环境，查看设备状态与占用情况。' },
-              { id: 'device-workbench', labelKey: 'pageAppDeviceWorkbench', subtitle: '投屏与真机操作工作台（依赖 Appium/模拟器，v2 推迟项）。' },
-              { id: 'env-simulator', labelKey: 'pageAppEnvSimulator', subtitle: '模拟器与运行环境管理（v2 推迟项）。' },
+              { id: 'device-workbench', labelKey: 'pageAppDeviceWorkbench', subtitle: '真机投屏与交互式操作工作台。', experimental: true },
+              { id: 'env-simulator', labelKey: 'pageAppEnvSimulator', subtitle: '模拟器与移动端运行环境管理。', experimental: true },
             ],
           },
           {
@@ -8969,16 +9814,16 @@ window.__ModuleLoader__.load({
             items: [
               { id: 'cases', labelKey: 'pageAppCases', subtitle: '维护 APP 自动化脚本资产：步骤脚本与说明。' },
               { id: 'flows', labelKey: 'pageAppFlows', subtitle: '沉淀可复用的 APP 步骤片段，供串行套件引用。', ownHead: true },
-              { id: 'serial-suites', labelKey: 'pageAppSerialSuites', subtitle: '按顺序编排多个 APP 脚本资产（执行依赖 Appium，v2）。', ownHead: true },
+              { id: 'serial-suites', labelKey: 'pageAppSerialSuites', subtitle: '按顺序编排多个 APP 脚本资产。', ownHead: true, experimental: true },
             ],
           },
           {
             eyebrow: 'REPORTS',
             title: '回归与报告',
             items: [
-              { id: 'regressions', labelKey: 'pageAppRegressions', subtitle: '按串行套件汇总回归批次，依赖在线设备（执行属 v2）。', ownHead: true },
-              { id: 'reports', labelKey: 'pageAppReports', subtitle: 'APP 运行记录与报告，真机执行接入后产生证据。', ownHead: true },
-              { id: 'coverage', labelKey: 'pageAppCoverage', subtitle: '按平台统计 APP 脚本资产与套件编排覆盖。', ownHead: true },
+              { id: 'regressions', labelKey: 'pageAppRegressions', subtitle: '按串行套件汇总移动端回归批次。', ownHead: true, experimental: true },
+              { id: 'reports', labelKey: 'pageAppReports', subtitle: 'APP 运行记录与测试报告。', ownHead: true, experimental: true },
+              { id: 'coverage', labelKey: 'pageAppCoverage', subtitle: '按平台统计 APP 脚本资产与套件编排覆盖。', ownHead: true, experimental: true },
             ],
           },
         ],
@@ -8991,7 +9836,7 @@ window.__ModuleLoader__.load({
           {
             eyebrow: 'WORKSPACE',
             title: '测试概览',
-            items: [{ id: 'overview', labelKey: 'pagePerfOverview', subtitle: '压测总览：环境、场景、最近执行与服务器监控（Prometheus 采集属 v2）。', ownHead: true }],
+            items: [{ id: 'overview', labelKey: 'pagePerfOverview', subtitle: '压测快速上手与近期执行、监控趋势概览。', ownHead: true }],
           },
           {
             eyebrow: 'CONFIG',
@@ -9016,10 +9861,12 @@ window.__ModuleLoader__.load({
         labelKey: 'navDb',
         groups: [
           {
+            title: '数据库工作台',
             items: [
-              { id: 'connections', labelKey: 'pageDbConnections', subtitle: '登记本机 SQLite 数据库连接（MySQL/PostgreSQL 属 v2）。' },
+              { id: 'quickstart', labelKey: 'pageDbQuickstart', subtitle: '数据库测试快速上手与连接概览。', ownHead: true },
+              { id: 'connections', labelKey: 'pageDbConnections', subtitle: '登记本机 SQLite 只读数据库连接。' },
               { id: 'schema', labelKey: 'pageDbSchema', subtitle: '查看表结构与字段，维护字段映射约定。' },
-              { id: 'sql-query', labelKey: 'pageDbSqlQuery', subtitle: '执行单条只读 SQL（SELECT / WITH / EXPLAIN / PRAGMA）。' },
+              { id: 'sql-query', labelKey: 'pageDbSqlQuery', subtitle: '执行单条只读 SQL 查询并支持参数绑定。' },
               { id: 'shared-sql', labelKey: 'pageDbSharedSql', subtitle: '保存并复用只读 SQL 模板，可绑定连接一键运行。', ownHead: true },
             ],
           },
@@ -9028,7 +9875,15 @@ window.__ModuleLoader__.load({
       {
         id: 'defect',
         labelKey: 'navDefect',
-        groups: [{ items: [{ id: 'defects', labelKey: 'pageDefects', subtitle: '缺陷列表：按运行失败一键建缺陷，跟踪处理、修复与回归关闭。' }] }],
+        groups: [
+          {
+            title: '缺陷工作台',
+            items: [
+              { id: 'quickstart', labelKey: 'pageDefectQuickstart', subtitle: '缺陷管理快速上手与状态统计。', ownHead: true },
+              { id: 'defects', labelKey: 'pageDefects', subtitle: '集中跟踪缺陷状态流转，支持列表与看板视图。' },
+            ],
+          },
+        ],
       },
       { id: 'settings', labelKey: 'navSettings', groups: [], settings: true },
     ]
@@ -9146,7 +10001,7 @@ window.__ModuleLoader__.load({
     function DbDesignPage(): JSX.Element {
       return h(StaticGuidePage, {
         title: '数据库设计',
-        subtitle: '数据库断言的数据设计约定（v1.2 仅登记设计，断言执行在后续版本）',
+        subtitle: '数据库测试的数据准备、字段映射与只读查询约定。',
         sections: [
           { heading: '表结构映射', items: ['在「数据库连接」登记测试库后，按表建立字段映射与断言模板；', '表名/字段名变更必须同步更新映射与受影响接口。'] },
           { heading: '断言约定', items: ['查询默认只读，禁止 UPDATE/DELETE（写操作仅限显式授权）；', '断言结果只保存字段级差异，敏感字段需脱敏；', '批量造数通过夹具登记，不直接写业务库。'] },
@@ -9339,7 +10194,7 @@ window.__ModuleLoader__.load({
                               { className: 'qa-step-editor-head' },
                               h('span', { className: 'qa-flow-node' }, `F${index + 1}`),
                               h(
-                                'select',
+                                QaSelect,
                                 {
                                   value: step.kind,
                                   onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
@@ -9365,7 +10220,7 @@ window.__ModuleLoader__.load({
                                     Field,
                                     { label: '接口' },
                                     h(
-                                      'select',
+                                      QaSelect,
                                       {
                                         value: step.interfaceId,
                                         onChange: (event: React.ChangeEvent<HTMLSelectElement>) => updateStep(index, { interfaceId: event.target.value }),
@@ -9495,7 +10350,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'qa-toolbar-actions' },
-            h('select', { className: 'qa-select', value: envId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setEnvId(e.target.value), 'aria-label': '执行环境' },
+            h(QaSelect, { className: 'qa-select', value: envId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setEnvId(e.target.value), 'aria-label': '执行环境' },
               h('option', { value: '' }, envItems.length > 0 ? '选择执行环境' : '无可用环境'),
               ...envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} · ${env.name}`)),
             ),
@@ -9650,7 +10505,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'qa-toolbar-actions' },
-            h('select', { className: 'qa-select', value: runEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setRunEnv(e.target.value), 'aria-label': '立即执行环境' },
+            h(QaSelect, { className: 'qa-select', value: runEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setRunEnv(e.target.value), 'aria-label': '立即执行环境' },
               h('option', { value: '' }, envItems.length > 0 ? '选择执行环境' : '无可用环境'),
               ...envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} · ${env.name}`)),
             ),
@@ -9700,13 +10555,13 @@ window.__ModuleLoader__.load({
                 'form',
                 { onSubmit: submit },
                 h(Field, { label: '名称' }, h('input', { value: name, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value), required: true, className: 'qa-input' })),
-                h(Field, { label: '测试套件' }, h('select', { value: suiteId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setSuiteId(e.target.value), className: 'qa-select' },
+                h(Field, { label: '测试套件' }, h(QaSelect, { value: suiteId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setSuiteId(e.target.value), className: 'qa-select' },
                   h('option', { value: '' }, '选择测试套件'),
                   ...suiteItems.map((suite) =>
                     h('option', { key: suite.id, value: suite.id }, `${suite.id} · ${suite.name}（${suite.kind === 'web' ? 'Web 套件' : '节点流套件'}）`),
                   ),
                 )),
-                h(Field, { label: '执行环境（定时执行必选）' }, h('select', { value: scheduleEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setScheduleEnv(e.target.value), className: 'qa-select' },
+                h(Field, { label: '执行环境（定时执行必选）' }, h(QaSelect, { value: scheduleEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setScheduleEnv(e.target.value), className: 'qa-select' },
                   h('option', { value: '' }, '选择执行环境'),
                   ...envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} · ${env.name}`)),
                 )),
@@ -9785,7 +10640,7 @@ window.__ModuleLoader__.load({
           { className: 'qa-toolbar' },
           h('div', { className: 'qa-toolbar-info' },
             h('input', { className: 'qa-input qa-filter-search', value: query, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value), placeholder: '搜索事项编号或标题', 'aria-label': '搜索待澄清事项' }),
-            h('select', { className: 'qa-select', value: status, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setStatus(e.target.value) },
+            h(QaSelect, { className: 'qa-select', value: status, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setStatus(e.target.value) },
               h('option', { value: '' }, '全部状态'),
               h('option', { value: 'open' }, '待澄清'),
               h('option', { value: 'resolved' }, '已澄清'),
@@ -9823,7 +10678,7 @@ window.__ModuleLoader__.load({
                 'form',
                 { onSubmit: submit },
                 h(Field, { label: '事项' }, h('input', { value: title, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setTitle(e.target.value), required: true, className: 'qa-input' })),
-                h(Field, { label: '功能模块' }, h('select', { value: moduleId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setModuleId(e.target.value), className: 'qa-select' },
+                h(Field, { label: '功能模块' }, h(QaSelect, { value: moduleId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setModuleId(e.target.value), className: 'qa-select' },
                   h('option', { value: '' }, '不关联模块'),
                   ...moduleItems.map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} · ${mod.name}`)),
                 )),
@@ -10152,26 +11007,50 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /* ---------- 数据库测试（v1.4）：本机 SQLite 只读 ---------- */
+    /* ---------- 数据库配置：SQLite / MySQL / PostgreSQL 只读客户端 ---------- */
 
     interface DbConnectionItem {
       id: string
       name: string
+      kind?: 'sqlite' | 'mysql' | 'postgresql'
+      environmentId?: string | null
       path: string
+      host?: string
+      port?: number | null
+      username?: string
+      database?: string
+      hasPassword?: boolean
       note: string
-      meta: { createdAt: string }
+      meta: { createdAt: string; updatedAt?: string }
     }
 
     interface DbTableRow {
       name: string
       type: string
+      schema?: string
+    }
+
+    interface DbColumnRow {
+      name: string
+      type: string
+      nullable?: boolean
+      primaryKey?: boolean
+      defaultValue?: string | null
+      comment?: string
+      notnull?: number
+      pk?: number
+      dflt_value?: unknown
     }
 
     interface DbTableDetail {
       name: string
-      columns: Array<Record<string, unknown>>
+      schema?: string
+      columns: DbColumnRow[]
       rows: Array<Record<string, unknown>>
       rowCount: number
+      page?: number
+      pageSize?: number
+      totalPages?: number
     }
 
     /* ---------------- 数据库测试：公共 SQL 模板（v1.12） ---------------- */
@@ -10284,7 +11163,7 @@ window.__ModuleLoader__.load({
       }
 
       async function remove(item: SqlSnippetItem): Promise<void> {
-        if (!window.confirm(`删除公共 SQL「${item.name}」？该操作不可撤销。`)) return
+        if (!(await qaConfirm(`删除公共 SQL「${item.name}」？该操作不可撤销。`, { title: '删除公共 SQL' }))) return
         setError(null)
         try {
           await call(`/qa/api/sqlsnippets/${item.id}`, { method: 'DELETE' })
@@ -10348,7 +11227,7 @@ window.__ModuleLoader__.load({
                 style: { width: 240 },
               }),
               h(
-                'select',
+                QaSelect,
                 {
                   className: 'qa-input',
                   value: filterConnection,
@@ -10465,7 +11344,7 @@ window.__ModuleLoader__.load({
                   placeholder: '例如：近 7 天订单数',
                   onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, name: event.target.value }),
                 })),
-                h(Field, { label: '适用数据库连接（可选）' }, h('select', {
+                h(Field, { label: '适用数据库连接（可选）' }, h(QaSelect, {
                   className: 'qa-input',
                   value: draft.connectionId,
                   onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setDraft({ ...draft, connectionId: event.target.value }),
@@ -10494,34 +11373,124 @@ window.__ModuleLoader__.load({
 
     function DbConnectionsPage(): JSX.Element {
       const list = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
-      const [showCreate, setShowCreate] = useState(false)
+      const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
+      const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null)
+      const [editingId, setEditingId] = useState<string | null>(null)
+      const [kind, setKind] = useState<'postgresql' | 'mysql' | 'sqlite'>('mysql')
+      const [environmentId, setEnvironmentId] = useState('')
       const [name, setName] = useState('')
       const [dbPath, setDbPath] = useState('examples/target/demo.sqlite')
+      const [host, setHost] = useState('')
+      const [port, setPort] = useState('3306')
+      const [username, setUsername] = useState('')
+      const [password, setPassword] = useState('')
+      const [showPassword, setShowPassword] = useState(false)
+      const [database, setDatabase] = useState('')
       const [note, setNote] = useState('')
+      const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
       const [message, setMessage] = useState<string | null>(null)
       const [query, setQuery] = useState('')
       const [kindFilter, setKindFilter] = useState('all')
-      const [testState, setTestState] = useState<{ ok: true; path: string; count: number } | { ok: false; message: string } | null>(null)
+      const [envFilter, setEnvFilter] = useState('')
+      const [testState, setTestState] = useState<{ ok: true; count: number; detail: string } | { ok: false; message: string } | null>(null)
+
+      const envItems = envs.data?.items ?? []
+      const envNameMap = new Map(envItems.map((e) => [e.id, e.name]))
       const allItems = list.data?.items ?? []
-      /** 同一个 SQLite 文件不允许登记两次；测试连接通过后就地提示，避免新手撞 409。 */
-      const duplicate = testState && testState.ok ? allItems.find((item) => item.path === testState.path) : undefined
       const items = allItems.filter((item) => {
-        if (kindFilter !== 'all' && kindFilter !== 'sqlite') return false
+        const itemKind = item.kind ?? 'sqlite'
+        if (kindFilter !== 'all' && kindFilter !== itemKind) return false
+        if (envFilter && (item.environmentId ?? '') !== envFilter) return false
         const keyword = query.trim().toLowerCase()
         if (!keyword) return true
-        return item.name.toLowerCase().includes(keyword) || item.path.toLowerCase().includes(keyword) || item.id.toLowerCase().includes(keyword)
+        return `${item.id} ${item.name} ${item.host ?? ''} ${item.database ?? ''} ${item.path ?? ''} ${item.note ?? ''}`.toLowerCase().includes(keyword)
+      })
+
+      const resetForm = (nextKind: 'postgresql' | 'mysql' | 'sqlite' = 'mysql'): void => {
+        setKind(nextKind)
+        setEnvironmentId(envFilter || '')
+        setName('')
+        setDbPath('examples/target/demo.sqlite')
+        setHost('')
+        setPort(nextKind === 'postgresql' ? '5432' : '3306')
+        setUsername('')
+        setPassword('')
+        setShowPassword(false)
+        setDatabase('')
+        setNote('')
+        setFieldErrors({})
+        setTestState(null)
+        setError(null)
+      }
+
+      const openCreate = (): void => {
+        resetForm('mysql')
+        setEditingId(null)
+        setModalMode('create')
+      }
+
+      const openEdit = (item: DbConnectionItem): void => {
+        const itemKind = (item.kind ?? 'sqlite') as 'postgresql' | 'mysql' | 'sqlite'
+        setKind(itemKind)
+        setEnvironmentId(item.environmentId ?? '')
+        setName(item.name)
+        setDbPath(item.path || '')
+        setHost(item.host || '')
+        setPort(item.port ? String(item.port) : itemKind === 'postgresql' ? '5432' : '3306')
+        setUsername(item.username || '')
+        setPassword('')
+        setShowPassword(false)
+        setDatabase(item.database || '')
+        setNote(item.note || '')
+        setFieldErrors({})
+        setTestState(null)
+        setError(null)
+        setEditingId(item.id)
+        setModalMode('edit')
+      }
+
+      const validateForm = (): boolean => {
+        const errs: Record<string, string> = {}
+        if (!name.trim()) errs.name = '请填写连接别名（例如 shop）'
+        if (kind === 'sqlite') {
+          if (!dbPath.trim()) errs.path = '请填写 SQLite 数据库文件路径'
+        } else {
+          if (!host.trim()) errs.host = '请填写主机地址'
+          const portNum = Number(port)
+          if (!port.trim() || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) errs.port = '端口需为 1~65535 的整数'
+          if (!username.trim()) errs.username = '请填写用户名'
+          if (!database.trim()) errs.database = '请填写库名'
+        }
+        setFieldErrors(errs)
+        return Object.keys(errs).length === 0
+      }
+
+      const buildPayload = () => ({
+        name: name.trim(),
+        kind,
+        environmentId: environmentId || null,
+        path: kind === 'sqlite' ? dbPath.trim() : '',
+        host: kind === 'sqlite' ? '' : host.trim(),
+        port: kind === 'sqlite' ? null : Number(port) || (kind === 'postgresql' ? 5432 : 3306),
+        username: kind === 'sqlite' ? '' : username.trim(),
+        ...(password ? { password } : {}),
+        database: kind === 'sqlite' ? '' : database.trim(),
+        note: note.trim(),
       })
 
       const testConnection = async (): Promise<void> => {
+        if (!validateForm()) return
         setBusy(true)
-        setError(null)
         setTestState(null)
         try {
-          const result = (await call('/qa/api/db/connections/test', { method: 'POST', body: JSON.stringify({ name: name || 'test', path: dbPath }) })) as { path: string; count: number }
-          setTestState({ ok: true, path: result.path, count: result.count })
-          setDbPath(result.path)
+          const result = (await call('/qa/api/db/connections/test', {
+            method: 'POST',
+            body: JSON.stringify({ ...buildPayload(), ...(editingId ? { connectionId: editingId } : {}) }),
+          })) as { path?: string; count: number; schemaName?: string }
+          if (kind === 'sqlite' && result.path) setDbPath(result.path)
+          setTestState({ ok: true, count: result.count, detail: result.path || `${host}:${port}/${database}` })
         } catch (cause) {
           setTestState({ ok: false, message: cause instanceof Error ? cause.message : String(cause) })
         } finally {
@@ -10529,21 +11498,24 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const create = async (): Promise<void> => {
+      const save = async (): Promise<void> => {
+        if (!validateForm()) return
         setBusy(true)
         setError(null)
         setMessage(null)
         try {
-          await call('/qa/api/db/connections', { method: 'POST', body: JSON.stringify({ name, path: dbPath, note }) })
-          setName('')
-          setNote('')
-          setTestState(null)
-          setShowCreate(false)
-          setMessage('数据库连接已创建（只读）')
+          if (modalMode === 'edit' && editingId) {
+            await call(`/qa/api/db/connections/${editingId}`, { method: 'PATCH', body: JSON.stringify(buildPayload()) })
+            setMessage(`数据库连接「${name.trim()}」已更新`)
+          } else {
+            await call('/qa/api/db/connections', { method: 'POST', body: JSON.stringify(buildPayload()) })
+            setMessage(`数据库连接「${name.trim()}」已保存`)
+          }
+          setModalMode(null)
+          setEditingId(null)
           list.reload()
         } catch (err) {
           const text = err instanceof Error ? err.message : String(err)
-          setError(text)
           setTestState({ ok: false, message: text })
         } finally {
           setBusy(false)
@@ -10551,14 +11523,23 @@ window.__ModuleLoader__.load({
       }
 
       const remove = async (item: DbConnectionItem): Promise<void> => {
-        if (!window.confirm('删除数据库连接「' + item.name + '」？')) return
+        const ok = await qaConfirm(`确定删除数据库连接「${item.name}」吗？删除后关联的凭据也会同步清理。`, { title: '删除数据库连接' })
+        if (!ok) return
         try {
           await call('/qa/api/db/connections/' + item.id, { method: 'DELETE' })
+          setMessage(`已删除连接「${item.name}」`)
           list.reload()
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err))
         }
       }
+
+      const kindLabel = (k?: string): string => (k === 'mysql' ? 'MySQL' : k === 'postgresql' ? 'PostgreSQL' : 'SQLite')
+      const connectionSummary = (item: DbConnectionItem): string => {
+        if ((item.kind ?? 'sqlite') === 'sqlite') return item.path || '—'
+        return `${item.host || ''}:${item.port ?? ''} / ${item.database || ''}`
+      }
+      const activeEnvLabel = environmentId ? envNameMap.get(environmentId) ?? environmentId : '默认环境'
 
       return h(
         'div',
@@ -10567,188 +11548,545 @@ window.__ModuleLoader__.load({
         message ? h('div', { className: 'qa-success' }, message) : null,
         h(
           'div',
-          { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
-          h('div', { className: 'qa-hint' }, 'v1.9 只读访问本机 SQLite 文件（sqlite3 -readonly）；MySQL/PostgreSQL 远程连接属 v2 推迟项。'),
-          h(QaButton, { variant: 'primary', onClick: () => setShowCreate(true) }, '新建连接'),
-        ),
-        h(
-          'div',
           { className: 'qa-toolbar' },
           h(
             'div',
             { className: 'qa-toolbar-info' },
-            h('input', { className: 'qa-input', placeholder: '搜索连接别名 / 文件路径 / 编号', value: query, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value), style: { width: 280 } }),
-            h('select', { className: 'qa-select', value: kindFilter, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setKindFilter(event.target.value), 'aria-label': '按数据库类型筛选' },
+            h('input', {
+              className: 'qa-input',
+              placeholder: '搜索连接别名、主机或库名',
+              value: query,
+              onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
+              style: { width: 260 },
+            }),
+            h(
+              QaSelect,
+              {
+                className: 'qa-select',
+                value: kindFilter,
+                onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setKindFilter(event.target.value),
+                'aria-label': '按数据库类型筛选',
+              },
               h('option', { value: 'all' }, '全部类型'),
+              h('option', { value: 'postgresql' }, 'PostgreSQL'),
+              h('option', { value: 'mysql' }, 'MySQL'),
               h('option', { value: 'sqlite' }, 'SQLite'),
-              h('option', { value: 'mysql' }, 'MySQL（v2）'),
-              h('option', { value: 'postgres' }, 'PostgreSQL（v2）'),
             ),
-            h('span', { className: 'qa-hint' }, '共 ' + allItems.length + ' 个连接，筛选后 ' + items.length + ' 个'),
+            envItems.length > 0
+              ? h(
+                  QaSelect,
+                  {
+                    className: 'qa-select',
+                    value: envFilter,
+                    onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvFilter(event.target.value),
+                    'aria-label': '按测试环境筛选',
+                  },
+                  h('option', { value: '' }, '全部环境'),
+                  envItems.map((env) => h('option', { key: env.id, value: env.id }, env.name)),
+                )
+              : null,
           ),
-          h('div', { className: 'qa-toolbar-actions' }, h(QaButton, { onClick: () => list.reload() }, '刷新')),
+          h(
+            'div',
+            { className: 'qa-toolbar-actions' },
+            h(QaButton, { onClick: () => list.reload() }, '刷新'),
+            h(QaButton, { variant: 'primary', onClick: openCreate }, '新建连接'),
+          ),
         ),
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, '数据库连接'), h('span', { className: 'qa-hint' }, '连接用于「表结构与映射」「SQL 查询」两页的只读访问')),
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, '连接列表', h(QaInfoTip, { text: '按测试环境管理项目的逻辑库，支持 PostgreSQL、MySQL 与 SQLite 只读访问；远程密码仅存 DSH 凭据。' })),
+            h('span', { className: 'qa-hint' }, `${items.length} 个连接`),
+          ),
           list.loading
             ? h(Empty, { text: '加载中…' })
             : items.length === 0
-              ? h(Empty, { text: allItems.length === 0 ? '还没有数据库连接。点右上角「新建连接」登记本机 SQLite 文件（可先运行 pnpm demo:db 生成演示库）。' : '没有匹配的连接，换个关键词或清除筛选。' })
+              ? h(Empty, {
+                  text: allItems.length === 0 ? '暂无数据库连接' : '没有匹配的连接',
+                  hint: allItems.length === 0 ? '点击右上角「新建连接」，按测试环境配置 MySQL / PostgreSQL / SQLite 连接。' : '换个关键词或清除类型筛选试试。',
+                })
               : h(
                   'table',
                   { className: 'qa-table' },
-                  h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '别名'), h('th', null, '类型'), h('th', null, '文件路径'), h('th', null, '备注'), h('th', null, '登记时间'), h('th', null, '操作'))),
-                  h('tbody', null, items.map((item) => h('tr', { key: item.id },
-                    h('td', { className: 'qa-mono' }, item.id),
-                    h('td', null, item.name),
-                    h('td', null, h('span', { className: 'qa-badge qa-badge-confirmed' }, 'SQLite')),
-                    h('td', { className: 'qa-mono qa-ellipsis', title: item.path }, item.path),
-                    h('td', null, item.note || '—'),
-                    h('td', { className: 'qa-hint' }, nowText(item.meta.createdAt)),
-                    h('td', null, h('div', { className: 'qa-row', style: { flexWrap: 'nowrap' } },
-                      h(QaButton, { size: 'sm', variant: 'danger', onClick: () => { void remove(item) } }, '删除'),
-                    )),
-                  ))),
+                  h(
+                    'thead',
+                    null,
+                    h('tr', null, h('th', null, '连接别名'), h('th', null, '类型'), h('th', null, '所属环境'), h('th', null, '连接目标'), h('th', null, '备注'), h('th', null, '操作')),
+                  ),
+                  h(
+                    'tbody',
+                    null,
+                    items.map((item) =>
+                      h(
+                        'tr',
+                        { key: item.id },
+                        h('td', null, h('strong', null, item.name), h('div', { className: 'qa-mono', style: { fontSize: 11 } }, item.id)),
+                        h('td', null, h('span', { className: 'qa-badge qa-badge-confirmed' }, kindLabel(item.kind))),
+                        h('td', null, item.environmentId ? envNameMap.get(item.environmentId) ?? item.environmentId : '默认环境'),
+                        h('td', { className: 'qa-mono qa-ellipsis', title: connectionSummary(item) }, connectionSummary(item)),
+                        h('td', null, item.note || '—'),
+                        h(
+                          'td',
+                          null,
+                          h(
+                            'div',
+                            { className: 'qa-table-actions' },
+                            h(QaButton, { size: 'sm', onClick: () => requestPageAction('db', 'schema', 'db:open-schema', { connectionId: item.id }) }, '表结构'),
+                            h(QaButton, { size: 'sm', onClick: () => openEdit(item) }, '编辑'),
+                            h(QaButton, { size: 'sm', variant: 'danger', onClick: () => { void remove(item) } }, '删除'),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
         ),
-        showCreate
-          ? h(QaModal, {
-              title: '新建数据库连接',
-              description: '支持 SQLite 文件（只读）；MySQL/PostgreSQL 需要远程驱动，属 v2 推迟项。',
-              onClose: () => setShowCreate(false),
-              footer: h('div', { className: 'qa-row', style: { justifyContent: 'flex-end' } },
-                h(QaButton, { onClick: () => setShowCreate(false) }, '取消'),
-                h(QaButton, { disabled: busy, onClick: testConnection }, busy ? '测试中…' : '测试连接'),
-                h(QaButton, { variant: 'primary', disabled: busy || name.trim() === '' || dbPath.trim() === '' || duplicate !== undefined || !(testState && testState.ok === true), onClick: create }, busy ? '保存中…' : '保存连接'),
+        modalMode
+          ? h(
+              QaModal,
+              {
+                title: modalMode === 'edit' ? '编辑数据库连接' : '新建数据库连接',
+                description: `${activeEnvLabel} · 远程密码安全存于 DSH 凭据，查询默认只读`,
+                wide: true,
+                onClose: () => { setModalMode(null); setEditingId(null) },
+                footer: h(
+                  'div',
+                  { className: 'qa-row', style: { justifyContent: 'space-between', width: '100%' } },
+                  h(QaButton, { disabled: busy, onClick: () => { void testConnection() } }, busy ? '测试中…' : '测试连接'),
+                  h(
+                    'div',
+                    { className: 'qa-row' },
+                    h(QaButton, { onClick: () => { setModalMode(null); setEditingId(null) } }, '取消'),
+                    h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { void save() } }, busy ? '保存中…' : '保存连接'),
+                  ),
+                ),
+              },
+              h(
+                'div',
+                { className: 'qa-stack', style: { gap: 14 } },
+                h(
+                  'div',
+                  { className: 'qa-field' },
+                  h('label', null, '数据库类型'),
+                  h(
+                    'div',
+                    { className: 'qa-db-kind-group', role: 'radiogroup', 'aria-label': '数据库类型' },
+                    (['postgresql', 'mysql', 'sqlite'] as const).map((k) =>
+                      h(
+                        'button',
+                        {
+                          key: k,
+                          type: 'button',
+                          role: 'radio',
+                          'aria-checked': kind === k,
+                          className: `qa-db-kind-btn${kind === k ? ' qa-db-kind-btn-active' : ''}`,
+                          onClick: () => {
+                            setKind(k)
+                            if (k === 'postgresql' && (port === '' || port === '3306')) setPort('5432')
+                            if (k === 'mysql' && (port === '' || port === '5432')) setPort('3306')
+                            setFieldErrors({})
+                            setTestState(null)
+                          },
+                        },
+                        kind === k ? '✓ ' : '',
+                        kindLabel(k),
+                      ),
+                    ),
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'qa-db-form-grid' },
+                  h(
+                    'div',
+                    { className: 'qa-field' },
+                    h('label', null, '连接别名'),
+                    h('input', {
+                      className: `qa-input${fieldErrors.name ? ' qa-input-err' : ''}`,
+                      value: name,
+                      disabled: modalMode === 'edit',
+                      onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setName(event.target.value); setFieldErrors((p) => ({ ...p, name: '' })) },
+                      placeholder: '例如 shop',
+                    }),
+                    fieldErrors.name ? h('div', { className: 'qa-field-err' }, fieldErrors.name) : null,
+                  ),
+                  h(
+                    'div',
+                    { className: 'qa-field' },
+                    h('label', null, '所属测试环境'),
+                    h(
+                      QaSelect,
+                      { value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value), 'aria-label': '所属测试环境' },
+                      h('option', { value: '' }, '默认环境'),
+                      envItems.map((env) => h('option', { key: env.id, value: env.id }, env.name)),
+                    ),
+                  ),
+                ),
+                kind === 'sqlite'
+                  ? h(
+                      'div',
+                      { className: 'qa-field' },
+                      h('label', null, '数据库文件路径'),
+                      h('input', {
+                        className: `qa-input${fieldErrors.path ? ' qa-input-err' : ''}`,
+                        value: dbPath,
+                        onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setDbPath(event.target.value); setFieldErrors((p) => ({ ...p, path: '' })); setTestState(null) },
+                        placeholder: '例如 examples/target/demo.sqlite',
+                      }),
+                      fieldErrors.path ? h('div', { className: 'qa-field-err' }, fieldErrors.path) : null,
+                    )
+                  : h(
+                      React.Fragment,
+                      null,
+                      h(
+                        'div',
+                        { className: 'qa-db-form-grid' },
+                        h(
+                          'div',
+                          { className: 'qa-field' },
+                          h('label', null, '主机'),
+                          h('input', {
+                            className: `qa-input${fieldErrors.host ? ' qa-input-err' : ''}`,
+                            value: host,
+                            onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setHost(event.target.value); setFieldErrors((p) => ({ ...p, host: '' })); setTestState(null) },
+                            placeholder: '例如 127.0.0.1 或 shop.example.com',
+                          }),
+                          fieldErrors.host ? h('div', { className: 'qa-field-err' }, fieldErrors.host) : null,
+                        ),
+                        h(
+                          'div',
+                          { className: 'qa-field' },
+                          h('label', null, '端口'),
+                          h('input', {
+                            className: `qa-input${fieldErrors.port ? ' qa-input-err' : ''}`,
+                            value: port,
+                            onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setPort(event.target.value); setFieldErrors((p) => ({ ...p, port: '' })); setTestState(null) },
+                            placeholder: kind === 'postgresql' ? '5432' : '3306',
+                          }),
+                          fieldErrors.port ? h('div', { className: 'qa-field-err' }, fieldErrors.port) : null,
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { className: 'qa-db-form-grid' },
+                        h(
+                          'div',
+                          { className: 'qa-field' },
+                          h('label', null, '用户名'),
+                          h('input', {
+                            className: `qa-input${fieldErrors.username ? ' qa-input-err' : ''}`,
+                            value: username,
+                            onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setUsername(event.target.value); setFieldErrors((p) => ({ ...p, username: '' })); setTestState(null) },
+                            placeholder: '只读账号用户名',
+                          }),
+                          fieldErrors.username ? h('div', { className: 'qa-field-err' }, fieldErrors.username) : null,
+                        ),
+                        h(
+                          'div',
+                          { className: 'qa-field' },
+                          h('label', null, '密码'),
+                          h(
+                            'div',
+                            { className: 'qa-db-pass-wrap' },
+                            h('input', {
+                              className: 'qa-input',
+                              type: showPassword ? 'text' : 'password',
+                              value: password,
+                              onChange: (event: React.ChangeEvent<HTMLInputElement>) => setPassword(event.target.value),
+                              placeholder: modalMode === 'edit' ? '留空保持原密码不变' : '输入数据库密码',
+                            }),
+                            h(
+                              'button',
+                              { type: 'button', className: 'qa-db-pass-toggle', onClick: () => setShowPassword((v) => !v) },
+                              showPassword ? '隐藏' : '显示',
+                            ),
+                          ),
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { className: 'qa-field' },
+                        h('label', null, '库名'),
+                        h('input', {
+                          className: `qa-input${fieldErrors.database ? ' qa-input-err' : ''}`,
+                          value: database,
+                          onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setDatabase(event.target.value); setFieldErrors((p) => ({ ...p, database: '' })); setTestState(null) },
+                          placeholder: '例如 shopedu',
+                        }),
+                        fieldErrors.database ? h('div', { className: 'qa-field-err' }, fieldErrors.database) : null,
+                      ),
+                    ),
+                h(
+                  'div',
+                  { className: 'qa-field' },
+                  h('label', null, '备注（可选）'),
+                  h('input', { className: 'qa-input', value: note, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setNote(event.target.value), placeholder: '用途说明，例如订单与库存校验库' }),
+                ),
+                testState
+                  ? testState.ok
+                    ? h('div', { className: 'qa-success' }, `连接成功（${testState.detail}），共读取到 ${testState.count} 张表`)
+                    : h(ErrorBanner, { error: testState.message })
+                  : null,
               ),
-            },
-            h('div', { className: 'qa-form' },
-              h(Field, { label: '数据库类型' }, h('select', { className: 'qa-select', value: 'sqlite', onChange: () => undefined, 'aria-label': '数据库类型' },
-                h('option', { value: 'sqlite' }, 'SQLite（本机文件，只读）'),
-                h('option', { value: 'mysql', disabled: true }, 'MySQL（v2 推迟）'),
-                h('option', { value: 'postgres', disabled: true }, 'PostgreSQL（v2 推迟）'),
-              )),
-              h(Field, { label: '连接别名' }, h('input', { className: 'qa-input', value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如 shop（本地演示库）' })),
-              h(Field, { label: '数据库文件路径' }, h('input', { className: 'qa-input', value: dbPath, onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setDbPath(event.target.value); setTestState(null) }, placeholder: '例如 ~/data/demo.db' })),
-              h(Field, { label: '备注（可选）' }, h('input', { className: 'qa-input', value: note, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setNote(event.target.value) })),
-              duplicate
-                ? h('p', { className: 'qa-hint' }, '该数据库已登记（' + duplicate.id + ' · ' + duplicate.name + '），无需重复添加；可直接在「表结构与映射」「SQL 查询」使用。')
-                : null,
-              testState
-                ? testState.ok
-                  ? h('p', { className: 'qa-success' }, '连接成功：' + testState.path + '，' + testState.count + ' 张表')
-                  : h('p', { className: 'qa-error' }, testState.message)
-                : h('p', { className: 'qa-hint' }, '先点「测试连接」校验文件头与表结构，再保存。可先运行 pnpm demo:db 生成 examples/target/demo.sqlite。'),
-            ),
-          )
+            )
           : null,
       )
     }
+
     function DbSchemaPage(): JSX.Element {
       const connections = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
       const [connectionId, setConnectionId] = useState('')
       const [tableName, setTableName] = useState('')
+      const [tableSearch, setTableSearch] = useState('')
+      const [activeTab, setActiveTab] = useState<'structure' | 'data'>('data')
+      const [filterColumn, setFilterColumn] = useState('')
+      const [filterInput, setFilterInput] = useState('')
+      const [appliedFilter, setAppliedFilter] = useState<{ col: string; val: string }>({ col: '', val: '' })
+      const [page, setPage] = useState(1)
+
+      usePageAction<{ connectionId?: string }>('db:open-schema', (payload) => {
+        if (payload?.connectionId) {
+          setConnectionId(payload.connectionId)
+          setTableName('')
+          setPage(1)
+        }
+      })
+
       const items = connections.data?.items ?? []
-      const selectedId = connectionId || items[0]?.id || ''
-      const tables = useLoad<{ tables: DbTableRow[] }>(
+      const selectedId = items.some((i) => i.id === connectionId) ? connectionId : items[0]?.id ?? ''
+      const activeConn = items.find((i) => i.id === selectedId) ?? null
+      const tables = useLoad<{ tables: DbTableRow[]; schemaName?: string; fetchedAt?: string }>(
         () => (selectedId ? call(`/qa/api/db/connections/${selectedId}/tables`) : Promise.resolve({ tables: [] as DbTableRow[] })),
         [selectedId],
       )
-      const tableRows = tables.data?.tables ?? []
-      const selectedTable = tableRows.some((item) => item.name === tableName) ? tableName : tableRows[0]?.name ?? ''
+      const allTableRows = tables.data?.tables ?? []
+      const keyword = tableSearch.trim().toLowerCase()
+      const tableRows = keyword ? allTableRows.filter((r) => `${r.schema ?? ''} ${r.name}`.toLowerCase().includes(keyword)) : allTableRows
+      const selectedTableObj = allTableRows.find((item) => item.name === tableName) ?? tableRows[0] ?? null
+      const selectedTable = selectedTableObj?.name ?? ''
+      const selectedTableFull = selectedTableObj?.schema && selectedTableObj.schema !== 'main' ? `${selectedTableObj.schema}.${selectedTableObj.name}` : selectedTable
+
       const detail = useLoad<DbTableDetail>(
-        () =>
-          selectedId && selectedTable
-            ? call(`/qa/api/db/connections/${selectedId}/tables/${encodeURIComponent(selectedTable)}`)
-            : Promise.resolve({ name: '', columns: [], rows: [], rowCount: 0 }),
-        [selectedId, selectedTable],
+        () => {
+          if (!selectedId || !selectedTable) return Promise.resolve({ name: '', columns: [], rows: [], rowCount: 0, page: 1, pageSize: 20, totalPages: 1 })
+          const qs = new URLSearchParams({ page: String(page), pageSize: '20' })
+          if (appliedFilter.col && appliedFilter.val) {
+            qs.set('filterColumn', appliedFilter.col)
+            qs.set('filterValue', appliedFilter.val)
+          }
+          return call(`/qa/api/db/connections/${selectedId}/tables/${encodeURIComponent(selectedTableFull)}?${qs.toString()}`)
+        },
+        [selectedId, selectedTableFull, page, appliedFilter.col, appliedFilter.val],
       )
-      const sample = detail.data?.rows ?? []
-      const sampleColumns = sample.length > 0 ? Object.keys(sample[0]) : []
+
+      const cols = detail.data?.columns ?? []
+      const effectiveFilterCol = filterColumn && cols.some((c) => c.name === filterColumn) ? filterColumn : cols[0]?.name ?? ''
+      const rows = detail.data?.rows ?? []
+      const dataColumns = cols.length > 0 ? cols.map((c) => c.name) : rows.length > 0 ? Object.keys(rows[0]) : []
+      const totalPages = detail.data?.totalPages ?? 1
+      const schemaGroupName = tables.data?.schemaName || activeConn?.database || 'main'
+
+      const selectTable = (name: string): void => {
+        setTableName(name)
+        setFilterColumn('')
+        setFilterInput('')
+        setAppliedFilter({ col: '', val: '' })
+        setPage(1)
+      }
+
       return h(
         'div',
         { className: 'qa-stack' },
         h(ErrorBanner, { error: connections.error ?? tables.error ?? detail.error }),
         h(
           'div',
-          { className: 'qa-row' },
-          h(Field, { label: '数据库连接' }, h('select', { className: 'qa-input', value: selectedId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { setConnectionId(event.target.value); setTableName('') } }, items.map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)))),
+          { className: 'qa-toolbar' },
+          h(
+            'div',
+            { className: 'qa-toolbar-info' },
+            h(
+              QaSelect,
+              {
+                className: 'qa-select',
+                value: selectedId,
+                onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
+                  setConnectionId(event.target.value)
+                  selectTable('')
+                },
+                'aria-label': '选择数据库',
+              },
+              items.length > 0
+                ? items.map((item) => h('option', { key: item.id, value: item.id }, `数据库 ${item.name}`))
+                : h('option', { value: '' }, '暂无数据库连接'),
+            ),
+            tables.data?.fetchedAt ? h('span', { className: 'qa-hint' }, `结构读取于 ${nowText(tables.data.fetchedAt)}`) : null,
+          ),
+          h(
+            'div',
+            { className: 'qa-toolbar-actions' },
+            h(QaButton, { size: 'sm', onClick: () => { tables.reload(); detail.reload() } }, '重新读取'),
+          ),
         ),
         items.length === 0
-          ? h(Empty, { text: '还没有数据库连接，请先在「数据库连接」登记本机 SQLite 文件。' })
+          ? h(Empty, {
+              text: '暂无数据库连接',
+              hint: '请先在「数据库连接」新建 MySQL / PostgreSQL / SQLite 连接。',
+              action: h(QaButton, { variant: 'primary', onClick: () => navigateWorkbench('db', 'connections') }, '去配置连接'),
+            })
           : h(
               'div',
-              { className: 'qa-dash-grid', style: { alignItems: 'start' } },
+              { className: 'qa-db-explorer' },
               h(
                 'div',
-                { className: 'qa-panel' },
-                h('div', { className: 'qa-panel-head' }, h('h3', null, `表与视图（${tableRows.length}）`)),
-                tableRows.length === 0
-                  ? h('div', { className: 'qa-hint' }, tables.loading ? '加载中…' : '数据库中没有可读取的表。')
-                  : h(
-                      'div',
-                      { className: 'qa-list-nav' },
-                      tableRows.map((row) =>
-                        h(
-                          'button',
-                          {
-                            key: row.name,
-                            type: 'button',
-                            className: `qa-list-nav-item${row.name === selectedTable ? ' qa-list-nav-item-active' : ''}`,
-                            'aria-pressed': row.name === selectedTable,
-                            onClick: () => setTableName(row.name),
-                          },
-                          h('span', { className: 'qa-ellipsis' }, row.name),
-                          h('span', { className: 'qa-list-nav-type' }, row.type === 'view' ? '视图' : '表'),
+                { className: 'qa-db-tree-card' },
+                h(
+                  'div',
+                  { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
+                  h('strong', { style: { fontSize: 13.5 } }, '数据表'),
+                  h('span', { className: 'qa-hint' }, `${allTableRows.length} 张`),
+                ),
+                h('input', {
+                  className: 'qa-input',
+                  placeholder: '搜索表或字段',
+                  value: tableSearch,
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => setTableSearch(event.target.value),
+                  style: { width: '100%' },
+                }),
+                h('div', { className: 'qa-hint', style: { fontSize: 12, fontWeight: 500, padding: '2px 4px' } }, `▾ ${schemaGroupName}`),
+                tables.loading
+                  ? h('div', { className: 'qa-hint', style: { padding: 8 } }, '正在读取表结构…')
+                  : tableRows.length === 0
+                    ? h('div', { className: 'qa-hint', style: { padding: 8 } }, '没有匹配的数据表')
+                    : h(
+                        'div',
+                        { className: 'qa-db-tree-list' },
+                        tableRows.map((row) =>
+                          h(
+                            'button',
+                            {
+                              key: `${row.schema ?? ''}.${row.name}`,
+                              type: 'button',
+                              className: `qa-db-tree-item${row.name === selectedTable ? ' qa-db-tree-item-active' : ''}`,
+                              onClick: () => selectTable(row.name),
+                            },
+                            h(
+                              'svg',
+                              { width: 13, height: 13, viewBox: '0 0 16 16', fill: 'none', style: { flex: '0 0 auto', opacity: 0.7 }, 'aria-hidden': 'true' },
+                              h('rect', { x: 2.2, y: 3, width: 11.6, height: 10, rx: 1.5, stroke: 'currentColor', strokeWidth: 1.2 }),
+                              h('path', { d: 'M2.2 6.5h11.6M6.5 6.5V13', stroke: 'currentColor', strokeWidth: 1.15 }),
+                            ),
+                            h('span', { className: 'qa-ellipsis' }, row.name),
+                          ),
                         ),
                       ),
-                    ),
               ),
               h(
                 'div',
-                { className: 'qa-panel' },
-                h('div', { className: 'qa-panel-head' }, h('h3', null, selectedTable ? `表结构：${selectedTable}` : '表结构'), h('span', { className: 'qa-hint' }, detail.data ? `共 ${detail.data.rowCount} 行` : '')),
-                detail.data && detail.data.columns.length > 0
-                  ? h(
-                      'div',
-                      { className: 'qa-stack' },
-                      h(
-                        'table',
-                        { className: 'qa-table' },
-                        h('thead', null, h('tr', null, h('th', null, '字段'), h('th', null, '类型'), h('th', null, '非空'), h('th', null, '主键'), h('th', null, '默认值'))),
+                { className: 'qa-stack', style: { minWidth: 0 } },
+                h(
+                  'div',
+                  { className: 'qa-tabs', role: 'tablist' },
+                  h('button', { type: 'button', role: 'tab', 'aria-selected': activeTab === 'structure', className: `qa-tab${activeTab === 'structure' ? ' qa-tab-active' : ''}`, onClick: () => setActiveTab('structure') }, '结构'),
+                  h('button', { type: 'button', role: 'tab', 'aria-selected': activeTab === 'data', className: `qa-tab${activeTab === 'data' ? ' qa-tab-active' : ''}`, onClick: () => setActiveTab('data') }, '数据'),
+                ),
+                h(
+                  'div',
+                  { className: 'qa-panel' },
+                  h(
+                    'div',
+                    { className: 'qa-panel-head' },
+                    h('h3', null, selectedTableFull || '请选择数据表'),
+                    h('span', { className: 'qa-hint' }, detail.data ? `共 ${detail.data.rowCount} 条记录 · ${cols.length} 个字段` : ''),
+                  ),
+                  activeTab === 'structure'
+                    ? cols.length === 0
+                      ? h(Empty, { text: detail.loading ? '正在加载字段定义…' : '选择左侧数据表查看结构' })
+                      : h(
+                          'table',
+                          { className: 'qa-table' },
+                          h('thead', null, h('tr', null, h('th', null, '字段名'), h('th', null, '类型'), h('th', null, '可空'), h('th', null, '主键'), h('th', null, '默认值'), h('th', null, '说明'))),
+                          h(
+                            'tbody',
+                            null,
+                            cols.map((col, idx) => {
+                              const nullable = col.nullable !== undefined ? col.nullable : Number(col.notnull ?? 0) === 0
+                              const isPk = col.primaryKey !== undefined ? col.primaryKey : Number(col.pk ?? 0) > 0
+                              const defVal = col.defaultValue !== undefined ? col.defaultValue : col.dflt_value
+                              return h(
+                                'tr',
+                                { key: idx },
+                                h('td', { className: 'qa-mono' }, col.name),
+                                h('td', null, col.type || '—'),
+                                h('td', null, nullable ? '是' : '否'),
+                                h('td', null, isPk ? h('span', { className: 'qa-badge qa-badge-confirmed' }, 'PK') : '—'),
+                                h('td', { className: 'qa-mono' }, defVal === null || defVal === undefined ? '—' : String(defVal)),
+                                h('td', { className: 'qa-hint' }, col.comment || '—'),
+                              )
+                            }),
+                          ),
+                        )
+                    : h(
+                        'div',
+                        { className: 'qa-stack', style: { padding: '12px 16px 16px' } },
                         h(
-                          'tbody',
-                          null,
-                          detail.data.columns.map((column, index) =>
-                            h(
-                              'tr',
-                              { key: index },
-                              h('td', { className: 'qa-mono' }, String(column.name ?? '')),
-                              h('td', null, String(column.type ?? '')),
-                              h('td', null, Number(column.notnull ?? 0) === 1 ? '是' : '否'),
-                              h('td', null, Number(column.pk ?? 0) > 0 ? '是' : '否'),
-                              h('td', { className: 'qa-hint' }, column.dflt_value === null || column.dflt_value === undefined ? '—' : String(column.dflt_value)),
-                            ),
+                          'div',
+                          { className: 'qa-row', style: { alignItems: 'center' } },
+                          h(
+                            QaSelect,
+                            {
+                              value: effectiveFilterCol,
+                              onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setFilterColumn(event.target.value),
+                              'aria-label': '筛选字段',
+                            },
+                            cols.map((c) => h('option', { key: c.name, value: c.name }, c.name)),
+                          ),
+                          h('input', {
+                            className: 'qa-input',
+                            'data-no-search-icon': '1',
+                            value: filterInput,
+                            onChange: (event: React.ChangeEvent<HTMLInputElement>) => setFilterInput(event.target.value),
+                            onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+                              if (event.key === 'Enter') {
+                                setPage(1)
+                                setAppliedFilter({ col: effectiveFilterCol, val: filterInput.trim() })
+                              }
+                            },
+                            placeholder: '字段等于…',
+                            style: { width: 220 },
+                          }),
+                          h(QaButton, { size: 'sm', onClick: () => { setPage(1); setAppliedFilter({ col: effectiveFilterCol, val: filterInput.trim() }) } }, '筛选'),
+                          appliedFilter.val
+                            ? h(QaButton, { size: 'sm', onClick: () => { setFilterInput(''); setAppliedFilter({ col: '', val: '' }); setPage(1) } }, '重置')
+                            : null,
+                          h(QaButton, { size: 'sm', onClick: () => detail.reload() }, '刷新数据'),
+                        ),
+                        detail.loading
+                          ? h(Empty, { text: '加载数据中…' })
+                          : rows.length === 0
+                            ? h(Empty, { text: '暂无数据记录' })
+                            : h(
+                                'table',
+                                { className: 'qa-table' },
+                                h('thead', null, h('tr', null, dataColumns.map((col) => h('th', { key: col }, col)))),
+                                h('tbody', null, rows.map((row, rIdx) => h('tr', { key: rIdx }, dataColumns.map((col) => h('td', { key: col, className: 'qa-mono' }, renderDbValue(row[col])))))),
+                              ),
+                        h(
+                          'div',
+                          { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center', paddingTop: 4 } },
+                          h('span', { className: 'qa-hint' }, `第 ${page} / ${totalPages} 页 · 共 ${detail.data?.rowCount ?? 0} 条`),
+                          h(
+                            'div',
+                            { className: 'qa-row' },
+                            h(QaButton, { size: 'sm', disabled: page <= 1, onClick: () => setPage((p) => Math.max(1, p - 1)) }, '上一页'),
+                            h(QaButton, { size: 'sm', disabled: page >= totalPages, onClick: () => setPage((p) => Math.min(totalPages, p + 1)) }, '下一页'),
                           ),
                         ),
                       ),
-                      h('div', { className: 'qa-hint' }, '示例数据（前 5 行）'),
-                      sample.length === 0
-                        ? h('div', { className: 'qa-hint' }, '该表暂无数据。')
-                        : h(
-                            'div',
-                            { style: { overflowX: 'auto' } },
-                            h(
-                              'table',
-                              { className: 'qa-table', style: { minWidth: Math.max(560, sampleColumns.length * 120) } },
-                              h('thead', null, h('tr', null, sampleColumns.map((column) => h('th', { key: column }, column)))),
-                              h('tbody', null, sample.map((row, index) => h('tr', { key: index }, sampleColumns.map((column) => h('td', { key: column, className: 'qa-mono' }, renderDbValue(row[column])))))),
-                            ),
-                          ),
-                    )
-                  : h('div', { className: 'qa-hint' }, tables.loading ? '加载中…' : '选择左侧的表查看结构。'),
+                ),
               ),
             ),
       )
@@ -10770,8 +12108,10 @@ window.__ModuleLoader__.load({
       const connections = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
       const snippets = useLoad<SqlSnippetListData>(() => call('/qa/api/sqlsnippets'), [])
       const [connectionId, setConnectionId] = useState('')
-      const [sql, setSql] = useState("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-      const [paramsText, setParamsText] = useState('{}')
+      const [sql, setSql] = useState('')
+      const [paramsText, setParamsText] = useState('[]')
+      const [paramError, setParamError] = useState('')
+      const [sqlError, setSqlError] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
       const [notice, setNotice] = useState<string | null>(null)
@@ -10783,36 +12123,51 @@ window.__ModuleLoader__.load({
       const [saving, setSaving] = useState(false)
       const items = connections.data?.items ?? []
       const selectedId = items.some((item) => item.id === connectionId) ? connectionId : items[0]?.id ?? ''
+      const activeConn = items.find((i) => i.id === selectedId) ?? null
       const columns = result && result.rows.length > 0 ? Object.keys(result.rows[0]) : []
-      const boundParams = sqlParamNames(sql)
+      const lineCount = Math.max(6, sql.split('\n').length)
 
-      function parseParams(text: string): Record<string, unknown> {
+      function parseBindParams(text: string): { named: Record<string, unknown> | null; positional: unknown[] } {
         const trimmed = text.trim()
-        if (!trimmed) return {}
+        if (!trimmed || trimmed === '[]' || trimmed === '{}') return { named: null, positional: [] }
         let parsed: unknown
         try {
           parsed = JSON.parse(trimmed)
         } catch {
-          throw new Error('绑定参数必须是 JSON 对象，例如 {"since":"2026-01-01"}')
+          throw new Error('绑定参数必须是合法 JSON 数组（如 ["PAID"]）或对象（如 {"status":"PAID"}）')
         }
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('绑定参数必须是 JSON 对象')
-        return parsed as Record<string, unknown>
+        if (Array.isArray(parsed)) return { named: null, positional: parsed }
+        if (parsed && typeof parsed === 'object') return { named: parsed as Record<string, unknown>, positional: [] }
+        throw new Error('绑定参数必须是 JSON 数组或对象')
       }
 
       async function run(overrides?: { connectionId?: string; sql?: string; paramsText?: string }): Promise<void> {
         const runConnectionId = overrides?.connectionId ?? selectedId
-        const runSql = overrides?.sql ?? sql
+        const runSql = (overrides?.sql ?? sql).trim()
         const runParamsText = overrides?.paramsText ?? paramsText
-        setBusy(true)
+        setSqlError('')
+        setParamError('')
         setError(null)
         setNotice(null)
+        if (!runSql) {
+          setSqlError('请输入要执行的只读 SQL 语句')
+          return
+        }
+        let parsedParams: { named: Record<string, unknown> | null; positional: unknown[] }
+        try {
+          parsedParams = parseBindParams(runParamsText)
+        } catch (err) {
+          setParamError(err instanceof Error ? err.message : String(err))
+          return
+        }
+        setBusy(true)
         setResult(null)
         try {
-          if (!runConnectionId) throw new Error('先登记数据库连接')
-          const bound = bindSqlParams(runSql, parseParams(runParamsText))
+          if (!runConnectionId) throw new Error('尚未配置数据库连接，请先新建连接')
+          const finalSql = parsedParams.named ? bindSqlParams(runSql, parsedParams.named) : runSql
           const data = await call('/qa/api/db/query', {
             method: 'POST',
-            body: JSON.stringify({ connectionId: runConnectionId, sql: bound }),
+            body: JSON.stringify({ connectionId: runConnectionId, sql: finalSql, params: parsedParams.positional }),
           })
           setResult(data as SqlQueryResult)
         } catch (err) {
@@ -10826,14 +12181,16 @@ window.__ModuleLoader__.load({
         const snippet = (snippets.data?.items ?? []).find((item) => item.id === id)
         if (!snippet) return
         setSql(snippet.sql)
+        setSqlError('')
         if (snippet.connectionId && items.some((item) => item.id === snippet.connectionId)) setConnectionId(snippet.connectionId)
-        setParamsText('{}')
+        setParamsText(sqlParamNames(snippet.sql).length > 0 ? '{}' : '[]')
         setResult(null)
         setError(null)
         setNotice(`已载入 ${snippet.id} · ${snippet.name}`)
       }
 
       async function saveSnippet(): Promise<void> {
+        if (!saveName.trim()) return
         setSaving(true)
         setError(null)
         try {
@@ -10849,7 +12206,7 @@ window.__ModuleLoader__.load({
           setSaveOpen(false)
           setSaveName('')
           setSaveDescription('')
-          setNotice('已另存为公共 SQL，可在「公共 SQL」页绑定连接并复用。')
+          setNotice('已另存为公共 SQL，可在「公共 SQL」页复用。')
           snippets.reload()
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err))
@@ -10864,25 +12221,24 @@ window.__ModuleLoader__.load({
         const nextConnectionId = payload?.connectionId && items.some((item) => item.id === payload.connectionId) ? payload.connectionId : ''
         setSql(nextSql)
         if (nextConnectionId) setConnectionId(nextConnectionId)
-        setParamsText('{}')
+        setParamsText(sqlParamNames(nextSql).length > 0 ? '{}' : '[]')
         setError(null)
         setResult(null)
         if (payload?.autoRun && sqlParamNames(nextSql).length === 0) {
           setNotice('已从公共 SQL 载入，正在执行…')
           setPendingAutoRun({ sql: nextSql, connectionId: nextConnectionId })
         } else {
-          setNotice('已从公共 SQL 载入；填写绑定参数后点「执行查询」。')
+          setNotice('已从公共 SQL 载入，确认参数后点击「运行查询」。')
         }
       })
 
-      // 跨页自动执行要等连接列表就绪：跳转瞬间 items 还是空，直接 run 会误报「先登记数据库连接」。
       useEffect(() => {
         if (!pendingAutoRun || !connections.data) return
         const target = pendingAutoRun.connectionId || connections.data.items[0]?.id || ''
         if (!target) return
         setPendingAutoRun(null)
         setConnectionId(target)
-        void run({ connectionId: target, sql: pendingAutoRun.sql, paramsText: '{}' })
+        void run({ connectionId: target, sql: pendingAutoRun.sql, paramsText: '[]' })
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [pendingAutoRun, connections.data])
 
@@ -10890,83 +12246,94 @@ window.__ModuleLoader__.load({
         'div',
         { className: 'qa-stack' },
         h(ErrorBanner, { error: connections.error ?? snippets.error ?? error }),
-        notice ? h('div', { className: 'qa-hint' }, notice) : null,
-        items.length === 0
-          ? h(
-              'div',
-              { className: 'qa-panel' },
-              h('div', { className: 'qa-panel-head' }, h('h3', null, '还没有可用的数据库连接')),
-              h(Empty, { text: '先在左侧「数据库连接」登记本机 SQLite 文件（可运行 pnpm demo:db 生成 examples/target/demo.sqlite），再回到本页执行只读查询。' }),
-            )
-          : null,
+        notice ? h('div', { className: 'qa-success' }, notice) : null,
         h(
           'div',
-          { className: 'qa-panel' },
+          { className: 'qa-panel', style: { padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 } },
           h(
             'div',
-            { className: 'qa-panel-head' },
-            h('h3', null, 'SQL 查询'),
+            { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' } },
             h(
               'div',
-              { className: 'qa-row' },
+              { className: 'qa-row', style: { alignItems: 'center' } },
+              h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { void run() } }, busy ? '运行中…' : '运行查询'),
               h(
-                'select',
+                QaButton,
                 {
-                  className: 'qa-input',
-                  value: '',
-                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => loadSnippet(event.target.value),
-                  'aria-label': '从公共 SQL 载入',
+                  onClick: () => {
+                    setError(null)
+                    void startTestModeAiTask(
+                      buildDbSqlAiTask(activeConn ? { id: activeConn.id, name: activeConn.name } : null, sql),
+                    ).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+                  },
                 },
-                h('option', { value: '' }, '从公共 SQL 载入…'),
-                (snippets.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)),
+                'AI 生成查询 SQL',
               ),
               h(
                 QaButton,
                 {
-                  size: 'sm',
                   disabled: sql.trim() === '' || selectedId === '',
-                  title: selectedId === '' ? '先登记数据库连接' : sql.trim() === '' ? '请输入 SQL' : '把当前 SQL 保存为公共模板',
-                  onClick: () => {
-                    setError(null)
-                    setSaveOpen(true)
-                  },
+                  onClick: () => { setError(null); setSaveOpen(true) },
                 },
                 '另存为公共 SQL',
+              ),
+            ),
+            h(
+              'div',
+              { className: 'qa-row', style: { alignItems: 'center' } },
+              h(
+                QaSelect,
+                {
+                  value: selectedId,
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setConnectionId(event.target.value),
+                  'aria-label': '选择数据库',
+                },
+                items.length > 0
+                  ? items.map((item) => h('option', { key: item.id, value: item.id }, `数据库 ${item.name}`))
+                  : h('option', { value: '' }, '暂无数据库连接'),
+              ),
+              h(
+                QaSelect,
+                {
+                  value: '',
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => loadSnippet(event.target.value),
+                  'aria-label': '从公共 SQL 载入',
+                },
+                h('option', { value: '' }, '载入公共 SQL…'),
+                (snippets.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)),
               ),
             ),
           ),
           h(
             'div',
-            { className: 'qa-row' },
-            h(Field, { label: '数据库连接' }, h('select', { className: 'qa-input', value: selectedId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setConnectionId(event.target.value) }, items.map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)))),
+            { className: 'qa-field' },
+            h('label', null, 'SQL', h(QaInfoTip, { text: '支持 SELECT / WITH / EXPLAIN / PRAGMA 单条只读语句，最多返回 200 行；写操作会被拒绝。' })),
+            h(
+              'div',
+              { className: `qa-sql-editor-wrap${sqlError ? ' qa-input-err' : ''}` },
+              h('div', { className: 'qa-sql-gutter', 'aria-hidden': 'true' }, Array.from({ length: lineCount }, (_, i) => String(i + 1)).join('\n')),
+              h('textarea', {
+                className: 'qa-sql-textarea',
+                value: sql,
+                onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => { setSql(event.target.value); setSqlError('') },
+                placeholder: 'SELECT * FROM payment ORDER BY id DESC LIMIT 20',
+              }),
+            ),
+            sqlError ? h('div', { className: 'qa-field-err' }, sqlError) : null,
           ),
-          h(Field, { label: 'SQL' }, h('textarea', { style: { minHeight: 120 }, value: sql, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSql(event.target.value), placeholder: 'SELECT * FROM users LIMIT 20' })),
-          h(
-            Field,
-            { label: boundParams.length > 0 ? `绑定参数（JSON 对象）· 当前 SQL 需要 ${boundParams.join('、')}` : '绑定参数（JSON 对象，可选）' },
-            h('textarea', {
-              style: { minHeight: 64 },
-              value: paramsText,
-              onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setParamsText(event.target.value),
-              placeholder: '{"since":"2026-01-01"}',
-            }),
-          ),
-          h('div', { className: 'qa-hint' }, '只读执行（SELECT / WITH / EXPLAIN / PRAGMA），单条语句，最多返回 200 行；{{name}} 用绑定参数替换，字符串参数写在单引号内。'),
           h(
             'div',
-            { className: 'qa-form-actions' },
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'qa-btn qa-btn-primary',
-                onClick: () => { void run() },
-                disabled: busy || !selectedId || sql.trim() === '',
-                title: !selectedId ? '先登记数据库连接' : sql.trim() === '' ? '请输入 SQL' : '只读执行当前 SQL',
-              },
-              busy ? '执行中…' : '执行查询',
-            ),
-            h('span', { className: 'qa-hint' }, '只允许单条只读语句；写操作会被拒绝。'),
+            { className: 'qa-field' },
+            h('label', null, '绑定参数'),
+            h('input', {
+              className: `qa-input${paramError ? ' qa-input-err' : ''}`,
+              value: paramsText,
+              onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setParamsText(event.target.value); setParamError('') },
+              placeholder: '[] 或 {"status":"PAID"}',
+            }),
+            paramError
+              ? h('div', { className: 'qa-field-err' }, paramError)
+              : h('div', { className: 'qa-hint' }, '每次执行一条只读查询；位置参数用 []，命名占位符 {{name}} 用 JSON 对象。'),
           ),
         ),
         result
@@ -10975,16 +12342,12 @@ window.__ModuleLoader__.load({
               { className: 'qa-panel' },
               h('div', { className: 'qa-panel-head' }, h('h3', null, '查询结果'), h('span', { className: 'qa-hint' }, `返回 ${result.rowCount} 行 · ${result.ms}ms`)),
               result.rows.length === 0
-                ? h('div', { className: 'qa-hint' }, '查询没有返回数据。')
+                ? h(Empty, { text: '查询没有返回数据' })
                 : h(
-                    'div',
-                    { style: { overflowX: 'auto' } },
-                    h(
-                      'table',
-                      { className: 'qa-table' },
-                      h('thead', null, h('tr', null, columns.map((column) => h('th', { key: column }, column)))),
-                      h('tbody', null, result.rows.map((row, index) => h('tr', { key: index }, columns.map((column) => h('td', { key: column, className: 'qa-mono' }, renderDbValue(row[column])))))),
-                    ),
+                    'table',
+                    { className: 'qa-table' },
+                    h('thead', null, h('tr', null, columns.map((column) => h('th', { key: column }, column)))),
+                    h('tbody', null, result.rows.map((row, index) => h('tr', { key: index }, columns.map((column) => h('td', { key: column, className: 'qa-mono' }, renderDbValue(row[column])))))),
                   ),
             )
           : null,
@@ -11141,7 +12504,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'qa-panel' },
-          h('div', { className: 'qa-panel-head' }, h('h3', null, 'SLA 判定'), h('span', { className: 'qa-hint' }, '本机压测默认阈值，SLA 可配置属 v2')),
+          h('div', { className: 'qa-panel-head' }, h('h3', null, 'SLA 判定'), h('span', { className: 'qa-hint' }, '当前采用内置压测默认阈值')),
           h(
             'table',
             { className: 'qa-table' },
@@ -11293,7 +12656,7 @@ window.__ModuleLoader__.load({
       }
 
       const remove = async (scenario: PerfScenarioItem): Promise<void> => {
-        if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm('删除压测场景 ' + scenario.name + '？历史运行记录会保留。')) return
+        if (!(await qaConfirm('删除压测场景「' + scenario.name + '」？历史运行记录会保留。', { title: '删除压测场景' }))) return
         setBusy(true)
         setError(null)
         try {
@@ -11317,6 +12680,21 @@ window.__ModuleLoader__.load({
           actions: [
             h(QaButton, { key: 'd', size: 'sm', onClick: () => navigateWorkbench('perf', 'datasets') }, '压测数据集'),
             h(QaButton, { key: 'refresh', size: 'sm', onClick: () => { list.reload(); datasets.reload() } }, '刷新'),
+            h(
+              QaButton,
+              {
+                key: 'ai-gen',
+                size: 'sm',
+                onClick: () => {
+                  setError(null)
+                  void startTestModeAiTask(buildPerfScenarioAiTask(items.length)).catch((err: unknown) =>
+                    setError(err instanceof Error ? err.message : String(err)),
+                  )
+                },
+                title: '新开测试模式会话并预填上下文，让 AI 设计压测场景草稿',
+              },
+              'AI 生成场景',
+            ),
             h(QaButton, { key: 'new', size: 'sm', variant: 'primary', onClick: openCreate }, '新建场景'),
           ],
         }),
@@ -11357,7 +12735,7 @@ window.__ModuleLoader__.load({
             h('form', { id: 'qa-perf-form', className: 'qa-form', onSubmit: submit },
               h('label', null, '场景名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：健康检查基线压测', required: true })),
               h('label', null, '目标 URL（可用 {{变量}}）', h('input', { value: url, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setUrl(event.target.value), placeholder: 'http://127.0.0.1:4173/api/search?q={{keyword}}', required: true })),
-              h('label', null, '压测数据集（可选）', h('select', { value: datasetId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setDatasetId(event.target.value) },
+              h('label', null, '压测数据集（可选）', h(QaSelect, { value: datasetId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setDatasetId(event.target.value) },
                 h('option', { value: '' }, '不使用数据集（单 URL 固定压测）'),
                 datasetItems.map((dataset) => h('option', { key: dataset.id, value: dataset.id }, dataset.id + ' · ' + dataset.name + '（' + dataset.rows.length + ' 行）')),
               )),
@@ -11456,7 +12834,7 @@ window.__ModuleLoader__.load({
       }
 
       const remove = async (dataset: PerfDatasetItem): Promise<void> => {
-        if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm('删除压测数据集 ' + dataset.name + '？')) return
+        if (!(await qaConfirm('删除压测数据集「' + dataset.name + '」？', { title: '删除压测数据集' }))) return
         setBusy(true)
         setError(null)
         try {
@@ -11650,7 +13028,7 @@ window.__ModuleLoader__.load({
       }
 
       const remove = async (plan: PerfPlanItem): Promise<void> => {
-        if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm('删除压测计划 ' + plan.name + '？')) return
+        if (!(await qaConfirm('删除压测计划「' + plan.name + '」？', { title: '删除压测计划' }))) return
         setBusy(true)
         setError(null)
         try {
@@ -11723,7 +13101,7 @@ window.__ModuleLoader__.load({
             },
             h('form', { id: 'qa-perf-plan-form', className: 'qa-form', onSubmit: submit },
               h('label', null, '计划名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：每日基线压测', required: true })),
-              h('label', null, '压测场景', h('select', { value: scenarioId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setScenarioId(event.target.value) },
+              h('label', null, '压测场景', h(QaSelect, { value: scenarioId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setScenarioId(event.target.value) },
                 h('option', { value: '' }, '选择压测场景'),
                 scenarioItems.map((scenario) => h('option', { key: scenario.id, value: scenario.id }, scenario.id + ' · ' + scenario.name)),
               )),
@@ -11835,18 +13213,25 @@ window.__ModuleLoader__.load({
         { className: 'qa-stack' },
         h(ErrorBanner, { error: aiError ?? scenarios.error ?? runs.error ?? envs.error ?? datasets.error ?? plans.error }),
         h(PageHead, {
-          title: '测试概览',
-          subtitle: '压测概览：执行引擎为内置 HTTP 客户端；服务器数据采集支持 Prometheus 兼容 HTTP 数据源；JMeter/Locust 引擎属 v2 推迟项。',
+          title: '快速开始',
+          subtitle: '快速创建压测场景、配置监控采集或发起性能瓶颈分析，并在下方查看压测概览。',
           actions: [
             h(QaButton, { key: 'new', size: 'sm', variant: 'primary', onClick: () => requestPageAction('perf', 'scenarios', 'perf:new-scenario'), title: '打开新建压测场景' }, '新建场景'),
-            h(QaButton, { key: 'ai', size: 'sm', disabled: aiBusy, onClick: () => { void launchAi() }, title: '新开测试模式会话，让 AI 基于现有压测结果做瓶颈分析' }, aiBusy ? '正在新开会话…' : 'AI 会话'),
+            h(QaButton, { key: 'ai', size: 'sm', disabled: aiBusy, onClick: () => { void launchAi() }, title: '新开测试模式会话并预填压测上下文，确认后分析性能瓶颈' }, aiBusy ? '准备中…' : 'AI 分析瓶颈'),
             h(QaButton, { key: 'datasets', size: 'sm', onClick: () => navigateWorkbench('perf', 'datasets') }, '数据集'),
             h(QaButton, { key: 'plans', size: 'sm', onClick: () => navigateWorkbench('perf', 'plans') }, '计划'),
             h(QaButton, { key: 'refresh', size: 'sm', onClick: refresh, title: '重新拉取场景、数据集、计划、运行与环境' }, '刷新'),
-            h('span', { key: 'engine', className: 'qa-hint' }, '执行引擎：内置 HTTP'),
           ],
         }),
-        aiSessionId ? h('p', { className: 'qa-hint' }, '已新开会话：' + aiSessionId + '（测试模式）。AI 会给出瓶颈假设与下一轮压测建议，不会修改数据。') : null,
+        aiSessionId ? h('p', { className: 'qa-hint' }, '已打开测试模式新会话并预填好压测上下文，确认或补充后即可发送分析。') : null,
+        h(QuickStartGrid, {
+          cards: [
+            { title: '配置压测环境与数据', tag: '准备阶段', desc: '复用测试环境地址并准备参数化数据集，支持绑定 Prometheus 监控采集。', cta: '去配置环境 →', onClick: () => navigateWorkbench('perf', 'environments') },
+            { title: '编排压测场景', tag: 'HTTP 压测', desc: '设置目标接口、并发用户数与持续时长，或进入测试模式生成压测方案。', cta: '新建压测场景 →', onClick: () => requestPageAction('perf', 'scenarios', 'perf:new-scenario') },
+            { title: '发起压测与分析', tag: '瓶颈诊断', desc: '查看吞吐量、P95/P99 与错误率趋势，一键带入测试模式分析瓶颈。', cta: 'AI 分析瓶颈 →', disabled: aiBusy, onClick: () => { void launchAi() } },
+          ],
+        }),
+        h('h2', { className: 'qa-section-heading' }, '测试概览'),
         h(
           'div',
           { className: 'qa-kpis qa-kpis-5' },
@@ -12078,7 +13463,7 @@ window.__ModuleLoader__.load({
       }
 
       const removeCollector = async (item: PerfCollectorItem): Promise<void> => {
-        if (!window.confirm('删除采集器「' + item.name + '」？已保存的面板会一并删除。')) return
+        if (!(await qaConfirm('删除采集器「' + item.name + '」？已保存的面板会一并删除。', { title: '删除数据采集器' }))) return
         setBusy(true)
         setError(null)
         try {
@@ -12242,10 +13627,10 @@ window.__ModuleLoader__.load({
                 'div',
                 { className: 'qa-stack', style: { padding: '12px 16px' } },
                 h('div', { className: 'qa-row', style: { flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' } },
-                  h(Field, { label: '数据源' }, h('select', { className: 'qa-select', value: selected.id, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { setSelectedId(event.target.value); setResult(null) } }, collectors.map((item) => h('option', { key: item.id, value: item.id }, item.id + ' · ' + item.name)))),
-                  h(Field, { label: '时间范围' }, h('select', { className: 'qa-select', value: String(rangeSeconds), onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setRangeSeconds(Number(event.target.value)) },
+                  h(Field, { label: '数据源' }, h(QaSelect, { className: 'qa-select', value: selected.id, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { setSelectedId(event.target.value); setResult(null) } }, collectors.map((item) => h('option', { key: item.id, value: item.id }, item.id + ' · ' + item.name)))),
+                  h(Field, { label: '时间范围' }, h(QaSelect, { className: 'qa-select', value: String(rangeSeconds), onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setRangeSeconds(Number(event.target.value)) },
                     h('option', { value: '900' }, '最近 15 分钟'), h('option', { value: '3600' }, '最近 1 小时'), h('option', { value: '10800' }, '最近 3 小时'))),
-                  h(Field, { label: '步长' }, h('select', { className: 'qa-select', value: String(stepSeconds), onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setStepSeconds(Number(event.target.value)) },
+                  h(Field, { label: '步长' }, h(QaSelect, { className: 'qa-select', value: String(stepSeconds), onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setStepSeconds(Number(event.target.value)) },
                     h('option', { value: '30' }, '30 秒'), h('option', { value: '60' }, '60 秒'), h('option', { value: '300' }, '5 分钟'))),
                 ),
                 h(Field, { label: 'PromQL 表达式' }, h('textarea', { className: 'qa-textarea qa-mono', rows: 3, value: expr, placeholder: '例如：rate(node_network_receive_bytes_total[5m])', onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setExpr(event.target.value) })),
@@ -12413,7 +13798,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
-          h('div', { className: 'qa-hint' }, 'v1.9 支持设备登记与 adb 探测（型号/系统/分辨率/前台应用）；投屏与真机执行依赖 Appium/模拟器，属 v2 推迟项。'),
+          h('div', { className: 'qa-hint' }, '当前支持安卓设备登记与 adb 环境探测；真机投屏与自动执行处于实验阶段。'),
           h(
             'div',
             { className: 'qa-row', style: { gap: 8 } },
@@ -12439,7 +13824,7 @@ window.__ModuleLoader__.load({
               ),
               h('p', { className: 'qa-hint', style: { padding: '0 16px' } }, detect.adb.available
                 ? (detected.length === 0 ? '已找到 adb，但没有已连接且授权调试的设备。连接设备并开启 USB 调试后可再次检查。' : '检测到 ' + detected.length + ' 台设备；点「登记为资产」可把设备写入工作台。')
-                : (detect.hint ?? '未找到 adb：真机执行需要 Android SDK platform-tools（v2）。')),
+                : (detect.hint ?? '未检测到本机 adb，请先安装 Android SDK platform-tools。')),
               detect.error ? h('p', { className: 'qa-error', style: { padding: '0 16px' } }, detect.error) : null,
               detected.length === 0
                 ? null
@@ -12475,10 +13860,10 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'qa-kv' }, h('span', null, '来源'), h('span', null, item.source === 'adb' ? 'adb 探测' : '手动登记')),
                   item.note ? h('div', { className: 'qa-hint' }, item.note) : null,
                   h('div', { className: 'qa-row', style: { justifyContent: 'space-between' } },
-                    h('select', { className: 'qa-select', value: item.status, 'aria-label': '设置 ' + item.id + ' 状态', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => patchStatus(item.id, event.target.value) },
+                    h(QaSelect, { className: 'qa-select', value: item.status, 'aria-label': '设置 ' + item.id + ' 状态', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => patchStatus(item.id, event.target.value) },
                       Object.keys(DEVICE_STATUS_LABEL).map((status) => h('option', { key: status, value: status }, DEVICE_STATUS_LABEL[status])),
                     ),
-                    h(QaButton, { size: 'sm', disabled: true, title: '投屏与真机执行依赖 Appium（v2 推迟项）' }, '在工作台使用'),
+                    h(QaButton, { size: 'sm', disabled: true, title: '真机投屏与操作工作台处于实验阶段' }, '在工作台使用'),
                   ),
                   h('div', { className: 'qa-row', style: { justifyContent: 'space-between' } },
                     h('span', { className: 'qa-hint' }, '更新 ' + nowText(item.meta.updatedAt)),
@@ -12489,7 +13874,7 @@ window.__ModuleLoader__.load({
         showForm
           ? h(QaModal, {
               title: '登记设备',
-              description: '登记后可手动维护状态；真机执行与投屏在 v2 外部依赖就绪后接入。',
+              description: '登记设备后可统一管理状态；真机投屏与自动执行目前处于实验阶段。',
               onClose: () => setShowForm(false),
               footer: h('div', { className: 'qa-row', style: { justifyContent: 'flex-end' } },
                 h(QaButton, { onClick: () => setShowForm(false) }, '取消'),
@@ -12498,7 +13883,7 @@ window.__ModuleLoader__.load({
             },
             h('form', { id: 'qa-device-form', className: 'qa-form', onSubmit: submit },
               h('label', null, '设备名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：Pixel 7 模拟器', required: true })),
-              h('label', null, '平台', h('select', { value: platform, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPlatform(event.target.value) }, h('option', { value: 'android' }, 'Android'), h('option', { value: 'ios' }, 'iOS'))),
+              h('label', null, '平台', h(QaSelect, { value: platform, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPlatform(event.target.value) }, h('option', { value: 'android' }, 'Android'), h('option', { value: 'ios' }, 'iOS'))),
               h('label', null, '序列号/地址', h('input', { value: serial, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setSerial(event.target.value), placeholder: '可选，例如 emulator-5554' })),
               h('label', null, '备注', h('input', { value: note, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setNote(event.target.value), placeholder: '可选' })),
             ),
@@ -12564,7 +13949,7 @@ window.__ModuleLoader__.load({
       }
 
       const remove = async (item: AppScriptItem): Promise<void> => {
-        if (!window.confirm(`删除 APP 脚本「${item.name}」？`)) return
+        if (!(await qaConfirm(`删除 APP 脚本「${item.name}」？`, { title: '删除 APP 脚本' }))) return
         try {
           await call(`/qa/api/appscripts/${item.id}`, { method: 'DELETE' })
           list.reload()
@@ -12580,7 +13965,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'qa-row', style: { justifyContent: 'space-between' } },
-          h('p', { className: 'qa-hint' }, 'v1.9 只做 Appium / WebdriverIO 脚本资产登记与编辑；真机执行在 v2 接入（需要 adb + 模拟器/真机）。'),
+          h('p', { className: 'qa-hint' }, '支持登记与编辑移动端脚本资产；真机自动执行目前处于实验阶段。'),
           h(
             'div',
             { className: 'qa-table-actions' },
@@ -12623,7 +14008,7 @@ window.__ModuleLoader__.load({
                           { className: 'qa-table-actions' },
                           h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => setViewing(item) }, '查看脚本'),
                           h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => startEdit(item) }, '编辑'),
-                          h('button', { type: 'button', className: 'qa-btn qa-btn-sm', title: 'v1.9 暂不支持执行（需要 adb + Appium 环境）', disabled: true }, '执行（v2）'),
+                          h('button', { type: 'button', className: 'qa-btn qa-btn-sm', title: '真机自动执行处于实验阶段', disabled: true }, '执行（实验性）'),
                           h('button', { type: 'button', className: 'qa-btn qa-btn-sm qa-btn-danger', onClick: () => { void remove(item) } }, '删除'),
                         ),
                       ),
@@ -12637,14 +14022,14 @@ window.__ModuleLoader__.load({
               QaModal,
               {
                 title: editing ? `编辑 ${editing}` : '新建 APP 自动化用例',
-                description: '脚本资产只登记内容不执行；真机执行依赖 adb 与 Appium，属 v2 推迟项。',
+                description: '用于沉淀和管理移动端脚本资产；真机自动执行处于实验阶段。',
                 onClose: () => setFormOpen(false),
               },
               h(
                 'form',
                 { className: 'qa-form', onSubmit: (event: React.FormEvent) => { void save(event) } },
                 h('label', null, '名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如 登录流程冒烟', required: true })),
-                h('label', null, '平台', h('select', { value: platform, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPlatform(event.target.value) }, h('option', { value: 'android' }, 'Android'), h('option', { value: 'ios' }, 'iOS'))),
+                h('label', null, '平台', h(QaSelect, { value: platform, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPlatform(event.target.value) }, h('option', { value: 'android' }, 'Android'), h('option', { value: 'ios' }, 'iOS'))),
                 h('label', null, '说明（可选）', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '这个脚本覆盖什么场景' })),
                 h('label', null, '脚本内容（Appium / WebdriverIO，TS/JS）', h('textarea', { value: source, rows: 10, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSource(event.target.value), placeholder: '// 例如：await driver.$("~login").click()' })),
                 h(
@@ -12730,7 +14115,7 @@ window.__ModuleLoader__.load({
       }
 
       const remove = async (item: AppFlowItem): Promise<void> => {
-        if (!window.confirm(`删除 APP 公共流程「${item.name}」？`)) return
+        if (!(await qaConfirm(`删除 APP 公共流程「${item.name}」？`, { title: '删除公共流程' }))) return
         try {
           await call('/qa/api/appflows/' + item.id, { method: 'DELETE' })
           list.reload()
@@ -12808,7 +14193,7 @@ window.__ModuleLoader__.load({
               QaModal,
               {
                 title: editing ? `编辑 ${editing}` : '新建 APP 公共流程',
-                description: '公共流程只登记可复用的步骤片段；真机执行依赖 Appium（v2）。',
+                description: '用于沉淀可复用的移动端步骤片段；真机执行目前处于实验阶段。',
                 onClose: () => setFormOpen(false),
               },
               h(
@@ -12955,7 +14340,7 @@ window.__ModuleLoader__.load({
                             { className: 'qa-table-actions' },
                             h(QaButton, { size: 'sm', onClick: () => setViewing(item) }, '查看'),
                             h(QaButton, { size: 'sm', onClick: () => startEdit(item) }, '编辑'),
-                            h(QaButton, { size: 'sm', disabled: true, title: 'APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）' }, '执行（v2）'),
+                            h(QaButton, { size: 'sm', disabled: true, title: 'APP 串行套件自动执行处于实验阶段' }, '执行（实验性）'),
                           ),
                         ),
                       ),
@@ -13075,7 +14460,7 @@ window.__ModuleLoader__.load({
                       h('td', { className: 'qa-ellipsis', title: item.suite.name }, item.suite.name),
                       h('td', { className: 'qa-mono' }, item.missing > 0 ? `${item.total}（缺失 ${item.missing}）` : String(item.total)),
                       h('td', { className: 'qa-mono' }, String(onlineDevices)),
-                      h('td', null, h('span', { className: 'qa-badge qa-badge-draft', title: '真机批量执行依赖 Appium（v2 推迟项）' }, '待接入 Appium（v2）')),
+                      h('td', null, h('span', { className: 'qa-exp-badge', title: '真机批量回归处于实验阶段' }, '实验性')),
                       h('td', null, h('div', { className: 'qa-table-actions' }, h(QaNavButton, { size: 'sm', moduleId: 'app', pageId: 'serial-suites' }, '查看套件'))),
                     ),
                   ),
@@ -13139,7 +14524,7 @@ window.__ModuleLoader__.load({
                     h('td', { className: 'qa-ellipsis', title: script.name }, script.name),
                     h('td', null, script.platform === 'ios' ? 'iOS' : 'Android'),
                     h('td', { className: 'qa-hint' }, inSuites.join('、') || '—'),
-                    h('td', null, h('span', { className: 'qa-badge qa-badge-draft', title: 'APP 执行依赖 Appium（v2 推迟项）' }, '未执行（v2）')),
+                    h('td', null, h('span', { className: 'qa-exp-badge', title: '真机执行处于实验阶段' }, '实验性')),
                   )
                 })),
               ),
@@ -13204,7 +14589,7 @@ window.__ModuleLoader__.load({
                 )),
               ),
         ),
-        h('p', { className: 'qa-hint' }, '功能覆盖＝脚本资产被套件编排的比例；页面/控件级执行覆盖需要 APP 执行链路（Appium）与页面结构采集，属 v2 推迟项。'),
+        h('p', { className: 'qa-hint' }, '当前展示脚本资产被套件编排的比例；真机控件级覆盖统计处于实验阶段。'),
       )
     }
 
@@ -13252,8 +14637,8 @@ window.__ModuleLoader__.load({
         { className: 'qa-stack' },
         h(ErrorBanner, { error: scripts.error ?? runs.error ?? envs.error }),
         h(PageHead, {
-          title: '测试概览',
-          subtitle: 'Web 自动化由 Playwright 执行：脚本回放留存截图与 trace 证据；时间范围影响执行次数、通过率与趋势。',
+          title: '快速开始',
+          subtitle: '快速编写或生成 Web 自动化脚本，并在下方查看近期回放趋势与通过率。',
           actions: [
             h(QaSeg, {
               key: 'range',
@@ -13265,7 +14650,7 @@ window.__ModuleLoader__.load({
               ],
               onChange: (value: string) => setRangeDays(Number(value)),
             }),
-            h('select', {
+            h(QaSelect, {
               key: 'env',
               className: 'qa-select',
               value: envFilter,
@@ -13276,13 +14661,21 @@ window.__ModuleLoader__.load({
             h(QaButton, { key: 'new', size: 'sm', variant: 'primary', onClick: () => requestPageAction('web', 'cases', 'web:new-script'), title: '打开新建 Web 自动化脚本' }, '新建用例'),
           ],
         }),
+        h(QuickStartGrid, {
+          cards: [
+            { title: '配置 Web 环境', tag: '环境管理', desc: '维护测试站点地址、登录态与浏览器启动参数，供所有脚本复用。', cta: '去配置环境 →', onClick: () => navigateWorkbench('web', 'env') },
+            { title: '编写或生成脚本', tag: '测试模式', desc: '编写 Playwright 页面脚本，或在测试模式按自然语言生成脚本草稿。', cta: '新建脚本 →', onClick: () => requestPageAction('web', 'cases', 'web:new-script') },
+            { title: '回放与查看报告', tag: '执行证据', desc: '执行脚本并留存截图、trace 与失败原因，支持一键流转缺陷。', cta: '查看报告 →', onClick: () => navigateWorkbench('web', 'report') },
+          ],
+        }),
+        h('h2', { className: 'qa-section-heading' }, '测试概览'),
         h(
           'div',
           { className: 'qa-grid' },
           h(StatCard, { label: '自动化用例', value: scriptItems.length, hint: 'Playwright 脚本资产（可执行回放）' }),
           h(StatCard, { label: '回放执行', value: settled.length, hint: '最近 ' + rangeDays + ' 天已判定运行' }),
           h(StatCard, { label: '回放通过率', value: passRate, hint: settled.length > 0 ? passed + ' 次通过 / ' + settled.length + ' 次已判定' : '暂无执行记录' }),
-          h(StatCard, { label: '探索测试点', value: '—', hint: 'AI 探索测试属 v2 能力，接入后统计' }),
+          h(StatCard, { label: '探索测试点', value: '—', hint: '视觉探索测试（实验性）' }),
         ),
         h(
           'div',
@@ -13390,13 +14783,13 @@ window.__ModuleLoader__.load({
         { className: 'qa-stack' },
         h(
           'div',
-          { className: 'qa-panel qa-planned', 'aria-label': props.title + '（规划中）' },
-          h('div', { className: 'qa-planned-head' }, h('span', { className: 'qa-badge qa-badge-draft' }, '规划中'), h('span', { className: 'qa-planned-kicker' }, props.title + ' · 尚未实现')),
+          { className: 'qa-panel qa-planned', 'aria-label': props.title + '（实验性）' },
+          h('div', { className: 'qa-planned-head' }, h('span', { className: 'qa-exp-badge' }, '实验性'), h('span', { className: 'qa-planned-kicker' }, props.title + ' · 实验阶段')),
           h('p', { className: 'qa-planned-reason' }, props.reason),
           h(
             'div',
             { className: 'qa-planned-now' },
-            h('strong', null, '当前版本可直接使用'),
+            h('strong', null, '当前可以直接使用的能力'),
             h('ul', null, props.now.map((line, index) => h('li', { key: index }, line))),
           ),
           props.links && props.links.length > 0
@@ -13408,7 +14801,7 @@ window.__ModuleLoader__.load({
                 ),
               )
             : null,
-          h('p', { className: 'qa-hint' }, '该页面的推迟原因与后续计划登记在 docs/product/roadmap.md；外部依赖就绪后再评估实现，不做无法操作的假入口。'),
+          h('p', { className: 'qa-hint' }, '该能力依赖外部执行环境，当前处于实验阶段，建议优先使用上方已就绪的功能。'),
         ),
       )
     }
@@ -13486,7 +14879,7 @@ window.__ModuleLoader__.load({
       }
 
       async function remove(flow: WebFlowItem): Promise<void> {
-        if (!window.confirm(`删除公共流程「${flow.name}」？`)) return
+        if (!(await qaConfirm(`删除公共流程「${flow.name}」？`, { title: '删除公共流程' }))) return
         try {
           await call(`/qa/api/weflows/${flow.id}`, { method: 'DELETE' })
           list.reload()
@@ -13646,7 +15039,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'qa-toolbar-actions' },
-            h('select', { className: 'qa-select', value: runEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setRunEnv(e.target.value), 'aria-label': '批量执行环境' },
+            h(QaSelect, { className: 'qa-select', value: runEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setRunEnv(e.target.value), 'aria-label': '批量执行环境' },
               h('option', { value: '' }, envItems.length > 0 ? '选择执行环境' : '无可用环境'),
               ...envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} · ${env.name}`)),
             ),
@@ -13803,7 +15196,7 @@ window.__ModuleLoader__.load({
                   h(
                     'div',
                     { key: item.id, className: 'qa-panel' },
-                    h('div', { className: 'qa-row', style: { justifyContent: 'space-between' } }, h('strong', null, `${item.id} ${item.title}`), h('button', { className: 'qa-btn', onClick: () => { if (window.confirm('删除经验 ' + item.id + '？删除后不可恢复。')) void remove(item.id) } }, '删除')),
+                    h('div', { className: 'qa-row', style: { justifyContent: 'space-between' } }, h('strong', null, `${item.id} ${item.title}`), h('button', { className: 'qa-btn qa-btn-danger qa-btn-sm', onClick: () => { void qaConfirm('删除经验 ' + item.id + '？删除后不可恢复。', { title: '删除经验沉淀' }).then((ok) => { if (ok) void remove(item.id) }) } }, '删除')),
                     item.tags.length > 0 ? h('div', { className: 'qa-hint' }, item.tags.join(' · ')) : null,
                     item.content ? h('pre', { className: 'qa-doc-editor' }, item.content) : null,
                     h('div', { className: 'qa-hint' }, '更新于 ' + nowText(item.meta.updatedAt)),
@@ -14058,14 +15451,14 @@ window.__ModuleLoader__.load({
                 onChange: (next: string) => setTab(next === 'cases' ? 'cases' : 'matrix'),
               }),
               h(
-                'select',
+                QaSelect,
                 { className: 'qa-select', value: moduleFilter, 'aria-label': '按功能模块筛选', style: { width: 210 }, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setModuleFilter(event.target.value) },
                 h('option', { value: '' }, '全部模块'),
                 moduleList.map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)),
               ),
               tab === 'matrix'
                 ? h(
-                    'select',
+                    QaSelect,
                     { className: 'qa-select', value: stateFilter, 'aria-label': '按追溯状态筛选', style: { width: 170 }, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setStateFilter(event.target.value) },
                     h('option', { value: '' }, '全部追溯状态'),
                     h('option', { value: 'complete' }, '完整'),
@@ -14716,9 +16109,9 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'qa-row', style: { gap: 8, alignItems: 'center' } },
-              h('select', { value: kindFilter, 'aria-label': '按类型筛选', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setKindFilter(event.target.value) }, h('option', { value: '' }, '全部类型'), kinds.map((kind) => h('option', { key: kind, value: kind }, kind))),
+              h(QaSelect, { value: kindFilter, 'aria-label': '按类型筛选', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setKindFilter(event.target.value) }, h('option', { value: '' }, '全部类型'), kinds.map((kind) => h('option', { key: kind, value: kind }, kind))),
               h(
-                'select',
+                QaSelect,
                 { value: moduleFilter, 'aria-label': '按模块筛选', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setModuleFilter(event.target.value) },
                 h('option', { value: '' }, '全部模块'),
                 h('option', { value: 'none' }, '未关联模块'),
@@ -14753,7 +16146,129 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** APP 自动化「快速开始」：新手引导 + 资产概览。 */
+    function AppQuickstartPage(): JSX.Element {
+      const devices = useLoad<{ items: Array<{ id: string }> }>(() => call('/qa/api/devices'), [])
+      const scripts = useLoad<{ items: Array<{ id: string }> }>(() => call('/qa/api/appscripts'), [])
+      const flows = useLoad<{ items: Array<{ id: string }> }>(() => call('/qa/api/appflows'), [])
+      const suites = useLoad<{ items: Array<{ id: string }> }>(() => call('/qa/api/suites'), [])
+      const refresh = (): void => {
+        devices.reload()
+        scripts.reload()
+        flows.reload()
+        suites.reload()
+      }
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: devices.error ?? scripts.error ?? flows.error }),
+        h(PageHead, {
+          title: '快速开始',
+          subtitle: '管理移动端设备与脚本资产，在下方查看当前 APP 测试资产概览。',
+          actions: [
+            h(QaButton, { key: 'refresh', size: 'sm', onClick: refresh }, '刷新'),
+            h(QaButton, { key: 'new', size: 'sm', variant: 'primary', onClick: () => navigateWorkbench('app', 'devices') }, '登记设备'),
+          ],
+        }),
+        h(QuickStartGrid, {
+          cards: [
+            { title: '探测与登记设备', tag: '设备管理', desc: '检测本机 adb 环境并登记安卓设备型号、分辨率与状态。', cta: '去设备管理 →', onClick: () => navigateWorkbench('app', 'devices') },
+            { title: '编排用例与流程', tag: '脚本资产', desc: '维护移动端自动化脚本并将高频登录/初始化抽成公共流程。', cta: '进入自动化用例 →', onClick: () => navigateWorkbench('app', 'cases') },
+            { title: '测试模式规划回归', tag: '测试模式', desc: '携带设备与脚本上下文进入测试模式，协助完善移动端回归场景。', cta: '打开测试模式 →', onClick: () => { void startTestModeAiTask({ title: '梳理 APP 测试场景与用例', skill: 'qa-requirement-design', instruction: '请协助我梳理移动端核心业务路径、异常弱网/权限场景与测试点草稿。', context: `- 已登记设备：${devices.data?.items.length ?? 0}\n- APP 脚本：${scripts.data?.items.length ?? 0}` }) } },
+          ],
+        }),
+        h('h2', { className: 'qa-section-heading' }, '测试概览'),
+        h(
+          'div',
+          { className: 'qa-grid' },
+          h(StatCard, { label: '已登记设备', value: devices.data?.items.length ?? 0, hint: '安卓设备清单与连接状态' }),
+          h(StatCard, { label: 'APP 脚本资产', value: scripts.data?.items.length ?? 0, hint: '已登记的移动端自动化脚本' }),
+          h(StatCard, { label: '公共流程', value: flows.data?.items.length ?? 0, hint: '可复用的移动端步骤片段' }),
+          h(StatCard, { label: '关联套件', value: suites.data?.items.length ?? 0, hint: '工作台已创建的测试套件总数' }),
+        ),
+      )
+    }
+
+    /** 数据库测试「快速开始」：新手引导 + 连接与模板概览。 */
+    function DbQuickstartPage(): JSX.Element {
+      const conns = useLoad<{ items: Array<{ id: string; name: string }> }>(() => call('/qa/api/db/connections'), [])
+      const snippets = useLoad<{ items: Array<{ id: string }> }>(() => call('/qa/api/sqlsnippets'), [])
+      const refresh = (): void => {
+        conns.reload()
+        snippets.reload()
+      }
+      const firstConn = conns.data?.items[0] ?? null
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: conns.error ?? snippets.error }),
+        h(PageHead, {
+          title: '快速开始',
+          subtitle: '连接本机数据库、查看表结构或用自然语言生成只读 SQL，下方展示当前数据资产概览。',
+          actions: [
+            h(QaButton, { key: 'refresh', size: 'sm', onClick: refresh }, '刷新'),
+            h(QaButton, { key: 'ai', size: 'sm', onClick: () => { void startTestModeAiTask(buildDbSqlAiTask(firstConn, '')) } }, 'AI 生成 SQL'),
+            h(QaButton, { key: 'new', size: 'sm', variant: 'primary', onClick: () => navigateWorkbench('db', 'connections') }, '新建连接'),
+          ],
+        }),
+        h(QuickStartGrid, {
+          cards: [
+            { title: '新建数据库连接', tag: '多引擎支持', desc: '按测试环境配置 MySQL / PostgreSQL / SQLite 连接并测试连通性。', cta: '去配置连接 →', onClick: () => navigateWorkbench('db', 'connections') },
+            { title: '浏览表结构与数据', tag: '数据库客户端', desc: '查看全部数据表、字段定义与实时表数据，支持按字段筛选与分页。', cta: '打开表结构 →', onClick: () => navigateWorkbench('db', 'schema') },
+            { title: '执行 SQL 与沉淀模板', tag: 'AI 辅助', desc: '运行只读 SQL 或用自然语言生成查询，常用语句一键另存为公共 SQL。', cta: '进入 SQL 查询 →', onClick: () => navigateWorkbench('db', 'sql-query') },
+          ],
+        }),
+        h('h2', { className: 'qa-section-heading' }, '测试概览'),
+        h(
+          'div',
+          { className: 'qa-grid' },
+          h(StatCard, { label: '数据库连接', value: conns.data?.items.length ?? 0, hint: '当前可用的只读数据库连接数' }),
+          h(StatCard, { label: '公共 SQL 模板', value: snippets.data?.items.length ?? 0, hint: '已沉淀的可复用查询与校验模板' }),
+        ),
+      )
+    }
+
+    /** 缺陷管理「快速开始」：新手引导 + 缺陷状态概览。 */
+    function DefectQuickstartPage(): JSX.Element {
+      const defects = useLoad<{ items: Array<{ id: string; status: string; severity?: string }> }>(() => call('/qa/api/defects'), [])
+      const items = defects.data?.items ?? []
+      const openCount = items.filter((d) => d.status === 'open').length
+      const progressCount = items.filter((d) => d.status === 'in_progress').length
+      const doneCount = items.filter((d) => d.status === 'resolved' || d.status === 'closed').length
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: defects.error }),
+        h(PageHead, {
+          title: '快速开始',
+          subtitle: '快速登记缺陷、从失败记录排查提单，或在下方查看当前缺陷处理进度。',
+          actions: [
+            h(QaButton, { key: 'refresh', size: 'sm', onClick: () => defects.reload() }, '刷新'),
+            h(QaButton, { key: 'list', size: 'sm', variant: 'primary', onClick: () => navigateWorkbench('defect', 'defects') }, '查看缺陷列表'),
+          ],
+        }),
+        h(QuickStartGrid, {
+          cards: [
+            { title: '登记或转提缺陷', tag: '缺陷列表', desc: '手工登记缺陷或从失败运行详情一键提单，支持列表与看板视图。', cta: '进入缺陷列表 →', onClick: () => navigateWorkbench('defect', 'defects') },
+            { title: '跟踪修复与复测闭环', tag: '测试模式', desc: '追踪状态流转并结合测试模式分析高风险模块与待回归清单。', cta: 'AI 分析缺陷 →', onClick: () => { void startTestModeAiTask({ title: '汇总与分析当前缺陷', skill: 'qa-failure-triage', instruction: '请调用 qa_list_defects 查看当前未关闭缺陷，按严重程度与模块梳理优先处理建议。', context: `- 缺陷总数：${items.length}\n- 待处理：${openCount}\n- 处理中：${progressCount}` }) } },
+          ],
+        }),
+        h('h2', { className: 'qa-section-heading' }, '测试概览'),
+        h(
+          'div',
+          { className: 'qa-grid' },
+          h(StatCard, { label: '缺陷总数', value: items.length, hint: '当前项目累计登记的缺陷' }),
+          h(StatCard, { label: '待处理', value: openCount, hint: '等待定位与认领的缺陷' }),
+          h(StatCard, { label: '处理中', value: progressCount, hint: '正在修复或验证中的缺陷' }),
+          h(StatCard, { label: '已解决 / 关闭', value: doneCount, hint: '已完成修复并关闭的缺陷' }),
+        ),
+      )
+    }
+
     const PAGE_RENDERERS: Record<string, () => JSX.Element> = {
+      'app:quickstart': AppQuickstartPage,
+      'db:quickstart': DbQuickstartPage,
+      'defect:quickstart': DefectQuickstartPage,
       'testsuite:overview': OverviewTab,
       'testsuite:docs': DocsTab,
       'testsuite:testpoints': TestPointsTab,
@@ -14834,7 +16349,7 @@ window.__ModuleLoader__.load({
       'perf:plans': PerfPlansPage,
     }
 
-    /** 设置页：顶部菜单与左侧子菜单开关，修改即 PATCH /qa/api/settings。 */
+    /** 系统设置「测试工作台」：父子级树状折叠列表，父菜单批量控制子菜单，操作子菜单不影响父菜单。 */
     function WorkbenchSettingsPage(props: {
       t: (key: string) => string
       settings: WorkspaceSettingsData
@@ -14845,169 +16360,210 @@ window.__ModuleLoader__.load({
     }): JSX.Element {
       const t = props.t
       const [query, setQuery] = useState('')
+      const [expanded, setExpanded] = useState<Record<string, boolean>>(() => ({ testsuite: true, api: true }))
       const health = useLoad<{ version?: string }>(() => call('/qa/api/health'), [])
-      const versionText = health.data?.version ? `插件版本 ${health.data.version}` : '插件版本 —'
-      const moduleRows = MODULES.filter((item) => !item.settings).map((item) => {
-        const locked = item.id === 'testsuite' || item.id === 'api'
-        const on = locked ? true : props.settings.modules[moduleHostKey(item.id)] === true
-        return h(
-          'div',
-          { key: item.id, className: 'qa-settings-row' },
-          h(
-            'div',
-            { className: 'qa-settings-label' },
-            h('span', { className: 'qa-settings-name' }, t(item.labelKey)),
-            h('span', { className: 'qa-settings-hint' }, locked ? '默认开启，不可关闭' : on ? '顶部菜单中显示' : '顶部菜单中隐藏'),
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              role: 'switch',
-              'aria-checked': on,
-              'aria-label': t(item.labelKey),
-              className: `qa-switch${on ? ' qa-switch-on' : ''}`,
-              disabled: locked,
-              onClick: () => props.onToggleModule(item.id),
-            },
-            h('span', { className: 'qa-switch-thumb' }),
-          ),
-        )
-      })
+      const versionText = health.data?.version ? `v${health.data.version}` : ''
       const keyword = query.trim().toLowerCase()
-      const groups = MODULES.filter((item) => !item.settings).map((item) => {
-        const allPages = item.groups.reduce<WorkbenchPageDef[]>((all, group) => all.concat(group.items), [])
-        const pages = keyword
-          ? allPages.filter((page) => `${t(page.labelKey)} ${page.id} ${t(item.labelKey)}`.toLowerCase().includes(keyword))
-          : allPages
-        return { module: item, pages }
-      })
-      const visibleGroups = keyword ? groups.filter((group) => group.pages.length > 0) : groups
-      const matchedCount = visibleGroups.reduce((total, group) => total + group.pages.length, 0)
-      const submenuSections = visibleGroups.map(({ module: item, pages }) =>
-        h(
-          'div',
-          { key: item.id, className: 'qa-settings-group' },
-          h('div', { className: 'qa-settings-group-head' }, t(item.labelKey)),
-          pages.map((page) => {
-            const on = submenuVisible(props.settings, item.id, page.id)
-            return h(
-              'div',
-              { key: page.id, className: 'qa-settings-row' },
-              h('div', { className: 'qa-settings-label' }, h('span', { className: 'qa-settings-name' }, t(page.labelKey))),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  role: 'switch',
-                  'aria-checked': on,
-                  'aria-label': `${t(item.labelKey)} / ${t(page.labelKey)}`,
-                  className: `qa-switch${on ? ' qa-switch-on' : ''}`,
-                  onClick: () => props.onToggleSubmenu(item.id, page.id),
-                },
-                h('span', { className: 'qa-switch-thumb' }),
-              ),
-            )
-          }),
-        ),
-      )
+      const toggleExpand = (moduleId: string): void => {
+        setExpanded((prev) => ({ ...prev, [moduleId]: !prev[moduleId] }))
+      }
+      const treeModules = MODULES.filter((item) => !item.settings)
+        .map((item) => {
+          const allPages = item.groups.reduce<WorkbenchPageDef[]>((all, group) => all.concat(group.items), [])
+          const matchedPages = keyword
+            ? allPages.filter((page) => `${t(page.labelKey)} ${page.id} ${t(item.labelKey)}`.toLowerCase().includes(keyword))
+            : allPages
+          const moduleMatches = keyword ? t(item.labelKey).toLowerCase().includes(keyword) : true
+          return { module: item, allPages, pages: moduleMatches && keyword ? allPages : matchedPages }
+        })
+        .filter((entry) => !keyword || entry.pages.length > 0)
+
       return h(
         'div',
-        { className: 'qa-stack', style: { maxWidth: 960, width: '100%', margin: '0 auto' } },
+        { className: 'qa-stack qa-tree-wrap' },
         h(ErrorBanner, { error: props.error }),
-        props.flash ? h('div', { className: 'qa-success', style: { padding: '6px 12px', fontSize: 13 } }, props.flash) : null,
         h(
           'div',
-          { className: 'qa-panel' },
+          { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
           h(
             'div',
-            { className: 'qa-panel-head' },
-            h('h3', null, '顶部菜单'),
-            h('span', { className: 'qa-hint' }, `${versionText} · 「项目测试管理」「接口自动化测试」默认开启，不可关闭`),
+            { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+            h('span', { style: { fontSize: 15, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, '测试工作台'),
+            versionText ? h('span', { className: 'qa-badge qa-badge-deprecated' }, versionText) : null,
+            h('span', { className: 'qa-exp-badge' }, '实验性'),
           ),
-          h('div', { className: 'qa-settings-rows' }, moduleRows),
+          props.flash ? h('span', { className: 'qa-success', style: { padding: '2px 8px', fontSize: 12 } }, props.flash) : null,
         ),
-        h(
-          'div',
-          { className: 'qa-panel' },
-          h(
-            'div',
-            { className: 'qa-panel-head' },
-            h('h3', null, '左侧子菜单'),
-            h('span', { className: 'qa-hint' }, keyword ? `筛选出 ${matchedCount} 个 · 共 60 个` : '按模块分组，默认全部显示'),
-          ),
-          h(
-            'div',
-            { className: 'qa-row', style: { padding: '0 0 8px' } },
-            h('input', {
-              className: 'qa-input',
-              placeholder: '搜索子菜单名称（例如：接口、报告、缺陷）',
-              value: query,
-              onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
-              style: { width: '100%', maxWidth: 420 },
-            }),
-          ),
-          keyword && visibleGroups.length === 0
-            ? h(Empty, {
-                text: '没有匹配的子菜单名称',
-                hint: '换个关键词试试，例如「接口」「报告」「缺陷」；清空搜索框可查看全部子菜单。',
-                action: h(QaButton, { onClick: () => setQuery('') }, '清空搜索'),
-              })
-            : h('div', null, submenuSections),
-        ),
+        h('p', { className: 'qa-hint', style: { margin: 0 } }, '管理顶部模块与左侧子菜单的显示开关。开启或关闭父模块会批量同步其下全部子菜单；单独调整子菜单不影响父模块状态。'),
+        h('input', {
+          className: 'qa-input',
+          placeholder: '搜索模块或子菜单名称（如：接口、报告、缺陷）',
+          value: query,
+          onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
+          style: { width: '100%' },
+        }),
+        treeModules.length === 0
+          ? h(Empty, {
+              text: '没有匹配的菜单项',
+              hint: '换个关键词试试，或清空搜索查看全部模块与子菜单。',
+              action: h(QaButton, { onClick: () => setQuery('') }, '清空搜索'),
+            })
+          : h(
+              'div',
+              { className: 'qa-tree-card' },
+              treeModules.map(({ module: item, allPages, pages }) => {
+                const locked = item.id === 'testsuite'
+                const enabledCount = allPages.filter((page) => submenuVisible(props.settings, item.id, page.id)).length
+                const parentOn = locked ? true : props.settings.modules[moduleHostKey(item.id)] === true
+                const isOpen = Boolean(keyword) || Boolean(expanded[item.id])
+                return h(
+                  React.Fragment,
+                  { key: item.id },
+                  h(
+                    'div',
+                    { className: 'qa-tree-parent' },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'qa-tree-parent-btn',
+                        onClick: () => toggleExpand(item.id),
+                        'aria-expanded': isOpen,
+                      },
+                      h(
+                        'svg',
+                        {
+                          width: 14,
+                          height: 14,
+                          viewBox: '0 0 16 16',
+                          fill: 'none',
+                          style: { flex: '0 0 auto', color: 'var(--dsw-alias-label-secondary,#70696b)', transform: isOpen ? 'rotate(0deg)' : 'rotate(-90deg)', transition: 'transform .14s ease' },
+                          'aria-hidden': 'true',
+                        },
+                        h('path', { d: 'M4.5 6.5L8 10L11.5 6.5', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+                      ),
+                      h('span', null, t(item.labelKey)),
+                      locked ? h('span', { className: 'qa-core-pill' }, '核心基础') : null,
+                      h('span', { className: 'qa-tree-parent-meta' }, `${enabledCount}/${allPages.length} 项开启`),
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        role: 'switch',
+                        'aria-checked': parentOn,
+                        'aria-label': t(item.labelKey),
+                        disabled: locked,
+                        className: `qa-switch${parentOn ? ' qa-switch-on' : ''}`,
+                        title: locked ? '核心基础功能，不可关闭' : '开启/关闭该模块并同步其下全部子菜单',
+                        onClick: () => { if (!locked) props.onToggleModule(item.id) },
+                      },
+                      h('span', { className: 'qa-switch-thumb' }),
+                    ),
+                  ),
+                  isOpen
+                    ? h(
+                        'div',
+                        { className: 'qa-tree-children' },
+                        pages.map((page) => {
+                          const on = submenuVisible(props.settings, item.id, page.id)
+                          return h(
+                            'div',
+                            { key: page.id, className: 'qa-tree-child' },
+                            h('span', null, t(page.labelKey)),
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                role: 'switch',
+                                'aria-checked': on,
+                                'aria-label': `${t(item.labelKey)} / ${t(page.labelKey)}`,
+                                className: `qa-switch${on ? ' qa-switch-on' : ''}`,
+                                onClick: () => props.onToggleSubmenu(item.id, page.id),
+                              },
+                              h('span', { className: 'qa-switch-thumb' }),
+                            ),
+                          )
+                        }),
+                      )
+                    : null,
+                )
+              }),
+            ),
       )
     }
 
-    /** 主面板：单一工作台入口，顶部菜单 + 模块标题区 + 左侧子菜单 + 内容区。 */
-    /** 内嵌 AI 助手：调用宿主当前默认模型，只读问答，不直接改数据。 */
-    function AiDrawer(props: { t: (key: string) => string }): JSX.Element {
-      const [open, setOpen] = useState(false)
-      const [prompt, setPrompt] = useState('')
-      const [answer, setAnswer] = useState('')
-      const [model, setModel] = useState('')
-      const [busy, setBusy] = useState(false)
-      const [error, setError] = useState<string | null>(null)
-      const ask = async (): Promise<void> => {
-        if (!prompt.trim()) return
-        setBusy(true)
-        setError(null)
-        setAnswer('')
+    /** DSH 系统设置「测试工作台」挂载入口：独立加载并实时与主面板同步。 */
+    function SystemSettingsSection(props: { t: (key: string) => string }): JSX.Element {
+      const [snap, setSnap] = useState(sharedSettingsSnap)
+      const query = useLoad<{ settings: WorkspaceSettingsData }>(() => call('/qa/api/settings'), [])
+      useEffect(() => {
+        if (query.data?.settings) {
+          publishSharedSettings({ data: normalizeSettings(query.data.settings), error: null })
+        }
+      }, [query.data])
+      useEffect(() => {
+        if (query.error) publishSharedSettings({ error: query.error })
+      }, [query.error])
+      useEffect(() => {
+        setSnap(sharedSettingsSnap)
+        const onUpdate = (): void => setSnap(sharedSettingsSnap)
+        settingsListeners.add(onUpdate)
+        return () => {
+          settingsListeners.delete(onUpdate)
+        }
+      }, [])
+
+      const currentSettings = snap.data ?? normalizeSettings(undefined)
+
+      const savePatch = async (patch: { modules?: Record<string, boolean>; submenus?: Record<string, boolean> }): Promise<void> => {
+        const previous = currentSettings
+        const optimistic: WorkspaceSettingsData = {
+          modules: { ...previous.modules, ...(patch.modules ?? {}) },
+          submenus: { ...previous.submenus, ...(patch.submenus ?? {}) },
+        }
+        publishSharedSettings({ data: optimistic, error: null })
         try {
-          const data = await call('/qa/api/ai/chat', { method: 'POST', body: JSON.stringify({ prompt: prompt.trim() }) })
-          setAnswer(String(data.text ?? ''))
-          setModel(String(data.model ?? ''))
+          const data = await call('/qa/api/settings', { method: 'PATCH', body: JSON.stringify(patch) })
+          publishSharedSettings({ data: data?.settings ? normalizeSettings(data.settings) : optimistic, flash: '已保存', error: null })
+          window.setTimeout(() => publishSharedSettings({ flash: null }), 1600)
         } catch (err) {
-          setError(err instanceof Error ? err.message : String(err))
-        } finally {
-          setBusy(false)
+          publishSharedSettings({ data: previous, error: err instanceof Error ? err.message : String(err) })
         }
       }
-      return h(
-        React.Fragment,
-        null,
-        h('button', { className: 'qa-btn qa-ai-launcher', onClick: () => setOpen(true), 'aria-label': '打开 AI 助手', title: '只读问答：用宿主当前默认模型回答测试相关问题' }, 'AI 助手'),
-        open
-          ? h(
-              Drawer,
-              { title: 'AI 助手', subtitle: '使用宿主当前默认模型；只读问答，不会直接修改数据', wide: true, onClose: () => setOpen(false) },
-              h(ErrorBanner, { error }),
-              h(
-                'div',
-                { className: 'qa-doc-editor' },
-                h(Field, { label: '问题' }, h('textarea', { value: prompt, placeholder: '例如：这次接口失败可能是哪三类原因？怎么补测试点？', onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setPrompt(event.target.value), style: { minHeight: 120 } })),
-                h('div', { className: 'qa-row' },
-                  h('button', { className: 'qa-btn qa-btn-primary', disabled: busy || !prompt.trim(), title: !prompt.trim() ? '先输入问题' : undefined, onClick: () => { void ask() } }, busy ? '思考中…' : '提问'),
-                  h('button', { className: 'qa-btn', disabled: !answer, title: !answer ? '还没有回答可复制' : undefined, onClick: () => { void navigator.clipboard?.writeText(answer) } }, '复制回答'),
-                ),
-                !prompt.trim() ? h('div', { className: 'qa-hint' }, '先输入问题再点「提问」；按钮置灰是为了避免空提问。') : null,
-                answer ? h('div', { className: 'qa-ai-answer' }, answer) : h('div', { className: 'qa-hint' }, '回答只基于你输入的问题；涉及写操作请到对应页面完成。'),
-                model ? h('div', { className: 'qa-hint' }, `模型：${model}`) : null,
-              ),
-            )
-          : null,
-      )
+
+      const toggleModule = (moduleId: string): void => {
+        const mod = MODULES.find((m) => m.id === moduleId)
+        if (!mod || moduleId === 'testsuite') return
+        const allPages = mod.groups.reduce<WorkbenchPageDef[]>((all, group) => all.concat(group.items), [])
+        const hostKey = moduleHostKey(moduleId)
+        const nextOn = currentSettings.modules[hostKey] !== true
+        const submenusPatch: Record<string, boolean> = {}
+        for (const page of allPages) {
+          submenusPatch[submenuKey(moduleId, page.id)] = nextOn
+        }
+        void savePatch({
+          modules: { [hostKey]: nextOn },
+          submenus: submenusPatch,
+        })
+      }
+
+      const toggleSubmenu = (moduleId: string, pageId: string): void => {
+        const key = submenuKey(moduleId, pageId)
+        void savePatch({ submenus: { [key]: currentSettings.submenus[key] === false } })
+      }
+
+      return h(WorkbenchSettingsPage, {
+        t: props.t,
+        settings: currentSettings,
+        flash: snap.flash,
+        error: snap.error,
+        onToggleModule: toggleModule,
+        onToggleSubmenu: toggleSubmenu,
+      })
     }
 
+    /** 主面板：单一工作台入口，顶部菜单 + 左侧子菜单 + 内容区。 */
     function WorkbenchPanel(props: { t: (key: string) => string; initialView?: WorkbenchInitialView }): JSX.Element {
       const t = props.t
       const [settings, setSettings] = useState<WorkspaceSettingsData>(() => normalizeSettings(props.initialView?.settings))
@@ -15031,14 +16587,27 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => {
-        if (settingsQuery.data?.settings) setSettings(normalizeSettings(settingsQuery.data.settings))
+        if (settingsQuery.data?.settings) {
+          const normalized = normalizeSettings(settingsQuery.data.settings)
+          setSettings(normalized)
+          publishSharedSettings({ data: normalized })
+        }
       }, [settingsQuery.data])
       useEffect(() => {
         if (settingsQuery.error) setSettingsError(settingsQuery.error)
       }, [settingsQuery.error])
+      useEffect(() => {
+        const onSync = (): void => {
+          if (sharedSettingsSnap.data) setSettings(sharedSettingsSnap.data)
+        }
+        settingsListeners.add(onSync)
+        return () => {
+          settingsListeners.delete(onSync)
+        }
+      }, [])
 
       const moduleEnabled = (moduleId: string): boolean => {
-        if (moduleId === 'testsuite' || moduleId === 'api' || moduleId === 'settings') return true
+        if (moduleId === 'testsuite' || moduleId === 'settings') return true
         return settings.modules[moduleHostKey(moduleId)] === true
       }
 
@@ -15087,7 +16656,7 @@ window.__ModuleLoader__.load({
       }
 
       const toggleModule = (moduleId: string): void => {
-        if (moduleId === 'testsuite' || moduleId === 'api') return
+        if (moduleId === 'testsuite') return
         const hostKey = moduleHostKey(moduleId)
         void saveSettings({ modules: { [hostKey]: settings.modules[hostKey] !== true } })
       }
@@ -15100,77 +16669,257 @@ window.__ModuleLoader__.load({
       const topModules = MODULES.filter((item) => !item.settings && moduleEnabled(item.id))
       const renderKey = currentPage ? submenuKey(module.id, currentPage.id) : ''
       const PageComponent = module.settings || module.blank || !currentPage ? null : PAGE_RENDERERS[renderKey] ?? PlaceholderPage
+      const [subnavCollapsed, setSubnavCollapsed] = useState<boolean>(() => {
+        try {
+          return typeof window !== 'undefined' && window.localStorage?.getItem('dsh-qa-suite:subnav-collapsed') === '1'
+        } catch {
+          return false
+        }
+      })
+      const toggleSubnav = (): void => {
+        setSubnavCollapsed((prev) => {
+          const next = !prev
+          try {
+            if (typeof window !== 'undefined') window.localStorage?.setItem('dsh-qa-suite:subnav-collapsed', next ? '1' : '0')
+          } catch {
+            // ignore storage errors
+          }
+          return next
+        })
+      }
+      const hostWorkspaces = useHostWorkspaces()
+      const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+      const toggleGroupCollapse = (key: string): void => {
+        setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }))
+      }
+      const SidebarToggleIcon = (collapsed: boolean): JSX.Element =>
+        h(
+          'svg',
+          { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+          h('rect', { x: 1.75, y: 2.25, width: 12.5, height: 11.5, rx: 2.25, stroke: 'currentColor', strokeWidth: 1.3 }),
+          h('path', { d: 'M5.75 2.5v11', stroke: 'currentColor', strokeWidth: 1.3 }),
+          collapsed
+            ? h('path', { d: 'M8.5 6.25L10.5 8L8.5 9.75', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round' })
+            : h('path', { d: 'M10.25 6.25L8.25 8L10.25 9.75', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        )
+
+      const renderModuleIcon = (moduleId: string): JSX.Element => {
+        const common = { className: 'qa-nav-ico', width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' } as const
+        switch (moduleId) {
+          case 'testsuite':
+            return h('svg', common, h('rect', { x: 3, y: 2.2, width: 10, height: 11.6, rx: 1.8, stroke: 'currentColor', strokeWidth: 1.3 }), h('path', { d: 'M5.5 6.2h5M5.5 9.2l1.4 1.4 3.2-3.2', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+          case 'api':
+            return h('svg', common, h('path', { d: 'M6 4.5L3 8l3 3.5M10 4.5L13 8l-3 3.5M8.8 3.2L7.2 12.8', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+          case 'web':
+            return h('svg', common, h('circle', { cx: 8, cy: 8, r: 5.8, stroke: 'currentColor', strokeWidth: 1.3 }), h('path', { d: 'M2.5 8h11M8 2.2c1.6 1.7 2.3 3.7 2.3 5.8S9.6 12.1 8 13.8M8 2.2C6.4 3.9 5.7 5.9 5.7 8s.7 4.1 2.3 5.8', stroke: 'currentColor', strokeWidth: 1.2 }))
+          case 'app':
+            return h('svg', common, h('rect', { x: 4.3, y: 1.8, width: 7.4, height: 12.4, rx: 1.8, stroke: 'currentColor', strokeWidth: 1.3 }), h('path', { d: 'M7 11.8h2', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
+          case 'perf':
+            return h('svg', common, h('path', { d: 'M2.5 11.5a5.8 5.8 0 1111 0', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }), h('path', { d: 'M8 10.5l2.8-3.2', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }), h('circle', { cx: 8, cy: 10.8, r: 1, fill: 'currentColor' }))
+          case 'db':
+            return h('svg', common, h('ellipse', { cx: 8, cy: 4.2, rx: 5, ry: 2, stroke: 'currentColor', strokeWidth: 1.3 }), h('path', { d: 'M3 4.2v7.6c0 1.1 2.2 2 5 2s5-.9 5-2V4.2M3 8c0 1.1 2.2 2 5 2s5-.9 5-2', stroke: 'currentColor', strokeWidth: 1.3 }))
+          case 'defect':
+            return h('svg', common, h('ellipse', { cx: 8, cy: 9, rx: 3.4, ry: 4.2, stroke: 'currentColor', strokeWidth: 1.3 }), h('path', { d: 'M6 4.8L4.8 3M10 4.8L11.2 3M2.5 8h2M11.5 8h2M3 11.5l1.8-.8M13 11.5l-1.8-.8', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }))
+          default:
+            return h('svg', common, h('circle', { cx: 8, cy: 8, r: 5.5, stroke: 'currentColor', strokeWidth: 1.3 }))
+        }
+      }
+
+      const renderSubmenuIcon = (pageId: string): JSX.Element => {
+        const common = { className: 'qa-nav-ico', width: 13.5, height: 13.5, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' } as const
+        if (/doc|knowledge|standard|experience|db-design/.test(pageId)) {
+          return h('svg', common, h('path', { d: 'M4 2.5h5.5L12.5 5.5V13.5H4V2.5z', stroke: 'currentColor', strokeWidth: 1.25, strokeLinejoin: 'round' }), h('path', { d: 'M6 8h4M6 10.5h3', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round' }))
+        }
+        if (/interface|api|dependency/.test(pageId)) {
+          return h('svg', common, h('circle', { cx: 4, cy: 8, r: 1.7, stroke: 'currentColor', strokeWidth: 1.25 }), h('circle', { cx: 12, cy: 4.5, r: 1.7, stroke: 'currentColor', strokeWidth: 1.25 }), h('circle', { cx: 12, cy: 11.5, r: 1.7, stroke: 'currentColor', strokeWidth: 1.25 }), h('path', { d: 'M5.6 7.3L10.4 5.2M5.6 8.7l4.8 2.1', stroke: 'currentColor', strokeWidth: 1.2 }))
+        }
+        if (/case|testpoint|business-rule|function-module|clarification/.test(pageId)) {
+          return h('svg', common, h('rect', { x: 2.5, y: 2.8, width: 11, height: 10.4, rx: 1.8, stroke: 'currentColor', strokeWidth: 1.25 }), h('path', { d: 'M5 6.5l1.3 1.3 2.5-2.5M5 10.2h6', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+        }
+        if (/flow|suite|plan|fixture|scenario|serial/.test(pageId)) {
+          return h('svg', common, h('rect', { x: 2.2, y: 3, width: 4.2, height: 4, rx: 1, stroke: 'currentColor', strokeWidth: 1.25 }), h('rect', { x: 9.6, y: 9, width: 4.2, height: 4, rx: 1, stroke: 'currentColor', strokeWidth: 1.25 }), h('path', { d: 'M6.4 5h2.2a1 1 0 011 1v3', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round' }))
+        }
+        if (/env|settings|collector|dataset|connection/.test(pageId)) {
+          return h('svg', common, h('path', { d: 'M3 5h10M3 11h10', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round' }), h('circle', { cx: 6, cy: 5, r: 1.5, fill: 'var(--dsw-alias-bg-base,#fff)', stroke: 'currentColor', strokeWidth: 1.25 }), h('circle', { cx: 10.5, cy: 11, r: 1.5, fill: 'var(--dsw-alias-bg-base,#fff)', stroke: 'currentColor', strokeWidth: 1.25 }))
+        }
+        if (/schema|table|data|trace|coverage|requirement/.test(pageId)) {
+          return h('svg', common, h('rect', { x: 2.5, y: 3, width: 11, height: 10, rx: 1.6, stroke: 'currentColor', strokeWidth: 1.25 }), h('path', { d: 'M2.5 6.5h11M7 6.5V13', stroke: 'currentColor', strokeWidth: 1.2 }))
+        }
+        if (/sql|source|change|code/.test(pageId)) {
+          return h('svg', common, h('path', { d: 'M5.5 5L2.8 8l2.7 3M10.5 5L13.2 8l-2.7 3M8.6 3.8L7.4 12.2', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+        }
+        if (/report|record|regression|business-analysis/.test(pageId)) {
+          return h('svg', common, h('path', { d: 'M3.5 12.5V8.5M8 12.5V4.5M12.5 12.5V6.8', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' }))
+        }
+        if (/device|explore/.test(pageId)) {
+          return h('svg', common, h('rect', { x: 4.5, y: 2, width: 7, height: 12, rx: 1.5, stroke: 'currentColor', strokeWidth: 1.25 }), h('circle', { cx: 8, cy: 11.4, r: 0.7, fill: 'currentColor' }))
+        }
+        if (/defect/.test(pageId)) {
+          return h('svg', common, h('circle', { cx: 8, cy: 8.5, r: 3.5, stroke: 'currentColor', strokeWidth: 1.25 }), h('path', { d: 'M8 5V2.8M3 8.5h1.5M11.5 8.5H13', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round' }))
+        }
+        return h('svg', common, h('circle', { cx: 8, cy: 8, r: 2.4, stroke: 'currentColor', strokeWidth: 1.3 }))
+      }
+
+      const quickstartPage = visiblePages.find((p) => p.id === 'overview' || p.id === 'quickstart') ?? null
+      const childGroups = groups
+        .map((group) => ({ ...group, items: group.items.filter((p) => !quickstartPage || p.id !== quickstartPage.id) }))
+        .filter((group) => group.items.length > 0)
+      const hasSubnav = Boolean(quickstartPage || childGroups.length > 0)
+      const pageSubtitleText = currentPage
+        ? currentPage.subtitleKey
+          ? t(currentPage.subtitleKey)
+          : currentPage.subtitle ?? ''
+        : ''
+      const shortSubtitle = pageSubtitleText.length > 26 ? `${pageSubtitleText.slice(0, 24).replace(/[，。；：、]+$/, '')}…` : pageSubtitleText
+      const workspacePageKey = `${hostWorkspaces.activeId || 'default'}:${module.id}:${currentPage?.id ?? 'none'}`
 
       return h(
         'div',
         { className: 'qa-module' },
+        h(QaConfirmHost),
         h(
           'header',
           { className: 'qa-workbench-top' },
           h(
-            'nav',
-            { className: 'qa-topnav', role: 'tablist', 'aria-label': t('navWorkbench') },
-            topModules.map((item) =>
-              h(
-                'button',
-                {
-                  key: item.id,
-                  type: 'button',
-                  role: 'tab',
-                  'aria-selected': item.id === module.id,
-                  className: `qa-topnav-item${item.id === module.id ? ' qa-topnav-item-active' : ''}`,
-                  onClick: () => setActiveModuleId(item.id),
-                },
-                t(item.labelKey),
+            'div',
+            { className: 'qa-workbench-top-left' },
+            hasSubnav && subnavCollapsed
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'qa-subnav-toggle',
+                    onClick: toggleSubnav,
+                    title: '展开侧边栏',
+                    'aria-label': '展开侧边栏',
+                  },
+                  SidebarToggleIcon(true),
+                )
+              : null,
+            h(
+              'nav',
+              { className: 'qa-topnav', role: 'tablist', 'aria-label': t('navWorkbench') },
+              topModules.map((item) =>
+                h(
+                  'button',
+                  {
+                    key: item.id,
+                    type: 'button',
+                    role: 'tab',
+                    'aria-selected': item.id === module.id,
+                    className: `qa-topnav-item${item.id === module.id ? ' qa-topnav-item-active' : ''}`,
+                    onClick: () => setActiveModuleId(item.id),
+                  },
+                  renderModuleIcon(item.id),
+                  h('span', null, t(item.labelKey)),
+                ),
               ),
             ),
           ),
           h(
-            'button',
-            {
-              type: 'button',
-              role: 'tab',
-              'aria-selected': module.settings === true,
-              className: `qa-topnav-item qa-topnav-settings${module.settings ? ' qa-topnav-item-active' : ''}`,
-              onClick: () => setActiveModuleId('settings'),
-            },
-            t('navSettings'),
+            'div',
+            { className: 'qa-workbench-top-right' },
+            h(
+              'div',
+              { className: 'qa-workspace-select', title: '切换当前项目工作区' },
+              h(
+                QaSelect,
+                {
+                  value: hostWorkspaces.activeId,
+                  'aria-label': '切换工作区',
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => hostWorkspaces.setActiveId(event.target.value),
+                },
+                hostWorkspaces.items.length > 0
+                  ? hostWorkspaces.items.map((ws) =>
+                      h('option', { key: ws.workspaceId, value: ws.workspaceId }, ws.title),
+                    )
+                  : h('option', { value: '' }, '默认工作区'),
+              ),
+            ),
           ),
         ),
         h(
           'div',
           { className: 'qa-module-body' },
-          groups.length > 0
+          hasSubnav && !subnavCollapsed
             ? h(
                 'nav',
                 { className: 'qa-subnav', 'aria-label': `${t(module.labelKey)}导航` },
-                groups.map((group, groupIndex) =>
+                h(
+                  'div',
+                  { className: 'qa-subnav-head' },
+                  h('span', { className: 'qa-subnav-head-title' }, t(module.labelKey)),
                   h(
-                    'div',
-                    { key: `${module.id}-${groupIndex}`, className: 'qa-subnav-group' },
-                    group.eyebrow || group.title
-                      ? h(
-                          'div',
-                          { className: 'qa-subnav-title' },
-                          group.eyebrow ? h('span', { className: 'qa-subnav-eyebrow' }, group.eyebrow) : null,
-                          group.title ? h('span', null, group.title) : null,
-                        )
-                      : null,
-                    group.items.map((page) =>
-                      h(
-                        'button',
-                        {
-                          key: page.id,
-                          type: 'button',
-                          className: `qa-subnav-item${currentPage && page.id === currentPage.id ? ' qa-subnav-item-active' : ''}`,
-                          'aria-current': currentPage && page.id === currentPage.id ? 'page' : undefined,
-                          onClick: () => setActivePageByModule((prev) => ({ ...prev, [module.id]: page.id })),
-                        },
-                        t(page.labelKey),
-                      ),
-                    ),
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'qa-subnav-toggle',
+                      onClick: toggleSubnav,
+                      title: '收起侧边栏',
+                      'aria-label': '收起侧边栏',
+                    },
+                    SidebarToggleIcon(false),
                   ),
                 ),
+                quickstartPage
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: `qa-subnav-parent-link${currentPage && currentPage.id === quickstartPage.id ? ' qa-subnav-parent-link-active' : ''}`,
+                        'aria-current': currentPage && currentPage.id === quickstartPage.id ? 'page' : undefined,
+                        onClick: () => setActivePageByModule((prev) => ({ ...prev, [module.id]: quickstartPage.id })),
+                      },
+                      h('span', { className: 'qa-subnav-item-label' }, t(quickstartPage.labelKey)),
+                      h('span', { className: 'qa-exp-badge' }, '实验性'),
+                    )
+                  : null,
+                childGroups.map((group, groupIndex) => {
+                  const groupKey = `${module.id}-${groupIndex}`
+                  const isCollapsed = Boolean(collapsedGroups[groupKey])
+                  return h(
+                    'div',
+                    { key: groupKey, className: 'qa-subnav-group' },
+                    group.title
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: `qa-subnav-title${isCollapsed ? ' qa-subnav-title-collapsed' : ''}`,
+                            onClick: () => toggleGroupCollapse(groupKey),
+                            'aria-expanded': !isCollapsed,
+                          },
+                          h('span', null, group.title),
+                          h(
+                            'svg',
+                            { className: 'qa-subnav-title-chevron', width: 13, height: 13, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                            h('path', { d: 'M4.5 6.5L8 10L11.5 6.5', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+                          ),
+                        )
+                      : null,
+                    !isCollapsed
+                      ? group.items.map((page) =>
+                          h(
+                            'button',
+                            {
+                              key: page.id,
+                              type: 'button',
+                              className: `qa-subnav-item${currentPage && page.id === currentPage.id ? ' qa-subnav-item-active' : ''}`,
+                              'aria-current': currentPage && page.id === currentPage.id ? 'page' : undefined,
+                              onClick: () => setActivePageByModule((prev) => ({ ...prev, [module.id]: page.id })),
+                            },
+                            h(
+                              'span',
+                              { className: 'qa-subnav-item-main' },
+                              renderSubmenuIcon(page.id),
+                              h('span', { className: 'qa-subnav-item-label' }, t(page.labelKey)),
+                            ),
+                            h('span', { className: 'qa-exp-badge' }, '实验性'),
+                          ),
+                        )
+                      : null,
+                  )
+                }),
               )
             : null,
           h(
@@ -15187,18 +16936,19 @@ window.__ModuleLoader__.load({
                       'div',
                       null,
                       h('h1', { className: 'qa-content-title' }, t('navSettings')),
-                      h('p', { className: 'qa-content-sub' }, '工作台顶部菜单与左侧子菜单的显示开关；修改立即保存，关闭的菜单不会出现在主面板。'),
+                      h('p', { className: 'qa-content-sub' }, '管理顶部模块与左侧子菜单显示', h(QaInfoTip, { text: '修改立即保存，关闭的菜单不会出现在主面板。' })),
                     ),
                   ),
                   h(WorkbenchSettingsPage, {
-          flash: settingsFlash, t, settings, error: settingsError, onToggleModule: toggleModule, onToggleSubmenu: toggleSubmenu }),
+                    flash: settingsFlash, t, settings, error: settingsError, onToggleModule: toggleModule, onToggleSubmenu: toggleSubmenu,
+                  }),
                 )
               : module.blank
-                ? h(DefectPage)
+                ? h(DefectPage, { key: `${hostWorkspaces.activeId || 'default'}:defect` })
                 : currentPage && PageComponent
                   ? h(
                       React.Fragment,
-                      null,
+                      { key: workspacePageKey },
                       currentPage.ownHead
                         ? null
                         : h(
@@ -15207,36 +16957,43 @@ window.__ModuleLoader__.load({
                             h(
                               'div',
                               null,
-                              h('h1', { className: 'qa-content-title' }, t(currentPage.labelKey)),
-                              currentPage.subtitleKey
-                                ? h('p', { className: 'qa-content-sub' }, t(currentPage.subtitleKey))
-                                : currentPage.subtitle
-                                  ? h('p', { className: 'qa-content-sub' }, currentPage.subtitle)
-                                  : null,
+                              h(
+                                'h1',
+                                { className: 'qa-content-title', style: { display: 'flex', alignItems: 'center', gap: 8 } },
+                                t(currentPage.labelKey),
+                                h('span', { className: 'qa-exp-badge' }, '实验性'),
+                              ),
+                              pageSubtitleText
+                                ? h(
+                                    'p',
+                                    { className: 'qa-content-sub' },
+                                    shortSubtitle,
+                                    pageSubtitleText.length > 26 ? h(QaInfoTip, { text: pageSubtitleText }) : null,
+                                  )
+                                : null,
                             ),
                           ),
-                      h(PageComponent),
+                      h(PageComponent, { key: workspacePageKey }),
                     )
-                  : h(Empty, { text: '该模块下没有可见的子菜单，请在「设置」中打开。' }),
+                  : h(Empty, { text: '该模块下没有可见的子菜单，请在系统设置「测试工作台」中开启。' }),
           ),
         ),
-        h(AiDrawer, { t }),
       )
     }
 
     const dictionaries = {
       zh: {
         navWorkbench: '测试工作台',
-        navTestsuite: '项目测试管理',
-        navApi: '接口自动化测试',
-        navWeb: 'web自动化测试',
-        navApp: 'APP自动化测试',
+        navTestsuite: '功能测试',
+        navApi: '接口自动化',
+        navWeb: 'Web 自动化',
+        navApp: 'APP 自动化',
         navPerf: '性能测试',
-        navDb: '数据库测试',
+        navDb: '数据库配置',
         navDefect: '缺陷管理',
         pageDefects: '缺陷列表',
         navSettings: '设置',
-        pageTestsuiteOverview: '项目概览',
+        pageTestsuiteOverview: '快速开始',
         pageTestsuiteKnowledge: '知识库',
         pageTestsuiteDocs: '项目文档',
         pageTestsuiteStandards: '公共规范',
@@ -15256,7 +17013,7 @@ window.__ModuleLoader__.load({
         pageTestsuiteCoverage: '覆盖审计',
         pageTestsuiteData: '数据与知识库',
         pageTestsuiteSettingsData: '项目设置与数据',
-        pageApiOverview: '测试概览',
+        pageApiOverview: '快速开始',
         pageApiInterfaceCoverage: '接口覆盖率',
         pageApiInterfaces: '接口管理',
         pageApiDependencyGraph: '依赖图谱',
@@ -15268,7 +17025,7 @@ window.__ModuleLoader__.load({
         pageApiSuites: '测试套件',
         pageApiPlans: '执行计划',
         pageApiReports: '测试报告',
-        pageWebOverview: '测试概览',
+        pageWebOverview: '快速开始',
         pageWebExplore: '探索测试',
         pageWebEnv: '环境配置',
         pageWebCases: '自动化用例',
@@ -15287,7 +17044,10 @@ window.__ModuleLoader__.load({
         pageAppRegressions: '批量回归',
         pageAppReports: '测试报告',
         pageAppCoverage: '功能覆盖',
-        pagePerfOverview: '测试概览',
+        pagePerfOverview: '快速开始',
+        pageAppQuickstart: '快速开始',
+        pageDbQuickstart: '快速开始',
+        pageDefectQuickstart: '快速开始',
         pagePerfEnvironments: '压测环境',
         pagePerfCollectors: '服务器数据采集',
         pagePerfDatasets: '压测数据集',
@@ -15301,12 +17061,12 @@ window.__ModuleLoader__.load({
       },
       en: {
         navWorkbench: 'Test Workbench',
-        navTestsuite: 'Project Test Management',
-        navApi: 'API Automation Testing',
-        navWeb: 'Web Automation Testing',
-        navApp: 'APP Automation Testing',
+        navTestsuite: 'Functional Testing',
+        navApi: 'API Automation',
+        navWeb: 'Web Automation',
+        navApp: 'APP Automation',
         navPerf: 'Performance Testing',
-        navDb: 'Database Testing',
+        navDb: 'Database Config',
         navDefect: 'Defect Management',
         pageDefects: 'Defects',
         navSettings: 'Settings',
@@ -15368,6 +17128,9 @@ window.__ModuleLoader__.load({
         pagePerfScenarios: 'Load Scenarios',
         pagePerfPlans: 'Load Plans',
         pagePerfRecords: 'Load Records',
+        pageAppQuickstart: 'Quick Start',
+        pageDbQuickstart: 'Quick Start',
+        pageDefectQuickstart: 'Quick Start',
         pageDbConnections: 'Database Connections',
         pageDbSchema: 'Schema & Mapping',
         pageDbSqlQuery: 'SQL Query',
@@ -15384,36 +17147,62 @@ window.__ModuleLoader__.load({
           ensureStyle(document)
           ctx.effect(() => ctx.locale.register('qa-suite', dictionaries))
           const t = ctx.locale.bind('qa-suite')
-          // AI 会话联动：宿主提供 sessions + uiWorkspace 时，面板按钮可新开「测试模式」会话并自动发送。
-          // 用 ctx.inject 等待服务就绪（插件是 immediately 激活的，apply 时核心服务可能还没装载）；
-          // 两者任一缺失只影响联动按钮，不影响工作台其它功能。
+          // AI 会话联动：宿主提供 uiWorkspace / sessions 时，点击 AI 按钮可新开「测试模式」会话
+          // 并自动预填提示词草稿（不自动发送，由用户确认或补充后再发送）。
           const ctxAny = ctx as any
           if (typeof ctxAny.inject === 'function') {
-            // 冒烟脚本的 mock ctx 没有 inject；真实宿主一定有。
             ctxAny.inject(['sessions', 'uiWorkspace'], (scope: any) => {
-            try {
-              const sessions = scope.sessions
-              const uiWorkspace = scope.uiWorkspace
-              aiSessionBridge = async (task: AiSessionTask): Promise<string> => {
-                const text = aiTaskPrompt(task)
-                const sessionId = await sessions.create({ agentPreset: 'test-mode' })
-                // create 只发布目录行；官方契约要求调用方先 retain 才能借到 binding。
-                await sessions.using(sessionId, { source: 'plugin' }, async (reference: any) => {
-                  const face = reference.binding.session
-                  const handle = face.beginSubmission({ mode: 'queue', text, attachments: [] })
-                  const result = await face.prompt([{ type: 'text', text }], 'queue', undefined, handle.requestId)
-                  if (result && result.ok === false) throw new Error(result?.error?.message ?? '发送提示词失败')
-                  // 打开会话（mainView 会自行 retain 一份），随后释放本插件的引用。
+              try {
+                const sessions = scope.sessions
+                const uiWorkspace = scope.uiWorkspace
+                aiSessionBridge = async (task: AiSessionTask): Promise<string> => {
+                  const text = aiTaskPrompt(task)
+                  const targetWorkspaceId = workspaceSnapshot.activeId || undefined
+                  if (typeof uiWorkspace?.startSession === 'function') {
+                    uiWorkspace.startSession(targetWorkspaceId, {
+                      agentPreset: 'test-mode',
+                      prompt: text,
+                      whenDraftExists: 'replace',
+                    })
+                    return 'test-mode-draft'
+                  }
+                  const sessionId = await sessions.create({ agentPreset: 'test-mode' })
                   await uiWorkspace.openSession(sessionId)
-                })
-                return String(sessionId)
+                  return String(sessionId)
+                }
+              } catch (error) {
+                aiSessionBridge = null
+                console.error('[dsh-qa-suite] ai session bridge unavailable:', error)
               }
-            } catch (error) {
-              aiSessionBridge = null
-              console.error('[dsh-qa-suite] ai session bridge unavailable:', error)
-            }
               return () => {
                 aiSessionBridge = null
+              }
+            })
+            ctxAny.inject(['workspaces'], (scope: any) => {
+              const workspaces = scope.workspaces
+              const syncWorkspaces = (): void => {
+                try {
+                  const snap = workspaces?.list?.getSnapshot?.()
+                  const rawItems = Array.isArray(snap?.items) ? snap.items : []
+                  const items: WorkspaceOption[] = rawItems.map((row: any) => ({
+                    workspaceId: String(row.workspaceId ?? ''),
+                    title: String(row.title || row.name || row.path || row.workspaceId || '未命名工作区'),
+                    path: typeof row.path === 'string' ? row.path : undefined,
+                  })).filter((row: WorkspaceOption) => row.workspaceId.length > 0)
+                  const prevActive = workspaceSnapshot.activeId
+                  const activeId = items.some((item) => item.workspaceId === prevActive)
+                    ? prevActive
+                    : items[0]?.workspaceId ?? ''
+                  workspaceSnapshot = { items, activeId }
+                  notifyWorkspaceListeners()
+                } catch {
+                  // ignore workspace snapshot errors
+                }
+              }
+              syncWorkspaces()
+              const unsub = typeof workspaces?.list?.subscribe === 'function' ? workspaces.list.subscribe(syncWorkspaces) : null
+              return () => {
+                if (typeof unsub === 'function') unsub()
               }
             })
           }
@@ -15435,6 +17224,19 @@ window.__ModuleLoader__.load({
             track(ctx.slots.inject('sidebar.panellist', () =>
               ctx.slots.register(
                 { name: 'sidebar.panellist', id: 'qa-workbench', order: -70, locale: 'qa-suite', label: () => t('navWorkbench') },
+                WorkbenchIcon,
+              ),
+            ))
+            const SettingsPanel = (): JSX.Element => h(SystemSettingsSection, { t })
+            track(ctx.slots.inject('settings.section', () =>
+              ctx.slots.register(
+                { name: 'settings.section', id: 'qa-workbench-settings', order: 60, locale: 'qa-suite', label: () => t('navWorkbench') },
+                SettingsPanel,
+              ),
+            ))
+            track(ctx.slots.inject('settings.section.icon', () =>
+              ctx.slots.register(
+                { name: 'settings.section.icon', id: 'qa-workbench-settings', order: 60, locale: 'qa-suite' },
                 WorkbenchIcon,
               ),
             ))
