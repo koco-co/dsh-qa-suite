@@ -16,9 +16,9 @@ APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理 / 设置，�
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（v1.12.0：公共 SQL 模板库 + 概览快捷入口 + UI 对齐 DSH 原生 + 7 模块真实可用）
+## 当前状态（v1.13.0：压测数据集/数据驱动压测/压测计划 + 公共 SQL 模板库 + UI 对齐 DSH 原生 + 7 模块真实可用）
 
-- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v15，JSON per-record），已建
+- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v16，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
   scenarios/runs/defects/webscripts/settings/smoke/sqlsnippets` 等表。
 - 本地 API：`/qa/api/health`、`/qa/api/bootstrap`、`/qa/api/overview`，M1 资产 CRUD，
@@ -193,6 +193,14 @@ APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理 / 设置，�
 - SQL 查询页补齐：`{{name}}` 绑定参数（JSON 对象替换，缺参数给明确错误）、「从公共 SQL 载入」、「另存为公共 SQL」；公共 SQL 「运行」经 v1.11 跨页动作桥跳到 SQL 查询页，等连接列表加载后自动执行并展示结果。
 - 参数占位在客户端替换、host 仍走既有 `sqlite3 -readonly` 只读校验，不新增执行通道、不引入 MySQL/PG 方言（ADR-0049）。
 - 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（client smoke **769 断言**、host smoke 含 v1.12 公共 SQL 段）全绿；真实宿主 GUI 走通 新建→列表→运行（自动执行）→参数执行→另存→编辑→删除，0 console error；版本 1.12.0。
+
+## v1.13.0（2026-12-03，压测数据集 / 数据驱动压测 / 压测计划）
+
+- 性能测试补齐本地闭环：新增 `PerfDataset`（`PDATA-###`，域表 `perfdatasets`）与 `PerfPlan`（`PPLAN-###`，域表 `perfplans`），存储域升至 **v16**（compatibleVersions 1–15）。
+- 数据驱动压测：压测场景可绑定数据集，执行时按数据行轮换并替换 URL/请求头/请求体中的 `{{变量}}`；压测结果记录 `datasetRows`，报告标题显示「数据行 N」。数据行支持 JSON 编辑与 CSV 导入。
+- 压测计划：按 5 段 cron 定时执行压测场景（插件存活期间生效），也可立即执行；列表显示「下次执行」，停用计划 `nextRunAt` 为 null；执行后直接打开压测报告 Drawer。
+- 页面：性能概览 KPI 改为真实数据集/计划数量并加「数据集」「计划」入口；新增压测数据集页、压测计划页；压测场景页支持绑定数据集、编辑场景、查看数据行与报告；性能模块规划中页由 3 个减为 1 个（服务器数据采集，待 Prometheus 接入）。
+- 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（client smoke **778 断言**、host smoke 含 v1.13 段：数据集/数据驱动/计划/引用保护 409）全绿；真实宿主 GUI 走通 数据集新建 → 场景绑定 → 压测报告（数据行 3）→ 计划新建 → 立即执行 → 报告；0 console error；版本 1.13.0。
 
 ## v1.10.1（2026-12-03，新手可用性收口）
 

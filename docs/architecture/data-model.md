@@ -621,3 +621,13 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - 参数占位约定 `{{name}}`：`client` 在执行前用「绑定参数」JSON 对象替换，再调用既有 `POST /qa/api/db/query`；host 仍用 `sqlite3 -readonly` + `assertReadOnlySql` 只读校验，不新增查询通道、不引入 MySQL/PostgreSQL 方言（ADR-0049）。
 - 页面：数据库测试 → 公共 SQL（列表/搜索/连接筛选/4 KPI/新建与编辑模态/运行·编辑·删除）；SQL 查询页增「从公共 SQL 载入」「另存为公共 SQL」「绑定参数」。公共 SQL「运行」通过 v1.11 跨页动作桥 `requestPageAction('db','sql-query','db:query-sql',{sql,connectionId,autoRun})` 跳转，查询页等连接列表加载后自动执行。
 - 版本 `1.12.0`；host smoke 覆盖 CRUD/过滤/参数统计/404/422/删除，client smoke 769 断言；真实宿主 GUI 全流程通过。
+
+## 37. 增补（2026-12-03，v1.13 压测数据集与压测计划）
+
+- 存储域升至 **v16**（compatibleVersions 1–15），新增两张表：
+  - `perfdatasets`：`PerfDataset` = `{ id: PDATA-###, projectId, name(1..120), description(≤500), rows: Array<Record<string,string>>(1..500), meta }`。数据行只含字符串键值，用于压测时替换 `{{变量}}`。
+  - `perfplans`：`PerfPlan` = `{ id: PPLAN-###, projectId, name(1..120), scenarioId: PERF-###, cron(5 段), enabled(默认 true), lastRunAt?, lastRunId?, lastError?, updatedAt?, meta }`。
+- `PerfScenario` 增 `datasetId: PDATA-### | null`（默认 null）；`PerfResult` 增 `datasetRows?: number`（本次执行使用的数据行数）。
+- 路由：`GET|POST /qa/api/perf/datasets`、`GET|PATCH|DELETE /qa/api/perf/datasets/:id`（被压测场景引用时删除 409）；`GET|POST /qa/api/perf/plans`、`GET|PATCH|DELETE /qa/api/perf/plans/:id`、`POST /qa/api/perf/plans/:id/run`。计划列表每项附 `nextRunAt`（停用为 null）。
+- 执行语义：压测引擎对每个请求按 `(issued-1) % rows.length` 选行并替换 URL/请求头/请求体中的 `{{name}}`；缺失变量保留原样。数据集存在性在创建/更新场景时校验（404）。
+- 版本 `1.13.0`；host smoke 覆盖 数据集 CRUD、数据驱动行数、计划创建/立即执行/非法 cron/引用保护 409，client smoke 778 断言；真实宿主 GUI 全流程通过。

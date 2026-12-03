@@ -125,6 +125,15 @@ APP 自动化、性能测试、数据库测试模块；依赖图谱的交互编�
 - 真实宿主 GUI 全流程（Playwright，`artifacts/ui-audit/after-v112/`，不入库）：API 预置无参数模板 → GUI 新建参数化模板 → 列表参数标签展示 → 运行自动执行出结果 → 参数模板预填并绑定 `{"role":"buyer"}` 执行 → 另存为公共 SQL → 编辑改名 → 删除；全程 0 console error，断言全部通过。
 - 未变项：MySQL/PostgreSQL 连接、字段映射断言、Prometheus/JMeter、APP 真机投屏等外部依赖仍按 roadmap 推迟；其余本地可交付项继续在后续版本推进。
 
+### 5.8 v1.13 验收记录（2026-12-03）
+
+- 版本 `1.13.0`，health 同步；`pnpm typecheck` / `pnpm build` / `pnpm test`（host smoke 含 v1.13 段 + client smoke **778 断言**）全绿。
+- 压测数据集 `PDATA-###`（域表 `perfdatasets`）与压测计划 `PPLAN-###`（域表 `perfplans`）落地，存储域升至 v16（1–15 自动升级，ADR-0050）。
+- 数据驱动压测：场景绑定数据集后按行轮换替换 `{{变量}}`，压测报告标注数据行数；数据集支持 JSON 编辑与 CSV 导入；被场景引用的数据集删除返回 409 并提示先解绑。
+- 压测计划：cron 定时（插件存活期间生效）+ 立即执行 + 下次执行时间；执行后直接打开压测报告 Drawer；性能概览 KPI 显示真实数据集/计划数量。
+- 真实宿主 GUI（Playwright，`artifacts/ui-audit/after-v113/`，不入库）：性能概览 → 新建数据集（3 行）→ 新建场景绑定数据集 → 开始压测 → 报告显示「数据行 3」→ 新建计划 → 立即执行 → 报告 SLA/分位/吞吐正常；全程 0 console error，测试数据已清理。
+- 未变项：JMeter/Locust 外接引擎、Prometheus 采集与 PromQL、APP 真机投屏/Appium、MySQL/PostgreSQL 等外部依赖仍按 roadmap 推迟；其余本地可交付项继续在后续版本推进。
+
 ## 6. 里程碑（按 10–20h/周估算）
 
 | 里程碑 | 预计 | 交付 |
