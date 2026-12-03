@@ -142,6 +142,15 @@ APP 自动化、性能测试、数据库测试模块；依赖图谱的交互编�
 - 真实宿主 GUI（Playwright，`artifacts/ui-audit/after-v114/`，不入库）：新建 APP 脚本 → 新建公共流程并查看 Drawer → 新建串行套件勾选脚本 → 批量回归显示「待接入 Appium」与回归批次 → 测试报告诚实空态与就绪度 → 功能覆盖平台表；全程 0 console error。
 - APP 规划中页由 7 个减为 2 个（设备工作台、环境与模拟仍依赖 adb/Appium，属 v2 推迟项）；全插件规划中页 12 → 4（APP 2 + 性能服务器数据采集 + Web 探索测试）。
 
+### 5.10 v1.15 验收记录（2026-12-03）
+
+- 版本 `1.15.0`，health 同步；`pnpm typecheck` / `pnpm build` / `pnpm test`（host smoke 含 v1.15 段 + client smoke **799 断言**）全绿。
+- 性能「服务器数据采集」落地（ADR-0052）：新增 `PerfCollector`（`PCOLL-###`，域表 `perfcollectors`，存储域 v18，1–17 自动升级）与 `PANEL-###` PromQL 面板；host 代理查询 Prometheus 兼容 `query_range`（只允许回环/白名单、6s 超时、最多 8 条序列、返回统计）。
+- 页面：采集器 CRUD、PromQL 查询编辑器（数据源/时间范围/步长/表达式）、统计卡与 SVG 折线、保存为面板、面板运行/删除；性能概览 KPI 与底部迷你曲线接真实采集器，无采集器时为诚实空态 + 新建入口。
+- 本地验证：靶场新增 Prometheus 兼容 `/metrics` 桩（`query_range` 与 `query`），无需外部 Prometheus 即可端到端验证；真实 Prometheus/JMeter/Locust 外接仍属 v2。
+- 真实宿主 GUI（Playwright，`artifacts/ui-audit/after-v115/`，不入库）：新建采集器「本机靶场指标」→ 测试连接成功 → 运行查询（1 条序列/16 采样点）→ 保存面板 → 性能概览显示采集 KPI 与迷你曲线；全程 0 console error，测试数据已清理（无残留）。
+- 全插件规划中页 4 → 3（APP 设备工作台、环境与模拟 + Web 探索测试）。
+
 ## 6. 里程碑（按 10–20h/周估算）
 
 | 里程碑 | 预计 | 交付 |

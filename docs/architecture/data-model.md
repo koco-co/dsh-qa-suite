@@ -642,3 +642,14 @@ M3（2026-12-02）域升 v4，新增 `scenarios` 表与 `Run.steps[]`，节点�
 - 执行语义：`POST /qa/api/suites/:id/run` 对 `kind==='app'` 返回 422 `APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）；当前可维护套件与回归清单。`；不产生运行记录，不伪造证据。
 - 页面（只读派生为主）：APP 公共流程（CRUD）、APP 串行套件（脚本勾选编排/顺序查看/执行禁用）、批量回归（套件→回归批次、在线设备、待接入状态）、测试报告（资产就绪度 + 诚实空态）、功能覆盖（平台脚本/套件编排覆盖率）；设备工作台与环境模拟仍为规划中页。
 - 版本 `1.14.0`；client smoke 794 断言、host smoke v1.14 段（流程 CRUD、app 套件、引用 404、执行 422）；真实宿主 GUI 五页 0 console error。
+
+## 39. 增补（2026-12-03，v1.15 服务器数据采集）
+
+- 存储域升至 **v18**（compatibleVersions 1–17），新增一张表：
+  - `perfcollectors`：`PerfCollector` = `{ id: PCOLL-###, projectId, name(1..120), description(≤500), baseUrl(1..1000), panels: PerfCollectorPanel[](≤12), meta }`；`PerfCollectorPanel` = `{ id: PANEL-###, name(1..120), expr(1..2000), category: 'network'|'mysql'|'redis'|'custom'(默认 custom), unit }`。项目计数器增 `pcoll`。
+- 路由：`GET|POST /qa/api/perf/collectors`、`GET|PATCH|DELETE /qa/api/perf/collectors/:id`（不存在 404 `性能采集器不存在：<id>`）、`POST /qa/api/perf/collectors/:id/query`、`POST /qa/api/perf/collectors/:id/test`。
+- 采集语义：host 代查 `<baseUrl>/api/v1/query_range?query=&start=&end=&step=`，只允许回环地址（复用 `assertUrlAllowed`，非白名单 422 `采集器地址不可用：…`），`AbortController` 6s 超时；响应 `status!=='success'` 返回 424 `采集器返回失败：…`，非 2xx 返回 424 `采集器返回 HTTP <status>`，网络异常 424 `采集器查询失败：…`；解析 matrix `values` 与 vector `value`，最多返回 8 条序列与 `stats {count,min,max,avg,last}`。查询参数校验：`expr` 必填 ≤2000、`rangeSeconds` 60–86400（默认 900）、`stepSeconds` 5–3600（默认 60）。
+- 连接测试 `POST :id/test` 用表达式 `up`、300s/60s 查询并返回 `{latencyMs, samples, series}`。
+- 本地验证桩：`examples/target/server.mjs` 提供 `GET /metrics/api/v1/query_range` 与 `GET /metrics/api/v1/query`，按 query 关键字生成确定性合成序列（network 约 40、mysql 约 12、redis 约 900、up=1）。
+- 页面：性能 → 服务器数据采集（采集器 CRUD、PromQL 查询、SVG 折线、面板保存/运行/删除）；性能概览 KPI 与底部采集器迷你曲线改为真实数据；无采集器时诚实空态 + 新建入口。
+- 版本 `1.15.0`；client smoke 799 断言、host smoke v1.15 段（CRUD/连接测试/查询/非白名单 422/面板）；真实宿主 GUI 全流程 0 console error。

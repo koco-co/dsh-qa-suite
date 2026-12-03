@@ -16,9 +16,9 @@ APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理 / 设置，�
 - **Web 半边**（`src/client/client.tsx` → `dist/client/client.js`）：原生 React 18 页面，
   注册 `main` 面板与左侧 `sidebar.panellist` 入口（不使用 iframe）。
 
-## 当前状态（v1.14.0：APP 公共流程/串行套件/批量回归/测试报告/功能覆盖 + 压测数据集/计划 + 公共 SQL + UI 对齐 DSH 原生 + 7 模块真实可用）
+## 当前状态（v1.15.0：服务器数据采集 Prometheus 兼容 + APP 本地五页 + 压测数据集/计划 + 公共 SQL + UI 对齐 DSH 原生 + 7 模块真实可用）
 
-- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v17，JSON per-record），已建
+- 宿主侧打开 `qa_suite` 存储域（`storageDomain` v18，JSON per-record），已建
   `projects/docs/testpoints/cases/functionmodules/businessrules/interfaces/environments/
   scenarios/runs/defects/webscripts/settings/smoke/sqlsnippets` 等表。
 - 本地 API：`/qa/api/health`、`/qa/api/bootstrap`、`/qa/api/overview`，M1 资产 CRUD，
@@ -208,6 +208,14 @@ APP自动化测试 / 性能测试 / 数据库测试 / 缺陷管理 / 设置，�
 - 串行套件复用既有 `suites` 表：`Suite.kind` 增 `app`，新增 `appScriptIds: APP-###[]`（最多 20）；创建/更新时校验脚本存在（404「APP 脚本不存在」）；执行接口明确返回 422「APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）」，不伪造执行与运行记录。
 - 页面：APP 公共流程（CRUD + 查看/复制 + 空态 CTA）、APP 串行套件（勾选脚本编排、脚本顺序查看、执行按钮禁用并标注 v2）、批量回归（按 APP 套件派生回归批次/在线设备/待接入状态）、测试报告（资产就绪度 + 「APP 尚无执行记录」诚实空态）、功能覆盖（按 Android/iOS 平台统计脚本与套件编排覆盖率，执行覆盖标注 v2）；仅设备工作台、环境与模拟保留规划中页。
 - 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（client smoke **794 断言**、host smoke 含 v1.14 段：公共流程 CRUD、app 套件创建/引用校验 404/执行 422）全绿；真实宿主 GUI 走通 新建 APP 脚本 → 新建公共流程 → 串行套件勾选脚本 → 批量回归 → 测试报告诚实空态 → 功能覆盖；0 console error；版本 1.14.0。
+
+## v1.15.0（2026-12-03，服务器数据采集 Prometheus 兼容）
+
+- 性能模块最后一个「规划中」页落地：新增 `PerfCollector`（`PCOLL-###`，域表 `perfcollectors`），存 Prometheus 兼容 HTTP 数据源地址与最多 12 个 `PANEL-###` 面板（名称/PromQL/分类/单位），存储域升至 **v18**（compatibleVersions 1–17，ADR-0052）。
+- 采集代理：host 侧 `POST /qa/api/perf/collectors/:id/query` 代查 `GET <baseUrl>/api/v1/query_range`，只允许回环地址（`assertUrlAllowed`），6s 超时；返回最多 8 条序列与 `count/min/max/avg/last` 统计；`POST :id/test` 用 `up` 做连接测试（返回延迟与采样点数）；错误口径：地址不可用/参数越界 422、采集器失败 424。
+- 页面：服务器数据采集（KPI 采集器/已保存面板/当前数据源；采集器表格与新建编辑模态；PromQL 查询编辑器 数据源/15m·1h·3h/30·60·300s/表达式；统计卡 + 纯 SVG 折线；保存为面板、运行/删除面板）；性能概览「服务器数据采集」KPI 与底部面板改为真实采集器数量与迷你曲线，无采集器时诚实空态 + CTA。
+- 本地验证：靶场 `examples/target/server.mjs` 新增 Prometheus 兼容桩 `GET /metrics/api/v1/query_range` 与 `/metrics/api/v1/query`（按 query 关键字生成确定性序列），无需外部 Prometheus 即可验证整条采集链路；真实 Prometheus/JMeter/Locust 外接仍属 v2。
+- 质量：`pnpm typecheck` / `pnpm build` / `pnpm test`（client smoke **799 断言**、host smoke 含 v1.15 段：采集器 CRUD/连接测试/查询/非白名单 422/面板保存/删除）全绿；真实宿主 GUI 走通 新建采集器 → 测试连接 → 运行查询 → 保存面板 → 性能概览迷你曲线，0 console error；全插件规划中页 4 → 3（APP 设备工作台/环境与模拟 + Web 探索测试）。
 
 ## v1.10.1（2026-12-03，新手可用性收口）
 
