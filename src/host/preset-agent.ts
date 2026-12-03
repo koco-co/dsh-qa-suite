@@ -1,21 +1,128 @@
 /**
- * 「测试模式」preset 的子插件（M1 剩余项）。
+ * 「测试模式」preset 的子插件。
  *
  * 由宿主 `@deepseek-ai/dsh-agent-preset` 通过 EntryOptions.name 解析
- * `dsh-qa-suite/preset-agent` 加载，仅向当前 preset 的 agent scope 注入测试工作流
- * 提示词；数据/工具由主插件的 qa.* 工具负责，避免二次打开 storageDomain。
+ * `dsh-qa-suite/preset-agent` 加载，仅在用户选择「测试模式」时挂载到当前
+ * agent scope：
+ * 1. 注入测试工作流系统提示词（systemPrompt）；
+ * 2. 通过 `ctx.skills.register()` 注册 6 个领域 Skill（严格限定在测试模式作用域，
+ *    标准模式等其他模式不可见、不可调用）。
  */
+
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 
 export const name = 'qa-preset-agent'
 export const inject = ['systemPrompt']
 
-const QA_RULES = `你是这个工作区的测试工程师，用中文和用户交流。
+const QA_RULES = `你是当前工作区的测试工程师，用中文与用户协作。
 
-拿到需求先读文档：用 qa_list_documents 找到需求文档，qa_read_document 读正文。读完后先看看已有的测试点和用例（qa_list_test_points、qa_list_test_cases），避免重复，再用 qa_create_test_points、qa_create_test_cases 提交草稿。测试点尽量覆盖正常、边界、异常、安全、兼容这几类场景；用例要写清操作步骤、测试数据和预期结果，接口用例还应该标明方法、路径和断言点。接口资产用 qa_list_interfaces 查看，新建接口、调试接口分别用 qa_create_interfaces、qa_run_interface。
+你处于「测试模式」，已挂载 6 个专用测试技能（Skill），遇到对应任务优先按技能工作流执行：
+- qa-requirement-design：需求文档拆解、源码变更影响、业务规则与测试点草稿
+- qa-api-case-orchestration：单接口 / 业务流测试用例设计与验证
+- qa-failure-triage：运行失败归因、证据定位、缺陷起草与经验沉淀
+- qa-db-sql-assistant：查看数据库表结构、生成并执行只读 SQL、保存公共 SQL 模板
+- qa-perf-analysis：压测场景设计、并发与 SLA 建议、性能瓶颈分析
+- qa-web-automation：编写与修复 Playwright Web 自动化脚本草稿
 
-所有产出默认是草稿，只有用户明确要求确认时，才用 qa_set_status 把对应条目改成已确认。新建用例/测试点时务必带上归属：接口用例在 qa_create_test_cases 里传 interfaceId（如 API-020），编排用例传 scenarioId，按模块的用例/测试点传 moduleId；否则条目不会出现在对应接口、模块或覆盖审计里，AI 生成后用户还得手工挂接。文档里没写清楚的接口、字段或环境，先问用户或标成假设，不要自己编。需要跑性能、数据库或批量写操作时，先说清楚影响和上限，等用户同意再开始。`
+核心约束：
+1. 先查后写：生成任何规则、测试点、用例或缺陷前，先调用对应的 qa_list_* 工具查看已有资产，避免重复。
+2. 必须带归属：接口用例传 interfaceId（如 API-001），场景用例传 scenarioId，模块级规则/测试点/用例传 moduleId。
+3. 草稿优先：所有产出默认保持 draft 草稿态，只有用户明确要求确认时，才调用 qa_set_status 变更状态。
+4. 安全红线：数据库查询严格只读；需要发起接口执行、性能压测或批量写操作时，先向用户说明目标与上限，获同意后再执行。
+5. 固定格式直解析：Swagger/OpenAPI、Postman/Apifox JSON 等标准格式提醒用户可直接在工作台一键解析，无需人工粘贴给模型。`
 
-export function apply(ctx: { systemPrompt: { section(section: { name: string; order: number; text: string | (() => string) }): () => void }; effect(fn: () => void | (() => void)): void }): void {
+const SKILL_DIRS = [
+  'qa-requirement-design',
+  'qa-api-case-orchestration',
+  'qa-failure-triage',
+  'qa-db-sql-assistant',
+  'qa-perf-analysis',
+  'qa-web-automation',
+] as const
+
+interface SkillRegistration {
+  readonly path?: string
+  readonly name: string
+  readonly description: string
+  readonly whenToUse?: string
+  readonly source: string
+  readonly content: string
+  readonly invocation?: { readonly modelInvocable: boolean; readonly userInvocable: boolean }
+}
+
+interface PresetAgentCtx {
+  systemPrompt: {
+    section(section: { name: string; order: number; text: string | (() => string) }): () => void
+  }
+  skills?: {
+    register(skill: SkillRegistration): () => void
+  }
+  inject?: (deps: string[], callback: (scope: PresetAgentCtx) => void | (() => void)) => () => void
+  effect(fn: () => void | (() => void)): void
+}
+
+function parseSkillMarkdown(raw: string, fallbackName: string): {
+  name: string
+  description: string
+  whenToUse?: string
+  content: string
+} {
+  const normalized = raw.replace(/\r\n/g, '\n')
+  const match = normalized.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
+  if (!match) {
+    return {
+      name: fallbackName,
+      description: fallbackName,
+      content: normalized.trim(),
+    }
+  }
+  const frontmatter = match[1] ?? ''
+  const body = (match[2] ?? '').trim()
+  const fields: Record<string, string> = {}
+  for (const line of frontmatter.split('\n')) {
+    const idx = line.indexOf(':')
+    if (idx <= 0) continue
+    const key = line.slice(0, idx).trim()
+    const val = line.slice(idx + 1).trim().replace(/^['"]|['"]$/g, '')
+    if (key) fields[key] = val
+  }
+  return {
+    name: fields.name || fallbackName,
+    description: fields.description || fallbackName,
+    whenToUse: fields.whenToUse || undefined,
+    content: body,
+  }
+}
+
+/** 从插件根目录 `skills/<name>/SKILL.md` 加载全部内置测试技能。 */
+export function loadBundledQaSkills(): SkillRegistration[] {
+  const skillsRoot = fileURLToPath(new URL('../../skills', import.meta.url))
+  const list: SkillRegistration[] = []
+  for (const dir of SKILL_DIRS) {
+    const filePath = join(skillsRoot, dir, 'SKILL.md')
+    if (!existsSync(filePath)) continue
+    try {
+      const raw = readFileSync(filePath, 'utf8')
+      const parsed = parseSkillMarkdown(raw, dir)
+      list.push({
+        path: filePath,
+        name: parsed.name,
+        description: parsed.description,
+        whenToUse: parsed.whenToUse,
+        source: 'bundled',
+        content: parsed.content,
+        invocation: { modelInvocable: true, userInvocable: true },
+      })
+    } catch {
+      // 单个 skill 读取失败不阻断测试模式启动
+    }
+  }
+  return list
+}
+
+export function apply(ctx: PresetAgentCtx): void {
   ctx.effect(() =>
     ctx.systemPrompt.section({
       name: 'test-mode-rules',
@@ -23,4 +130,20 @@ export function apply(ctx: { systemPrompt: { section(section: { name: string; or
       text: QA_RULES,
     }),
   )
+
+  const mountSkills = (scope: PresetAgentCtx): void => {
+    if (!scope.skills || typeof scope.skills.register !== 'function') return
+    const skills = loadBundledQaSkills()
+    for (const skill of skills) {
+      scope.effect(() => scope.skills!.register(skill))
+    }
+  }
+
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['skills'], (scope) => {
+      mountSkills(scope)
+    })
+  } else {
+    mountSkills(ctx)
+  }
 }

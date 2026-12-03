@@ -264,7 +264,18 @@ const notFound = await api('/qa/api/docs/NOPE')
 expect(notFound.status === 404, '未知文档应 404')
 
 // qa.* tools：工具注册 + 经 HTTP 调回 /qa/api 的闭环
-expect(registeredTools.size === 19, `应有 19 个 qa.* 工具，实际 ${registeredTools.size}`)
+expect(registeredTools.size === 34, `应有 34 个 qa.* 工具，实际 ${registeredTools.size}`)
+// preset-agent：验证 6 个内置测试技能仅在测试模式作用域通过 ctx.skills.register 注册
+const presetMod = await import('../dist/host/preset-agent.js')
+const registeredSkills = []
+const promptSections = []
+presetMod.apply({
+  systemPrompt: { section: (s) => { promptSections.push(s); return () => {} } },
+  skills: { register: (sk) => { registeredSkills.push(sk); return () => {} } },
+  effect: (fn) => { fn() },
+})
+expect(promptSections.length === 1, `preset-agent 应注册 1 段 systemPrompt，实际 ${promptSections.length}`)
+expect(registeredSkills.length === 6, `preset-agent 应注册 6 个测试模式技能，实际 ${registeredSkills.length}`)
 const listed = await registeredTools.get('qa_list_documents').execute({ limit: 10 }, undefined)
 expect(Array.isArray(listed.items) && listed.items.length === 1, 'qa_list_documents 应返回 1 篇文档')
 const read = await registeredTools.get('qa_read_document').execute({ docId: doc.body.item.id }, undefined)
@@ -1150,7 +1161,7 @@ expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试
 const health2 = await api('/qa/api/health')
 expect(
   health2.body.version === '1.16.0' &&
-    health2.body.tools.count === 19 &&
+    health2.body.tools.count === 34 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
     health2.body.storage.tables.runs >= 2 &&

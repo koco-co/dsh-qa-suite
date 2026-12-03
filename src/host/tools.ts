@@ -770,6 +770,360 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         return { ok: true, item: body.item }
       },
     },
+    {
+      name: 'qa_get_source_overview',
+      description: '读取工作区源码仓库的当前分支、最近提交记录与变更概览，用于需求分析与变更影响评估。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async () => {
+        const body = await request('/qa/api/source/overview')
+        return { ok: true, ...body }
+      },
+    },
+    {
+      name: 'qa_list_environments',
+      description: '列出接口与自动化测试环境（名称、baseUrl、变量名，密钥值自动脱敏）。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async () => {
+        const body = (await request('/qa/api/environments')) as { items?: unknown[] }
+        return { ok: true, items: Array.isArray(body.items) ? body.items : [] }
+      },
+    },
+    {
+      name: 'qa_list_dependencies',
+      description: '读取接口依赖图谱与参数映射关系（上游响应字段 → 下游请求参数），用于编排前置步骤。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async () => {
+        const body = await request('/qa/api/dependencies')
+        return { ok: true, ...body }
+      },
+    },
+    {
+      name: 'qa_list_runs',
+      description: '列出近期测试运行记录（接口、节点流、Web 与压测），可按状态或条数筛选。',
+      parameters: {
+        type: 'object',
+        properties: {
+          limit: { type: 'number', description: '返回条数，1–100，默认 20' },
+          status: { type: 'string', description: '可选状态过滤，如 failed / passed' },
+        },
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const body = (await request('/qa/api/runs')) as { items?: Array<Record<string, unknown>> }
+        const status = readOptionalString(args.status)
+        let items = Array.isArray(body.items) ? body.items : []
+        if (status) items = items.filter((entry) => entry.status === status)
+        return { ok: true, items: items.slice(0, readLimit(args.limit)) }
+      },
+    },
+    {
+      name: 'qa_get_run',
+      description: '读取单次运行记录的完整证据（请求、响应、断言预期/实际值、提取变量与执行日志）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          runId: { type: 'string', description: '运行记录编号，如 RUN-001' },
+        },
+        required: ['runId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const runId = readString(args.runId, 'runId')
+        const body = await request(`/qa/api/runs/${encodeURIComponent(runId)}`)
+        return { ok: true, item: body.item ?? body }
+      },
+    },
+    {
+      name: 'qa_list_experiences',
+      description: '列出团队沉淀的测试经验与踩坑记录。',
+      parameters: {
+        type: 'object',
+        properties: { limit: { type: 'number', description: '返回条数，1–100，默认 20' } },
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const body = (await request('/qa/api/experiences')) as { items?: unknown[] }
+        return { ok: true, items: Array.isArray(body.items) ? body.items.slice(0, readLimit(args.limit)) : [] }
+      },
+    },
+    {
+      name: 'qa_save_experience',
+      description: '将排查结论或可复用测试经验保存到项目经验库。',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: '经验标题' },
+          content: { type: 'string', description: '详细说明与复现/规避方法' },
+          tags: { type: 'array', items: { type: 'string' }, description: '标签列表' },
+        },
+        required: ['title', 'content'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const tags = Array.isArray(args.tags) ? args.tags.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : []
+        const body = await request('/qa/api/experiences', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: readString(args.title, 'title'),
+            content: readString(args.content, 'content'),
+            tags,
+          }),
+        })
+        return { ok: true, item: body.item }
+      },
+    },
+    {
+      name: 'qa_list_db_connections',
+      description: '列出工作台已登记的数据库连接（SQLite 只读连接）。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async () => {
+        const body = (await request('/qa/api/db/connections')) as { items?: unknown[] }
+        return { ok: true, items: Array.isArray(body.items) ? body.items : [] }
+      },
+    },
+    {
+      name: 'qa_inspect_db_schema',
+      description: '查看指定数据库连接的表清单，或传入 table 查看单表的列结构与主键信息。',
+      parameters: {
+        type: 'object',
+        properties: {
+          connectionId: { type: 'string', description: '数据库连接编号，如 DB-001' },
+          table: { type: 'string', description: '可选表名；不传时返回全部表清单' },
+        },
+        required: ['connectionId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const connectionId = readString(args.connectionId, 'connectionId')
+        const table = readOptionalString(args.table)
+        const path = table
+          ? `/qa/api/db/connections/${encodeURIComponent(connectionId)}/tables/${encodeURIComponent(table)}`
+          : `/qa/api/db/connections/${encodeURIComponent(connectionId)}/tables`
+        const body = await request(path)
+        return { ok: true, ...body }
+      },
+    },
+    {
+      name: 'qa_run_sql',
+      description: '在指定数据库连接上执行只读 SQL 查询（仅允许 SELECT/WITH/EXPLAIN/PRAGMA）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          connectionId: { type: 'string', description: '数据库连接编号，如 DB-001' },
+          sql: { type: 'string', description: '只读 SQL 语句' },
+          limit: { type: 'number', description: '最多返回行数，默认 50' },
+        },
+        required: ['connectionId', 'sql'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const body = await request('/qa/api/db/query', {
+          method: 'POST',
+          body: JSON.stringify({
+            connectionId: readString(args.connectionId, 'connectionId'),
+            sql: readString(args.sql, 'sql'),
+            limit: readLimit(args.limit, 50),
+          }),
+        })
+        return { ok: true, ...body }
+      },
+    },
+    {
+      name: 'qa_save_sql_snippet',
+      description: '将验证通过的只读 SQL 存入公共 SQL 模板库，便于后续复用与接口断言核对。',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '模板名称' },
+          sql: { type: 'string', description: '只读 SQL 语句' },
+          description: { type: 'string', description: '用途说明' },
+          connectionId: { type: 'string', description: '可选关联数据库连接编号' },
+        },
+        required: ['name', 'sql'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const body = await request('/qa/api/sqlsnippets', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: readString(args.name, 'name'),
+            sql: readString(args.sql, 'sql'),
+            description: readOptionalString(args.description) ?? '',
+            connectionId: readOptionalString(args.connectionId) ?? null,
+          }),
+        })
+        return { ok: true, item: body.item }
+      },
+    },
+    {
+      name: 'qa_list_perf_scenarios',
+      description: '列出已配置的性能压测场景（目标 URL、并发 VUs、持续时长等）。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async () => {
+        const body = (await request('/qa/api/perf/scenarios')) as { items?: unknown[] }
+        return { ok: true, items: Array.isArray(body.items) ? body.items : [] }
+      },
+    },
+    {
+      name: 'qa_create_perf_scenario',
+      description: '创建性能压测场景草稿（不会自动发起压测；目标地址须符合白名单）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '场景名称' },
+          url: { type: 'string', description: '目标 URL（本机或白名单地址）' },
+          method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] },
+          description: { type: 'string', description: '场景与 SLA 说明' },
+          vus: { type: 'number', description: '并发虚拟用户数（1–50）' },
+          durationSec: { type: 'number', description: '持续时长秒数（1–120）' },
+        },
+        required: ['name', 'url'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const body = await request('/qa/api/perf/scenarios', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: readString(args.name, 'name'),
+            url: readString(args.url, 'url'),
+            method: readOptionalString(args.method) ?? 'GET',
+            description: readOptionalString(args.description) ?? '',
+            vus: typeof args.vus === 'number' ? args.vus : 5,
+            durationSec: typeof args.durationSec === 'number' ? args.durationSec : 15,
+          }),
+        })
+        return { ok: true, item: body.item }
+      },
+    },
+    {
+      name: 'qa_list_web_cases',
+      description: '列出 Web 自动化 Playwright 脚本资产。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async () => {
+        const body = (await request('/qa/api/webscripts')) as { items?: unknown[] }
+        return { ok: true, items: Array.isArray(body.items) ? body.items : [] }
+      },
+    },
+    {
+      name: 'qa_create_web_case',
+      description: '保存一条新的 Web 自动化 Playwright 脚本草稿。',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '脚本名称' },
+          description: { type: 'string', description: '测试目标与覆盖路径说明' },
+          source: { type: 'string', description: 'Playwright 脚本代码' },
+          headless: { type: 'boolean', description: '是否无头执行，默认 true' },
+        },
+        required: ['name', 'source'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const body = await request('/qa/api/webscripts', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: readString(args.name, 'name'),
+            description: readOptionalString(args.description) ?? '',
+            source: readString(args.source, 'source'),
+            headless: typeof args.headless === 'boolean' ? args.headless : true,
+          }),
+        })
+        return { ok: true, item: body.item }
+      },
+    },
   ]
 }
 
@@ -794,6 +1148,21 @@ export const QA_TOOL_NAMES = [
   'qa_list_defects',
   'qa_create_defect',
   'qa_update_defect_status',
+  'qa_get_source_overview',
+  'qa_list_environments',
+  'qa_list_dependencies',
+  'qa_list_runs',
+  'qa_get_run',
+  'qa_list_experiences',
+  'qa_save_experience',
+  'qa_list_db_connections',
+  'qa_inspect_db_schema',
+  'qa_run_sql',
+  'qa_save_sql_snippet',
+  'qa_list_perf_scenarios',
+  'qa_create_perf_scenario',
+  'qa_list_web_cases',
+  'qa_create_web_case',
 ] as const
 
 /** 在宿主 ctx 上注册全部 qa.* 工具；返回集合销毁函数。 */
