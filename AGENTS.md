@@ -1,52 +1,75 @@
 # AGENTS.md
 
-本文件是 AI 代理在本仓库工作时的项目指令；与 `docs/` 冲突时以 `docs/product/scope-v1.md`
-和 `docs/adr/README.md` 的已接受决策为准。
+本文件是 AI 代理与开发者在本仓库（`dsh-qa-suite`）工作时的唯一规范与标准工作流。与历史资料冲突时，以**当前已实现的界面、交互与代码**以及本文件和 `docs/adr/README.md` 的已接受决策为准。
 
-## 项目状态
+## 当前基准（v1.17.0）
 
-Phase 5（v1.0.0 验收）。DoD 见 `docs/product/scope-v1.md` §5，验收手册见 `docs/product/acceptance-v1.md`；推迟项见 `docs/product/roadmap.md`。
+- **产品定位**：基于 DeepSeek Harness（DSH）插件体系的单入口 AI 测试工作台（侧边栏唯一入口「测试工作台」，严禁拆分为多个侧边栏入口）。
+- **模块结构**：顶部 7 个业务模块——`功能测试`（核心基础，不可关闭）、`接口自动化`、`Web 自动化`、`APP 自动化`、`性能测试`、`数据库配置`、`缺陷管理`；菜单显隐统一收口在 DSH「系统设置 → 测试工作台」树状开关中，右上角提供全局工作区切换并按工作区严格隔离数据。
+- **Agent 集成**：「测试模式」（`test-mode`）由 `cordis.patch.yml` 随 bundle 声明并对齐内置标准模式工具链；内置 `skills/` 下 6 个测试专属技能与 34 个 `qa_*` 宿主工具，页面联动通过预填规范中文书面语提示词（明确指明技能名与关键路径/上下文）进入测试模式新会话。
+- **数据存储与数据库**：插件数据存于 DSH `storageDomain`（`qa_suite` v19，JSON per-record）；数据库配置模块支持 PostgreSQL（`pg`）、MySQL（`mysql2`）与 SQLite（本机 `sqlite3` CLI）三引擎只读连接与查询，零原生 Node 模块依赖。
+- **验收标志**：当前所有模块/子页面统一保留「实验性」标志，未经用户明确批准验收通过，不得擅自移除。
 
-## 语言与提交
+## 开发与交付标准工作流（强制）
 
-- 文档用中文；代码标识符、接口字段用英文；commit 前缀用英文、描述用中文。
-- Commit 使用 Conventional Commits：前缀用英文（`feat:` / `fix:` / `docs:` / `refactor:` / `test:` / `chore:`），冒号后的描述用中文（例：`fix: 修复存储表名不合法导致域打开失败`）。
-- 一次提交只做一件事；文档更新与代码变更同步提交。
+每次处理需求、优化或缺陷修复，必须严格按以下 4 步闭环执行：
 
-## 文件放置规范（强制）
+### 1. 需求定位与确认
+- 面对用户提出的模糊需求、交互痛点或跨模块问题，先检索代码与现状、定位涉及的模块和影响边界。
+- 如存在多种可行方案或关键设计分歧，先向用户厘清预期并达成一致，再动手修改；避免凭猜测大面积改动。
+
+### 2. 热重载与端到端验证
+- 修改代码后，依次执行：
+  1. 静态检查与构建：`pnpm typecheck && pnpm build`
+  2. 自动化冒烟测试：`pnpm test`（或按改动范围运行 `pnpm test:host` / `pnpm test:smoke` / `pnpm test:web`）
+  3. 宿主热重载启动：释放占用端口后执行 `dsh qa-audit --port 7801 --no-open > /tmp/qa-audit/host-7801.log 2>&1`
+  4. 获取带令牌的访问地址：`grep 'dsh web:' /tmp/qa-audit/host-7801.log | tail -1`
+  5. 浏览器端到端验证：在真实浏览器（或 Playwright 无头 Chrome）中刷新页面，实际操作本次改动链路并检查控制台零报错、样式与布局无异常，方可进入提交阶段。
+
+### 3. 原子化提交与推送
+- 所有验证通过后再执行推送。
+- Commit 遵循 Conventional Commits，与仓库历史提交风格保持一致：英文前缀（`feat:` / `fix:` / `docs:` / `refactor:` / `test:` / `chore:`）+ 冒号与空格 + 简洁中文描述（例：`fix: 导入接口文档改为上传落盘并只向对话传入文件路径`）。
+- **单次提交仅对应一项需求、修复或清理**，禁止把多个无关缺陷打包成一次大提交，以便后续排查与精准回滚。
+- 涉及行为、接口或规范变更时，文档更新与代码变更同步提交。
+
+### 4. 验收通知与后续建议
+- 推送完成后向用户发送验收通知，必须包含：
+  1. 本次变更清单与对应 commit 摘要；
+  2. 重点验收范围及当前可用的带 token 本地访问地址；
+  3. 结合项目现状自主评估的**下一阶段优先推进建议**（如待补齐能力、文档更新、体验打磨或遗留缺陷）。
+
+## 仓库目录规范
 
 | 内容 | 位置 |
 |---|---|
-| host 侧代码 | `src/host/` |
-| web client 代码 | `src/client/` |
-| 跨端类型/契约 | `src/shared/` |
-| 执行引擎（子进程） | `src/runner/` |
-| 演示靶场 | `examples/target/` |
-| 单元 / E2E 测试 | `tests/` |
-| 开发与构建脚本 | `scripts/` |
-| 设计、架构、ADR、参考文档 | `docs/{product,architecture,adr,reference}/` |
-| 原始证据（截图、抽帧、OCR 中间产物等） | `artifacts/`（gitignored，勿入库） |
-| 构建产物 | `dist/`（gitignored） |
+| Host 侧插件代码 | `src/host/` |
+| Web Client 插件代码 | `src/client/` |
+| 跨端类型与校验契约 | `src/shared/` |
+| 独立子进程执行引擎 | `src/runner/` |
+| 测试模式内置技能 | `skills/` |
+| 多语言文案 | `locale/` |
+| 演示靶场与示例数据 | `examples/target/` |
+| 构建与冒烟脚本 | `scripts/` |
+| 产品、架构、ADR 与参考文档 | `docs/{product,architecture,adr,reference}/` |
+| 本地原始证据与截图（不入库） | `artifacts/`（gitignored） |
+| 构建产物（不入库） | `dist/`（gitignored） |
 
-新文档必须登记到 `docs/README.md` 的索引；新决策必须写 `docs/adr/README.md`；
-任何被推迟的功能必须登记到 `docs/product/roadmap.md`，否则视为丢失。
+新文档必须登记到 `docs/README.md`；新架构决策必须记录在 `docs/adr/README.md`；推迟项统一登记到 `docs/product/roadmap.md`。
 
-## 技术约束（v1 硬约束）
+## 技术与 UI 基准约束
 
-- DSH 0.2.2-rc.5，web client 外部化 React **18.3.1**（禁止 React 19 API）。
-- host 运行在 Electron 的 Node 24.21 中：**禁止引入原生模块**（better-sqlite3 等），
-  v1 数据存储使用 DSH `storageDomain`（JSON，per-record）。
-- client 插件无 URL 路由：深链只用 hash；主面板常驻不卸载，重页面必须按 active 状态渲染。
-- 自定义 HTTP 路由无内建鉴权：只监听 127.0.0.1，并做本机令牌校验。
-- 安装与联调通过 DSH 插件管理（`plugin_manager install_bundle` 指向本目录绝对路径），
-  client 改动必须重新 build 后刷新页面；**禁止手改 `~/.dsh` profile 文件**。
+- **运行时约束**：DSH 0.2.2-rc.5；Web Client 外部化 React **18.3.1**（禁止 React 19 API）；Host 运行在 Electron Node 24 中，**禁止引入原生编译模块**（如 `better-sqlite3`）。
+- **路由与面板**：Client 插件无 URL 路由（仅使用内部状态/hash）；主面板常驻不卸载，重页面按 active 状态渲染。
+- **安装与调试**：通过 DSH 插件管理（`plugin_manager install_bundle` 指向本仓库绝对路径）安装；Client 改动需重新 `pnpm build` 并刷新页面；Host 改动需重启宿主；**禁止手改 `~/.dsh` profile 文件**。
+- **UI 与交互红线**：
+  - 禁用浏览器原生 `window.alert` / `window.confirm` 与 HTML5 气泡校验，统一使用自定义确认弹窗、右侧全高抽屉（Drawer）与输入框下方红框行内校验。
+  - 所有弹窗与抽屉禁止点击遮罩层或外部空白处自动关闭，必须通过内部明确按钮关闭。
+  - 所有页面文案使用自然专业的中文书面语，避免生硬中英混用与机械提示；复杂说明使用无底色 `i` 图标 Tooltip 承载。
+  - 左侧边栏「快速开始」独立置顶（无图标），分组标题支持折叠展开（无图标），子菜单与顶部模块均配语义清晰且同模块不重复的 SVG 图标。
 
 ## 安全红线
 
-- 不在仓库、日志、报告中出现明文密钥；密钥只以 DSH credentials 引用形式存储。
-- 被测系统只允许本机 / 白名单地址；批量执行与写操作必须有上限与二次确认。
+- 严禁在仓库、日志、运行记录或报告中出现明文密钥；环境与数据库密码只以 DSH `credentials` 引用形式存储，运行时输出统一脱敏。
+- 本地自定义 HTTP 路由只监听 `127.0.0.1` 并做本机令牌校验（`X-QA-Token`）。
+- 被测系统默认仅允许本机回环 / 白名单地址；批量执行、数据库查询（只读）与写操作必须有上限与明确确认。
 - 不执行来源不明的脚本或安装包。
-
-## 验收
-
-以 `docs/product/scope-v1.md` 的 DoD 为准；演示脚本见同文档。
