@@ -1149,7 +1149,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.13.0' &&
+  health2.body.version === '1.14.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
@@ -1496,6 +1496,42 @@ expect((await api('/qa/api/appscripts')).body.items.length === 0, 'APP 脚本删
 await api('/qa/api/devices/DEV-001', { method: 'DELETE' })
 expect((await api('/qa/api/devices')).body.items.length === 0, '设备删除失败')
 console.log(`- v1.7: 设备=DEV-001 adb可用=no 脚本=APP-001 更新/删除=ok`)
+
+// v1.14：APP 公共流程 + 串行套件（kind=app 资产编排，执行依赖 Appium 返回 422）
+const aflowCreated = await api('/qa/api/appflows', {
+  method: 'POST',
+  body: JSON.stringify({ name: '登录并进入首页', description: 'smoke', content: '1. 打开 App\n2. 输入账号密码\n3. 点击登录' }),
+})
+expect(aflowCreated.status === 201 && aflowCreated.body.item.id === 'AFLOW-001', `APP 公共流程创建失败：${JSON.stringify(aflowCreated.body).slice(0, 200)}`)
+const aflowList = await api('/qa/api/appflows')
+expect(aflowList.body.items.length === 1 && aflowList.body.items[0].content.includes('点击登录'), 'APP 公共流程列表/内容异常')
+const aflowPatched = await api('/qa/api/appflows/AFLOW-001', { method: 'PATCH', body: JSON.stringify({ description: 'smoke2' }) })
+expect(aflowPatched.status === 200 && aflowPatched.body.item.description === 'smoke2', 'APP 公共流程更新失败')
+const appSuiteScript = await api('/qa/api/appscripts', { method: 'POST', body: JSON.stringify({ name: '登录脚本', platform: 'android', source: '// smoke app script' }) })
+expect(appSuiteScript.status === 201, `APP 套件脚本创建失败：${JSON.stringify(appSuiteScript.body).slice(0, 200)}`)
+const appScriptId = appSuiteScript.body.item.id
+const appSuiteCreated = await api('/qa/api/suites', {
+  method: 'POST',
+  body: JSON.stringify({ name: '登录串行套件', description: 'smoke', kind: 'app', appScriptIds: [appScriptId] }),
+})
+expect(appSuiteCreated.status === 201 && appSuiteCreated.body.item.kind === 'app' && appSuiteCreated.body.item.appScriptIds[0] === appScriptId, `APP 串行套件创建失败：${JSON.stringify(appSuiteCreated.body).slice(0, 300)}`)
+const appSuitePatched = await api(`/qa/api/suites/${appSuiteCreated.body.item.id}`, { method: 'PATCH', body: JSON.stringify({ description: 'smoke2' }) })
+expect(appSuitePatched.status === 200 && appSuitePatched.body.item.description === 'smoke2', 'APP 串行套件更新失败')
+const appSuiteBadScript = await api('/qa/api/suites', {
+  method: 'POST',
+  body: JSON.stringify({ name: '坏套件', kind: 'app', appScriptIds: ['APP-999'] }),
+})
+expect(appSuiteBadScript.status === 404, `引用不存在脚本应 404，实际 ${appSuiteBadScript.status}`)
+const appSuiteRun = await api(`/qa/api/suites/${appSuiteCreated.body.item.id}/run`, { method: 'POST', body: JSON.stringify({}) })
+expect(appSuiteRun.status === 422 && String(appSuiteRun.body.error).includes('Appium'), `APP 套件执行应 422 并说明 Appium 依赖，实际 ${appSuiteRun.status}`)
+const appSuiteList = await api('/qa/api/suites?kind=app')
+expect(appSuiteList.body.items.length === 1 && appSuiteList.body.items[0].id === appSuiteCreated.body.item.id, 'APP 串行套件列表异常')
+const overviewV14 = await api('/qa/api/overview')
+expect(overviewV14.body.counts.appFlows === 1, `overview.appFlows 应为 1，实际 ${overviewV14.body.counts.appFlows}`)
+const appFlowDeleted = await api('/qa/api/appflows/AFLOW-001', { method: 'DELETE' })
+expect(appFlowDeleted.status === 200, 'APP 公共流程删除失败')
+expect((await api('/qa/api/appflows')).body.items.length === 0, 'APP 公共流程清理失败')
+console.log(`- v1.14: 公共流程=AFLOW-001 串行套件=${appSuiteCreated.body.item.id} 脚本=${appScriptId} 引用校验=404 执行=422(Appium)`)
 
 /* ---------- v1.8：依赖手工映射 / 批量状态 / newman 导入 / 节点流数据驱动 ---------- */
 const manualMap = await api('/qa/api/dependencies/mappings', {

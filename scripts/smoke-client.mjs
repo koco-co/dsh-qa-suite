@@ -477,6 +477,26 @@ for (const [pageId, expected] of [['devices', '设备管理'], ['cases', '新建
   assert(!html.includes('这个页面还没有实现'), `app:${pageId} 不应再是占位页`)
 }
 
+// v1.14：APP 公共流程 / 串行套件 / 批量回归 / 测试报告 / 功能覆盖。
+for (const expected of ['新建公共流程', '新建套件', '待接入 Appium（v2）', 'APP 尚无执行记录', '平台覆盖', '功能覆盖']) {
+  assert(clientBundleText.includes(expected), `app v1.14 UI is missing ${JSON.stringify(expected)}`)
+}
+for (const [pageId, expected] of [
+  ['flows', '新建公共流程'],
+  ['serial-suites', '新建套件'],
+  ['regressions', '回归批次'],
+  ['reports', 'APP 尚无执行记录'],
+  ['coverage', '平台覆盖'],
+]) {
+  const html = renderToStaticMarkup(
+    React.createElement(mains[0].component, {
+      initialView: { moduleId: 'app', pageId, settings: { modules: { app: true }, submenus: {} } },
+    }),
+  )
+  assert(html.includes(expected), `app:${pageId} render is missing ${JSON.stringify(expected)}`)
+  assert(!html.includes('这个页面还没有实现'), `app:${pageId} 不应再是占位页`)
+}
+
 // Web 模块默认关闭，默认 SSR 视图到不了；用 initialView 显式启用 web 并渲染子页。
 const renderView = (pageId) =>
   renderToStaticMarkup(
