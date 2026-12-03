@@ -19,6 +19,7 @@ artifacts/
 coverage/
 playwright-report/
 test-results/
+.playwright-cli/
 
 # misc
 .DS_Store
