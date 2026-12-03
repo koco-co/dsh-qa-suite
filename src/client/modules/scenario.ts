@@ -1115,6 +1115,37 @@ export function createScenarioModule(kit: ClientKit) {
                                         onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => updateStep(index, { body: event.target.value }),
                                         'aria-label': `第 ${index + 1} 步请求体`,
                                       }),
+                                      h(
+                                        'div',
+                                        { className: 'qa-row', style: { gap: 8, marginTop: 6, alignItems: 'center' } },
+                                        h(
+                                          'button',
+                                          {
+                                            type: 'button',
+                                            className: 'qa-btn qa-btn-sm',
+                                            disabled: !boundApi?.body?.trim(),
+                                            onClick: () => updateStep(index, { body: boundApi?.body ?? '' }),
+                                          },
+                                          '载入接口请求体',
+                                        ),
+                                        h(
+                                          'button',
+                                          {
+                                            type: 'button',
+                                            className: 'qa-btn qa-btn-sm',
+                                            disabled: !step.body,
+                                            onClick: () => updateStep(index, { body: '' }),
+                                          },
+                                          '清空覆盖',
+                                        ),
+                                        h(
+                                          'span',
+                                          { className: 'qa-hint' },
+                                          boundApi?.body?.trim()
+                                            ? '载入后可在本步骤单独修改，不影响接口定义。'
+                                            : '接口定义暂无请求体，可直接填写本步骤覆盖。',
+                                        ),
+                                      ),
                                     )
                                   : null,
                                 step.kind === 'request' && apiItems.length === 0
