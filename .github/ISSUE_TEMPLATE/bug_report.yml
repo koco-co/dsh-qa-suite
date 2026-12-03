@@ -1,0 +1,49 @@
+name: Bug 报告
+description: 反馈功能异常、交互问题或回归缺陷
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请尽可能清晰地描述问题现象与复现路径，以便开发者或 AI 代理快速定位修复。
+  - type: input
+    id: module
+    attributes:
+      label: 所属模块 / 页面
+      description: 例如：接口自动化、Web 自动化、功能测试、系统设置等
+      placeholder: 例如：接口自动化 -> 用例列表
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为
+      description: 正常情况下应该是什么表现？
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际现象
+      description: 实际发生了什么？若来自截图，请完整描述页面位置、报错文案与 UI 状态。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 触发该问题的最小操作步骤
+      placeholder: |
+        1. 打开 ...
+        2. 点击 ...
+        3. 观察到 ...
+    validations:
+      required: false
+  - type: textarea
+    id: analysis
+    attributes:
+      label: 补充信息 / 初步排查
+      description: 控制台报错、接口返回、关联代码位置或初步根因分析（如有）
+    validations:
+      required: false
