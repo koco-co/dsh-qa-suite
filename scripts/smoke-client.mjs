@@ -353,6 +353,27 @@ for (const expected of ['新建节点流', '还没有节点流，新建一个从
   assert(clientBundleText.includes(expected), `api-cases node flow page is missing ${JSON.stringify(expected)}`)
 }
 
+// 节点流执行结果的单步明细（执行结果里点击某一步）同样不在默认激活子页内，
+// 断言构建产物带「请求详情 / 响应详情」标签、HTTP 报文面板与历史记录未采集时的提示文案。
+for (const expected of [
+  '请求详情',
+  '响应详情',
+  'qa-step-detail-tabs',
+  'qa-step-http-panel',
+  '请求头（Headers）',
+  '响应头（Headers）',
+  '请求体',
+  '响应体',
+  '（无请求体）',
+  '无自定义请求头。',
+  '无响应头记录。',
+  '该历史执行记录未采集原始请求明细，重新执行节点流后即可查看。',
+  '该历史执行记录未采集原始响应明细，重新执行节点流后即可查看。',
+]) {
+  assert(clientBundleText.includes(expected), 'api-cases step detail is missing ' + JSON.stringify(expected))
+}
+
+
 // 「依赖图谱」页（api:dependency-graph）不是默认激活子页，SSR 到不了；
 // 改为断言构建产物确实带页面骨架、tabs、KPI、筛选器、空态与数据端点。
 for (const expected of [

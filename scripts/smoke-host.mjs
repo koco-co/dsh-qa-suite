@@ -452,6 +452,31 @@ expect(
 )
 expect(scenarioRun.body.run.extracted.domain === 'qa_suite', `节点流变量传递错误：${JSON.stringify(scenarioRun.body.run.extracted)}`)
 
+// 单步明细：request / response 必须完整落库，供运行详情抽屉的「请求详情 / 响应详情」标签展示。
+const healthStep = scenarioRun.body.run.steps[0]
+expect(
+  healthStep.request &&
+    healthStep.request.method === 'GET' &&
+    /^http:\/\/127\.0\.0\.1:\d+\/qa\/api\/health$/.test(healthStep.request.url) &&
+    healthStep.request.headers &&
+    typeof healthStep.request.headers === 'object' &&
+    healthStep.request.body === null,
+  `节点流单步请求明细错误：${JSON.stringify(healthStep.request)}`,
+)
+expect(
+  healthStep.response &&
+    healthStep.response.status === 200 &&
+    /application\/json/i.test(healthStep.response.headers['content-type'] ?? '') &&
+    healthStep.response.bodyPreview.includes('"ok":true'),
+  `节点流单步响应明细错误：${JSON.stringify(healthStep.response)}`,
+)
+expect(
+  scenarioRun.body.run.steps[1].kind === 'wait' &&
+    scenarioRun.body.run.steps[1].request == null &&
+    scenarioRun.body.run.steps[1].response == null,
+  `等待步骤不应记录 HTTP 请求/响应明细：${JSON.stringify(scenarioRun.body.run.steps[1])}`,
+)
+
 const scenarioGenerate = await api('/qa/api/scenarios/SCN-001/generate-cases', {
   method: 'POST',
   body: JSON.stringify({ count: 2, focus: '覆盖主流程与失败中断' }),
