@@ -8848,17 +8848,17 @@ window.__ModuleLoader__.load({
             title: '测试资产',
             items: [
               { id: 'cases', labelKey: 'pageAppCases', subtitle: '维护 APP 自动化脚本资产：步骤脚本与说明。' },
-              { id: 'flows', labelKey: 'pageAppFlows', subtitle: '公共流程与状态（规划中）。' },
-              { id: 'serial-suites', labelKey: 'pageAppSerialSuites', subtitle: '串行套件（规划中）。' },
+              { id: 'flows', labelKey: 'pageAppFlows', subtitle: '沉淀可复用的 APP 步骤片段，供串行套件引用。', ownHead: true },
+              { id: 'serial-suites', labelKey: 'pageAppSerialSuites', subtitle: '按顺序编排多个 APP 脚本资产（执行依赖 Appium，v2）。', ownHead: true },
             ],
           },
           {
             eyebrow: 'REPORTS',
             title: '回归与报告',
             items: [
-              { id: 'regressions', labelKey: 'pageAppRegressions', subtitle: '批量回归（规划中）。' },
-              { id: 'reports', labelKey: 'pageAppReports', subtitle: 'APP 测试报告（规划中）。' },
-              { id: 'coverage', labelKey: 'pageAppCoverage', subtitle: '功能覆盖（规划中）。' },
+              { id: 'regressions', labelKey: 'pageAppRegressions', subtitle: '按串行套件汇总回归批次，依赖在线设备（执行属 v2）。', ownHead: true },
+              { id: 'reports', labelKey: 'pageAppReports', subtitle: 'APP 运行记录与报告，真机执行接入后产生证据。', ownHead: true },
+              { id: 'coverage', labelKey: 'pageAppCoverage', subtitle: '按平台统计 APP 脚本资产与套件编排覆盖。', ownHead: true },
             ],
           },
         ],
@@ -8939,9 +8939,10 @@ window.__ModuleLoader__.load({
       id: string
       name: string
       description: string
-      kind: 'scenario' | 'web'
+      kind: 'scenario' | 'web' | 'app'
       scenarioIds: string[]
       webScriptIds: string[]
+      appScriptIds: string[]
       updatedAt: string
     }
 
@@ -12171,6 +12172,547 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** APP 公共流程（v1.14）：可复用的步骤片段资产；真机执行链路仍属 v2。 */
+    interface AppFlowItem {
+      id: string
+      name: string
+      description: string
+      content: string
+      meta: { updatedAt: string }
+    }
+
+    function AppFlowsPage(): JSX.Element {
+      const list = useLoad<{ items: AppFlowItem[] }>(() => call('/qa/api/appflows'), [])
+      const [formOpen, setFormOpen] = useState(false)
+      const [editing, setEditing] = useState<string | null>(null)
+      const [viewing, setViewing] = useState<AppFlowItem | null>(null)
+      const [name, setName] = useState('')
+      const [description, setDescription] = useState('')
+      const [content, setContent] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const items = list.data?.items ?? []
+      const totalChars = items.reduce((sum, item) => sum + item.content.length, 0)
+
+      const reset = (): void => {
+        setEditing(null)
+        setName('')
+        setDescription('')
+        setContent('')
+      }
+
+      const openCreate = (): void => {
+        reset()
+        setError(null)
+        setFormOpen(true)
+      }
+
+      const startEdit = (item: AppFlowItem): void => {
+        setEditing(item.id)
+        setName(item.name)
+        setDescription(item.description)
+        setContent(item.content)
+        setError(null)
+        setFormOpen(true)
+      }
+
+      const save = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          const body = JSON.stringify({ name, description, content })
+          if (editing) await call('/qa/api/appflows/' + editing, { method: 'PATCH', body })
+          else await call('/qa/api/appflows', { method: 'POST', body })
+          reset()
+          setFormOpen(false)
+          list.reload()
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const remove = async (item: AppFlowItem): Promise<void> => {
+        if (!window.confirm(`删除 APP 公共流程「${item.name}」？`)) return
+        try {
+          await call('/qa/api/appflows/' + item.id, { method: 'DELETE' })
+          list.reload()
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        }
+      }
+
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: list.error ?? error }),
+        h(PageHead, {
+          title: '公共流程',
+          subtitle: '沉淀可复用的 APP 步骤片段，供串行套件引用；真机执行接入 Appium 后可直接复用。',
+          actions: h(
+            'div',
+            { className: 'qa-table-actions' },
+            h(QaButton, { onClick: () => list.reload() }, '刷新'),
+            h(QaButton, { variant: 'primary', onClick: openCreate }, '新建公共流程'),
+          ),
+        }),
+        h(
+          'div',
+          { className: 'qa-kpis' },
+          h(StatCard, { label: '公共流程', value: String(items.length), hint: '可复用的步骤片段' }),
+          h(StatCard, { label: '内容字符', value: String(totalChars), hint: '全部流程的步骤说明字符数' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '公共流程'), h('span', { className: 'qa-hint' }, `${items.length} 个流程`)),
+          list.loading
+            ? h(Empty, { text: '加载中…' })
+            : items.length === 0
+              ? h(Empty, {
+                  text: '还没有 APP 公共流程',
+                  hint: '把登录、加购、下单等可复用的步骤片段登记为公共流程。',
+                  action: h(QaButton, { variant: 'primary', onClick: openCreate }, '新建公共流程'),
+                })
+              : h(
+                  'table',
+                  { className: 'qa-table' },
+                  h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '说明'), h('th', null, '字符数'), h('th', null, '更新时间'), h('th', null, '操作'))),
+                  h(
+                    'tbody',
+                    null,
+                    items.map((item) =>
+                      h(
+                        'tr',
+                        { key: item.id },
+                        h('td', { className: 'qa-mono' }, item.id),
+                        h('td', { className: 'qa-ellipsis', title: item.name }, item.name),
+                        h('td', { className: 'qa-hint' }, item.description || '—'),
+                        h('td', { className: 'qa-mono' }, String(item.content.length)),
+                        h('td', { className: 'qa-hint' }, nowText(item.meta.updatedAt)),
+                        h(
+                          'td',
+                          null,
+                          h(
+                            'div',
+                            { className: 'qa-table-actions' },
+                            h(QaButton, { size: 'sm', onClick: () => setViewing(item) }, '查看'),
+                            h(QaButton, { size: 'sm', onClick: () => startEdit(item) }, '编辑'),
+                            h(QaButton, { size: 'sm', variant: 'danger', onClick: () => { void remove(item) } }, '删除'),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+        formOpen
+          ? h(
+              QaModal,
+              {
+                title: editing ? `编辑 ${editing}` : '新建 APP 公共流程',
+                description: '公共流程只登记可复用的步骤片段；真机执行依赖 Appium（v2）。',
+                onClose: () => setFormOpen(false),
+              },
+              h(
+                'form',
+                { id: 'qa-appflow-form', className: 'qa-form', onSubmit: (event: React.FormEvent) => { void save(event) } },
+                h('label', null, '名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：登录并进入首页', required: true })),
+                h('label', null, '说明（可选）', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '这个流程覆盖什么操作' })),
+                h('label', null, '步骤内容', h('textarea', { value: content, rows: 10, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setContent(event.target.value), placeholder: '1. 打开 App\n2. 输入账号密码\n3. 点击登录\n4. 断言进入首页' })),
+                h(
+                  'div',
+                  { className: 'qa-form-actions' },
+                  h(QaButton, { onClick: () => setFormOpen(false) }, '取消'),
+                  h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { const form = document.getElementById('qa-appflow-form'); if (form instanceof HTMLFormElement) form.requestSubmit() } }, busy ? '保存中…' : editing ? '保存修改' : '创建流程'),
+                ),
+              ),
+            )
+          : null,
+        viewing
+          ? h(
+              Drawer,
+              { title: `${viewing.id} · ${viewing.name}`, subtitle: viewing.description || '公共流程步骤片段', wide: true, onClose: () => setViewing(null) },
+              h(DrawerSection, { title: '步骤内容' }, h('pre', { className: 'qa-mono', style: { whiteSpace: 'pre-wrap', wordBreak: 'break-all', background: 'var(--dsw-alias-bg-layer-1,#fafafa)', border: '0.5px solid var(--dsw-alias-border-l2,#dedede)', borderRadius: 12, padding: 12, maxHeight: 520, overflow: 'auto', margin: 0 } }, viewing.content || '（空流程）')),
+              h('div', { className: 'qa-row' }, h(QaButton, { onClick: () => { void navigator.clipboard?.writeText(viewing.content) } }, '复制内容'), h(QaButton, { variant: 'primary', onClick: () => { startEdit(viewing); setViewing(null) } }, '编辑')),
+            )
+          : null,
+      )
+    }
+
+    /** APP 串行套件（v1.14）：编排多个 APP 脚本资产；执行依赖 Appium（v2 禁用并说明）。 */
+    function AppSuitesPage(): JSX.Element {
+      const suites = useLoad<{ items: SuiteItem[] }>(() => call('/qa/api/suites?kind=app'), [])
+      const scripts = useLoad<{ items: AppScriptItem[] }>(() => call('/qa/api/appscripts'), [])
+      const [formOpen, setFormOpen] = useState(false)
+      const [editing, setEditing] = useState<string | null>(null)
+      const [viewing, setViewing] = useState<SuiteItem | null>(null)
+      const [name, setName] = useState('')
+      const [description, setDescription] = useState('')
+      const [selected, setSelected] = useState<string[]>([])
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const items = suites.data?.items ?? []
+      const scriptItems = scripts.data?.items ?? []
+      const referenced = new Set<string>()
+      for (const suite of items) for (const scriptId of suite.appScriptIds) referenced.add(scriptId)
+
+      const reset = (): void => {
+        setEditing(null)
+        setName('')
+        setDescription('')
+        setSelected([])
+      }
+
+      const openCreate = (): void => {
+        reset()
+        setError(null)
+        setFormOpen(true)
+      }
+
+      const startEdit = (item: SuiteItem): void => {
+        setEditing(item.id)
+        setName(item.name)
+        setDescription(item.description)
+        setSelected([...item.appScriptIds])
+        setError(null)
+        setFormOpen(true)
+      }
+
+      const toggle = (scriptId: string): void => {
+        setSelected((current) => (current.includes(scriptId) ? current.filter((id) => id !== scriptId) : [...current, scriptId]))
+      }
+
+      const save = async (event: React.FormEvent): Promise<void> => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        try {
+          const body = JSON.stringify({ name, description, kind: 'app', appScriptIds: selected })
+          if (editing) await call('/qa/api/suites/' + editing, { method: 'PATCH', body })
+          else await call('/qa/api/suites', { method: 'POST', body })
+          reset()
+          setFormOpen(false)
+          suites.reload()
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: suites.error ?? error }),
+        h(PageHead, {
+          title: '串行套件',
+          subtitle: '按顺序编排 APP 脚本资产；真机执行依赖 Appium 与设备，当前只做资产编排。',
+          actions: h(
+            'div',
+            { className: 'qa-table-actions' },
+            h(QaButton, { onClick: () => suites.reload() }, '刷新'),
+            h(QaButton, { variant: 'primary', onClick: openCreate }, '新建套件'),
+          ),
+        }),
+        h(
+          'div',
+          { className: 'qa-kpis' },
+          h(StatCard, { label: '串行套件', value: String(items.length), hint: 'APP 脚本编排批次' }),
+          h(StatCard, { label: '脚本引用', value: String(items.reduce((sum, item) => sum + item.appScriptIds.length, 0)), hint: '套件内脚本引用总数' }),
+          h(StatCard, { label: '已纳入脚本', value: String(referenced.size), hint: '至少被一个套件引用的脚本数' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '套件'), h('span', { className: 'qa-hint' }, `${items.length} 个套件 · 执行需 Appium（v2）`)),
+          suites.loading
+            ? h(Empty, { text: '加载中…' })
+            : items.length === 0
+              ? h(Empty, {
+                  text: '还没有 APP 串行套件',
+                  hint: '把多个 APP 自动化用例编排成一个串行批次。',
+                  action: h(QaButton, { variant: 'primary', onClick: openCreate }, '新建套件'),
+                })
+              : h(
+                  'table',
+                  { className: 'qa-table' },
+                  h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '脚本数'), h('th', null, '脚本'), h('th', null, '更新时间'), h('th', null, '操作'))),
+                  h(
+                    'tbody',
+                    null,
+                    items.map((item) =>
+                      h(
+                        'tr',
+                        { key: item.id },
+                        h('td', { className: 'qa-mono' }, item.id),
+                        h('td', { className: 'qa-ellipsis', title: item.name }, item.name),
+                        h('td', { className: 'qa-mono' }, String(item.appScriptIds.length)),
+                        h('td', { className: 'qa-hint qa-ellipsis' }, item.appScriptIds.join('、') || '—'),
+                        h('td', { className: 'qa-hint' }, nowText(item.updatedAt)),
+                        h(
+                          'td',
+                          null,
+                          h(
+                            'div',
+                            { className: 'qa-table-actions' },
+                            h(QaButton, { size: 'sm', onClick: () => setViewing(item) }, '查看'),
+                            h(QaButton, { size: 'sm', onClick: () => startEdit(item) }, '编辑'),
+                            h(QaButton, { size: 'sm', disabled: true, title: 'APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）' }, '执行（v2）'),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+        formOpen
+          ? h(
+              QaModal,
+              {
+                title: editing ? `编辑 ${editing}` : '新建 APP 串行套件',
+                description: '选择要串行执行的脚本；执行能力在 v2 接入 Appium 后开放。',
+                onClose: () => setFormOpen(false),
+              },
+              h(
+                'form',
+                { id: 'qa-appsuite-form', className: 'qa-form', onSubmit: (event: React.FormEvent) => { void save(event) } },
+                h('label', null, '名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：登录到下单单据回归', required: true })),
+                h('label', null, '说明（可选）', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '这个套件覆盖什么回归场景' })),
+                h(
+                  'div',
+                  { className: 'qa-stack' },
+                  h('span', { className: 'qa-hint' }, `选择脚本（已选 ${selected.length} 个）`),
+                  scriptItems.length === 0
+                    ? h('p', { className: 'qa-hint' }, '还没有 APP 脚本，先到「自动化用例」登记。')
+                    : scriptItems.map((script) =>
+                        h(
+                          'label',
+                          { key: script.id, className: 'qa-row', style: { gap: 8 } },
+                          h('input', { type: 'checkbox', checked: selected.includes(script.id), onChange: () => toggle(script.id) }),
+                          h('span', null, `${script.id} · ${script.name}`),
+                        ),
+                      ),
+                ),
+                h(
+                  'div',
+                  { className: 'qa-form-actions' },
+                  h(QaButton, { onClick: () => setFormOpen(false) }, '取消'),
+                  h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { const form = document.getElementById('qa-appsuite-form'); if (form instanceof HTMLFormElement) form.requestSubmit() } }, busy ? '保存中…' : editing ? '保存修改' : '创建套件'),
+                ),
+              ),
+            )
+          : null,
+        viewing
+          ? h(
+              Drawer,
+              { title: `${viewing.id} · ${viewing.name}`, subtitle: `${viewing.appScriptIds.length} 个脚本 · 执行依赖 Appium（v2）`, onClose: () => setViewing(null) },
+              h(DrawerSection, { title: '脚本顺序' },
+                viewing.appScriptIds.length === 0
+                  ? h('p', { className: 'qa-hint' }, '这个套件还没有脚本。')
+                  : h('div', { className: 'qa-stack' }, viewing.appScriptIds.map((scriptId, index) => {
+                      const script = scriptItems.find((item) => item.id === scriptId)
+                      return h('div', { key: scriptId, className: 'qa-kv' }, h('span', null, `${index + 1}. ${scriptId}`), h('span', { className: 'qa-hint' }, script ? script.name : '脚本已删除'))
+                    })),
+              ),
+              h('p', { className: 'qa-hint' }, '真机串行执行需要 Appium 与在线设备，当前版本只保存编排；执行入口在执行能力接入后开放。'),
+              h('div', { className: 'qa-row' }, h(QaNavButton, { moduleId: 'app', pageId: 'regressions' }, '查看回归批次'), h(QaButton, { variant: 'primary', onClick: () => { startEdit(viewing); setViewing(null) } }, '编辑')),
+            )
+          : null,
+      )
+    }
+
+    /** APP 批量回归（v1.14）：从串行套件与设备派生只读回归批次，不伪造执行结果。 */
+    function AppRegressionsPage(): JSX.Element {
+      const suites = useLoad<{ items: SuiteItem[] }>(() => call('/qa/api/suites?kind=app'), [])
+      const scripts = useLoad<{ items: AppScriptItem[] }>(() => call('/qa/api/appscripts'), [])
+      const devices = useLoad<{ items: DeviceItem[] }>(() => call('/qa/api/devices'), [])
+      const suiteItems = suites.data?.items ?? []
+      const scriptItems = scripts.data?.items ?? []
+      const deviceItems = devices.data?.items ?? []
+      const onlineDevices = deviceItems.filter((item) => item.status === 'online').length
+      const batches = suiteItems.map((suite) => {
+        const known = suite.appScriptIds.filter((scriptId) => scriptItems.some((script) => script.id === scriptId))
+        return { suite, total: suite.appScriptIds.length, known: known.length, missing: suite.appScriptIds.length - known.length }
+      })
+      const ready = batches.filter((item) => item.total > 0 && item.missing === 0).length
+
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: suites.error ?? devices.error }),
+        h(PageHead, {
+          title: '批量回归',
+          subtitle: '按 APP 串行套件汇成回归批次；执行需 Appium 与在线设备，当前给出批次与依赖状态。',
+          actions: h('div', { className: 'qa-table-actions' }, h(QaButton, { onClick: () => { suites.reload(); devices.reload() } }, '刷新'), h(QaNavButton, { moduleId: 'app', pageId: 'serial-suites', variant: 'primary' }, '去编排套件')),
+        }),
+        h(
+          'div',
+          { className: 'qa-kpis' },
+          h(StatCard, { label: '回归批次', value: String(batches.length), hint: '来自 APP 串行套件' }),
+          h(StatCard, { label: '可编排批次', value: String(ready), hint: '脚本齐全、无缺失引用' }),
+          h(StatCard, { label: '在线设备', value: String(onlineDevices), hint: '状态为在线的已登记设备' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '回归批次'), h('span', { className: 'qa-hint' }, '真机批量执行属 v2（Appium 依赖）')),
+          batches.length === 0
+            ? h(Empty, {
+                text: '还没有可回归的 APP 批次',
+                hint: '先到「串行套件」把多个 APP 脚本编排成一个批次。',
+                action: h(QaNavButton, { moduleId: 'app', pageId: 'serial-suites', variant: 'primary' }, '去编排套件'),
+              })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '批次'), h('th', null, '名称'), h('th', null, '脚本数'), h('th', null, '在线设备'), h('th', null, '状态'), h('th', null, '操作'))),
+                h(
+                  'tbody',
+                  null,
+                  batches.map((item) =>
+                    h(
+                      'tr',
+                      { key: item.suite.id },
+                      h('td', { className: 'qa-mono' }, item.suite.id),
+                      h('td', { className: 'qa-ellipsis', title: item.suite.name }, item.suite.name),
+                      h('td', { className: 'qa-mono' }, item.missing > 0 ? `${item.total}（缺失 ${item.missing}）` : String(item.total)),
+                      h('td', { className: 'qa-mono' }, String(onlineDevices)),
+                      h('td', null, h('span', { className: 'qa-badge qa-badge-draft', title: '真机批量执行依赖 Appium（v2 推迟项）' }, '待接入 Appium（v2）')),
+                      h('td', null, h('div', { className: 'qa-table-actions' }, h(QaNavButton, { size: 'sm', moduleId: 'app', pageId: 'serial-suites' }, '查看套件'))),
+                    ),
+                  ),
+                ),
+              ),
+        ),
+        h('p', { className: 'qa-hint' }, '批量回归不生成假执行记录：真机执行接入 Appium 与在线设备后，这里会展示批次结果与通过率。'),
+      )
+    }
+
+    /** APP 测试报告（v1.14）：诚实空态 + 资产就绪度；无 APP 运行数据时不伪造报告。 */
+    function AppReportsPage(): JSX.Element {
+      const scripts = useLoad<{ items: AppScriptItem[] }>(() => call('/qa/api/appscripts'), [])
+      const suites = useLoad<{ items: SuiteItem[] }>(() => call('/qa/api/suites?kind=app'), [])
+      const scriptItems = scripts.data?.items ?? []
+      const suiteItems = suites.data?.items ?? []
+      const covered = scriptItems.filter((script) => suiteItems.some((suite) => suite.appScriptIds.includes(script.id))).length
+
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: scripts.error ?? suites.error }),
+        h(PageHead, {
+          title: '测试报告',
+          subtitle: 'APP 运行记录与报告；真机执行接入 Appium 后，每次运行都会在这里留下证据。',
+          actions: h('div', { className: 'qa-table-actions' }, h(QaButton, { onClick: () => { scripts.reload(); suites.reload() } }, '刷新'), h(QaNavButton, { moduleId: 'app', pageId: 'cases', variant: 'primary' }, '去自动化用例')),
+        }),
+        h(
+          'div',
+          { className: 'qa-kpis' },
+          h(StatCard, { label: 'APP 脚本', value: String(scriptItems.length), hint: '已登记脚本资产' }),
+          h(StatCard, { label: '串行套件', value: String(suiteItems.length), hint: '可编排执行批次' }),
+          h(StatCard, { label: '执行记录', value: '0', hint: '真机执行接入 Appium 后产生（v2）' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '运行记录'), h('span', { className: 'qa-hint' }, 'APP 尚无执行记录')),
+          h(Empty, {
+            text: 'APP 尚无执行记录',
+            hint: '真机执行接入 Appium 后，运行记录与截图证据会出现在这里；当前不生成空报告。',
+            action: h(QaNavButton, { moduleId: 'app', pageId: 'cases', variant: 'primary' }, '去自动化用例'),
+          }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '资产就绪度'), h('span', { className: 'qa-hint' }, `${covered}/${scriptItems.length} 个脚本已纳入套件`)),
+          scriptItems.length === 0
+            ? h(Empty, { text: '还没有 APP 脚本资产', hint: '先登记 Appium / WebdriverIO 脚本。', action: h(QaNavButton, { moduleId: 'app', pageId: 'cases', variant: 'primary' }, '新建脚本') })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '脚本'), h('th', null, '平台'), h('th', null, '所属套件'), h('th', null, '执行状态'))),
+                h('tbody', null, scriptItems.map((script) => {
+                  const inSuites = suiteItems.filter((suite) => suite.appScriptIds.includes(script.id)).map((suite) => suite.id)
+                  return h(
+                    'tr',
+                    { key: script.id },
+                    h('td', { className: 'qa-mono' }, script.id),
+                    h('td', { className: 'qa-ellipsis', title: script.name }, script.name),
+                    h('td', null, script.platform === 'ios' ? 'iOS' : 'Android'),
+                    h('td', { className: 'qa-hint' }, inSuites.join('、') || '—'),
+                    h('td', null, h('span', { className: 'qa-badge qa-badge-draft', title: 'APP 执行依赖 Appium（v2 推迟项）' }, '未执行（v2）')),
+                  )
+                })),
+              ),
+        ),
+      )
+    }
+
+    /** APP 功能覆盖（v1.14）：按平台统计脚本资产覆盖，执行覆盖待 Appium 接入。 */
+    function AppCoveragePage(): JSX.Element {
+      const scripts = useLoad<{ items: AppScriptItem[] }>(() => call('/qa/api/appscripts'), [])
+      const suites = useLoad<{ items: SuiteItem[] }>(() => call('/qa/api/suites?kind=app'), [])
+      const flows = useLoad<{ items: AppFlowItem[] }>(() => call('/qa/api/appflows'), [])
+      const devices = useLoad<{ items: DeviceItem[] }>(() => call('/qa/api/devices'), [])
+      const scriptItems = scripts.data?.items ?? []
+      const suiteItems = suites.data?.items ?? []
+      const flowItems = flows.data?.items ?? []
+      const onlineDevices = (devices.data?.items ?? []).filter((item) => item.status === 'online').length
+      const platforms = ['android', 'ios'].map((platform) => {
+        const platformScripts = scriptItems.filter((script) => script.platform === platform)
+        const referenced = platformScripts.filter((script) => suiteItems.some((suite) => suite.appScriptIds.includes(script.id))).length
+        const percent = platformScripts.length === 0 ? 0 : Math.round((referenced / platformScripts.length) * 100)
+        return { platform, total: platformScripts.length, referenced, percent }
+      })
+
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error: scripts.error ?? suites.error }),
+        h(PageHead, {
+          title: '功能覆盖',
+          subtitle: '按平台统计 APP 脚本资产与套件编排覆盖；真机执行覆盖待 Appium 接入后补全。',
+          actions: h('div', { className: 'qa-table-actions' }, h(QaButton, { onClick: () => { scripts.reload(); suites.reload(); flows.reload() } }, '刷新'), h(QaNavButton, { moduleId: 'app', pageId: 'cases', variant: 'primary' }, '去自动化用例')),
+        }),
+        h(
+          'div',
+          { className: 'qa-kpis' },
+          h(StatCard, { label: 'APP 脚本', value: String(scriptItems.length), hint: '已登记脚本资产' }),
+          h(StatCard, { label: '公共流程', value: String(flowItems.length), hint: '可复用步骤片段' }),
+          h(StatCard, { label: '串行套件', value: String(suiteItems.length), hint: '脚本编排批次' }),
+          h(StatCard, { label: '在线设备', value: String(onlineDevices), hint: '真机执行载体' }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h('div', { className: 'qa-panel-head' }, h('h3', null, '平台覆盖'), h('span', { className: 'qa-hint' }, '按已登记脚本统计')),
+          scriptItems.length === 0
+            ? h(Empty, { text: '还没有 APP 脚本资产', hint: '先登记脚本，才能统计平台覆盖。', action: h(QaNavButton, { moduleId: 'app', pageId: 'cases', variant: 'primary' }, '新建脚本') })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '平台'), h('th', null, '脚本'), h('th', null, '已纳入套件'), h('th', null, '覆盖率'), h('th', null, '说明'))),
+                h('tbody', null, platforms.map((row) =>
+                  h(
+                    'tr',
+                    { key: row.platform },
+                    h('td', null, row.platform === 'ios' ? 'iOS' : 'Android'),
+                    h('td', { className: 'qa-mono' }, String(row.total)),
+                    h('td', { className: 'qa-mono' }, String(row.referenced)),
+                    h('td', null, h('span', { className: 'qa-badge ' + (row.percent >= 80 ? 'qa-badge-confirmed' : row.percent > 0 ? 'qa-badge-draft' : 'qa-badge-deprecated') }, row.percent + '%')),
+                    h('td', { className: 'qa-hint' }, row.total === 0 ? '平台暂无脚本' : row.percent >= 100 ? '全部脚本已纳入套件' : '仍有脚本未纳入串行套件'),
+                  ),
+                )),
+              ),
+        ),
+        h('p', { className: 'qa-hint' }, '功能覆盖＝脚本资产被套件编排的比例；页面/控件级执行覆盖需要 APP 执行链路（Appium）与页面结构采集，属 v2 推迟项。'),
+      )
+    }
+
     /** Web 测试概览：KPI 带口径副行 + 回放趋势 + 结果分布 + 最近活动（对齐视频 L56）。 */
     function WebOverviewPage(): JSX.Element {
       const scripts = useLoad<{ items: WebScript[] }>(() => call('/qa/api/webscripts'), [])
@@ -13503,36 +14045,11 @@ window.__ModuleLoader__.load({
         now: ['设备管理页可登记真机或模拟器的名称、平台、分辨率与状态', 'APP 脚本资产可标注目标设备与环境说明', '接口与 Web 的测试环境（baseUrl、变量、密钥）已可管理'],
         links: [{ label: '去设备管理', moduleId: 'app', pageId: 'devices' }],
       }),
-      'app:flows': () => h(PlannedPage, {
-        title: '公共流程',
-        reason: 'APP 公共流程的复用依赖真机脚本执行器（v2 执行链路）；没有执行器时，流程只能是不可验证的文本。',
-        now: ['自动化用例页可登记脚本资产（含步骤脚本）', 'Web 自动化测试的「公共流程与状态」页可用（Playwright 步骤复用）', '接口自动化的节点流支持多步骤串联执行'],
-        links: [{ label: '去自动化用例', moduleId: 'app', pageId: 'cases' }],
-      }),
-      'app:serial-suites': () => h(PlannedPage, {
-        title: '串行套件',
-        reason: '串行套件要在真机/模拟器上按顺序跑多个脚本，依赖 APP 执行链路与设备调度。',
-        now: ['接口自动化测试的「测试套件」已支持节点流批量执行并出报告', 'Web 自动化测试的「测试套件」可回放脚本并留存证据', 'APP 脚本资产可先登记，待执行链路接入后编排'],
-        links: [{ label: '去自动化用例', moduleId: 'app', pageId: 'cases' }],
-      }),
-      'app:regressions': () => h(PlannedPage, {
-        title: '批量回归',
-        reason: '批量回归需要真机批量执行 + 设备队列调度，属于计划中的外部依赖；视频中的 APP 回归也依赖真实设备。',
-        now: ['接口自动化测试「执行计划」可定时执行并保留历史', 'Web 自动化测试可按套件回放并查看通过率', '缺陷管理支持回归关闭闭环'],
-        links: [{ label: '去执行计划', moduleId: 'api', pageId: 'plans' }, { label: '去缺陷管理', moduleId: 'defect', pageId: 'defects' }],
-      }),
-      'app:reports': () => h(PlannedPage, {
-        title: '测试报告',
-        reason: 'APP 测试报告要有真实的真机执行运行记录才能可信；当前没有 APP 运行数据，先不生成空报告。',
-        now: ['Web 自动化测试报告可查看截图、trace 与断言明细', '接口自动化测试报告支持导出 md/json/html/pdf', '运行详情支持 AI 失败归因与一键建缺陷'],
-        links: [{ label: '看接口测试报告', moduleId: 'api', pageId: 'reports' }],
-      }),
-      'app:coverage': () => h(PlannedPage, {
-        title: '功能覆盖',
-        reason: 'APP 功能覆盖需要从真机执行结果反推页面/控件覆盖，依赖 APP 执行与页面结构采集。',
-        now: ['接口覆盖率页可看模块/接口覆盖与用例数', 'Web 覆盖率分析可看用例执行覆盖', 'APP 脚本资产可先登记，覆盖统计待执行链路就绪'],
-        links: [{ label: '看 Web 覆盖率', moduleId: 'web', pageId: 'coverage' }],
-      }),
+      'app:flows': AppFlowsPage,
+      'app:serial-suites': AppSuitesPage,
+      'app:regressions': AppRegressionsPage,
+      'app:reports': AppReportsPage,
+      'app:coverage': AppCoveragePage,
       'perf:collectors': () => h(PlannedPage, {
         title: '服务器数据采集',
         reason: '服务器数据采集要对接 Prometheus 等外部监控系统（视频中为 PromQL 查询面板），本机不内置监控数据源。',

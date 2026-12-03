@@ -22,6 +22,7 @@ import {
   perfPlanSchema,
   deviceSchema,
   appScriptSchema,
+  appFlowSchema,
   dependencyMappingSchema,
   experienceSchema,
   auditLogSchema,
@@ -50,8 +51,8 @@ export const settingSchema = z.object({
 
 export const domainSpec = {
   name: 'qa_suite',
-  version: 16,
-  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+  version: 17,
+  compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
   layout: 'per-record' as const,
   tables: {
     projects: { valueSchema: projectSchema },
@@ -75,6 +76,7 @@ export const domainSpec = {
   perfplans: { valueSchema: perfPlanSchema },
   devices: { valueSchema: deviceSchema },
   appscripts: { valueSchema: appScriptSchema },
+  appflows: { valueSchema: appFlowSchema },
     suites: { valueSchema: suiteSchema },
     plans: { valueSchema: planSchema },
     clarifications: { valueSchema: clarificationSchema },

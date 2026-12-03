@@ -61,6 +61,7 @@ export const projectSchema = z.object({
     sql: z.number().int().nonnegative().default(0),
     pdata: z.number().int().nonnegative().default(0),
     pplan: z.number().int().nonnegative().default(0),
+    aflow: z.number().int().nonnegative().default(0),
   }),
   ...meta,
 })
@@ -487,6 +488,26 @@ export const appScriptPatch = z.object({
   source: z.string().max(200_000).optional(),
 })
 export type AppScript = z.infer<typeof appScriptSchema>
+
+/** APP 公共流程（v1.14）：可复用的步骤片段，供串行套件/批量回归引用；执行依赖 Appium（v2）。 */
+export const appFlowSchema = z.object({
+  id: z.string().regex(/^AFLOW-\d{3,}$/),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).default(''),
+  content: z.string().max(200_000).default(''),
+  meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
+})
+export const appFlowCreate = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).optional(),
+  content: z.string().max(200_000).optional(),
+})
+export const appFlowPatch = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().max(500).optional(),
+  content: z.string().max(200_000).optional(),
+})
+export type AppFlow = z.infer<typeof appFlowSchema>
 
 export const runSchema = z.object({
   id: z.string().regex(/^RUN-\d{3,}$/),
@@ -1018,19 +1039,21 @@ export const fixturePatch = z.object({
   steps: z.array(scenarioStepInput).max(15).optional(),
 })
 
-export const SUITE_KIND = z.enum(['scenario', 'web'])
+export const SUITE_KIND = z.enum(['scenario', 'web', 'app'])
 
 export const suiteSchema = z.object({
   id: z.string().regex(/^SUITE-\d{3,}$/),
   projectId: z.string(),
   name: z.string().min(1).max(120),
   description: z.string().max(2_000).default(''),
-  /** 套件类型：节点流套件 / Web 脚本套件（v1.2.3）。 */
+  /** 套件类型：节点流套件 / Web 脚本套件（v1.2.3）/ APP 串行套件（v1.14，执行依赖 Appium）。 */
   kind: SUITE_KIND.default('scenario'),
   /** 组合的节点流（按顺序执行，kind=scenario 使用）。 */
   scenarioIds: z.array(z.string().regex(/^SCN-\d{3,}$/)).max(20).default([]),
   /** 组合的 Web 自动化用例（按顺序执行，kind=web 使用）。 */
   webScriptIds: z.array(z.string().regex(/^WEB-\d{3,}$/)).max(20).default([]),
+  /** 组合的 APP 自动化脚本（按顺序执行，kind=app 使用；执行链路属 v2）。 */
+  appScriptIds: z.array(z.string().regex(/^APP-\d{3,}$/)).max(20).default([]),
   ...meta,
 })
 
@@ -1040,6 +1063,7 @@ export const suiteCreate = z.object({
   kind: SUITE_KIND.optional(),
   scenarioIds: z.array(z.string().regex(/^SCN-\d{3,}$/)).max(20).optional(),
   webScriptIds: z.array(z.string().regex(/^WEB-\d{3,}$/)).max(20).optional(),
+  appScriptIds: z.array(z.string().regex(/^APP-\d{3,}$/)).max(20).optional(),
 })
 
 export const suitePatch = z.object({
@@ -1048,6 +1072,7 @@ export const suitePatch = z.object({
   kind: SUITE_KIND.optional(),
   scenarioIds: z.array(z.string().regex(/^SCN-\d{3,}$/)).max(20).optional(),
   webScriptIds: z.array(z.string().regex(/^WEB-\d{3,}$/)).max(20).optional(),
+  appScriptIds: z.array(z.string().regex(/^APP-\d{3,}$/)).max(20).optional(),
 })
 
 export const planSchema = z.object({
@@ -1166,6 +1191,7 @@ export type Overview = {
     perfScenarios: number
     devices: number
     appScripts: number
+    appFlows: number
   }
   recentDocs: Doc[]
   /** 测试设计进度（确认数 / 总数），依据当前资产状态即时计算。 */
@@ -1198,7 +1224,7 @@ export function formatId(
   prefix:
     | 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN'
     | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW'
-    | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN',
+    | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'AFLOW',
   n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }

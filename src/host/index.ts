@@ -51,6 +51,8 @@ import {
   devicePatch,
   appScriptCreate,
   appScriptPatch,
+  appFlowCreate,
+  appFlowPatch,
   type Assertion,
   type ExtractRule,
   formatId,
@@ -99,6 +101,7 @@ import {
   type PerfPlan,
   type DeviceRecord,
   type AppScript,
+  type AppFlow,
   type Doc,
   type Environment,
   type Fixture,
@@ -251,12 +254,12 @@ type DomainFacility = {
 type CounterKind =
   | 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
   | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow' | 'perf' | 'device' | 'app' | 'exp' | 'sql'
-  | 'pdata' | 'pplan'
+  | 'pdata' | 'pplan' | 'aflow'
 
 const PREFIX: Record<
   CounterKind,
   'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'
-  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN'
+  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'AFLOW'
 > = {
   doc: 'DOC',
   tp: 'TP',
@@ -282,6 +285,7 @@ const PREFIX: Record<
   sql: 'SQL',
   pdata: 'PDATA',
   pplan: 'PPLAN',
+  aflow: 'AFLOW',
 }
 
 const nowIso = () => new Date().toISOString()
@@ -581,7 +585,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     name: '演示项目',
     counters: {
       doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0,
+      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, aflow: 0,
     },
     createdAt: at,
     updatedAt: at,
@@ -1655,13 +1659,14 @@ export function apply(ctx: {
               perfScenarios: domain.table<PerfScenario>('perfscenarios').size,
               devices: domain.table<DeviceRecord>('devices').size,
               appScripts: domain.table<AppScript>('appscripts').size,
+              appFlows: domain.table<AppFlow>('appflows').size,
               smoke: domain.table<unknown>('smoke').size,
             },
           }
       send(res, 200, {
         ok: true,
         name,
-        version: '1.13.0',
+        version: '1.14.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },
@@ -1906,6 +1911,8 @@ export function apply(ctx: {
           'GET|PATCH|DELETE /qa/api/devices/:id',
           'GET|POST /qa/api/appscripts',
           'GET|PATCH|DELETE /qa/api/appscripts/:id',
+          'GET|POST /qa/api/appflows',
+          'GET|PATCH|DELETE /qa/api/appflows/:id',
           'POST /qa/api/smoke',
         ],
       })
@@ -2213,6 +2220,7 @@ export function apply(ctx: {
           perfScenarios: (await collect(tableOf<PerfScenario>('perfscenarios'))).length,
           devices: (await collect(tableOf<DeviceRecord>('devices'))).length,
           appScripts: (await collect(tableOf<AppScript>('appscripts'))).length,
+          appFlows: (await collect(tableOf<AppFlow>('appflows'))).length,
           fixtures: (await collect(fixtures)).length,
           suites: (await collect(suites)).length,
           plans: (await collect(plans)).length,
@@ -2290,7 +2298,7 @@ export function apply(ctx: {
         name: input.data.name,
         counters: {
           doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0,
+          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, aflow: 0,
         },
         createdAt: at,
         updatedAt: at,
@@ -4038,6 +4046,71 @@ export function apply(ctx: {
       }
     }
 
+
+    /* ---------------- APP 公共流程（v1.14）：可复用步骤片段资产 ---------------- */
+
+    const listAppFlows = async (): Promise<AppFlow[]> => {
+      const rows: AppFlow[] = []
+      for await (const [, item] of tableOf<AppFlow>('appflows').entries()) rows.push(item)
+      return rows.sort((a, b) => a.id.localeCompare(b.id))
+    }
+
+    if (method === 'GET' && path === '/qa/api/appflows') {
+      send(res, 200, { ok: true, items: await listAppFlows() })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/appflows') {
+      const input = appFlowCreate.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'aflow')
+      const at = nowIso()
+      const item: AppFlow = {
+        id,
+        name: input.data.name,
+        description: input.data.description ?? '',
+        content: input.data.content ?? '',
+        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+      }
+      await tableOf<AppFlow>('appflows').put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    {
+      const appFlowMatch = /^\/qa\/api\/appflows\/([^/]+)$/.exec(path)
+      if (appFlowMatch) {
+        const flowId = decodeURIComponent(appFlowMatch[1])
+        const table = tableOf<AppFlow>('appflows')
+        const existing = (await table.get(flowId)) ?? null
+        if (!existing) throw new HttpError(404, `APP 公共流程不存在：${flowId}`)
+        if (method === 'GET') {
+          send(res, 200, { ok: true, item: existing })
+          return
+        }
+        if (method === 'PATCH') {
+          const input = appFlowPatch.safeParse(await readJson(req))
+          if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+          const updated: AppFlow = {
+            ...existing,
+            ...(input.data.name !== undefined ? { name: input.data.name } : {}),
+            ...(input.data.description !== undefined ? { description: input.data.description } : {}),
+            ...(input.data.content !== undefined ? { content: input.data.content } : {}),
+            meta: { ...existing.meta, updatedAt: nowIso() },
+          }
+          await table.put(flowId, updated)
+          send(res, 200, { ok: true, item: updated })
+          return
+        }
+        if (method === 'DELETE') {
+          await table.delete?.(flowId)
+          send(res, 200, { ok: true })
+          return
+        }
+        throw new HttpError(404, '未知的 APP 公共流程路由')
+      }
+    }
+
     if (method === 'GET' && path === '/qa/api/reports/summary') {
       const days = Math.min(Math.max(Number(url.searchParams.get('days') ?? 7) || 7, 1), 90)
       const requested = (url.searchParams.get('format') ?? 'md').toLowerCase()
@@ -4237,6 +4310,11 @@ export function apply(ctx: {
     if (method === 'POST' && path === '/qa/api/suites') {
       const input = suiteCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      if (input.data.kind === 'app') {
+        for (const scriptId of input.data.appScriptIds ?? []) {
+          if (!(await tableOf<AppScript>('appscripts').get(scriptId))) throw new HttpError(404, `APP 脚本不存在：${scriptId}`)
+        }
+      }
       const at = nowIso()
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'suite')
       const item: Suite = {
@@ -4247,6 +4325,7 @@ export function apply(ctx: {
         kind: input.data.kind ?? 'scenario',
         scenarioIds: input.data.scenarioIds ?? [],
         webScriptIds: input.data.webScriptIds ?? [],
+        appScriptIds: input.data.appScriptIds ?? [],
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
@@ -4262,6 +4341,13 @@ export function apply(ctx: {
       if (!current) throw new HttpError(404, `测试套件不存在：${id}`)
       const input = suitePatch.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const nextKind = input.data.kind ?? current.kind
+      const nextAppScriptIds = input.data.appScriptIds ?? current.appScriptIds
+      if (nextKind === 'app') {
+        for (const scriptId of nextAppScriptIds) {
+          if (!(await tableOf<AppScript>('appscripts').get(scriptId))) throw new HttpError(404, `APP 脚本不存在：${scriptId}`)
+        }
+      }
       const item: Suite = { ...current, ...input.data, updatedAt: nowIso() }
       await suites.put(id, item)
       send(res, 200, { ok: true, item })
@@ -4272,6 +4358,10 @@ export function apply(ctx: {
       const id = decodeURIComponent(path.slice('/qa/api/suites/'.length, path.length - '/run'.length))
       const suite = (await suites.get(id)) ?? null
       if (!suite) throw new HttpError(404, `测试套件不存在：${id}`)
+      // APP 套件在执行能力接入前直接返回明确原因，不要求环境参数（避免误导为参数错误）。
+      if (suite.kind === 'app') {
+        throw new HttpError(422, 'APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）；当前可维护套件与回归清单。')
+      }
       const body = (await readJson(req)) as {
         environmentId?: unknown
         variables?: unknown
