@@ -948,7 +948,8 @@ window.__ModuleLoader__.load({
     .qa-table-scroll { width:100%; max-width:100%; overflow-x:auto; overflow-y:visible; -webkit-overflow-scrolling:touch; }
     .qa-table-scroll::-webkit-scrollbar { height:8px; }
     .qa-table-scroll::-webkit-scrollbar-thumb { background:var(--dsw-alias-scrollbar-bg-l1,#d8dce2); border-radius:999px; }
-    .qa-table-scroll > .qa-table { width:100%; min-width:max-content; }
+    .qa-table-scroll > .qa-table { width:100%; min-width:760px; }
+    .qa-table-scroll > .qa-table.qa-table-fixed { table-layout:auto; min-width:820px; }
     .qa-drawer .qa-table-scroll > .qa-table { min-width:100%; }
 
     /* 顶部栏视觉平衡与图标 */
@@ -1774,14 +1775,10 @@ window.__ModuleLoader__.load({
                 h(
                   'div',
                   { className: 'qa-qs-card-head' },
-                  h(
-                    'span',
-                    { style: { display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 } },
-                    h('span', { className: 'qa-qs-step-badge' }, String(idx + 1)),
-                    h('span', { className: 'qa-qs-card-title' }, card.title),
-                  ),
+                  h('span', { className: 'qa-qs-step-badge' }, String(idx + 1)),
                   h('span', { className: 'qa-qs-card-tag' }, card.tag),
                 ),
+                h('div', { className: 'qa-qs-card-title' }, card.title),
                 h('div', { className: 'qa-qs-card-desc' }, card.desc),
                 h('div', { className: 'qa-qs-card-cta' }, card.cta),
               ),
