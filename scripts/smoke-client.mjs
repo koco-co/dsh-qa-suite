@@ -254,6 +254,10 @@ for (const unexpected of MUST_EXCLUDE) {
 }
 assert(!mainHtml.includes('undefined'), 'workbench render leaked undefined values')
 assert(!mainHtml.includes('这个页面还没有实现'), 'default workbench page must be implemented (项目概览)')
+// 概览快捷按钮（视频对齐）：刷新 / 整理需求 / 需求整理记录 / 知识库 / 查看测试点 + 待澄清面板入口。
+for (const expected of ['整理需求', '需求整理记录', '知识库', '查看测试点', '查看全部待澄清事项', '测试设计进度', '功能需求进度']) {
+  assert(mainHtml.includes(expected), 'project overview is missing quick action ' + JSON.stringify(expected))
+}
 assert(!mainHtml.includes('QA'), 'workbench render must not contain the old QA term')
 
 // 顶部菜单顺序：项目测试管理 → 接口自动化测试 → web → APP → 性能 → 数据库 → 缺陷 → 设置（设置固定最后）。
@@ -303,6 +307,18 @@ for (const expected of [
   'sessions.using',
   'Web 套件',
   '可导入 CSV',
+  '整理需求',
+  '需求整理记录',
+  '查看全部待澄清事项',
+  '查看测试点',
+  '导入文档',
+  '解析依赖图谱',
+  '配置测试环境',
+  '收起流程',
+  '新建场景',
+  '服务器数据采集',
+  'AI 会话',
+  'qa:page-action',
 ]) {
   assert(clientBundleText.includes(expected), `workbench bundle is missing ${JSON.stringify(expected)}`)
 }
@@ -514,7 +530,7 @@ assert(!webReportHtml.includes('undefined'), 'web:report leaked undefined values
 
 // Web 模块概览/环境/覆盖率/推迟页（v1.2.2）。
 const webOverviewHtml = renderView('overview')
-for (const expected of ['测试概览', '自动化用例', '回放执行', '回放通过率', '最近测试活动', '近 7 天']) {
+for (const expected of ['测试概览', '自动化用例', '回放执行', '回放通过率', '最近测试活动', '近 7 天', '新建用例']) {
   assert(webOverviewHtml.includes(expected), `web:overview render is missing ${JSON.stringify(expected)}`)
 }
 assert(!webOverviewHtml.includes('这个页面还没有实现'), 'web:overview must render a real page')
@@ -605,7 +621,7 @@ assert(badgeClasses.size === 5, `six statuses should share 5 badge styles (faile
 const renderInitialView = (initialView) => renderToStaticMarkup(React.createElement(mains[0].component, { initialView }))
 // 接口测试概览（api:overview）：新增「执行进度 / 环境表现」两块面板。
 const apiOverviewHtml = renderInitialView({ moduleId: 'api', pageId: 'overview' })
-for (const expected of ['接口数量', '执行次数', '执行通过率', '测试环境数', '执行进度', '环境表现', '最近测试活动']) {
+for (const expected of ['接口数量', '自动化用例', '执行次数', '执行通过率', '导入文档', '解析依赖图谱', '生成单接口用例', '盘点业务流', '查看测试报告', '配置测试环境', '全部测试环境', '收起流程', '执行进度', '环境表现', '最近测试活动']) {
   assert(apiOverviewHtml.includes(expected), `api:overview render is missing ${JSON.stringify(expected)}`)
 }
 assert(!apiOverviewHtml.includes('undefined'), 'api:overview leaked undefined values')
@@ -707,7 +723,10 @@ for (const expected of [
   '模块覆盖',
   '待补接口',
   '最近执行 ',
-  '使用流程：导入接口文档 → 分析接口依赖 → 生成测试用例 → 执行与结果',
+  '导入接口文档',
+  '分析接口依赖',
+  '生成测试用例',
+  '执行与结果',
   '近 30 天',
   '导入接口文档',
   '解析并导入草稿',

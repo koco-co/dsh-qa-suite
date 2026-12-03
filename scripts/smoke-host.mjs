@@ -1047,6 +1047,14 @@ expect(
     overviewV12.body.counts.clarifications === 1,
   `overview 资源计数错误：${JSON.stringify(overviewV12.body.counts)}`,
 )
+// 概览「功能需求进度」表需要每模块的测试点数与待澄清数（视频对齐）。
+const overviewModuleTracked = (overviewV12.body.modules || []).find((item) => item.id === 'MOD-001')
+expect(
+  overviewModuleTracked &&
+    typeof overviewModuleTracked.testpointCount === 'number' &&
+    typeof overviewModuleTracked.openClarificationCount === 'number',
+  `overview 模块跟踪字段缺失：${JSON.stringify(overviewV12.body.modules)}`,
+)
 
 // v1.2.3：Web 测试套件（脚本批量执行）
 const webSuite = await api('/qa/api/suites', {
@@ -1141,7 +1149,7 @@ const preset = presets.find((item) => item.id === 'test-mode')
 expect(preset && preset.plugins[0].name === 'dsh-qa-suite/preset-agent', '测试模式 preset 未注册')
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.10.1' &&
+  health2.body.version === '1.11.0' &&
     health2.body.tools.count === 19 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
