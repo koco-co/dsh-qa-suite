@@ -322,7 +322,7 @@ for (const expected of [
   '查看测试点',
   '导入接口文档',
   '配置测试环境',
-  'qa-qs-flow',
+  'qa-qs-box',
   'qa-qs-step-badge',
   'qa-info-tip',
   'qa-alert-actionable',
@@ -663,7 +663,7 @@ assert(badgeClasses.size === 5, `six statuses should share 5 badge styles (faile
 const renderInitialView = (initialView) => renderToStaticMarkup(React.createElement(mains[0].component, { initialView }))
 // 接口测试概览（api:overview）：新增「执行进度 / 环境表现」两块面板。
 const apiOverviewHtml = renderInitialView({ moduleId: 'api', pageId: 'overview' })
-for (const expected of ['接口数量', '自动化用例', '执行次数', '执行通过率', '导入接口文档', '配置测试环境', '生成与编排用例', '执行与查看报告', '全部测试环境', '执行进度', '环境表现', '最近测试活动']) {
+for (const expected of ['接口数量', '自动化用例', '执行次数', '执行通过率', '导入接口文档', '配置测试环境', '分析接口依赖', '生成测试用例', '查看结果报告', '全部测试环境', '执行进度', '环境表现', '最近测试活动']) {
   assert(apiOverviewHtml.includes(expected), `api:overview render is missing ${JSON.stringify(expected)}`)
 }
 assert(!apiOverviewHtml.includes('undefined'), 'api:overview leaked undefined values')
@@ -768,7 +768,7 @@ for (const expected of [
   '导入接口文档',
   '导入接口文档',
   '生成测试用例',
-  '执行与查看报告',
+  '查看结果报告',
   '近 30 天',
   '导入接口文档',
   '解析并导入草稿',

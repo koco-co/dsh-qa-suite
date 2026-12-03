@@ -1002,27 +1002,50 @@ window.__ModuleLoader__.load({
     }
     .qa-info-tip:hover .qa-info-tip-pop, .qa-info-tip:focus-within .qa-info-tip-pop { opacity:1; transform:translateY(0); }
 
-    /* 快速开始步骤引导流：序号 + 箭头连接条 + 舒展间距 */
-    .qa-qs-section { gap:18px; margin-bottom:20px; }
-    .qa-qs-flow { display:flex; align-items:stretch; gap:10px; flex-wrap:nowrap; overflow-x:auto; padding:2px 2px 6px; }
-    .qa-qs-flow-item { display:flex; align-items:center; gap:10px; flex:1 1 0; min-width:210px; }
-    .qa-qs-card { flex:1 1 auto; gap:12px; padding:22px 20px; min-height:158px; border-radius:16px; }
+    /* 快速开始单大方框步骤引导（参考视频使用流程卡片） */
+    .qa-qs-box {
+      border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2,#dedede));
+      border-radius:16px; background:var(--dsw-alias-bg-layer-2,#fff); padding:20px 24px;
+      display:flex; flex-direction:column; gap:18px; margin-bottom:16px;
+    }
+    .qa-qs-box-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+    .qa-qs-box-title { margin:0; font-size:15px; font-weight:600; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-qs-box-sub { margin:4px 0 0; font-size:12.5px; color:var(--dsw-alias-label-tertiary,#8c8c8c); }
+    .qa-qs-box-toggle {
+      border:0; background:transparent; cursor:pointer; font:inherit; font-size:13px; font-weight:500;
+      color:var(--dsw-alias-state-business-primary,#d97757); padding:2px 6px; border-radius:6px;
+    }
+    .qa-qs-box-toggle:hover { background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 8%, transparent); }
+    .qa-qs-steps-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:20px 28px; }
+    .qa-qs-steps-grid-3 { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+    @media (max-width: 1020px) { .qa-qs-steps-grid, .qa-qs-steps-grid-3 { grid-template-columns:1fr; } }
+    .qa-qs-step-item {
+      display:flex; align-items:flex-start; justify-content:space-between; gap:12px; min-width:0;
+      padding:4px 0;
+    }
+    .qa-qs-step-main { display:flex; align-items:flex-start; gap:12px; min-width:0; flex:1; }
     .qa-qs-step-badge {
-      width:24px; height:24px; border-radius:999px; flex:0 0 auto;
-      background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 14%, transparent);
-      color:var(--dsw-alias-state-business-primary,#d97757); font-size:12.5px; font-weight:600;
+      width:24px; height:24px; border-radius:999px; flex:0 0 auto; margin-top:1px;
+      border:1px solid var(--dsw-alias-border-l3,#d5d9e0); background:var(--dsw-alias-bg-layer-1,#fafafa);
+      color:var(--dsw-alias-label-secondary,#555); font-size:12px; font-weight:600;
       display:inline-flex; align-items:center; justify-content:center;
     }
-    .qa-qs-arrow {
-      flex:0 0 auto; width:24px; height:24px; border-radius:999px;
-      display:inline-flex; align-items:center; justify-content:center;
-      color:var(--dsw-alias-label-tertiary,#9aa0a6); background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 4%, transparent);
+    .qa-qs-step-item-first .qa-qs-step-badge {
+      border-color:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 45%, transparent);
+      background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 12%, transparent);
+      color:var(--dsw-alias-state-business-primary,#d97757);
     }
-    @media (max-width: 1080px) {
-      .qa-qs-flow { flex-wrap:wrap; gap:14px; }
-      .qa-qs-flow-item { flex:1 1 calc(50% - 14px); min-width:220px; }
-      .qa-qs-arrow { display:none; }
+    .qa-qs-step-body { display:flex; flex-direction:column; gap:6px; min-width:0; flex:1; }
+    .qa-qs-step-title { font-size:14px; font-weight:600; color:var(--dsw-alias-label-primary,#161616); line-height:1.4; }
+    .qa-qs-step-desc { font-size:12.5px; color:var(--dsw-alias-label-secondary,#70696b); line-height:1.55; }
+    .qa-qs-step-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-top:4px; }
+    .qa-qs-step-link {
+      border:0; background:transparent; padding:0; cursor:pointer; font:inherit; font-size:13px; font-weight:500;
+      color:var(--dsw-alias-state-business-primary,#d97757);
     }
+    .qa-qs-step-link:hover { text-decoration:underline; }
+    .qa-qs-step-link:disabled { opacity:.45; cursor:not-allowed; }
+    .qa-qs-step-chevron { flex:0 0 auto; margin-top:6px; color:var(--dsw-alias-label-tertiary,#b2b7be); }
 
     /* 报错分级：可跳转业务错误条 + 表单行内校验 */
     .qa-alert-bar {
@@ -1746,52 +1769,78 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 通用快速开始步骤引导条（带步骤序号 1. 2. 3. 与箭头连接，按模块动态配置步骤数）。 */
+    /** 通用快速开始大方框步骤引导（单一大方框包裹全部步骤，带序号、说明、操作入口与箭头指引）。 */
     interface QuickStartCardDef {
       title: string
-      tag: string
+      tag?: string
       desc: string
       cta: string
+      extraAction?: { label: string; onClick: () => void }
       disabled?: boolean
       onClick: () => void
     }
-    function QuickStartGrid(props: { cards: QuickStartCardDef[] }): JSX.Element {
-      const arrowSvg = h(
-        'span',
-        { className: 'qa-qs-arrow', 'aria-hidden': 'true' },
-        h(
-          'svg',
-          { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none' },
-          h('path', { d: 'M3.5 8h9M9 4.5L12.5 8 9 11.5', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }),
-        ),
-      )
+    function QuickStartGrid(props: { cards: QuickStartCardDef[]; title?: string; subtitle?: string }): JSX.Element {
+      const [collapsed, setCollapsed] = useState(false)
+      const useThreeCols = props.cards.length === 3 || props.cards.length >= 5
+      const firstTitle = props.cards[0]?.title ?? '第一步'
       return h(
         'div',
-        { className: 'qa-qs-section' },
+        { className: 'qa-qs-box', 'aria-label': '快速开始引导' },
         h(
           'div',
-          { className: 'qa-qs-flow', role: 'list', 'aria-label': '快速开始引导' },
-          props.cards.map((card, idx) =>
-            h(
-              'div',
-              { key: idx, className: 'qa-qs-flow-item', role: 'listitem' },
-              h(
-                'button',
-                { type: 'button', className: 'qa-qs-card', disabled: card.disabled, onClick: card.onClick },
-                h(
-                  'div',
-                  { className: 'qa-qs-card-head' },
-                  h('span', { className: 'qa-qs-step-badge' }, String(idx + 1)),
-                  h('span', { className: 'qa-qs-card-tag' }, card.tag),
-                ),
-                h('div', { className: 'qa-qs-card-title' }, card.title),
-                h('div', { className: 'qa-qs-card-desc' }, card.desc),
-                h('div', { className: 'qa-qs-card-cta' }, card.cta),
-              ),
-              idx < props.cards.length - 1 ? arrowSvg : null,
-            ),
+          { className: 'qa-qs-box-head' },
+          h(
+            'div',
+            null,
+            h('h3', { className: 'qa-qs-box-title' }, props.title ?? '使用流程'),
+            h('p', { className: 'qa-qs-box-sub' }, props.subtitle ?? `首次使用，从「${firstTitle}」开始。`),
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'qa-qs-box-toggle', onClick: () => setCollapsed((v) => !v) },
+            collapsed ? '展开' : '收起',
           ),
         ),
+        !collapsed
+          ? h(
+              'div',
+              { className: `qa-qs-steps-grid${useThreeCols ? ' qa-qs-steps-grid-3' : ''}`, role: 'list' },
+              props.cards.map((card, idx) =>
+                h(
+                  'div',
+                  { key: idx, className: `qa-qs-step-item${idx === 0 ? ' qa-qs-step-item-first' : ''}`, role: 'listitem' },
+                  h(
+                    'div',
+                    { className: 'qa-qs-step-main' },
+                    h('span', { className: 'qa-qs-step-badge' }, String(idx + 1)),
+                    h(
+                      'div',
+                      { className: 'qa-qs-step-body' },
+                      h('div', { className: 'qa-qs-step-title' }, card.title),
+                      h('div', { className: 'qa-qs-step-desc' }, card.desc),
+                      h(
+                        'div',
+                        { className: 'qa-qs-step-actions' },
+                        idx === 0
+                          ? h(QaButton, { size: 'sm', variant: 'primary', disabled: card.disabled, onClick: card.onClick }, card.cta.replace(/\s*→$/, ''))
+                          : h('button', { type: 'button', className: 'qa-qs-step-link', disabled: card.disabled, onClick: card.onClick }, card.cta.replace(/\s*→$/, '')),
+                        card.extraAction
+                          ? h('button', { type: 'button', className: 'qa-qs-step-link', onClick: card.extraAction.onClick }, card.extraAction.label)
+                          : null,
+                      ),
+                    ),
+                  ),
+                  idx < props.cards.length - 1
+                    ? h(
+                        'svg',
+                        { className: 'qa-qs-step-chevron', width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                        h('path', { d: 'M6 4l4 4-4 4', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+                      )
+                    : null,
+                ),
+              ),
+            )
+          : null,
       )
     }
 
@@ -8455,11 +8504,13 @@ window.__ModuleLoader__.load({
           ],
         }),
         h(QuickStartGrid, {
+          subtitle: '首次使用，从导入接口文档开始。',
           cards: [
-            { title: '导入接口文档', tag: '自动解析', desc: '上传或粘贴 Swagger / OpenAPI / Postman 文档，直接解析入库。', cta: '前往导入 →', onClick: () => requestPageAction('api', 'interfaces', 'api:import') },
-            { title: '配置测试环境', tag: '环境管理', desc: '统一维护服务地址、公共变量与凭据引用，供接口与用例复用。', cta: '去配置环境 →', onClick: () => navigateWorkbench('api', 'environments') },
-            { title: '生成与编排用例', tag: '测试模式', desc: '基于接口与依赖关系生成自动化用例草稿，人工确认后纳入执行。', cta: '进入接口管理 →', onClick: () => navigateWorkbench('api', 'interfaces') },
-            { title: '执行与查看报告', tag: '执行分析', desc: '按环境批量回放用例，查看通过率趋势与失败归因详情。', cta: '查看测试报告 →', onClick: () => navigateWorkbench('api', 'reports') },
+            { title: '导入接口文档', desc: '上传本地文件或粘贴在线文档地址，由 AI 解析登记。', cta: '导入文档', onClick: () => requestPageAction('api', 'interfaces', 'api:import') },
+            { title: '配置测试环境', desc: '维护请求基础地址 baseUrl、环境变量与密钥。', cta: '配置测试环境', onClick: () => navigateWorkbench('api', 'environments') },
+            { title: '分析接口依赖', desc: '查看接口间的响应字段到请求参数传递关系。', cta: '解析依赖图谱', onClick: () => navigateWorkbench('api', 'dependency-graph') },
+            { title: '生成测试用例', desc: '选择单个接口或跨接口业务流程生成自动化用例。', cta: '生成单接口用例', extraAction: { label: '盘点业务流', onClick: () => navigateWorkbench('api', 'business-flows') }, onClick: () => navigateWorkbench('api', 'interfaces') },
+            { title: '查看结果报告', desc: '选择环境运行用例，逐步核对断言结果与趋势报告。', cta: '运行用例', extraAction: { label: '查看测试报告', onClick: () => navigateWorkbench('api', 'reports') }, onClick: () => navigateWorkbench('api', 'cases') },
           ],
         }),
         h('h2', { className: 'qa-section-heading' }, '测试概览'),
