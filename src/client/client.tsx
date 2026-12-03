@@ -682,7 +682,32 @@ window.__ModuleLoader__.load({
     .qa-flow-step-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:auto; padding-top:4px; }
     .qa-flow-step-actions .qa-btn { min-width:0; }
     .qa-followup-panel-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
-    .qa-content::-webkit-scrollbar { width:10px; height:10px; }
+    /* v1.16：缺陷看板与追溯矩阵 */
+    .qa-kanban { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:12px; padding:14px 16px; }
+    @media (max-width:1180px) { .qa-kanban { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+    .qa-kanban-col { display:flex; flex-direction:column; gap:8px; min-width:0; background:var(--dsw-alias-card-fill,#fafafa); border:0.5px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:14px; padding:10px; }
+    .qa-kanban-col-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 2px 6px; border-bottom:0.5px solid var(--dsw-alias-border-l1,#e9e9e9); }
+    .qa-kanban-col-title { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
+    .qa-kanban-count { min-width:20px; height:20px; padding:0 6px; border-radius:999px; background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.06)); color:var(--dsw-alias-label-secondary,#70696b); font-size:11px; display:inline-flex; align-items:center; justify-content:center; }
+    .qa-kanban-cards { display:flex; flex-direction:column; gap:8px; min-height:44px; }
+    .qa-kanban-card { display:flex; flex-direction:column; gap:6px; padding:10px 12px; border-radius:12px; cursor:pointer; border:0.5px solid var(--dsw-alias-border-l2,#e9e9e9); background:var(--dsw-alias-bg-base,#fff); transition:border-color .15s ease, box-shadow .15s ease; }
+    .qa-kanban-card:hover { border-color:var(--dsw-alias-border-l3,#cfcfcf); box-shadow:0 1px 2px rgba(0,0,0,.04); }
+    .qa-kanban-card-head { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+    .qa-kanban-card-id { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; color:var(--dsw-alias-label-tertiary,#91888b); }
+    .qa-kanban-title { font-size:13px; line-height:18px; color:var(--dsw-alias-label-primary,#161616); cursor:pointer; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+    .qa-kanban-title:hover { color:var(--dsw-alias-link,#bf6446); }
+    .qa-kanban-meta { display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:11px; color:var(--dsw-alias-label-tertiary,#91888b); }
+    .qa-kanban-actions { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
+    .qa-kanban-empty { padding:14px 8px; text-align:center; font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); border:1px dashed var(--dsw-alias-border-l2,#e9e9e9); border-radius:10px; }
+    .qa-trace-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+    @media (max-width:1180px) { .qa-trace-summary { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    .qa-trace-docs { max-width:220px; color:var(--dsw-alias-label-secondary,#70696b); font-size:12px; }
+    .qa-trace-bar { display:flex; align-items:center; gap:8px; min-width:150px; }
+    .qa-trace-bar-track { flex:1 1 auto; height:6px; border-radius:999px; background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.06)); overflow:hidden; }
+    .qa-trace-bar-fill { height:100%; border-radius:999px; background:var(--dsw-alias-state-business-primary,#d97757); }
+    .qa-trace-unattributed { background:var(--dsw-alias-card-fill,#fafafa); }
+    .qa-trace-table-wrap { overflow-x:auto; }
+        .qa-content::-webkit-scrollbar { width:10px; height:10px; }
     .qa-content::-webkit-scrollbar-thumb { background:var(--dsw-alias-scrollbar-bg-l1,#e5e5e5); border-radius:999px; border:3px solid transparent; background-clip:content-box; }
     .qa-content::-webkit-scrollbar-track { background:transparent; }
 
@@ -2868,6 +2893,9 @@ window.__ModuleLoader__.load({
       const [moduleFilter, setModuleFilter] = useState('')
       const [sourceFilter, setSourceFilter] = useState('')
       const [detailId, setDetailId] = useState<string | null>(null)
+      usePageAction<{ interfaceId?: string }>('api:open-interface', (payload) => {
+        if (payload && payload.interfaceId) setDetailId(payload.interfaceId)
+      })
       const [generateId, setGenerateId] = useState<string | null>(null)
       const [runningId, setRunningId] = useState<string | null>(null)
       const [importTab, setImportTab] = useState<'paste' | 'file' | 'url'>('paste')
@@ -4393,6 +4421,7 @@ window.__ModuleLoader__.load({
       const [statusFilter, setStatusFilter] = useState('')
       const [severityFilter, setSeverityFilter] = useState('')
       const [assigneeFilter, setAssigneeFilter] = useState('')
+      const [view, setView] = useState<'list' | 'board'>('list')
       const [query, setQuery] = useState('')
       const [selectedId, setSelectedId] = useState<string | null>(null)
       const [openRunId, setOpenRunId] = useState<string | null>(null)
@@ -4491,6 +4520,84 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /** v1.16 缺陷看板：按状态机四列展示，卡片可直接流转状态与打开详情。 */
+      const renderBoard = (): JSX.Element => {
+        const statusOrder: DefectStatus[] = ['open', 'in_progress', 'resolved', 'closed']
+        return h(
+          'div',
+          { className: 'qa-kanban' },
+          statusOrder.map((status) => {
+            const columnItems = filtered.filter((item) => item.status === status)
+            return h(
+              'div',
+              { key: status, className: 'qa-kanban-col', 'aria-label': '缺陷看板列 ' + DEFECT_STATUS_LABEL[status] },
+              h(
+                'div',
+                { className: 'qa-kanban-col-head' },
+                h('span', { className: 'qa-kanban-col-title' }, DEFECT_STATUS_LABEL[status]),
+                h('span', { className: 'qa-kanban-count', title: '当前列缺陷数' }, columnItems.length),
+              ),
+              h(
+                'div',
+                { className: 'qa-kanban-cards' },
+                columnItems.length === 0
+                  ? h('div', { className: 'qa-kanban-empty' }, '暂无缺陷')
+                  : columnItems.map((item) =>
+                      h(
+                        'div',
+                        { key: item.id, className: 'qa-kanban-card', onClick: () => setSelectedId(item.id) },
+                        h(
+                          'div',
+                          { className: 'qa-kanban-card-head' },
+                          h('span', { className: 'qa-kanban-card-id' }, item.id),
+                          h(DefectSeverityBadge, { severity: item.severity }),
+                        ),
+                        h(
+                          'div',
+                          {
+                            className: 'qa-kanban-title',
+                            role: 'button',
+                            tabIndex: 0,
+                            title: item.title,
+                            onClick: () => setSelectedId(item.id),
+                            onKeyDown: (event: React.KeyboardEvent) => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault()
+                                setSelectedId(item.id)
+                              }
+                            },
+                          },
+                          item.title,
+                        ),
+                        h(
+                          'div',
+                          { className: 'qa-kanban-meta', onClick: (event: React.MouseEvent) => event.stopPropagation() },
+                          h('span', null, item.assignee ? '指派 ' + item.assignee : '未指派'),
+                          item.runId
+                            ? h('button', { className: 'qa-link', title: '查看运行 ' + item.runId, onClick: () => setOpenRunId(item.runId as string) }, item.runId)
+                            : null,
+                          h('span', null, nowText(item.updatedAt)),
+                        ),
+                        h(
+                          'div',
+                          { className: 'qa-kanban-actions', onClick: (event: React.MouseEvent) => event.stopPropagation() },
+                          h('button', { className: 'qa-btn qa-btn-sm', onClick: () => setSelectedId(item.id) }, '详情'),
+                          ...DEFECT_ACTIONS[item.status].map((action) =>
+                            h(
+                              'button',
+                              { key: action.next, className: 'qa-btn qa-btn-sm', disabled: busy, onClick: () => void patchStatus(item.id, action.next) },
+                              action.label,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+              ),
+            )
+          }),
+        )
+      }
+
       return h(
         'div',
         { className: 'qa-stack' },
@@ -4587,6 +4694,14 @@ window.__ModuleLoader__.load({
                   h('option', { key: value, value }, DEFECT_SEVERITY_LABEL[value]),
                 ),
               ),
+              h(QaSeg, {
+                value: view,
+                items: [
+                  { value: 'list' as const, label: '列表视图' },
+                  { value: 'board' as const, label: '看板视图' },
+                ],
+                onChange: (next: string) => setView(next === 'board' ? 'board' : 'list'),
+              }),
               h('button', { className: 'qa-btn', onClick: exportLedger, disabled: busy || counts.total === 0 }, busy ? '导出中…' : '导出台账（Markdown）'),
               h('button', { className: `qa-btn${creating ? '' : ' qa-btn-primary'}`, onClick: () => setCreating((value) => !value) }, creating ? '收起表单' : '新建缺陷'),
             ),
@@ -4618,61 +4733,65 @@ window.__ModuleLoader__.load({
                 ),
               )
             : null,
-          filtered.length === 0
-            ? h(Empty, { text: statusFilter || severityFilter || query ? '没有符合筛选条件的缺陷。' : '暂无缺陷：可在失败的运行详情里「一键创建缺陷」。' })
-            : h(
-                'table',
-                { className: 'qa-table' },
-                h(
-                  'thead',
-                  null,
+          view === 'board'
+            ? renderBoard()
+            : (
+            filtered.length === 0
+              ? h(Empty, { text: statusFilter || severityFilter || query ? '没有符合筛选条件的缺陷。' : '暂无缺陷：可在失败的运行详情里「一键创建缺陷」。' })
+              : h(
+                  'table',
+                  { className: 'qa-table' },
                   h(
-                    'tr',
+                    'thead',
                     null,
-                    h('th', null, '编号'),
-                    h('th', null, '标题'),
-                    h('th', null, '严重级'),
-                    h('th', null, '状态'),
-                    h('th', null, '指派'),
-                    h('th', null, '关联运行'),
-                    h('th', null, '更新时间'),
-                    h('th', null, '操作'),
-                  ),
-                ),
-                h(
-                  'tbody',
-                  null,
-                  filtered.map((item) =>
                     h(
                       'tr',
-                      { key: item.id },
-                      h('td', { className: 'qa-mono qa-defect-id' }, item.id),
-                      h('td', null, item.title),
-                      h('td', null, h(DefectSeverityBadge, { severity: item.severity })),
-                      h('td', null, h(DefectStatusBadge, { status: item.status })),
-                      h('td', null, item.assignee || '未指派'),
-                      h('td', { className: 'qa-mono' }, item.runId ? h('button', { className: 'qa-link', onClick: () => setOpenRunId(item.runId as string), title: '查看运行 ' + item.runId }, item.runId) : '—'),
-                      h('td', { className: 'qa-hint' }, nowText(item.updatedAt)),
+                      null,
+                      h('th', null, '编号'),
+                      h('th', null, '标题'),
+                      h('th', null, '严重级'),
+                      h('th', null, '状态'),
+                      h('th', null, '指派'),
+                      h('th', null, '关联运行'),
+                      h('th', null, '更新时间'),
+                      h('th', null, '操作'),
+                    ),
+                  ),
+                  h(
+                    'tbody',
+                    null,
+                    filtered.map((item) =>
                       h(
-                        'td',
-                        null,
+                        'tr',
+                        { key: item.id },
+                        h('td', { className: 'qa-mono qa-defect-id' }, item.id),
+                        h('td', null, item.title),
+                        h('td', null, h(DefectSeverityBadge, { severity: item.severity })),
+                        h('td', null, h(DefectStatusBadge, { status: item.status })),
+                        h('td', null, item.assignee || '未指派'),
+                        h('td', { className: 'qa-mono' }, item.runId ? h('button', { className: 'qa-link', onClick: () => setOpenRunId(item.runId as string), title: '查看运行 ' + item.runId }, item.runId) : '—'),
+                        h('td', { className: 'qa-hint' }, nowText(item.updatedAt)),
                         h(
-                          'div',
-                          { className: 'qa-row', style: { gap: 6 } },
-                          h('button', { className: 'qa-btn qa-btn-sm', onClick: () => setSelectedId(item.id) }, '查看'),
-                          ...DEFECT_ACTIONS[item.status].map((action) =>
-                            h(
-                              'button',
-                              { key: action.next, className: 'qa-btn qa-btn-sm', disabled: busy, onClick: () => void patchStatus(item.id, action.next) },
-                              action.label,
+                          'td',
+                          null,
+                          h(
+                            'div',
+                            { className: 'qa-row', style: { gap: 6 } },
+                            h('button', { className: 'qa-btn qa-btn-sm', onClick: () => setSelectedId(item.id) }, '查看'),
+                            ...DEFECT_ACTIONS[item.status].map((action) =>
+                              h(
+                                'button',
+                                { key: action.next, className: 'qa-btn qa-btn-sm', disabled: busy, onClick: () => void patchStatus(item.id, action.next) },
+                                action.label,
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
+                )
+            )
         ),
         selected
           ? h(DefectDrawer, {
@@ -8742,6 +8861,7 @@ window.__ModuleLoader__.load({
             items: [
               { id: 'coverage', labelKey: 'pageTestsuiteCoverage', subtitle: '审计功能模块的业务规则与测试用例覆盖情况，发现覆盖缺口。' },
               { id: 'requirement-coverage', labelKey: 'pageTestsuiteRequirementCoverage', subtitle: '从需求到规则、测试点与用例的覆盖率视图，聚焦未被覆盖的部分。' },
+              { id: 'traceability', labelKey: 'pageTestsuiteTraceability', subtitle: '按功能模块串起来源文档、业务规则、测试点与测试用例，定位断开的追溯链路。' },
               { id: 'standards', labelKey: 'pageTestsuiteStandards', subtitle: '团队级测试设计、评审与追溯规范。' },
               { id: 'db-design', labelKey: 'pageTestsuiteDbDesign', subtitle: '数据库测试的数据设计与断言约定。' },
               { id: 'data', labelKey: 'pageTestsuiteData', subtitle: '需求文档、用例与经验沉淀的汇总检索入口。' },
@@ -13754,6 +13874,289 @@ window.__ModuleLoader__.load({
     }
 
     // ---------------------------------------------------------------------
+    // 追溯矩阵（v1.16）：需求文档 → 功能模块 → 规则 / 测试点 → 用例 的只读追溯视图
+    // ---------------------------------------------------------------------
+
+    interface TraceDocItem {
+      id: string
+      title: string
+      status: string
+    }
+
+    interface TraceModuleItem {
+      id: string
+      name: string
+      status: string
+    }
+
+    interface TraceRuleItem {
+      id: string
+      moduleId: string | null
+      title: string
+      status: string
+    }
+
+    interface TracePointItem {
+      id: string
+      title: string
+      moduleId: string | null
+      docId?: string | null
+      category: string
+      priority: string
+      status: string
+    }
+
+    interface TraceCaseItem {
+      id: string
+      title: string
+      moduleId: string | null
+      testPointId?: string | null
+      interfaceId?: string | null
+      scenarioId?: string | null
+      status: string
+      priority: string
+    }
+
+    interface TraceMatrixRow {
+      key: string
+      id: string
+      name: string
+      docs: string[]
+      rules: number
+      points: number
+      cases: number
+      linkedPoints: number
+      stateKey: 'complete' | 'partial' | 'missing' | 'no-design'
+      stateLabel: string
+    }
+
+    /** 追溯矩阵：按功能模块把来源文档 / 业务规则 / 测试点 / 测试用例串起来，只读派生不写库。 */
+    function TraceabilityPage(): JSX.Element {
+      const [tab, setTab] = useState<'matrix' | 'cases'>('matrix')
+      const [moduleFilter, setModuleFilter] = useState('')
+      const [stateFilter, setStateFilter] = useState('')
+      const [query, setQuery] = useState('')
+      const modules = useLoad<{ items: TraceModuleItem[] }>(() => call('/qa/api/function-modules'), [])
+      const rules = useLoad<{ items: TraceRuleItem[] }>(() => call('/qa/api/business-rules'), [])
+      const points = useLoad<{ items: TracePointItem[] }>(() => call('/qa/api/testpoints'), [])
+      const cases = useLoad<{ items: TraceCaseItem[] }>(() => call('/qa/api/cases'), [])
+      const docs = useLoad<{ items: TraceDocItem[] }>(() => call('/qa/api/docs'), [])
+      const error = modules.error ?? rules.error ?? points.error ?? cases.error ?? docs.error
+
+      const moduleList = modules.data?.items ?? []
+      const ruleList = rules.data?.items ?? []
+      const pointList = points.data?.items ?? []
+      const caseList = cases.data?.items ?? []
+      const docMap = new Map((docs.data?.items ?? []).map((doc) => [doc.id, doc]))
+      const pointMap = new Map(pointList.map((point) => [point.id, point]))
+      const casesByPoint = new Map<string, TraceCaseItem[]>()
+      for (const item of caseList) {
+        if (!item.testPointId) continue
+        const bucket = casesByPoint.get(item.testPointId) ?? []
+        bucket.push(item)
+        casesByPoint.set(item.testPointId, bucket)
+      }
+      const moduleIdOfCase = (item: TraceCaseItem): string => item.moduleId ?? (item.testPointId ? pointMap.get(item.testPointId)?.moduleId ?? '' : '')
+      const groupBy = <T,>(list: T[], key: (item: T) => string): Map<string, T[]> => {
+        const map = new Map<string, T[]>()
+        for (const item of list) {
+          const groupKey = key(item)
+          const bucket = map.get(groupKey) ?? []
+          bucket.push(item)
+          map.set(groupKey, bucket)
+        }
+        return map
+      }
+      const pointsByModule = groupBy(pointList, (point) => point.moduleId ?? '')
+      const rulesByModule = groupBy(ruleList, (rule) => rule.moduleId ?? '')
+      const casesByModule = groupBy(caseList, moduleIdOfCase)
+      const stateOf = (pointCount: number, linkedPoints: number, ruleCount: number): { key: TraceMatrixRow['stateKey']; label: string } => {
+        if (pointCount === 0) return ruleCount > 0 ? { key: 'missing', label: '缺测试点' } : { key: 'no-design', label: '无测试设计' }
+        if (linkedPoints === 0) return { key: 'missing', label: '缺用例' }
+        if (linkedPoints >= pointCount) return { key: 'complete', label: '完整' }
+        return { key: 'partial', label: '部分' }
+      }
+      const buildRow = (key: string, id: string, name: string): TraceMatrixRow => {
+        const modulePoints = pointsByModule.get(key) ?? []
+        const moduleRules = rulesByModule.get(key) ?? []
+        const moduleCases = casesByModule.get(key) ?? []
+        const docIds = Array.from(new Set(modulePoints.map((point) => point.docId).filter((docId): docId is string => Boolean(docId))))
+        const linkedPoints = modulePoints.filter((point) => (casesByPoint.get(point.id)?.length ?? 0) > 0).length
+        const state = stateOf(modulePoints.length, linkedPoints, moduleRules.length)
+        return {
+          key,
+          id,
+          name,
+          docs: docIds.map((docId) => docMap.get(docId)?.title ?? docId),
+          rules: moduleRules.length,
+          points: modulePoints.length,
+          cases: moduleCases.length,
+          linkedPoints,
+          stateKey: state.key,
+          stateLabel: state.label,
+        }
+      }
+      const rows: TraceMatrixRow[] = moduleList.map((mod) => buildRow(mod.id, mod.id, mod.name))
+      const unassigned = buildRow('', '—', '未归属模块')
+      if (unassigned.rules + unassigned.points + unassigned.cases > 0) rows.push(unassigned)
+      const filteredRows = rows.filter((row) => {
+        if (moduleFilter && row.key !== moduleFilter) return false
+        if (stateFilter && row.stateKey !== stateFilter) return false
+        if (!query.trim()) return true
+        const text = `${row.id} ${row.name} ${row.docs.join(' ')}`.toLowerCase()
+        return text.includes(query.trim().toLowerCase())
+      })
+      const totalPoints = rows.reduce((sum, row) => sum + row.points, 0)
+      const linkedTotal = rows.reduce((sum, row) => sum + row.linkedPoints, 0)
+      const modulesWithoutPoints = rows.filter((row) => row.points === 0 && (row.rules > 0 || row.cases > 0)).length
+      const casesWithPoint = caseList.filter((item) => Boolean(item.testPointId)).length
+      const caseCoverage = caseList.length > 0 ? `${Math.round((casesWithPoint / caseList.length) * 100)}%` : '—'
+      const filteredCases = caseList.filter((item) => {
+        const moduleId = moduleIdOfCase(item)
+        if (moduleFilter && moduleId !== moduleFilter) return false
+        if (!query.trim()) return true
+        const moduleName = moduleList.find((mod) => mod.id === moduleId)?.name ?? ''
+        const pointTitle = item.testPointId ? pointMap.get(item.testPointId)?.title ?? '' : ''
+        const text = `${item.id} ${item.title} ${moduleId} ${moduleName} ${pointTitle}`.toLowerCase()
+        return text.includes(query.trim().toLowerCase())
+      })
+      const percent = (current: number, total: number): number => (total > 0 ? Math.round((current / total) * 100) : 0)
+      const stateClass: Record<TraceMatrixRow['stateKey'], string> = {
+        complete: 'qa-badge qa-badge-confirmed',
+        partial: 'qa-badge qa-badge-running',
+        missing: 'qa-badge qa-badge-draft',
+        'no-design': 'qa-badge qa-badge-deprecated',
+      }
+      return h(
+        'div',
+        { className: 'qa-stack' },
+        h(ErrorBanner, { error }),
+        h(
+          'div',
+          { className: 'qa-trace-summary' },
+          h(StatCard, { label: '功能模块', value: moduleList.length, hint: '参与追溯的功能模块' }),
+          h(StatCard, { label: '测试点关联用例', value: `${linkedTotal}/${totalPoints}`, hint: '已有测试用例的测试点' }),
+          h(StatCard, { label: '缺测试设计模块', value: modulesWithoutPoints, hint: '有规则或用例但没有测试点' }),
+          h(StatCard, { label: '用例关联测试点', value: caseCoverage, hint: `${casesWithPoint}/${caseList.length} 条用例带测试点` }),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, '追溯矩阵'),
+            h(
+              'div',
+              { className: 'qa-row', style: { gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: '100%' } },
+              h(QaSeg, {
+                value: tab,
+                items: [
+                  { value: 'matrix' as const, label: '模块矩阵' },
+                  { value: 'cases' as const, label: '用例追溯' },
+                ],
+                onChange: (next: string) => setTab(next === 'cases' ? 'cases' : 'matrix'),
+              }),
+              h(
+                'select',
+                { className: 'qa-select', value: moduleFilter, 'aria-label': '按功能模块筛选', style: { width: 210 }, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setModuleFilter(event.target.value) },
+                h('option', { value: '' }, '全部模块'),
+                moduleList.map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)),
+              ),
+              tab === 'matrix'
+                ? h(
+                    'select',
+                    { className: 'qa-select', value: stateFilter, 'aria-label': '按追溯状态筛选', style: { width: 170 }, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setStateFilter(event.target.value) },
+                    h('option', { value: '' }, '全部追溯状态'),
+                    h('option', { value: 'complete' }, '完整'),
+                    h('option', { value: 'partial' }, '部分'),
+                    h('option', { value: 'missing' }, '缺测试点/用例'),
+                    h('option', { value: 'no-design' }, '无测试设计'),
+                  )
+                : null,
+              h('input', {
+                className: 'qa-input',
+                value: query,
+                placeholder: tab === 'matrix' ? '搜索模块或文档…' : '搜索用例/测试点…',
+                'aria-label': '搜索追溯对象',
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
+                style: { width: 200 },
+              }),
+            ),
+          ),
+          tab === 'matrix'
+            ? filteredRows.length === 0
+              ? h(Empty, { text: '没有符合筛选条件的追溯数据。', hint: '先建功能模块与测试点，或在「功能需求」「测试点」页补齐。', action: h(QaNavButton, { moduleId: 'testsuite', pageId: 'function-modules', size: 'sm' }, '去功能需求') })
+              : h(
+                  'table',
+                  { className: 'qa-table' },
+                  h('thead', null, h('tr', null, h('th', null, '功能模块'), h('th', null, '来源文档'), h('th', null, '业务规则'), h('th', null, '测试点'), h('th', null, '测试用例'), h('th', null, '测试点→用例'), h('th', null, '追溯状态'), h('th', null, '操作'))),
+                  h(
+                    'tbody',
+                    null,
+                    filteredRows.map((row) =>
+                      h(
+                        'tr',
+                        { key: row.key || '__unassigned', className: row.key ? undefined : 'qa-trace-unattributed' },
+                        h('td', null, h('div', null, row.name), h('div', { className: 'qa-hint qa-mono' }, row.id)),
+                        h('td', { className: 'qa-trace-docs', title: row.docs.join('、') }, row.docs.length > 0 ? `${row.docs.length} 份 · ${row.docs.slice(0, 2).join('、')}${row.docs.length > 2 ? '…' : ''}` : '—'),
+                        h('td', null, row.rules),
+                        h('td', null, row.points),
+                        h('td', null, row.cases),
+                        h('td', null, h('div', { className: 'qa-trace-bar' }, h('div', { className: 'qa-trace-bar-track' }, h('div', { className: 'qa-trace-bar-fill', style: { width: `${percent(row.linkedPoints, row.points)}%` } })), h('span', { className: 'qa-hint' }, `${row.linkedPoints}/${row.points}`))),
+                        h('td', null, h('span', { className: stateClass[row.stateKey] }, row.stateLabel)),
+                        h('td', null, h('div', { className: 'qa-row', style: { gap: 6 } },
+                          h(QaNavButton, { moduleId: 'testsuite', pageId: 'testpoints', size: 'sm' }, '查看测试点'),
+                          h(QaNavButton, { moduleId: 'testsuite', pageId: 'cases', size: 'sm' }, '查看用例'),
+                        )),
+                      ),
+                    ),
+                  ),
+                )
+            : filteredCases.length === 0
+              ? h(Empty, { text: '还没有可追溯的测试用例。', hint: '在「测试用例」页新建用例并关联测试点后，这里会自动出现。', action: h(QaNavButton, { moduleId: 'testsuite', pageId: 'cases', size: 'sm' }, '去测试用例') })
+              : h(
+                  'table',
+                  { className: 'qa-table' },
+                  h('thead', null, h('tr', null, h('th', null, '用例编号'), h('th', null, '用例标题'), h('th', null, '功能模块'), h('th', null, '关联测试点'), h('th', null, '关联接口'), h('th', null, '关联节点流'), h('th', null, '优先级'), h('th', null, '状态'), h('th', null, '操作'))),
+                  h(
+                    'tbody',
+                    null,
+                    filteredCases.map((item) =>
+                      h(
+                        'tr',
+                        { key: item.id },
+                        h('td', { className: 'qa-mono qa-nowrap' }, item.id),
+                        h('td', { className: 'qa-ellipsis', title: item.title }, item.title),
+                        h('td', null, (() => { const moduleId = moduleIdOfCase(item); return moduleId ? `${moduleId} ${moduleList.find((mod) => mod.id === moduleId)?.name ?? ''}` : '未归属' })()),
+                        h('td', { className: 'qa-mono qa-nowrap' }, item.testPointId ?? '—'),
+                        h('td', { className: 'qa-mono qa-nowrap' }, item.interfaceId ?? '—'),
+                        h('td', { className: 'qa-mono qa-nowrap' }, item.scenarioId ?? '—'),
+                        h('td', null, item.priority || '—'),
+                        h('td', null, h(Badge, { status: item.status })),
+                        h('td', null, h('div', { className: 'qa-row', style: { gap: 6 } },
+                          item.testPointId ? h(QaNavButton, { moduleId: 'testsuite', pageId: 'testpoints', size: 'sm' }, '测试点') : null,
+                          item.interfaceId ? h('button', { className: 'qa-btn qa-btn-sm', onClick: () => requestPageAction('api', 'interfaces', 'api:open-interface', { interfaceId: item.interfaceId }) }, '查看接口') : null,
+                          item.scenarioId ? h(QaNavButton, { moduleId: 'api', pageId: 'cases', size: 'sm' }, '节点流') : null,
+                        )),
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+        h(QaQuickLinks, {
+          hint: '追溯矩阵为只读派生：补齐测试点或用例关联即可提升完整度。',
+          links: [
+            { label: '去功能需求', moduleId: 'testsuite', pageId: 'function-modules' },
+            { label: '去测试点', moduleId: 'testsuite', pageId: 'testpoints' },
+            { label: '去测试用例', moduleId: 'testsuite', pageId: 'cases' },
+          ],
+        }),
+      )
+    }
+
+
+    // ---------------------------------------------------------------------
     // 项目测试管理（v1.9 对齐视频）：知识库 / 业务分析 / 变更影响 / 回归清单
     // ---------------------------------------------------------------------
 
@@ -14362,6 +14765,7 @@ window.__ModuleLoader__.load({
       'testsuite:clarifications': ClarificationsPage,
       'testsuite:coverage': CoverageAuditPage,
       'testsuite:requirement-coverage': RequirementCoveragePage,
+      'testsuite:traceability': TraceabilityPage,
       'testsuite:source': SourcePage,
       'testsuite:knowledge': KnowledgePage,
       'testsuite:business-analysis': BusinessAnalysisPage,
@@ -14842,6 +15246,7 @@ window.__ModuleLoader__.load({
         pageTestsuiteChangeImpact: '变更影响',
         pageTestsuiteRegression: '回归清单',
         pageTestsuiteRequirementCoverage: '需求覆盖',
+        pageTestsuiteTraceability: '追溯矩阵',
         pageTestsuiteDbDesign: '数据库设计',
         pageTestsuiteFunctionModules: '功能需求',
         pageTestsuiteBusinessRules: '业务规则',
@@ -14915,6 +15320,7 @@ window.__ModuleLoader__.load({
         pageTestsuiteChangeImpact: 'Change Impact',
         pageTestsuiteRegression: 'Regression Checklist',
         pageTestsuiteRequirementCoverage: 'Requirement coverage',
+        pageTestsuiteTraceability: 'Traceability Matrix',
         pageTestsuiteDbDesign: 'Database Design',
         pageTestsuiteFunctionModules: 'Functional Requirements',
         pageTestsuiteBusinessRules: 'Business Rules',
