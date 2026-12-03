@@ -29,7 +29,7 @@
 | | `cases` | `CASE-` | 功能 / 接口 / 节点流测试用例（支持回链 `interfaceId`/`scenarioId`） |
 | | `clarifications` | `CLAR-` | 需求待澄清事项 |
 | | `experiences` | `EXP-` | 可复用的测试经验沉淀 |
-| **接口自动化** | `interfaces` | `API-` | 接口资产（含参数、响应字段、断言与变量提取） |
+| **接口自动化** | `interfaces` | `API-` | 接口资产（含请求体、参数、响应字段、断言与变量提取） |
 | | `dependencymaps` | `DEP-` | 接口依赖图谱手工映射记录 |
 | | `scenarios` | `SCN-` | 节点流编排（多步骤串行 + 夹具引用） |
 | | `fixtures` | `FIX-` | 前置/后置测试夹具（含可执行前置步骤） |
