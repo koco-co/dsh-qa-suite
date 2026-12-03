@@ -1,0 +1,301 @@
+/**
+ * dsh-qa-suite 测试模式 AI 会话预填提示词构造器（规范中文书面语 + 明确技能名）。
+ */
+
+export interface AiSessionTask {
+  title: string
+  skill?: string
+  instruction: string
+  context: string
+}
+
+/** 把任务拼成一条自然、正式且明确指定技能的预填对话草稿：目的 → 关键信息 → 技能与分条要求。 */
+export function aiTaskPrompt(task: AiSessionTask): string {
+  const parts: string[] = []
+  const rawTitle = task.title.trim()
+  const rawContext = task.context.trim()
+  const rawInstruction = task.instruction.trim()
+  const combined = `${rawTitle}\n${rawInstruction}`
+  const skillPrefix = task.skill && !combined.includes(task.skill) ? `请依据 \`${task.skill}\` 技能的标准流程处理以下任务：\n\n` : ''
+  if (rawTitle) parts.push(`${skillPrefix}${rawTitle}`)
+  else if (skillPrefix) parts.push(skillPrefix.trim())
+  if (rawContext) parts.push(rawContext)
+  if (rawInstruction) parts.push(rawInstruction)
+  return parts.join('\n\n')
+}
+
+/** 新开「测试模式」会话并预填提示词草稿（不自动发送，由用户确认或补充后再发送）。 */
+
+export const DEFAULT_IMPORT_PROMPT = [
+  '请依据 `qa-api-case-orchestration` 技能的导入流程处理上述文档，并在当前工作区按请求方法与路径完成登记，具体要求如下：',
+  '',
+  '1. **解析策略**：OpenAPI、Swagger、Postman 等标准格式优先直接解析入库；其余格式逐条梳理后登记。',
+  '2. **字段保留**：完整保留请求参数、响应示例及来源信息，不覆盖已人工编辑的字段。',
+  '3. **结果汇总**：登记完成后，分类汇总新增、跳过及待确认的接口清单。',
+].join('\n')
+
+export function createPromptBuilders(call: (path: string, init?: RequestInit) => Promise<any>) {
+  function buildFailureTriageAiTask(run: {
+    id: string
+    kind?: string
+    status: string
+    interfaceId?: string | null
+    request?: { url?: string; method?: string } | null
+    response?: { status?: number | null } | null
+    error?: string | null
+    assertions?: Array<{ ok?: boolean; type?: string; target?: string; expected?: unknown; actual?: unknown; message?: string }>
+  }): AiSessionTask {
+    const failedAssertions = (run.assertions ?? []).filter((a) => !a.ok)
+    const lines = [
+      `- 运行编号：${run.id}（${run.kind ?? 'api'} / ${run.status}）`,
+      run.interfaceId ? `- 关联接口：${run.interfaceId}` : '',
+      run.request?.url ? `- 请求信息：${run.request.method ? `${run.request.method} ` : ''}${run.request.url}` : '',
+      run.response?.status != null ? `- 响应状态码：${String(run.response.status)}` : '',
+      run.error ? `- 错误信息：${run.error}` : '',
+      failedAssertions.length > 0
+        ? `- 失败断言：\n${failedAssertions
+            .slice(0, 8)
+            .map((a) => `  - ${a.target || a.type || '断言'}：期望 ${String(a.expected ?? '—')}，实际 ${String(a.actual ?? '—')}${a.message ? `（${a.message}）` : ''}`)
+            .join('\n')}`
+        : '',
+    ].filter(Boolean)
+    return {
+      title: `请分析以下运行失败记录（${run.id}），定位故障根因：`,
+      skill: 'qa-failure-triage',
+      instruction: [
+        '请依据 `qa-failure-triage` 技能的失败排查流程处理上述记录，具体要求如下：',
+        '',
+        '1. **证据读取**：调取本次运行的完整请求、响应、断言及日志明细。',
+        '2. **根因归类**：判断失败原因属于环境凭据、前置数据、用例断言或系统缺陷，并给出复现步骤与修复建议。',
+        '3. **提单确认**：如确认为系统缺陷，先向我确认后再创建缺陷单。',
+      ].join('\n'),
+      context: lines.join('\n'),
+    }
+  }
+
+  /** 构造自然语言生成 SQL 任务上下文。 */
+  function buildDbSqlAiTask(connection: { id: string; name: string } | null, currentSql: string): AiSessionTask {
+    return {
+      title: '请根据查询需求编写并验证只读 SQL：',
+      skill: 'qa-db-sql-assistant',
+      instruction: [
+        '请依据 `qa-db-sql-assistant` 技能的数据查询流程完成编写，具体要求如下：',
+        '',
+        '1. **结构核对**：先查看当前数据库的表结构与字段定义，确保表名及字段准确无误。',
+        '2. **只读执行**：编写只读 SQL 语句并执行验证，严禁执行任何写入或变更操作。',
+        '3. **结果汇总**：返回查询结果摘要及关键数据说明。',
+        '',
+        '查询需求：（请补充具体查询目标，例如：查询最近 10 条状态异常的订单）',
+      ].join('\n'),
+      context: [
+        connection ? `- 数据库连接：${connection.id}（${connection.name}）` : '- 数据库连接：未指定（请先查看当前工作区已配置的连接）',
+        currentSql.trim() ? `- 当前编辑器 SQL：\n\`\`\`sql\n${currentSql.trim()}\n\`\`\`` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    }
+  }
+
+  /** 构造 AI 生成压测场景任务上下文。 */
+  function buildPerfScenarioAiTask(existingCount: number): AiSessionTask {
+    return {
+      title: '请结合当前工作区资产设计性能压测场景草稿：',
+      skill: 'qa-perf-analysis',
+      instruction: [
+        '请依据 `qa-perf-analysis` 技能的压测设计流程完成规划，具体要求如下：',
+        '',
+        '1. **资产梳理**：结合已有接口、测试环境与现有压测场景制定合理方案。',
+        '2. **参数设定**：明确并发用户数、持续时长及 SLA 阈值（P95、P99、错误率）。',
+        '3. **草稿保存**：将方案保存为压测场景草稿，暂不自动发起压测。',
+        '',
+        '压测目标：（请补充目标接口、预期并发量及重点关注指标）',
+      ].join('\n'),
+      context: `- 当前已有压测场景：${existingCount} 个`,
+    }
+  }
+
+  /** 构造 AI 生成 Web Playwright 脚本任务上下文。 */
+  function buildWebScriptAiTask(existingCount: number): AiSessionTask {
+    return {
+      title: '请为目标页面流程编写 Web 自动化（Playwright）脚本草稿：',
+      skill: 'qa-web-automation',
+      instruction: [
+        '请依据 `qa-web-automation` 技能的脚本编写规范完成设计，具体要求如下：',
+        '',
+        '1. **资产参考**：结合当前工作区已有 Web 脚本与测试点，避免重复编写。',
+        '2. **脚本质量**：优先采用语义化定位器并补充清晰断言，确保脚本稳定可维护。',
+        '3. **草稿保存**：将生成的脚本保存为草稿，等待人工评审。',
+        '',
+        '目标页面与操作步骤：（请补充页面地址及需验证的核心交互路径）',
+      ].join('\n'),
+      context: `- 当前已有 Web 脚本：${existingCount} 条`,
+    }
+  }
+
+  /** 构造接口生成用例的上下文：只带关键事实，过滤空 JSON 字段。 */
+  async function buildInterfaceAiTask(interfaceId: string, name?: string): Promise<AiSessionTask> {
+    const detail = await call(`/qa/api/interfaces/${encodeURIComponent(interfaceId)}`)
+    const item = (detail?.item ?? {}) as Record<string, any>
+    const cases = await call('/qa/api/cases')
+    const linked = ((cases?.items ?? []) as Array<Record<string, any>>).filter((entry) => entry.interfaceId === interfaceId)
+    const idText = String(item.id ?? interfaceId)
+    const nameText = String(item.name ?? name ?? '').trim()
+    const methodPath = `${String(item.method ?? '?')} ${String(item.path ?? '')}`.trim()
+    const headers = item.headers && typeof item.headers === 'object' ? (item.headers as Record<string, unknown>) : {}
+    const assertions = Array.isArray(item.assertions) ? item.assertions : []
+    const extracts = Array.isArray(item.extracts) ? item.extracts : []
+    const contextLines = [
+      `- 所属模块：${String(item.module ?? '未归属')}`,
+      `- 已有关联用例：${linked.length} 条${linked.length > 0 ? `（${linked.slice(0, 6).map((e) => `${String(e.id)} ${String(e.title)}`).join('；')}${linked.length > 6 ? '…' : ''}）` : ''}`,
+      Object.keys(headers).length > 0 ? `- 默认请求头：${JSON.stringify(headers)}` : '',
+      assertions.length > 0 ? `- 已有断言：${assertions.length} 条` : '',
+      extracts.length > 0 ? `- 变量提取：${extracts.length} 条` : '',
+    ].filter(Boolean)
+    return {
+      title: `请为接口 ${idText}${nameText ? `（${nameText}，${methodPath}）` : `（${methodPath}）`}生成测试用例草稿：`,
+      skill: 'qa-api-case-orchestration',
+      instruction: [
+        '请依据 `qa-api-case-orchestration` 技能的用例设计流程完成生成，具体要求如下：',
+        '',
+        '1. **场景覆盖**：系统覆盖正常、边界、异常及安全场景，避免与已有关联用例重复。',
+        `2. **草稿写入**：以草稿状态写入用例并关联至 ${idText}，不修改既有接口定义，亦不直接确认草稿。`,
+        '3. **结果汇总**：完成后汇总本次新增的用例编号及核心覆盖点。',
+      ].join('\n'),
+      context: contextLines.join('\n'),
+    }
+  }
+
+  /** 构造节点流生成用例的上下文：只保留步骤摘要。 */
+  async function buildScenarioAiTask(scenarioId: string, name?: string): Promise<AiSessionTask> {
+    const detail = await call(`/qa/api/scenarios/${encodeURIComponent(scenarioId)}`)
+    const item = (detail?.item ?? {}) as Record<string, any>
+    const steps = Array.isArray(item.steps) ? (item.steps as Array<Record<string, any>>) : []
+    const idText = String(item.id ?? scenarioId)
+    const nameText = String(item.name ?? name ?? '').trim()
+    const stepLines = steps.map((step, index) => {
+      const label = String(step.name ?? step.title ?? `步骤 ${index + 1}`)
+      const ep = step.method || step.path ? `（${String(step.method ?? '')} ${String(step.path ?? '')}）`.trim() : ''
+      return `- 步骤 ${index + 1}：${label}${ep}`
+    })
+    return {
+      title: `请为节点流 ${idText}${nameText ? `（${nameText}，共 ${steps.length} 步）` : `（共 ${steps.length} 步）`}生成端到端测试用例草稿：`,
+      skill: 'qa-api-case-orchestration',
+      instruction: [
+        '请依据 `qa-api-case-orchestration` 技能的场景编排流程完成设计，具体要求如下：',
+        '',
+        '1. **场景覆盖**：完整覆盖主流程、失败中断及关键边界条件。',
+        `2. **草稿写入**：以草稿状态写入用例并关联至 ${idText}，不修改既有节点流定义，亦不直接确认草稿。`,
+        '3. **结果汇总**：完成后汇总本次新增的用例编号及验证重点。',
+      ].join('\n'),
+      context: stepLines.length > 0 ? stepLines.join('\n') : '- 当前尚未编排步骤',
+    }
+  }
+
+  /** 构造源码变更分析的上下文：仓库、分支与最近提交摘要。 */
+  async function buildSourceAiTask(): Promise<AiSessionTask> {
+    const data = await call('/qa/api/source/overview')
+    const commits = Array.isArray(data?.commits) ? (data.commits as Array<Record<string, any>>) : []
+    const changedFiles = Array.isArray(data?.status) ? (data.status as string[]).length : 0
+    const contextLines = [
+      `- 仓库 / 分支：${String(data?.repo ?? '—')} / ${String(data?.branch ?? '—')}`,
+      `- 工作区未提交变更：${changedFiles} 个文件`,
+      commits.length > 0
+        ? `- 最近提交：\n${commits.slice(0, 6).map((c) => `  - ${String(c.hash ?? '').slice(0, 8)} ${String(c.subject ?? '')}`).join('\n')}`
+        : '',
+    ].filter(Boolean)
+    return {
+      title: '请分析当前代码变更的测试影响范围：',
+      skill: 'qa-requirement-design',
+      instruction: [
+        '请依据 `qa-requirement-design` 技能的变更影响分析流程开展评估，具体要求如下：',
+        '',
+        '1. **影响评估**：结合仓库提交与变更差异，识别受影响的功能模块及重点回归范围。',
+        '2. **草稿补充**：将需补充的业务规则或测试点保存为草稿，不修改源码，亦不直接确认草稿。',
+        '3. **风险汇总**：整理本次变更的潜在风险点与回归测试建议。',
+      ].join('\n'),
+      context: contextLines.join('\n'),
+    }
+  }
+
+  /** 构造「整理需求」的上下文：文档索引与现有资产统计。 */
+  async function buildRequirementOrganizeTask(): Promise<AiSessionTask> {
+    const [docData, moduleData, ruleData, tpData, clarData] = await Promise.all([
+      call('/qa/api/docs'),
+      call('/qa/api/function-modules'),
+      call('/qa/api/business-rules'),
+      call('/qa/api/testpoints'),
+      call('/qa/api/clarifications'),
+    ])
+    const docs = (docData?.items ?? []) as Array<Record<string, any>>
+    const modules = (moduleData?.items ?? []) as Array<Record<string, any>>
+    const rules = (ruleData?.items ?? []) as Array<Record<string, any>>
+    const points = (tpData?.items ?? []) as Array<Record<string, any>>
+    const clarifications = (clarData?.items ?? []) as Array<Record<string, any>>
+    const contextLines = [
+      docs.length === 0
+        ? '- 需求文档：暂无（请先在「项目文档」上传或新增需求文档）'
+        : `- 需求文档（${docs.length} 篇）：\n${docs.map((d) => `  - ${String(d.id)} ${String(d.title)}（${String(d.format)}）`).join('\n')}`,
+      modules.length > 0
+        ? `- 已有功能模块（${modules.length} 个）：${modules.map((m) => `${String(m.id)} ${String(m.name)}`).join('、')}`
+        : '- 已有功能模块：0 个',
+      `- 已有资产：业务规则 ${rules.length} 条、测试点 ${points.length} 条、待澄清 ${clarifications.length} 项`,
+    ]
+    return {
+      title: '请整理当前项目的需求文档，拆解业务规则与测试点草稿：',
+      skill: 'qa-requirement-design',
+      instruction: [
+        '请依据 `qa-requirement-design` 技能的需求分析流程处理上述文档，具体要求如下：',
+        '',
+        '1. **全文解析**：读取需求文档全文，按功能模块拆解业务规则与测试点。',
+        '2. **去重入库**：以草稿形式补充规则与测试点，避免与已有条目重复，不修改已确认条目。',
+        '3. **疑点梳理**：将文档中存在歧义或缺失的细节整理为待澄清清单并在回复中列出。',
+      ].join('\n'),
+      context: contextLines.join('\n'),
+    }
+  }
+
+  /** 构造性能分析的上下文：压测场景与最近压测结果摘要。 */
+  async function buildPerfAiTask(): Promise<AiSessionTask> {
+    const [scenarioData, runData] = await Promise.all([call('/qa/api/perf/scenarios'), call('/qa/api/runs?limit=100')])
+    const scenarios = (scenarioData?.items ?? []) as Array<Record<string, any>>
+    const perfRuns = ((runData?.items ?? []) as Array<Record<string, any>>).filter((run) => run.kind === 'perf').slice(0, 6)
+    const contextLines = [
+      scenarios.length === 0
+        ? '- 压测场景：暂无'
+        : `- 压测场景（${scenarios.length} 个）：\n${scenarios.map((s) => `  - ${String(s.id)} ${String(s.name)}（${String(s.method ?? 'GET')} ${String(s.url ?? '')}，${String(s.vus ?? '?')} 并发 / ${String(s.durationSec ?? '?')}s）`).join('\n')}`,
+      perfRuns.length === 0
+        ? '- 最近压测记录：暂无'
+        : `- 最近压测结果：\n${perfRuns
+            .map((run) => {
+              const perf = (run.perf ?? {}) as Record<string, any>
+              const errRate = perf.errorRate === undefined ? '—' : `${(Number(perf.errorRate) * 100).toFixed(2)}%`
+              return `  - ${String(run.id)}（${String(run.status)}）：请求 ${String(perf.total ?? '—')}，TPS ${String(perf.tps ?? perf.rps ?? '—')}，P95 ${String(perf.p95Ms ?? '—')}ms，P99 ${String(perf.p99Ms ?? '—')}ms，错误率 ${errRate}`
+            })
+            .join('\n')}`,
+    ]
+    return {
+      title: '请分析当前性能压测结果，并提出下一轮压测建议：',
+      skill: 'qa-perf-analysis',
+      instruction: [
+        '请依据 `qa-perf-analysis` 技能的结果分析流程输出报告，具体要求如下：',
+        '',
+        '1. **瓶颈诊断**：结合现有压测场景与历史数据，评估当前性能表现并定位潜在瓶颈。',
+        '2. **阈值与梯度**：给出建议的 SLA 阈值（P95、P99、错误率）以及下一轮压测的负载梯度方案。',
+        '3. **风险提示**：明确列出需进一步确认的风险与未知项，严禁编造未采集的监控指标。',
+      ].join('\n'),
+      context: contextLines.join('\n'),
+    }
+  }
+
+  return {
+    buildFailureTriageAiTask,
+    buildDbSqlAiTask,
+    buildPerfScenarioAiTask,
+    buildWebScriptAiTask,
+    buildInterfaceAiTask,
+    buildScenarioAiTask,
+    buildSourceAiTask,
+    buildRequirementOrganizeTask,
+    buildPerfAiTask,
+  }
+}
