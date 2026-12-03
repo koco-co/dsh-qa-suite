@@ -824,6 +824,7 @@ async function normalizeScenarioSteps(
       kind: input.kind,
       interfaceId,
       waitMs: input.kind === 'wait' ? (input.waitMs ?? 0) : 0,
+      body: input.kind === 'request' ? (input.body ?? null) : null,
       assertions: input.assertions ?? [],
       extracts: input.extracts ?? [],
     })
@@ -2945,6 +2946,7 @@ export function apply(ctx: {
             kind: 'request',
             interfaceId: iface.id,
             waitMs: 0,
+            body: null,
             assertions: iface.assertions,
             extracts: iface.extracts,
           },

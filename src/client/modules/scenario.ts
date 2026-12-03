@@ -18,11 +18,13 @@ export interface StepDraft {
   interfaceId: string
   name: string
   waitMs: string
+  /** 步骤级请求体覆盖；留空时沿用接口定义。 */
+  body: string
 }
 
 export const WAIT_MAX_MS = 10_000
 
-export const emptyStepDraft = (): StepDraft => ({ kind: 'request', interfaceId: '', name: '', waitMs: '0' })
+export const emptyStepDraft = (): StepDraft => ({ kind: 'request', interfaceId: '', name: '', waitMs: '0', body: '' })
 
 const clampWaitMs = (text: string): number => {
   const value = Number(text)
@@ -40,6 +42,7 @@ export const stepDraftPayload = (step: StepDraft): Record<string, unknown> => {
   } else {
     payload.interfaceId = step.interfaceId || null
     payload.waitMs = 0
+    payload.body = step.body.trim() ? step.body : null
   }
   return payload
 }
@@ -50,6 +53,7 @@ export interface ScenarioStepRecord {
   kind: 'request' | 'wait'
   interfaceId: string | null
   waitMs: number
+  body?: string | null
   assertions: ApiAssertion[]
   extracts: ApiExtract[]
 }
@@ -107,6 +111,8 @@ export interface StepDraft {
   interfaceId: string
   name: string
   waitMs: string
+  /** 步骤级请求体覆盖；留空时沿用接口定义。 */
+  body: string
 }
 
 export function createScenarioModule(kit: ClientKit) {
@@ -740,6 +746,7 @@ export function createScenarioModule(kit: ClientKit) {
           interfaceId: step.interfaceId ?? '',
           name: step.name,
           waitMs: String(step.waitMs ?? 0),
+          body: step.body ?? '',
         })),
       )
     }, [detail.data, initialized])
@@ -769,7 +776,7 @@ export function createScenarioModule(kit: ClientKit) {
           const saved = savedSteps[index]
           if (!saved) return true
           if (saved.kind !== step.kind) return true
-          if (step.kind === 'request') return (saved.interfaceId ?? '') !== step.interfaceId
+          if (step.kind === 'request') return (saved.interfaceId ?? '') !== step.interfaceId || (saved.body ?? '') !== step.body
           return (saved.waitMs ?? 0) !== clampWaitMs(step.waitMs)
         })
       : false
@@ -1097,6 +1104,19 @@ export function createScenarioModule(kit: ClientKit) {
                                         'aria-label': `第 ${index + 1} 步等待毫秒`,
                                       }),
                                     ),
+                                step.kind === 'request'
+                                  ? h(
+                                      Field,
+                                      { label: '请求体覆盖（可选，留空沿用接口定义）' },
+                                      h('textarea', {
+                                        value: step.body,
+                                        rows: 3,
+                                        placeholder: '{"username":"demo"}；支持 {{变量}} 替换',
+                                        onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => updateStep(index, { body: event.target.value }),
+                                        'aria-label': `第 ${index + 1} 步请求体`,
+                                      }),
+                                    )
+                                  : null,
                                 step.kind === 'request' && apiItems.length === 0
                                   ? h('div', { className: 'qa-hint' }, '还没有接口，先去「接口资产 → 接口管理」导入或登记接口。')
                                   : null,

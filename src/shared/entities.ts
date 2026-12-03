@@ -219,6 +219,8 @@ export const scenarioStepSchema = z.object({
   kind: SCENARIO_STEP_KIND,
   interfaceId: z.string().regex(/^API-\d{3,}$/).nullable().default(null),
   waitMs: z.number().int().min(0).max(10_000).default(0),
+  /** 步骤级请求体覆盖；为空时沿用接口定义，支持 {{变量}} 替换。 */
+  body: z.string().max(200_000).nullable().default(null),
   assertions: z.array(assertionSchema).max(20).default([]),
   extracts: z.array(extractRuleSchema).max(20).default([]),
 })
@@ -891,6 +893,8 @@ export const scenarioStepInput = z.object({
   kind: SCENARIO_STEP_KIND,
   interfaceId: z.string().regex(/^API-\d{3,}$/).nullable().optional(),
   waitMs: z.number().int().min(0).max(10_000).optional(),
+  /** 步骤级请求体覆盖；为空时沿用接口定义。 */
+  body: z.string().max(200_000).nullable().optional(),
   assertions: z.array(assertionSchema).max(20).optional(),
   extracts: z.array(extractRuleSchema).max(20).optional(),
 })

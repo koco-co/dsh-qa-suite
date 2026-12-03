@@ -100,7 +100,10 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
       urlText = substitutePathParams(substituteVars(joinUrl(environment.baseUrl, iface.path), variables), variables)
       headers = { ...iface.headers }
       for (const key of Object.keys(headers)) headers[key] = substituteVars(headers[key], variables)
-      body = iface.body && iface.body.trim() ? substituteVars(iface.body, variables) : null
+      // 步骤级请求体优先于接口定义；空串视为未覆盖，沿用接口定义。
+      const stepBody = step.body && step.body.trim() ? step.body : null
+      const rawBody = stepBody ?? iface.body
+      body = rawBody && rawBody.trim() ? substituteVars(rawBody, variables) : null
     } catch (err) {
       status = 'error'
       error = `第 ${index + 1} 步「${step.name}」失败：${err instanceof Error ? err.message : String(err)}`

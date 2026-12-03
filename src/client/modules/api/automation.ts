@@ -105,6 +105,7 @@ export function createAutomationSection(kit: ClientKit) {
           interfaceId: step.interfaceId ?? '',
           name: step.name ?? '',
           waitMs: String(step.waitMs ?? 0),
+          body: step.body ?? '',
         })),
       )
       setError(null)

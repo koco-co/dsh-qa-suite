@@ -965,6 +965,30 @@ expect(
   `节点流请求步骤未携带接口请求体：${JSON.stringify(bodyScenarioRun.body.run)}`,
 )
 
+const stepBodyOverride = '{\n  "username": "demo",\n  "password": "demo123"\n}'
+const overrideScenario = await api('/qa/api/scenarios', {
+  method: 'POST',
+  body: JSON.stringify({
+    name: '登录请求体步骤覆盖',
+    steps: [{ kind: 'request', interfaceId: 'API-007', name: '登录', body: stepBodyOverride }],
+  }),
+})
+expect(
+  overrideScenario.body.item.steps[0].body === stepBodyOverride,
+  `节点流步骤请求体未保存：${JSON.stringify(overrideScenario.body.item)}`,
+)
+const overrideScenarioRun = await api(`/qa/api/scenarios/${overrideScenario.body.item.id}/execute`, {
+  method: 'POST',
+  body: JSON.stringify({ environmentId: 'ENV-002' }),
+})
+expect(
+  overrideScenarioRun.status === 200 &&
+    overrideScenarioRun.body.run.status === 'passed' &&
+    overrideScenarioRun.body.run.steps[0].request.body === stepBodyOverride &&
+    overrideScenarioRun.body.run.steps[0].request.body !== definedBody,
+  `节点流步骤请求体未覆盖接口定义：${JSON.stringify(overrideScenarioRun.body.run)}`,
+)
+
 const congestionScenario = await api('/qa/api/scenarios', {
   method: 'POST',
   body: JSON.stringify({ name: '并发占位', steps: [{ nodeId: 'N1', name: '等待', waitMs: 1500, kind: 'wait' }] }),

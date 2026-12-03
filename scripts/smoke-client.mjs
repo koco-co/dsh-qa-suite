@@ -349,7 +349,7 @@ for (const expected of [
 
 // 「测试用例」页（api:cases 节点流）不是默认激活子页，SSR 到不了；
 // 改为断言构建产物确实带节点流页面关键文案（esbuild 会把非 ASCII 转成 \\uXXXX）。
-for (const expected of ['新建节点流', '还没有节点流，新建一个从两个接口开始。', '执行结果', '提取变量', '历史执行', '数据行（JSON 数组，可选；可导入 CSV）', '批量确认']) {
+for (const expected of ['新建节点流', '还没有节点流，新建一个从两个接口开始。', '执行结果', '提取变量', '历史执行', '数据行（JSON 数组，可选；可导入 CSV）', '批量确认', '请求体覆盖（可选，留空沿用接口定义）', '支持 {{变量}} 替换']) {
   assert(clientBundleText.includes(expected), `api-cases node flow page is missing ${JSON.stringify(expected)}`)
 }
 
