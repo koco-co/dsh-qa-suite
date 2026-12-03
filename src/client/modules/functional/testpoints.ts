@@ -1,0 +1,155 @@
+/**
+ * 测试点视图。
+ */
+import type React from 'react'
+import type { ClientKit } from '../../kit.js'
+import { CATEGORY_LABEL } from '../../workbench-config.js'
+import type { TpItem } from './types.js'
+
+export function createTestpointsSection(kit: ClientKit) {
+  const {
+    React,
+    h,
+    useState,
+    call,
+    useLoad,
+    Badge,
+    QaSelect,
+    ErrorBanner,
+    Empty,
+    Field,
+  } = kit
+
+  function TestPointsTab(): JSX.Element {
+    const list = useLoad<{ items: TpItem[] }>(() => call('/qa/api/testpoints'), [])
+    const modules = useLoad<{ items: Array<{ id: string; name: string }> }>(() => call('/qa/api/function-modules'), [])
+    const docs = useLoad<{ items: Array<{ id: string; title: string }> }>(() => call('/qa/api/docs'), [])
+    const [picked, setPicked] = useState<Record<string, boolean>>({})
+    const bulkUpdate = async (status: 'confirmed' | 'deprecated'): Promise<void> => {
+      const ids = Object.keys(picked).filter((id) => picked[id])
+      if (ids.length === 0) return
+      try {
+        await call('/qa/api/testpoints/bulk', { method: 'PATCH', body: JSON.stringify({ ids, status }) })
+        setPicked({})
+        list.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    }
+    const [openForm, setOpenForm] = useState(false)
+    const [title, setTitle] = useState('')
+    const [category, setCategory] = useState('functional')
+    const [priority, setPriority] = useState('P2')
+    const [description, setDescription] = useState('')
+    const [moduleId, setModuleId] = useState('')
+    const [docId, setDocId] = useState('')
+    const [busy, setBusy] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+
+    const assignModule = async (id: string, value: string): Promise<void> => {
+      try {
+        await call(`/qa/api/testpoints/${id}`, { method: 'PATCH', body: JSON.stringify({ moduleId: value === '' ? null : value }) })
+        list.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    }
+
+    const submit = async (event: React.FormEvent): Promise<void> => {
+      event.preventDefault()
+      setBusy(true)
+      setError(null)
+      try {
+        await call('/qa/api/testpoints', { method: 'POST', body: JSON.stringify({ title, category, priority, description, moduleId: moduleId === '' ? null : moduleId, docId: docId === '' ? null : docId }) })
+        setTitle('')
+        setDescription('')
+        setOpenForm(false)
+        list.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setBusy(false)
+      }
+    }
+
+    const confirm = async (id: string): Promise<void> => {
+      try {
+        await call(`/qa/api/testpoints/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'confirmed' }) })
+        list.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    }
+
+    const items = list.data?.items ?? []
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+      h(ErrorBanner, { error: list.error ?? error }),
+      h(
+        'div',
+        { className: 'qa-panel' },
+        h(
+          'div',
+          { className: 'qa-panel-head' },
+          h('h3', null, `测试点（${items.length}）`),
+          h(
+            'div',
+            { className: 'qa-row', style: { gap: 6 } },
+            Object.values(picked).some(Boolean) ? h('button', { className: 'qa-btn', onClick: () => { void bulkUpdate('confirmed') } }, `批量确认（${Object.values(picked).filter(Boolean).length}）`) : null,
+            h('button', { className: `qa-btn${openForm ? '' : ' qa-btn-primary'}`, onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建测试点'),
+          ),
+        ),
+        items.length > 0
+          ? h(
+              'table',
+              { className: 'qa-table' },
+              h('thead', null, h('tr', null, h('th', null, ''), h('th', null, '编号'), h('th', null, '标题'), h('th', null, '所属模块'), h('th', null, '分类'), h('th', null, '优先级'), h('th', null, '状态'), h('th', null, '操作'))),
+              h(
+                'tbody',
+                null,
+                items.map((tp) =>
+                  h(
+                    'tr',
+                    { key: tp.id },
+                    h('td', null, h('input', { type: 'checkbox', checked: picked[tp.id] === true, 'aria-label': `选择测试点 ${tp.id}`, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setPicked((prev) => ({ ...prev, [tp.id]: event.target.checked })) })),
+                    h('td', { className: 'qa-mono' }, tp.id),
+                    h('td', null, tp.title, tp.description ? h('div', { className: 'qa-hint' }, tp.description.slice(0, 60)) : null, tp.docId ? h('div', { className: 'qa-hint qa-mono' }, `来源 ${tp.docId}`) : null),
+                    h('td', null, h(QaSelect, { className: 'qa-select', style: { minWidth: 150 }, value: tp.moduleId ?? '', 'aria-label': `设置 ${tp.id} 所属模块`, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { void assignModule(tp.id, event.target.value) } }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
+                    h('td', null, CATEGORY_LABEL[tp.category] ?? tp.category),
+                    h('td', null, tp.priority),
+                    h('td', null, h(Badge, { status: tp.status })),
+                    h('td', null, tp.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => confirm(tp.id) }, '确认') : h('span', { className: 'qa-hint' }, '已生效')),
+                  ),
+                ),
+              ),
+            )
+          : h(Empty, { text: '还没有测试点', hint: '可以手工新建测试点，或在「快速开始」一键让 AI 从需求文档拆解草稿。' }),
+        openForm
+          ? h(
+              'form',
+              { className: 'qa-form', onSubmit: submit },
+              h(Field, { label: '标题' }, h('input', { value: title, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setTitle(e.target.value), placeholder: '例如：登录接口在错误密码时返回 401', required: true })),
+              h(
+                'div',
+                { className: 'qa-row' },
+                h(Field, { label: '分类' }, h(QaSelect, { value: category, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setCategory(e.target.value) }, Object.entries(CATEGORY_LABEL).map(([value, label]) => h('option', { key: value, value }, label)))),
+                h(Field, { label: '优先级' }, h(QaSelect, { value: priority, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setPriority(e.target.value) }, ['P0', 'P1', 'P2', 'P3'].map((value) => h('option', { key: value, value }, value)))),
+              ),
+              h(
+                'div',
+                { className: 'qa-row' },
+                h(Field, { label: '所属功能模块（可选）' }, h(QaSelect, { value: moduleId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setModuleId(e.target.value) }, h('option', { value: '' }, '未归属'), (modules.data?.items ?? []).map((mod) => h('option', { key: mod.id, value: mod.id }, `${mod.id} ${mod.name}`)))),
+                h(Field, { label: '来源文档（可选）' }, h(QaSelect, { value: docId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setDocId(e.target.value) }, h('option', { value: '' }, '不关联'), (docs.data?.items ?? []).map((doc) => h('option', { key: doc.id, value: doc.id }, `${doc.id} ${doc.title}`)))),
+              ),
+              h(Field, { label: '说明（可选）' }, h('textarea', { value: description, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value), placeholder: '业务规则 / 边界条件 / 预期结果…' })),
+              h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setOpenForm(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存草稿')),
+            )
+          : null,
+      ),
+    )
+  }
+
+
+  return { TestPointsTab }
+}

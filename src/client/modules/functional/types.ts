@@ -1,0 +1,134 @@
+/**
+ * dsh-qa-suite 功能测试模块的本地视图类型。
+ *
+ * 这些类型是拆分前 createFunctionalModule 函数作用域内实际生效的定义（局部声明优先于模块级同名声明），
+ * 拆分后集中于此以保证各子模块共享同一份契约。
+ */
+
+export interface OverviewData {
+  counts: Record<string, number>
+  recentRuns?: any[]
+  [key: string]: any
+}
+
+
+export interface TestPointItem {
+  id: string
+  docId?: string | null
+  moduleId?: string | null
+  title: string
+  category?: string
+  priority?: string
+  status: string
+  reviewStatus?: string
+  description?: string
+  updatedAt?: string
+  meta?: { createdAt: string; updatedAt: string }
+  [key: string]: any
+}
+
+
+export interface ClarificationItem {
+  id: string
+  moduleId?: string | null
+  title: string
+  detail?: string
+  status: string
+  answer?: string
+  updatedAt?: string
+  meta?: { createdAt: string; updatedAt: string }
+  [key: string]: any
+}
+
+
+export interface GitCommitItem {
+  hash: string
+  date: string
+  author: string
+  subject: string
+}
+
+
+export interface SourceOverviewItem {
+  repo: string
+  branch: string
+  status: string[]
+  commits: GitCommitItem[]
+}
+
+
+export interface ExperienceItem {
+  id: string
+  title: string
+  content: string
+  tags: string[]
+  meta: { createdAt: string; updatedAt: string; createdBy?: string }
+}
+
+
+export interface RunRecord {
+  id: string
+  kind: string
+  status: string
+  startedAt: string
+  finishedAt?: string | null
+  durationMs?: number | null
+  error?: string | null
+  request: { method: string; url: string }
+  meta?: { createdAt: string; updatedAt: string }
+  [key: string]: any
+}
+
+export interface DocItem {
+  id: string
+  title: string
+  status: string
+  format: string
+  content: string
+  updatedAt: string
+}
+
+export interface TpItem {
+  id: string
+  title: string
+  status: string
+  category: string
+  priority: string
+  description: string
+  moduleId: string | null
+  docId?: string | null
+  updatedAt: string
+}
+
+export interface CaseItem {
+  id: string
+  title: string
+  kind: string
+  priority: string
+  status: string
+  steps: string[]
+  moduleId: string | null
+  interfaceId?: string | null
+  scenarioId?: string | null
+  review: string
+  updatedAt: string
+}
+
+export interface FunctionModuleItem {
+  id: string
+  name: string
+  description: string
+  status: string
+  ruleCount: number
+  caseCount: number
+  updatedAt: string
+}
+
+export interface BusinessRuleItem {
+  id: string
+  moduleId: string | null
+  title: string
+  content: string
+  status: string
+  updatedAt: string
+}
