@@ -5,6 +5,7 @@
 export const dictionaries = {
   zh: {
     navWorkbench: '测试一体化平台',
+    platformTagline: '一个入口串起需求、测试设计、自动化执行与缺陷闭环；7 个模块共用同一份测试资产。',
     navTestsuite: '功能测试',
     navApi: '接口自动化',
     navWeb: 'Web 自动化',
@@ -82,6 +83,7 @@ export const dictionaries = {
   },
   en: {
     navWorkbench: 'Integrated Test Platform',
+    platformTagline: 'One entry point connects requirements, test design, automated execution and defect closure; seven modules share a single set of test assets.',
     navTestsuite: 'Functional Testing',
     navApi: 'API Automation',
     navWeb: 'Web Automation',

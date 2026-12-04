@@ -52,6 +52,7 @@ if (captured.id !== 'dsh-qa-suite') throw new Error(`unexpected module id: ${cap
 /** 词典：顶部菜单 + 全部子菜单（模块 id/page key 与契约固定）。 */
 const EXPECTED_ZH = {
   navWorkbench: '测试一体化平台',
+  platformTagline: '一个入口串起需求、测试设计、自动化执行与缺陷闭环；7 个模块共用同一份测试资产。',
   navTestsuite: '功能测试',
   navApi: '接口自动化',
   navWeb: 'Web 自动化',
@@ -253,7 +254,7 @@ for (const expected of MUST_INCLUDE) {
   assert(mainHtml.includes(expected), `workbench render is missing ${JSON.stringify(expected)}`)
 }
 // 平台定位说明常驻于顶部标签栏下方，防后续改版误删或改文案。
-const PLATFORM_TAGLINE = '一个入口串起需求、测试设计、自动化执行与缺陷闭环；7 个模块共用同一份测试资产。'
+const PLATFORM_TAGLINE = EXPECTED_ZH.platformTagline
 assert(mainHtml.includes('qa-platform-tagline'), 'workbench header is missing the platform tagline')
 assert(mainHtml.includes(PLATFORM_TAGLINE), `workbench tagline changed: expected ${JSON.stringify(PLATFORM_TAGLINE)}`)
 assert(!mainHtml.includes('qa-subnav-eyebrow'), 'subnav must not render mixed EN/ZH eyebrows')
