@@ -65,6 +65,7 @@ export function createPerfModule(kit: ClientKit) {
     isRunActive,
     Badge,
     QaButton,
+    QaTableFrame,
     QaSelect,
     QaModal,
     QaInfoTip,
@@ -1421,9 +1422,18 @@ export function createPerfModule(kit: ClientKit) {
             { className: 'qa-panel' },
             h('div', { className: 'qa-panel-head' }, h('h3', null, '采集器'), h('span', { className: 'qa-hint' }, collectors.length + ' 个 · 只允许本机/白名单地址')),
             h(
-              'table',
-              { className: 'qa-table' },
-              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '地址'), h('th', null, '面板'), h('th', null, '更新时间'), h('th', null, '操作'))),
+              QaTableFrame,
+              {
+                className: 'qa-table',
+                columns: [
+                  { label: '编号', compact: true },
+                  { label: '名称' },
+                  { label: '地址' },
+                  { label: '面板', compact: true },
+                  { label: '更新时间', optional: true },
+                  { label: '操作' },
+                ],
+              },
               h('tbody', null, collectors.map((item) => h('tr', { key: item.id },
                 h('td', { className: 'qa-mono' }, item.id),
                 h('td', null, h('div', null, item.name), item.description ? h('div', { className: 'qa-hint' }, item.description) : null),
@@ -1485,8 +1495,15 @@ export function createPerfModule(kit: ClientKit) {
             h('div', { className: 'qa-panel-head' }, h('h3', null, '已保存面板'), h('span', { className: 'qa-hint' }, selected.panels.length + ' 个')),
             selected.panels.length === 0
               ? h('div', { className: 'qa-hint', style: { padding: '0 16px 12px' } }, '还没有保存面板。运行查询后点「保存为面板」，性能概览会展示迷你曲线。')
-              : h('table', { className: 'qa-table' },
-                  h('thead', null, h('tr', null, h('th', null, '面板'), h('th', null, '表达式'), h('th', null, '分类'), h('th', null, '操作'))),
+              : h(QaTableFrame, {
+                  className: 'qa-table',
+                  columns: [
+                    { label: '面板' },
+                    { label: '表达式' },
+                    { label: '分类', compact: true },
+                    { label: '操作' },
+                  ],
+                },
                   h('tbody', null, selected.panels.map((panel) => h('tr', { key: panel.id },
                     h('td', null, h('div', null, panel.name), h('div', { className: 'qa-mono qa-hint' }, panel.id)),
                     h('td', { className: 'qa-mono qa-ellipsis', title: panel.expr }, panel.expr),

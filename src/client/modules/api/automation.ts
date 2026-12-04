@@ -17,6 +17,7 @@ export function createAutomationSection(kit: ClientKit) {
     nowText,
     Badge,
     QaSelect,
+    QaTableFrame,
     QaNavButton,
     QaQuickLinks,
     ErrorBanner,
@@ -48,9 +49,17 @@ export function createAutomationSection(kit: ClientKit) {
         items.length === 0
           ? h(Empty, { text: '还没有业务流程', hint: '先在「测试用例」创建节点流（选择接口 + 断言），保存后会自动汇总到这里。', action: h(QaNavButton, { moduleId: 'api', pageId: 'cases', variant: 'primary' }, '新建节点流') })
           : h(
-              'table',
-              { className: 'qa-table' },
-              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '步骤'), h('th', null, '状态'), h('th', null, '更新时间'))),
+              QaTableFrame,
+              {
+                className: 'qa-table',
+                columns: [
+                  { label: '编号', compact: true },
+                  { label: '名称' },
+                  { label: '步骤', compact: true },
+                  { label: '状态', compact: true },
+                  { label: '更新时间', optional: true },
+                ],
+              },
               h(
                 'tbody',
                 null,
@@ -164,9 +173,18 @@ export function createAutomationSection(kit: ClientKit) {
       items.length === 0
         ? h(Empty, { text: '还没有测试夹具。' })
         : h(
-            'table',
-            { className: 'qa-table' },
-            h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '执行步骤'), h('th', null, '前置步骤'), h('th', null, '后置步骤'), h('th', null, '操作'))),
+            QaTableFrame,
+            {
+              className: 'qa-table',
+              columns: [
+                { label: '编号', compact: true },
+                { label: '名称' },
+                { label: '执行步骤' },
+                { label: '前置步骤', optional: true },
+                { label: '后置步骤', optional: true },
+                { label: '操作' },
+              ],
+            },
             h(
               'tbody',
               null,
@@ -415,9 +433,17 @@ export function createAutomationSection(kit: ClientKit) {
       items.length === 0
         ? h(Empty, { text: '还没有测试套件：新建后选择节点流组合执行。' })
         : h(
-            'table',
-            { className: 'qa-table' },
-            h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '类型'), h('th', null, '内容'), h('th', null, '操作'))),
+            QaTableFrame,
+            {
+              className: 'qa-table',
+              columns: [
+                { label: '编号', compact: true },
+                { label: '名称' },
+                { label: '类型', compact: true },
+                { label: '内容' },
+                { label: '操作' },
+              ],
+            },
             h(
               'tbody',
               null,
@@ -660,9 +686,20 @@ export function createAutomationSection(kit: ClientKit) {
       items.length === 0
         ? h(Empty, { text: '还没有执行计划。启用后按 cron 定时执行，列表会显示下次执行时间。' })
         : h(
-            'table',
-            { className: 'qa-table' },
-            h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '套件'), h('th', null, '环境'), h('th', null, '执行时间'), h('th', null, '下次执行'), h('th', null, '状态'), h('th', null, '操作'))),
+            QaTableFrame,
+            {
+              className: 'qa-table',
+              columns: [
+                { label: '编号', compact: true },
+                { label: '名称' },
+                { label: '套件' },
+                { label: '环境', compact: true },
+                { label: '执行时间', optional: true },
+                { label: '下次执行', optional: true },
+                { label: '状态', compact: true },
+                { label: '操作' },
+              ],
+            },
             h(
               'tbody',
               null,

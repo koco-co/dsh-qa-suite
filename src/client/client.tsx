@@ -2145,6 +2145,7 @@ window.__ModuleLoader__.load({
       Empty,
       RunCancelButton,
       RunDrawer,
+      QaTableFrame,
     })
 
     interface TrendDay {
@@ -2356,6 +2357,7 @@ window.__ModuleLoader__.load({
       RunDrawer,
       buildInterfaceAiTask,
       buildScenarioAiTask,
+      QaTableFrame,
     })
 
     // ---------------------------------------------------------------------
@@ -2654,6 +2656,7 @@ window.__ModuleLoader__.load({
       isRunActive,
       buildPerfScenarioAiTask,
       buildPerfAiTask,
+      QaTableFrame,
     })
 
     const {

@@ -8,7 +8,7 @@ import type { ApiItem, EnvItem } from './api/types.js'
 import type { RunRecord } from './run-types.js'
 
 export function createRunsSection(kit: ClientKit) {
-  const { React, h, useState, call, useLoad, useAutoRefresh, downloadFile, nowText, isRunActive, Badge, QaSelect, Field, ErrorBanner, Empty, RunCancelButton } = kit
+  const { React, h, useState, call, useLoad, useAutoRefresh, downloadFile, nowText, isRunActive, Badge, QaSelect, Field, ErrorBanner, Empty, RunCancelButton, QaTableFrame } = kit
   const RunDrawer = kit.RunDrawer
   type RunItem = RunRecord
 
@@ -210,10 +210,20 @@ export function createRunsSection(kit: ClientKit) {
         newmanMessage ? h('div', { className: 'qa-hint' }, newmanMessage) : null,
         items.length > 0
           ? h(
-              'table',
+              QaTableFrame,
               // 运行记录显式声明：窄屏下先收起「开始时间」，编号/接口/结果/状态码保持可见。
-              { className: 'qa-table', 'data-optional-cols': '开始时间' },
-              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '接口'), h('th', null, '结果'), h('th', null, '状态码'), h('th', null, '耗时'), h('th', null, '开始时间'), h('th', null, '操作'))),
+              {
+                className: 'qa-table',
+                columns: [
+                  { label: '编号', compact: true },
+                  { label: '接口' },
+                  { label: '结果', compact: true },
+                  { label: '状态码', compact: true },
+                  { label: '耗时', compact: true },
+                  { label: '开始时间', optional: true },
+                  { label: '操作' },
+                ],
+              },
               h(
                 'tbody',
                 null,
