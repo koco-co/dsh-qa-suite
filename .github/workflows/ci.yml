@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # 构建内置版本锚点校验：文档中的「当前版本」必须与 package.json 一致。
+      - run: pnpm typecheck
+
+      - run: pnpm build
+
+      # host smoke 依赖本机靶场（127.0.0.1:4173）。
+      - name: Start demo target
+        run: |
+          node examples/target/server.mjs > /tmp/qa-target.log 2>&1 &
+          curl --fail --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:4173/health
+
+      - run: pnpm test
