@@ -15,6 +15,25 @@ body:
       placeholder: 例如：功能测试 -> 测试计划
     validations:
       required: true
+  - type: dropdown
+    id: split_role
+    attributes:
+      label: 拆分角色
+      description: 大需求须先拆分为可独立验收的子单；父单只保留总体设计与子单清单。
+      options:
+        - 独立单（无需拆分）
+        - 父单（包含多个子单）
+        - 子单（从父单拆出）
+    validations:
+      required: true
+  - type: input
+    id: parent_issue
+    attributes:
+      label: 父需求 / 来源 Issue
+      description: 子单填写父单编号；独立单可填「无」。
+      placeholder: 例如：#96
+    validations:
+      required: false
   - type: textarea
     id: background
     attributes:
@@ -39,3 +58,16 @@ body:
         - [ ] ...
     validations:
       required: false
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: 关联与依赖
+      description: 必须列出所有受影响的上下游 Issue 与模块；确无依赖写「无」。
+      placeholder: |
+        - 父需求 / 来源：#96
+        - 前置依赖（Depends on）：#98（需求文档规范化完成后才能解析）
+        - 后续被依赖（Blocks）：#99（本单接口被迭代模式复用）
+        - 相关但不阻塞（Related）：#101
+        - 受影响的上下游模块：功能测试 -> 项目文档 / 测试点
+    validations:
+      required: true

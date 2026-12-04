@@ -15,6 +15,25 @@ body:
       placeholder: 例如：接口自动化 -> 用例列表
     validations:
       required: true
+  - type: dropdown
+    id: split_role
+    attributes:
+      label: 拆分角色
+      description: 一个 Issue 只对应一个可独立修复与验收的缺陷；多缺陷请拆分。
+      options:
+        - 独立缺陷（无需拆分）
+        - 父单（包含多个子缺陷）
+        - 子单（从父单拆出）
+    validations:
+      required: true
+  - type: input
+    id: parent_issue
+    attributes:
+      label: 父需求 / 来源 Issue
+      description: 子单填写父单编号；独立缺陷可填「无」。
+      placeholder: 例如：#96
+    validations:
+      required: false
   - type: textarea
     id: expected
     attributes:
@@ -47,3 +66,16 @@ body:
       description: 控制台报错、接口返回、关联代码位置或初步根因分析（如有）
     validations:
       required: false
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: 关联与依赖
+      description: 必须列出所有受影响的上下游 Issue 与模块；确无依赖写「无」。
+      placeholder: |
+        - 父需求 / 来源：无
+        - 前置依赖（Depends on）：无
+        - 后续被依赖（Blocks）：无
+        - 相关但不阻塞（Related）：#44
+        - 受影响的上下游模块：接口自动化 -> 快速开始 / 测试报告
+    validations:
+      required: true
