@@ -438,6 +438,8 @@ export type PerfDataset = z.infer<typeof perfDatasetSchema>
 /** 压测计划（v1.13）：按 cron 定时执行压测场景。 */
 export const perfPlanSchema = z.object({
   id: z.string().regex(/^PPLAN-\d{3,}$/),
+  /** 所属测试工作区；历史记录缺省时归默认工作区。 */
+  projectId: z.string().default('PROJ-001'),
   name: z.string().trim().min(1).max(120),
   scenarioId: z.string().regex(/^PERF-\d{3,}$/),
   cron: z.string().trim().min(1).max(120),
@@ -1152,6 +1154,18 @@ export const businessRulePatch = z.object({
 export const workspaceSettingsPatch = z.object({
   modules: z.record(z.string(), z.boolean()).optional(),
   submenus: z.record(z.string(), z.boolean()).optional(),
+})
+
+/** 源码与版本：分析目录、基线版本与保存时间；目录为空时自动使用当前测试工作区路径。 */
+export const sourceConfig = z.object({
+  sourceDir: z.string().trim().max(1000).default(''),
+  sourceBaseline: z.string().trim().max(120).default(''),
+  sourceBaselineAt: z.string().max(40).default(''),
+})
+
+export const sourceConfigPatch = z.object({
+  sourceDir: z.string().trim().max(1000).optional(),
+  baseline: z.string().trim().max(120).optional(),
 })
 
 export type Project = z.infer<typeof projectSchema>

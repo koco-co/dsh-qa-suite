@@ -51,15 +51,29 @@ export function readGitOverview(cwd: string): GitOverview {
   return { repo: cwd, branch, status, commits }
 }
 
-/** 最近一次提交的变更摘要（stat + 有大小上限的 diff），供 AI 分析影响面。 */
-export function readGitDiff(cwd: string, maxChars = 60_000): { stat: string; diff: string } {
-  const stat = git(cwd, ['show', '--stat', '--oneline', 'HEAD'])
+/** 当前 HEAD 的完整提交号；用于「保存当前版本」建立分析基线。 */
+export function readHeadRef(cwd: string): string {
+  return git(cwd, ['rev-parse', 'HEAD']).trim()
+}
+
+/**
+ * 变更摘要（stat + 有大小上限的 diff）。
+ * 传入 from 时读取 from..HEAD 的区间差异，否则读取最近一次提交；供 AI 分析影响面。
+ */
+export function readGitDiff(cwd: string, maxChars = 60_000, from?: string): { stat: string; diff: string; range: string } {
+  const base = from?.trim()
+  const range = base ? `${base}..HEAD` : 'HEAD'
+  const stat = base
+    ? git(cwd, ['diff', '--stat', '--oneline', range])
+    : git(cwd, ['show', '--stat', '--oneline', 'HEAD'])
   let diff = ''
   try {
-    diff = git(cwd, ['show', '--format=', '--unified=2', 'HEAD'])
+    diff = base
+      ? git(cwd, ['diff', '--unified=2', range])
+      : git(cwd, ['show', '--format=', '--unified=2', 'HEAD'])
   } catch {
     diff = ''
   }
   if (diff.length > maxChars) diff = `${diff.slice(0, maxChars)}\n…（diff 已截断）`
-  return { stat, diff }
+  return { stat, diff, range }
 }

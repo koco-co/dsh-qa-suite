@@ -79,6 +79,8 @@ import {
   scenarioExecuteRequest,
   sourceAnalyzeRequest,
   sourceAnalysisSchema,
+  sourceConfig,
+  sourceConfigPatch,
   experienceCreate,
   experiencePatch,
   environmentImportRequest,
@@ -140,7 +142,7 @@ import { stringify as toYaml } from 'yaml'
 import { runPerf } from './perf.js'
 import { buildDependencyGraph } from './dependency.js'
 import { parseNewmanReport } from './newman.js'
-import { readGitDiff, readGitOverview } from './source.js'
+import { readGitDiff, readGitOverview, readHeadRef } from './source.js'
 
 /** 代码分析的仓库目录：默认插件仓库根（linked 安装时指向源仓库），可用 QA_SUITE_REPO_DIR 覆盖。 */
 function repoDir(): string {
@@ -760,6 +762,9 @@ type SettingsRow = { key: string; value: unknown }
 
 /** 设置数据结构版本：v2 = 7 个顶部模块默认全部显示（ADR-0017 修订）。 */
 const SETTINGS_VERSION = 2
+const SOURCE_CONFIG_KEY = 'source-config'
+
+type SourceConfig = { sourceDir: string; sourceBaseline: string; sourceBaselineAt: string }
 const NON_LOCKED_MODULES = ['api', 'web', 'app', 'perf', 'db', 'defect']
 
 async function getWorkspaceSettings(domain: Domain): Promise<WorkspaceSettings> {
@@ -942,6 +947,7 @@ export function apply(ctx: {
     unset(ref: string): Promise<void>
   }
   workspaceRegistry?: {
+    get?(id: string): { id: string; title: string; path: string } | undefined | Promise<{ id: string; title: string; path: string } | undefined>
     resolveByPath(path: string): Promise<{ id: string; title: string } | undefined>
   }
   effect(fn: () => void | (() => void)): void
@@ -967,8 +973,14 @@ export function apply(ctx: {
    */
   const resolveToolWorkspace = async (exec: unknown): Promise<{ id: string; title?: string } | null> => {
     try {
-      const cwd = (exec as { agent?: { session?: { header?: { cwd?: unknown } } } } | undefined)?.agent?.session
-        ?.header?.cwd
+      const header = (exec as { agent?: { session?: { header?: { cwd?: unknown; workspaceId?: unknown } } } } | undefined)?.agent
+        ?.session?.header
+      // 优先使用会话显式携带的工作区标识；旧会话可能只有 cwd，再按目录反查注册表。
+      if (typeof header?.workspaceId === 'string' && header.workspaceId.trim() && ctx.workspaceRegistry?.get) {
+        const direct = await ctx.workspaceRegistry.get(header.workspaceId)
+        if (direct?.id) return { id: String(direct.id), ...(direct.title ? { title: direct.title } : {}) }
+      }
+      const cwd = header?.cwd
       if (typeof cwd !== 'string' || cwd.trim().length === 0) return null
       const workspace = await ctx.workspaceRegistry?.resolveByPath(cwd)
       if (!workspace?.id) return null
@@ -1368,10 +1380,12 @@ export function apply(ctx: {
     scenario: Scenario,
     env: Environment,
     input: { variables?: Record<string, string>; timeoutMs?: number; dataRow?: { name: string; index: number } },
+    workspaceId: string = DEFAULT_PROJECT_ID,
   ): Promise<{ run: Run; result: Awaited<ReturnType<typeof executeScenario>> }> => {
     if (!domain) throw new HttpError(503, '测试资产存储尚未就绪，请稍后重试')
-    const interfaceTable = domain.table<Interface>('interfaces')
-    const runTable = domain.table<Run>('runs')
+    const scoped = createScopedDomain(domain, workspaceId)
+    const interfaceTable = scoped.table<Interface>('interfaces')
+    const runTable = scoped.table<Run>('runs')
     const envSecrets = env.variables.filter((item) => item.secret).map((item) => item.value)
     const startedAt = nowIso()
     const effective = await scenarioWithFixture(scenario)
@@ -1383,10 +1397,10 @@ export function apply(ctx: {
       timeoutMs: input.timeoutMs,
     })
     const finishedAt = nowIso()
-    const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+    const runId = await nextEntityId(domain, workspaceId, 'run')
     const run: Run = {
       id: runId,
-      projectId: DEFAULT_PROJECT_ID,
+      projectId: workspaceId,
       kind: 'scenario',
       interfaceId: null,
       environmentId: env.id,
@@ -1442,7 +1456,10 @@ export function apply(ctx: {
    * 执行一个压测场景并落 RUN 记录（v1.13 抽出）：手动压测路由与压测计划调度共用同一实现。
    * 场景绑定数据集时按行轮换替换 {{变量}}；每一行拼出的 URL 都会先做回环/白名单校验。
    */
-  const runPerfScenarioShared = async (scenario: PerfScenario): Promise<{ run: Run; result: PerfResult }> => {
+  const runPerfScenarioShared = async (
+    scenario: PerfScenario,
+    workspaceId: string = DEFAULT_PROJECT_ID,
+  ): Promise<{ run: Run; result: PerfResult }> => {
     if (!domain) throw new HttpError(503, '测试资产存储尚未就绪')
     let rows: Array<Record<string, string>> = []
     if (scenario.datasetId) {
@@ -1466,11 +1483,11 @@ export function apply(ctx: {
       throw new HttpError(422, error instanceof Error ? error.message : '压测执行失败')
     }
     const finishedAt = nowIso()
-    const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+    const runId = await nextEntityId(domain, workspaceId, 'run')
     const status: Run['status'] = outcome.perf.total === 0 ? 'error' : outcome.perf.failed === 0 ? 'passed' : 'failed'
     const run: Run = {
       id: runId,
-      projectId: DEFAULT_PROJECT_ID,
+      projectId: workspaceId,
       kind: 'perf',
       interfaceId: null,
       environmentId: null,
@@ -1497,15 +1514,16 @@ export function apply(ctx: {
       updatedAt: finishedAt,
       createdBy: 'human',
     }
-    await tableOf<Run>('runs').put(runId, run)
+    await createScopedDomain(domain, workspaceId).table<Run>('runs').put(runId, run)
     return { run, result: outcome.perf }
   }
 
   const runSuiteScenariosShared = async (
     scenarioIds: string[],
     environmentId: string,
-    variables?: Record<string, string>,
-    timeoutMs?: number,
+    variables: Record<string, string> | undefined,
+    timeoutMs: number | undefined,
+    workspaceId: string,
   ): Promise<Array<{ scenarioId: string; runId: string; status: string }>> => {
     if (!environmentId) throw new HttpError(400, '执行套件需要提供环境 environmentId')
     const env = (await tableOf<Environment>('environments').get(environmentId)) ?? null
@@ -1515,7 +1533,7 @@ export function apply(ctx: {
     for (const scenarioId of scenarioIds) {
       const scenario = (await tableOf<Scenario>('scenarios').get(scenarioId)) ?? null
       if (!scenario) throw new HttpError(404, `节点流不存在：${scenarioId}`)
-      const executed = await executeScenarioAndRecord(scenario, resolved, { variables, timeoutMs })
+      const executed = await executeScenarioAndRecord(scenario, resolved, { variables, timeoutMs }, workspaceId)
       results.push({ scenarioId, runId: executed.run.id, status: executed.run.status })
     }
     return results
@@ -1625,7 +1643,7 @@ export function apply(ctx: {
           lastRunId = webResults.at(-1)?.runId ?? null
         } else {
           if (suite.scenarioIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有节点流')
-          const results = await runSuiteScenariosShared(suite.scenarioIds, plan.environmentId as string)
+          const results = await runSuiteScenariosShared(suite.scenarioIds, plan.environmentId as string, undefined, undefined, suite.projectId)
           lastRunId = results.at(-1)?.runId ?? null
         }
         await tableOf<Plan>('plans').put(planId, {
@@ -1720,7 +1738,7 @@ export function apply(ctx: {
       try {
         const scenario = (await tableOf<PerfScenario>('perfscenarios').get(plan.scenarioId)) ?? null
         if (!scenario) throw new HttpError(422, `压测场景不存在：${plan.scenarioId}`)
-        const executed = await runPerfScenarioShared(scenario)
+        const executed = await runPerfScenarioShared(scenario, plan.projectId || DEFAULT_PROJECT_ID)
         await tableOf<PerfPlan>('perfplans').put(planId, {
           ...plan,
           lastRunId: executed.run.id,
@@ -1796,6 +1814,34 @@ export function apply(ctx: {
     disposeTools?.()
     void domain?.close?.()
   })
+
+  const readSourceConfig = async (): Promise<SourceConfig> => {
+    if (!domain) return { sourceDir: '', sourceBaseline: '', sourceBaselineAt: '' }
+    const row = await domain.table<SettingsRow>('settings').get(SOURCE_CONFIG_KEY)
+    const parsed = sourceConfig.safeParse(row?.value ?? {})
+    return parsed.success ? parsed.data : { sourceDir: '', sourceBaseline: '', sourceBaselineAt: '' }
+  }
+
+  const saveSourceConfig = async (next: SourceConfig): Promise<SourceConfig> => {
+    if (!domain) throw new HttpError(503, '存储尚未就绪')
+    await domain.table<SettingsRow>('settings').put(SOURCE_CONFIG_KEY, { key: SOURCE_CONFIG_KEY, value: next })
+    return next
+  }
+
+  /** 源码目录优先级：手动登记目录 > 当前测试工作区路径 > 插件仓库。 */
+  const resolveSourceDir = async (workspaceId: string): Promise<string> => {
+    const config = await readSourceConfig()
+    if (config.sourceDir) return config.sourceDir
+    if (workspaceId !== DEFAULT_PROJECT_ID && ctx.workspaceRegistry?.get) {
+      try {
+        const workspace = await ctx.workspaceRegistry.get(workspaceId)
+        if (workspace?.path) return workspace.path
+      } catch {
+        /* 工作区已移除时回退到插件仓库 */
+      }
+    }
+    return repoDir()
+  }
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -2026,6 +2072,8 @@ export function apply(ctx: {
           'GET /qa/api/overview',
           'POST /qa/api/ai/chat',
           'GET /qa/api/source/overview',
+          'PATCH /qa/api/source/config',
+          'POST /qa/api/source/baseline',
           'POST /qa/api/source/analyze',
           'GET|POST /qa/api/experiences',
           'GET|PATCH|DELETE /qa/api/experiences/:id',
@@ -2127,12 +2175,57 @@ export function apply(ctx: {
     /* ---------------- v1.8 Wave3：源码与版本、经验沉淀、覆盖率口径、审计、密钥轮换 ---------------- */
 
     if (method === 'GET' && path === '/qa/api/source/overview') {
+      const config = await readSourceConfig()
+      const sourceDir = await resolveSourceDir(activeProjectId)
       try {
-        const overview = readGitOverview(repoDir())
-        send(res, 200, { ok: true, ...overview })
+        const overview = readGitOverview(sourceDir)
+        send(res, 200, {
+          ok: true,
+          ...overview,
+          sourceDir,
+          baseline: config.sourceBaseline,
+          baselineAt: config.sourceBaselineAt,
+          range: config.sourceBaseline ? `${config.sourceBaseline}..HEAD` : 'HEAD',
+        })
       } catch (error) {
         throw new HttpError(503, error instanceof Error ? error.message : String(error))
       }
+      return
+    }
+
+    if (method === 'PATCH' && path === '/qa/api/source/config') {
+      const input = sourceConfigPatch.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const current = await readSourceConfig()
+      const next: SourceConfig = {
+        sourceDir: input.data.sourceDir === undefined ? current.sourceDir : input.data.sourceDir.trim(),
+        sourceBaseline: input.data.baseline === undefined ? current.sourceBaseline : input.data.baseline.trim(),
+        sourceBaselineAt: input.data.baseline === undefined ? current.sourceBaselineAt : nowIso(),
+      }
+      if (next.sourceDir) {
+        try {
+          readGitOverview(next.sourceDir)
+        } catch (error) {
+          throw new HttpError(422, `源码目录不可用：${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      const saved = await saveSourceConfig(next)
+      const sourceDir = await resolveSourceDir(activeProjectId)
+      send(res, 200, { ok: true, config: saved, sourceDir })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/source/baseline') {
+      const sourceDir = await resolveSourceDir(activeProjectId)
+      let ref: string
+      try {
+        ref = readHeadRef(sourceDir)
+      } catch (error) {
+        throw new HttpError(503, error instanceof Error ? error.message : String(error))
+      }
+      const current = await readSourceConfig()
+      const saved = await saveSourceConfig({ ...current, sourceBaseline: ref, sourceBaselineAt: nowIso() })
+      send(res, 200, { ok: true, baseline: ref, baselineAt: saved.sourceBaselineAt, sourceDir })
       return
     }
 
@@ -2142,9 +2235,11 @@ export function apply(ctx: {
       if (!selection?.provider || !selection?.model) throw new HttpError(503, '未配置默认模型，请在宿主设置中选择模型后再试')
       const input = sourceAnalyzeRequest.safeParse(await readJson(req).catch(() => ({})))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
-      let diff: { stat: string; diff: string }
+      const config = await readSourceConfig()
+      const sourceDir = await resolveSourceDir(activeProjectId)
+      let diff: { stat: string; diff: string; range: string }
       try {
-        diff = readGitDiff(repoDir())
+        diff = readGitDiff(sourceDir, 60_000, config.sourceBaseline || undefined)
       } catch (error) {
         throw new HttpError(503, error instanceof Error ? error.message : String(error))
       }
@@ -2153,11 +2248,14 @@ export function apply(ctx: {
         '只输出一个 JSON 对象：{"summary":"一句话变更影响结论","risks":["风险，必须引用 diff 中的文件/函数"],"testSuggestions":["建议补的测试，指向具体接口/页面行为"]}。' +
         '风险最多 8 条、建议最多 8 条；不要编造 diff 里没有的文件；中文回答。'
       const prompt = [
+        `分析目录：${sourceDir}`,
+        `版本范围：${diff.range}`,
+        '',
         '提交摘要：',
-        diff.stat,
+        diff.stat || '（无变更）',
         '',
         '变更 diff（可能截断）：',
-        diff.diff,
+        diff.diff || '（无变更）',
         '',
         input.data.hint ? `补充说明：${input.data.hint}` : '',
       ].join('\n')
@@ -2169,7 +2267,7 @@ export function apply(ctx: {
         schema: sourceAnalysisSchema,
         label: '变更分析',
       })
-      send(res, 200, { ok: true, ...data, model: `${selection.provider}/${selection.model}` })
+      send(res, 200, { ok: true, ...data, model: `${selection.provider}/${selection.model}`, sourceDir, range: diff.range })
       return
     }
 
@@ -3126,7 +3224,7 @@ export function apply(ctx: {
       const { run, result } = await executeScenarioAndRecord(scenario, env, {
         variables: input.data.variables,
         timeoutMs: input.data.timeoutMs,
-      })
+      }, activeProjectId)
       send(res, 201, {
         ok: true,
         ...generated,
@@ -3421,7 +3519,7 @@ export function apply(ctx: {
       const { run, result } = await executeScenarioAndRecord(scenario, env, {
         variables: input.data.variables,
         timeoutMs: input.data.timeoutMs,
-      })
+      }, activeProjectId)
       send(res, 201, { ok: true, ...generated, run, result })
       return
     }
@@ -3475,12 +3573,12 @@ export function apply(ctx: {
         if (activeRuns.size >= MAX_ACTIVE_RUNS) {
           throw new HttpError(429, `当前并发执行已达上限（${MAX_ACTIVE_RUNS}），请稍后重试`)
         }
-        const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+        const runId = await nextEntityId(domain, activeProjectId, 'run')
         const createdAt = nowIso()
         const controller = new AbortController()
         const stub: Run = {
           id: runId,
-          projectId: DEFAULT_PROJECT_ID,
+          projectId: activeProjectId,
           kind: 'scenario',
           interfaceId: null,
           environmentId: env.id,
@@ -3556,7 +3654,7 @@ export function apply(ctx: {
             variables: { ...(input.data.variables ?? {}), ...row.variables },
             timeoutMs: input.data.timeoutMs,
             dataRow: { name: row.name ?? `第 ${index + 1} 行`, index: index + 1 },
-          })
+          }, activeProjectId)
           rows.push({
             index: index + 1,
             name: executed.run.dataRow?.name ?? `第 ${index + 1} 行`,
@@ -3576,7 +3674,7 @@ export function apply(ctx: {
       const { run, result } = await executeScenarioAndRecord(scenario, env, {
         variables: input.data.variables,
         timeoutMs: input.data.timeoutMs,
-      })
+      }, activeProjectId)
       send(res, 200, { ok: true, run, result })
       return
     }
@@ -4121,7 +4219,7 @@ export function apply(ctx: {
         const scenarioId = decodeURIComponent(runMatch[1])
         const scenario = (await tableOf<PerfScenario>('perfscenarios').get(scenarioId)) ?? null
         if (!scenario) throw new HttpError(404, `压测场景不存在：${scenarioId}`)
-        const executed = await runPerfScenarioShared(scenario)
+        const executed = await runPerfScenarioShared(scenario, activeProjectId)
         send(res, 200, { ok: true, run: executed.run, result: executed.result })
         return
       }
@@ -4218,10 +4316,11 @@ export function apply(ctx: {
       } catch (error) {
         throw new HttpError(422, `cron 表达式不合法：${errorText(error)}`)
       }
-      const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'pplan')
+      const id = await nextEntityId(store, activeProjectId, 'pplan')
       const at = nowIso()
       const plan: PerfPlan = {
         id,
+        projectId: activeProjectId,
         name: input.data.name,
         scenarioId: input.data.scenarioId,
         cron: input.data.cron,
@@ -4293,7 +4392,7 @@ export function apply(ctx: {
         if (!plan) throw new HttpError(404, `压测计划不存在：${planId}`)
         const scenario = (await tableOf<PerfScenario>('perfscenarios').get(plan.scenarioId)) ?? null
         if (!scenario) throw new HttpError(422, `压测场景不存在：${plan.scenarioId}`)
-        const executed = await runPerfScenarioShared(scenario)
+        const executed = await runPerfScenarioShared(scenario, plan.projectId || DEFAULT_PROJECT_ID)
         const updated: PerfPlan = {
           ...plan,
           lastRunId: executed.run.id,
@@ -5026,7 +5125,7 @@ export function apply(ctx: {
         return
       }
       if (suite.scenarioIds.length === 0) throw new HttpError(422, '该测试套件还没有节点流')
-      const results = await runSuiteScenarios(suite.scenarioIds, body.environmentId, variables, timeoutMs)
+      const results = await runSuiteScenarios(suite.scenarioIds, body.environmentId, variables, timeoutMs, suite.projectId)
       send(res, 200, { ok: true, suite, results })
       return
     }
@@ -5163,6 +5262,7 @@ export function apply(ctx: {
           environmentId,
           undefined,
           typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined,
+          suite.projectId,
         )
       }
       const updated: Plan = {
