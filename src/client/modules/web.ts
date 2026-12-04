@@ -115,6 +115,7 @@ export function createWebModule(kit: ClientKit) {
     status: string
     ms: number
     error: string | null
+    assertions?: Array<{ status?: string; passed?: boolean }>
   }
 
   /** 执行接口的 result（host：{status,steps,error,artifacts,durationMs,browser}）。 */
@@ -809,7 +810,15 @@ export function createWebModule(kit: ClientKit) {
   /** 运行详情抽屉：错误、逐步骤、证据（截图内联 / trace 下载）。 */
   function WebRunDrawer(props: { runId: string; token: string; onClose: () => void }): JSX.Element {
     const detail = useLoad<{ item: WebRun }>(() => call(`/qa/api/runs/${props.runId}`), [props.runId])
-    const run = detail.data?.item ?? null
+    /** 本地副本：AI 归因 / 建缺陷 / 缺陷流转后立即刷新抽屉内容。 */
+    const [localRun, setLocalRun] = useState<WebRun | null>(null)
+    useEffect(() => {
+      setLocalRun(null)
+    }, [props.runId])
+    useEffect(() => {
+      if (detail.data?.item) setLocalRun(detail.data.item)
+    }, [detail.data])
+    const run = localRun ?? detail.data?.item ?? null
     return h(
       Drawer,
       {
@@ -846,6 +855,9 @@ export function createWebModule(kit: ClientKit) {
               { title: '执行证据' },
               h(WebEvidence, { runId: run.id, artifacts: run.artifacts ?? [], token: props.token }),
             ),
+            h(AnalysisSection, { run, onChange: (next: WebRun) => setLocalRun(next) }),
+            h(DefectSection, { run, onChange: (next: WebRun) => setLocalRun(next) }),
+            h(ReportExportSection, { run }),
           ),
     )
   }
@@ -1057,7 +1069,7 @@ export function createWebModule(kit: ClientKit) {
       }),
       h(QuickStartGrid, {
         cards: [
-          { title: '配置 Web 环境', tag: '环境管理', desc: '维护测试站点地址、登录态与浏览器启动参数，供所有脚本复用。', cta: '去配置环境 →', onClick: () => navigateWorkbench('web', 'env') },
+          { title: '配置 Web 环境', tag: '环境管理', desc: '维护测试站点地址与登录态变量，供所有脚本复用；浏览器启动参数由宿主默认提供，无头模式按脚本配置。', cta: '去配置环境 →', onClick: () => navigateWorkbench('web', 'env') },
           { title: '编写或生成脚本', tag: '测试模式', desc: '编写 Playwright 页面脚本，或在测试模式按自然语言生成脚本草稿。', cta: '新建脚本 →', onClick: () => requestPageAction('web', 'cases', 'web:new-script') },
           { title: '回放与查看报告', tag: '执行证据', desc: '执行脚本并留存截图、trace 与失败原因，支持一键流转缺陷。', cta: '查看报告 →', onClick: () => navigateWorkbench('web', 'report') },
         ],
@@ -1125,12 +1137,35 @@ export function createWebModule(kit: ClientKit) {
 
   function WebCoveragePage(): JSX.Element {
     const scripts = useLoad<{ items: WebScript[] }>(() => call('/qa/api/webscripts'), [])
-    const runs = useLoad<{ items: RunRecord[] }>(() => call('/qa/api/runs?kind=web&limit=200'), [])
+    const runs = useLoad<{ items: WebRun[] }>(() => call('/qa/api/runs?kind=web&limit=200'), [])
     const scriptItems = scripts.data?.items ?? []
     const executedIds = new Set((runs.data?.items ?? []).map((run) => webRunScriptId(run)).filter(Boolean))
     const covered = scriptItems.filter((script) => executedIds.has(script.id) || script.lastRunId !== null)
     const uncovered = scriptItems.filter((script) => !covered.includes(script))
     const rate = scriptItems.length > 0 ? `${Math.round((covered.length / scriptItems.length) * 1000) / 10}%` : '—'
+    // 最近一次执行：用于统计步骤与断言维度的覆盖（页面元素级覆盖率仍在评估中）。
+    const latestByScript = new Map<string, WebRun>()
+    for (const run of runs.data?.items ?? []) {
+      const scriptId = webRunScriptId(run)
+      if (!scriptId) continue
+      const prev = latestByScript.get(scriptId)
+      if (!prev || Date.parse(run.startedAt) > Date.parse(prev.startedAt)) latestByScript.set(scriptId, run)
+    }
+    const rows = scriptItems.map((script) => {
+      const latest = latestByScript.get(script.id) ?? null
+      const steps = latest?.steps ?? []
+      const stepTotal = steps.length
+      const stepPassed = steps.filter((step) => step.status === 'passed').length
+      const assertions = steps.reduce((count, step) => count + (step.assertions?.length ?? 0), 0)
+      const assertionPassed = steps.reduce(
+        (count, step) => count + (step.assertions ?? []).filter((item) => item.status === 'passed' || item.passed === true).length,
+        0,
+      )
+      return { script, latest, stepTotal, stepPassed, stepFailed: stepTotal - stepPassed, assertions, assertionPassed }
+    })
+    const stepTotal = rows.reduce((count, item) => count + item.stepTotal, 0)
+    const stepPassed = rows.reduce((count, item) => count + item.stepPassed, 0)
+    const stepRate = stepTotal > 0 ? `${Math.round((stepPassed / stepTotal) * 1000) / 10}%` : '—'
     return h(
       'div',
       { className: 'qa-stack' },
@@ -1143,15 +1178,51 @@ export function createWebModule(kit: ClientKit) {
         h('div', { className: 'qa-card' }, h('h3', null, '脚本覆盖率'), h('div', { className: 'qa-num' }, rate)),
         h('div', { className: 'qa-card' }, h('h3', null, '未覆盖'), h('div', { className: 'qa-num' }, uncovered.length)),
       ),
+      h(
+        'div',
+        { className: 'qa-grid', style: { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' } },
+        h('div', { className: 'qa-card' }, h('h3', null, '已采集步骤'), h('div', { className: 'qa-num' }, stepTotal)),
+        h('div', { className: 'qa-card' }, h('h3', null, '通过步骤'), h('div', { className: 'qa-num' }, stepPassed)),
+        h('div', { className: 'qa-card' }, h('h3', null, '失败步骤'), h('div', { className: 'qa-num' }, stepTotal - stepPassed)),
+        h('div', { className: 'qa-card' }, h('h3', null, '步骤通过率'), h('div', { className: 'qa-num' }, stepRate)),
+      ),
       h(QaQuickLinks, {
-        hint: '覆盖率靠回放累积：先到「自动化用例」创建脚本并执行。',
+        hint: '覆盖率靠回放累积：先到「自动化用例」创建脚本并执行；步骤与断言维度按最近一次回放结果统计。',
         links: [
           { label: '去自动化用例', moduleId: 'web', pageId: 'cases' },
           { label: '看测试报告', moduleId: 'web', pageId: 'report' },
         ],
       }),
       h('div', { className: 'qa-panel' },
-        h('div', { className: 'qa-panel-head' }, h('strong', null, '未覆盖用例'), h('span', { className: 'qa-hint' }, '口径：至少执行过一次的 Web 用例；页面元素级覆盖率后续版本评估')),
+        h('div', { className: 'qa-panel-head' }, h('strong', null, '按脚本覆盖'), h('span', { className: 'qa-hint' }, '取每个用例最近一次回放的步骤结果；Web 执行器暂未回传断言明细，断言失败会体现为步骤失败')),
+        rows.length === 0
+          ? h('div', { className: 'qa-positive-state' }, h('span', { className: 'qa-hint' }, '还没有 Web 自动化用例，新增并执行后这里会按脚本展示步骤与断言覆盖。'))
+          : h(
+              'table',
+              { className: 'qa-table' },
+              h('thead', null, h('tr', null, h('th', null, '脚本'), h('th', null, '最近运行'), h('th', null, '结果'), h('th', null, '步骤数'), h('th', null, '通过步骤'), h('th', null, '失败步骤'), h('th', null, '断言数'), h('th', null, '通过断言'))),
+              h(
+                'tbody',
+                null,
+                rows.map((item) =>
+                  h(
+                    'tr',
+                    { key: item.script.id },
+                    h('td', null, h('div', null, item.script.name), h('div', { className: 'qa-mono qa-hint' }, item.script.id)),
+                    h('td', { className: 'qa-mono' }, item.latest ? nowText(item.latest.startedAt) : '未执行'),
+                    h('td', null, item.latest ? h('span', { className: statusMeta(item.latest.status).className }, statusMeta(item.latest.status).label) : '—'),
+                    h('td', { className: 'qa-mono' }, item.latest ? item.stepTotal : '—'),
+                    h('td', { className: 'qa-mono' }, item.latest ? item.stepPassed : '—'),
+                    h('td', { className: 'qa-mono' }, item.latest ? item.stepFailed : '—'),
+                    h('td', { className: 'qa-mono' }, item.latest ? (item.assertions > 0 ? item.assertions : '—') : '—'),
+                    h('td', { className: 'qa-mono' }, item.latest ? (item.assertions > 0 ? item.assertionPassed : '—') : '—'),
+                  ),
+                ),
+              ),
+            ),
+      ),
+      h('div', { className: 'qa-panel' },
+        h('div', { className: 'qa-panel-head' }, h('strong', null, '未覆盖用例'), h('span', { className: 'qa-hint' }, '口径：脚本覆盖率 = 至少执行过一次的 Web 用例占比；步骤与断言覆盖按最近一次回放结果统计，页面元素级覆盖率后续版本评估')),
         uncovered.length === 0
           ? h('div', { className: 'qa-positive-state' }, h('span', { className: 'qa-pill qa-pill-green' }, '已全部覆盖'), h('span', { className: 'qa-hint' }, '所有 Web 用例都至少执行过一次；新增脚本后这里会自动列出未覆盖项。'))
           : h('ul', { className: 'qa-gap-list' }, uncovered.map((script) => h('li', { key: script.id }, `${script.id} · ${script.name}（最近更新 ${nowText(script.updatedAt)}）`))),

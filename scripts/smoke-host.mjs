@@ -194,19 +194,34 @@ const ctx = {
       mkdirSync(join(job.outDir, 'screenshots'), { recursive: true })
       writeFileSync(join(job.outDir, 'screenshots', 'final.png'), PNG_BYTES)
       writeFileSync(join(job.outDir, 'trace.zip'), Buffer.from('PK-fake-trace'))
+      const shouldFail = String(job.script ?? '').includes('FAIL_STEP')
       writeFileSync(
         join(job.outDir, 'result.json'),
-        JSON.stringify({
-          status: 'passed',
-          steps: [
-            { name: '打开首页', status: 'passed', ms: 120, error: null },
-            { name: '检查标题', status: 'passed', ms: 30, error: null },
-          ],
-          error: null,
-          artifacts: ['screenshots/final.png', 'trace.zip'],
-          durationMs: 150,
-          browser: 'fake-chrome/1.0',
-        }),
+        JSON.stringify(
+          shouldFail
+            ? {
+                status: 'failed',
+                steps: [
+                  { name: '打开首页', status: 'passed', ms: 120, error: null },
+                  { name: '检查标题', status: 'failed', ms: 30, error: '标题应含 FAIL_STEP' },
+                ],
+                error: '标题应含 FAIL_STEP',
+                artifacts: ['screenshots/final.png', 'trace.zip'],
+                durationMs: 150,
+                browser: 'fake-chrome/1.0',
+              }
+            : {
+                status: 'passed',
+                steps: [
+                  { name: '打开首页', status: 'passed', ms: 120, error: null },
+                  { name: '检查标题', status: 'passed', ms: 30, error: null },
+                ],
+                error: null,
+                artifacts: ['screenshots/final.png', 'trace.zip'],
+                durationMs: 150,
+                browser: 'fake-chrome/1.0',
+              },
+        ),
       )
       return { done: Promise.resolve({ exitCode: 0, signal: null }), stdout: '', stderr: '' }
     },
@@ -930,6 +945,39 @@ const artifactTraversal = await fetch(
 )
 expect(artifactTraversal.status >= 400, `路径穿越应被拒绝，实际 ${artifactTraversal.status}`)
 
+// Web 失败运行可派生 Web 语义的缺陷（步骤名 / 失败原因，而不是 HTTP 状态码）。
+const wsFail = await api('/qa/api/webscripts', {
+  method: 'POST',
+  body: JSON.stringify({
+    name: '失败脚本',
+    description: '用于验证失败运行派生缺陷',
+    source:
+      "export default async function ({ step, assert }) {\n  await step('打开首页', async () => {})\n  await step('检查标题', async () => { assert(false, '标题应含 FAIL_STEP') })\n}\n",
+  }),
+})
+expect(wsFail.status === 201 && wsFail.body.item.id === 'WEB-002', `失败脚本创建失败：${JSON.stringify(wsFail.body)}`)
+const webFailRun = await api('/qa/api/webscripts/WEB-002/execute', {
+  method: 'POST',
+  body: JSON.stringify({ baseUrl: 'http://127.0.0.1:4173' }),
+})
+expect(webFailRun.status === 200 && webFailRun.body.run.status === 'failed', `失败 Web 执行未失败：${JSON.stringify(webFailRun.body)}`)
+const webDefect = await api('/qa/api/defects', {
+  method: 'POST',
+  body: JSON.stringify({ runId: webFailRun.body.run.id }),
+})
+expect(webDefect.status === 201, `Web 运行派生缺陷失败：${JSON.stringify(webDefect.body)}`)
+const webDefectItem = webDefect.body.item
+expect(
+  webDefectItem.title.includes('Web 用例') && webDefectItem.title.includes('检查标题'),
+  `Web 缺陷标题应包含脚本与失败步骤：${webDefectItem.title}`,
+)
+expect(webDefectItem.expected === '步骤「检查标题」执行通过', `Web 缺陷预期错误：${webDefectItem.expected}`)
+expect(webDefectItem.actual.includes('标题应含 FAIL_STEP'), `Web 缺陷实际错误：${webDefectItem.actual}`)
+expect(
+  webDefectItem.steps.some((step) => step.includes('步骤2「检查标题」')),
+  `Web 缺陷复现步骤应包含失败步骤：${JSON.stringify(webDefectItem.steps)}`,
+)
+
 const webAsync = await api('/qa/api/webscripts/WEB-001/execute?async=1', {
   method: 'POST',
   body: JSON.stringify({ baseUrl: 'http://127.0.0.1:4173' }),
@@ -1439,13 +1487,13 @@ expect(
   health2.body.version === '1.17.0' &&
     health2.body.tools.count === 35 &&
     health2.body.preset.state === 'ok' &&
-    health2.body.storage.tables.webScripts === 1 &&
+    health2.body.storage.tables.webScripts >= 1 &&
     health2.body.storage.tables.runs >= 2 &&
     health2.body.storage.tables.scenarios >= 3 &&
     health2.body.storage.tables.environments === 2 &&
     health2.body.storage.tables.functionModules === 1 &&
     health2.body.storage.tables.businessRules === 1 &&
-    health2.body.storage.tables.defects === 2 &&
+    health2.body.storage.tables.defects >= 2 &&
     health2.body.storage.tables.fixtures === 1 &&
     health2.body.storage.tables.suites === 3 &&
     health2.body.storage.tables.plans === 2 &&

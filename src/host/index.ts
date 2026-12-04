@@ -340,33 +340,53 @@ function deriveDefectFromRun(
   const first = failed[0] ?? null
   const target = iface ? `${iface.method} ${iface.path}` : run.request.method + ' ' + run.request.url
   const failedStep = run.kind === 'scenario' ? run.steps.find((step) => step.status !== 'passed') ?? null : null
-  const title =
-    run.kind === 'scenario'
+  /** Web 脚本没有 HTTP 响应，按失败步骤（或整体错误）派生缺陷内容。 */
+  const isWeb = run.kind === 'web'
+  const webScriptId = isWeb ? run.request.url.replace(/^web:\/\//, '') : ''
+  const webFailedStep = isWeb ? run.steps.find((step) => step.status !== 'passed') ?? null : null
+  const title = isWeb
+    ? `${run.id} Web 用例 ${webScriptId}${webFailedStep ? ` 步骤「${webFailedStep.name}」` : ''}执行失败`
+    : run.kind === 'scenario'
       ? `${run.id} 节点流${failedStep ? `第 ${failedStep.index + 1} 步「${failedStep.name}」` : ''}执行失败`
       : `${run.id} ${target} 执行失败`
   const status = run.response?.status ?? null
   const statusOk = status !== null && status >= 200 && status < 300
   const bodyPreview = (run.response?.bodyPreview ?? '').trim()
   const preview = bodyPreview.length > 300 ? `${bodyPreview.slice(0, 300)}…` : bodyPreview
-  const expected = first
-    ? JSON.stringify(first.expected)
-    : statusOk
-      ? '请求正常完成'
-      : '接口返回 2xx 状态码'
-  const actual = first
-    ? JSON.stringify(first.actual)
-    : run.error
-      ? run.error
+  const expected = isWeb
+    ? webFailedStep
+      ? `步骤「${webFailedStep.name}」执行通过`
+      : 'Web 脚本执行通过'
+    : first
+      ? JSON.stringify(first.expected)
       : statusOk
-        ? '（无响应差异）'
-        : `HTTP ${status ?? '无响应'}${preview ? ` · ${preview}` : ''}`
+        ? '请求正常完成'
+        : '接口返回 2xx 状态码'
+  const actual = isWeb
+    ? webFailedStep
+      ? webFailedStep.error?.trim() || `步骤「${webFailedStep.name}」状态为 ${webFailedStep.status}`
+      : run.error?.trim() || '（无失败步骤）'
+    : first
+      ? JSON.stringify(first.actual)
+      : run.error
+        ? run.error
+        : statusOk
+          ? '（无响应差异）'
+          : `HTTP ${status ?? '无响应'}${preview ? ` · ${preview}` : ''}`
   const failureStep = first
     ? `断言「${first.type}」未通过：期望 ${JSON.stringify(first.expected)}，实际 ${JSON.stringify(first.actual)}`
     : statusOk
       ? '运行未通过'
       : `响应状态 ${status ?? '无响应'} 不是 2xx${preview ? `，响应体：${preview}` : ''}`
-  const steps =
-    run.kind === 'scenario'
+  const steps = isWeb
+    ? [
+        `Web 脚本 ${webScriptId}（${run.request.url}）`,
+        ...(run.steps.length > 0
+          ? run.steps.map((step) => `步骤${step.index + 1}「${step.name}」→ ${step.status}${step.error ? `：${step.error}` : ''}`)
+          : ['未采集到步骤结果']),
+        ...(run.error?.trim() ? [`错误：${run.error.trim()}`] : []),
+      ]
+    : run.kind === 'scenario'
       ? run.steps.map((step) => `N${step.index + 1} ${step.name} → ${step.status}${step.error ? `：${step.error}` : ''}`)
       : [`${run.request.method} ${run.request.url}`, `响应状态 ${status ?? '无'}，耗时 ${run.response?.ms ?? 0}ms`, run.error ? `错误：${run.error}` : failureStep]
   return { title, expected, actual, steps }
@@ -482,17 +502,21 @@ function buildRunReport(
     const defectHtml = defect
       ? `<h2>关联缺陷</h2><p>${escapeHtmlText(defect.id)} · ${escapeHtmlText(defect.status)} · ${escapeHtmlText(defect.severity)} · ${escapeHtmlText(defect.title)}</p>`
       : ''
+    const isWebRun = run.kind === 'web'
+    const requestBlock = isWebRun
+      ? ''
+      : `<h2>请求</h2><table>${row('方法', run.request.method)}${row('地址', run.request.url)}${row('请求头', JSON.stringify(run.request.headers ?? {}, null, 2))}${row('请求体', run.request.body ?? '无')}</table>
+<h2>响应</h2><table>${row('状态码', String(run.response?.status ?? '—'))}${row('耗时', `${run.response?.ms ?? 0}ms`)}${row('响应体', run.response?.bodyPreview ?? '（无响应）')}</table>`
     const content = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtmlText(run.id)} 运行报告</title>
 <style>body{font:13px/1.7 -apple-system,"PingFang SC",sans-serif;color:#1f2328;max-width:960px;margin:32px auto;padding:0 20px}h1{font-size:20px}h2{font-size:15px;margin-top:24px;border-bottom:1px solid #e5e7eb;padding-bottom:6px}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #e5e7eb;padding:6px 8px;text-align:left;vertical-align:top}th{background:#f8fafc}.muted{color:#9ca3af;font-size:12px}</style></head>
 <body><h1>运行报告 ${escapeHtmlText(run.id)}</h1>
 <table>${meta.map(([label, value]) => row(label, value)).join('')}</table>
-<h2>请求</h2><table>${row('方法', run.request.method)}${row('地址', run.request.url)}${row('请求头', JSON.stringify(run.request.headers ?? {}, null, 2))}${row('请求体', run.request.body ?? '无')}</table>
-<h2>响应</h2><table>${row('状态码', String(run.response?.status ?? '—'))}${row('耗时', `${run.response?.ms ?? 0}ms`)}${row('响应体', run.response?.bodyPreview ?? '（无响应）')}</table>
+${requestBlock}
 ${assertions.length > 0 ? `<h2>断言（${assertions.filter((item) => item.ok).length}/${assertions.length} 通过）</h2><table><tr><th>#</th><th>结果</th><th>位置</th><th>类型</th><th>期望</th><th>实际</th><th>说明</th></tr>${assertionRows}</table>` : ''}
 ${stepRows ? `<h2>执行步骤</h2><table><tr><th>#</th><th>步骤</th><th>类型</th><th>状态</th><th>状态码</th><th>耗时</th><th>错误</th></tr>${stepRows}</table>` : ''}
 ${analysis}${defectHtml}
-<h2>提取变量</h2><pre>${escapeHtmlText(JSON.stringify(run.extracted ?? {}, null, 2))}</pre>
+${isWebRun ? '' : `<h2>提取变量</h2><pre>${escapeHtmlText(JSON.stringify(run.extracted ?? {}, null, 2))}</pre>`}
 ${run.artifacts.length > 0 ? `<h2>证据</h2><ul>${run.artifacts.map((item) => `<li>${escapeHtmlText(item)}</li>`).join('')}</ul>` : ''}
 ${run.error ? `<h2>错误</h2><p>${escapeHtmlText(run.error)}</p>` : ''}
 </body></html>`
@@ -500,8 +524,10 @@ ${run.error ? `<h2>错误</h2><p>${escapeHtmlText(run.error)}</p>` : ''}
   }
   const lines: string[] = [`# 运行报告 ${run.id}`, '']
   lines.push(`- 运行状态：${reportStatusLabel(run.status)}`, `- 运行类型：${reportKindLabel(run.kind)}`, `- 开始时间：${reportTime(run.startedAt)}`, `- 结束时间：${reportTime(run.finishedAt)}`, `- 生成时间：${reportTime(generatedAt)}`)
-  lines.push('', '## 请求', '', `- 方法：${run.request.method}`, `- 地址：${run.request.url}`, `- 请求头：\`${JSON.stringify(run.request.headers ?? {})}\``, `- 请求体：${run.request.body ?? '无'}`)
-  lines.push('', '## 响应', '', `- 状态码：${run.response?.status ?? '—'}`, `- 耗时：${run.response?.ms ?? 0}ms`, '', '```json', run.response?.bodyPreview ?? '（无响应）', '```')
+  if (run.kind !== 'web') {
+    lines.push('', '## 请求', '', `- 方法：${run.request.method}`, `- 地址：${run.request.url}`, `- 请求头：\`${JSON.stringify(run.request.headers ?? {})}\``, `- 请求体：${run.request.body ?? '无'}`)
+    lines.push('', '## 响应', '', `- 状态码：${run.response?.status ?? '—'}`, `- 耗时：${run.response?.ms ?? 0}ms`, '', '```json', run.response?.bodyPreview ?? '（无响应）', '```')
+  }
   if (assertions.length > 0) {
     lines.push('', `## 断言（${assertions.filter((item) => item.ok).length}/${assertions.length} 通过）`, '', '| # | 结果 | 位置 | 类型 | 期望 | 实际 | 说明 |', '| --- | --- | --- | --- | --- | --- | --- |')
     assertions.forEach((item, index) => {
@@ -518,7 +544,7 @@ ${run.error ? `<h2>错误</h2><p>${escapeHtmlText(run.error)}</p>` : ''}
     lines.push('', '## AI 失败归因', '', `- 归类：${ANALYSIS_CAUSE_LABEL[run.analysis.cause ?? 'product'] ?? '产品缺陷'}`, `- 摘要：${run.analysis.summary}`, `- 根因：${run.analysis.rootCause}`, '- 证据：', ...run.analysis.evidence.map((item) => `  - ${item}`), '- 建议：', ...run.analysis.suggestions.map((item) => `  - ${item}`), `- 模型：${run.analysis.model}`)
   }
   if (defect) lines.push('', '## 关联缺陷', '', `- ${defect.id}（${defect.status} / ${defect.severity}）：${defect.title}`)
-  lines.push('', '## 提取变量', '', '```json', JSON.stringify(run.extracted ?? {}, null, 2), '```')
+  if (run.kind !== 'web') lines.push('', '## 提取变量', '', '```json', JSON.stringify(run.extracted ?? {}, null, 2), '```')
   if (run.artifacts.length > 0) lines.push('', '## 证据', '', ...run.artifacts.map((item) => `- ${item}`))
   if (run.error) lines.push('', '## 错误', '', run.error)
   return { format, filename: `${run.id}.md`, contentType: 'text/markdown; charset=utf-8', content: lines.join('\n') }

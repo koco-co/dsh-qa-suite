@@ -246,7 +246,7 @@ export const MODULES: WorkbenchModuleDef[] = [
         items: [
           { id: 'overview', labelKey: 'pageWebOverview', subtitle: 'Web 自动化执行总览：脚本资产、回放趋势、通过率与最近活动。', ownHead: true },
           { id: 'explore', labelKey: 'pageWebExplore', subtitle: '基于视觉理解的页面自动探索测试。', experimental: true },
-          { id: 'env', labelKey: 'pageWebEnv', subtitle: '维护 Web 执行环境与启动参数。' },
+          { id: 'env', labelKey: 'pageWebEnv', subtitle: '维护 Web 执行环境地址与变量；浏览器由宿主默认参数启动，无头模式按脚本配置。' },
         ],
       },
       {
@@ -262,7 +262,7 @@ export const MODULES: WorkbenchModuleDef[] = [
         eyebrow: 'ANALYSIS',
         title: '分析与配置',
         items: [
-          { id: 'coverage', labelKey: 'pageWebCoverage', subtitle: '按页面与功能查看 Web 用例覆盖情况。' },
+          { id: 'coverage', labelKey: 'pageWebCoverage', subtitle: '按脚本与步骤查看 Web 用例覆盖情况，口径与数据来源在页内说明。' },
           { id: 'report', labelKey: 'pageWebReports', subtitleKey: 'pageWebReportsSub' },
         ],
       },

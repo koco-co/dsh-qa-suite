@@ -608,7 +608,7 @@ assert(!webOverviewHtml.includes('这个页面还没有实现'), 'web:overview m
 const webEnvHtml = renderView('env')
 assert(webEnvHtml.includes('环境'), 'web:env render is missing environment content')
 const webCoverageHtml = renderView('coverage')
-for (const expected of ['覆盖率分析', '脚本覆盖率', '未覆盖用例']) {
+for (const expected of ['覆盖率分析', '脚本覆盖率', '未覆盖用例', '已采集步骤', '步骤通过率', '按脚本覆盖', '口径：脚本覆盖率']) {
   assert(webCoverageHtml.includes(expected), `web:coverage render is missing ${JSON.stringify(expected)}`)
 }
 {
