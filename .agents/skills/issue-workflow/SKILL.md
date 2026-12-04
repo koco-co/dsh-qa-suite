@@ -2,6 +2,7 @@
 name: issue-workflow
 description: 规范 GitHub Issue 的建单、拆分、上下游依赖登记、处理、验收与关闭流程，确保一单一交付、依赖双向可追溯。
 whenToUse: 当需要新建、拆分、更新、处理、验收或关闭 GitHub Issue，或判断一个需求/缺陷是否应该拆成多个 Issue 时使用。
+user-invocable: false
 ---
 
 # GitHub Issue 工作流
