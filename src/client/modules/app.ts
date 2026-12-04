@@ -594,7 +594,7 @@ export function createAppModule(kit: ClientKit) {
       h(ErrorBanner, { error: list.error ?? error }),
       h(PageHead, {
         title: '公共流程',
-        subtitle: '沉淀可复用的 APP 步骤片段，供串行套件引用；真机执行接入 Appium 后可直接复用。',
+        subtitle: '统一沉淀可复用的 APP 步骤片段；用例与套件引用、真机执行待 Appium 接入后开放。',
         actions: h(
           'div',
           { className: 'qa-table-actions' },
