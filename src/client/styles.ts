@@ -820,7 +820,7 @@ export const CSS_TEXT = `
   background:transparent; color:var(--dsw-alias-label-primary,#161616);
 }
 .qa-info-tip-pop {
-  position:absolute; left:0; top:calc(100% + 8px); z-index:1400; width:max-content; max-width:340px;
+  position:fixed; left:0; top:0; z-index:1400; width:max-content; max-width:min(340px, calc(100vw - 24px));
   padding:10px 14px; border-radius:10px; background:#232325; color:#fff;
   font-size:12.5px; font-weight:400; line-height:1.6; white-space:normal; text-align:left;
   box-shadow:0 10px 28px rgba(0,0,0,.22); pointer-events:none; opacity:0; transform:translateY(-2px);
@@ -1018,5 +1018,55 @@ export const CSS_TEXT = `
 .qa-step-subhead-row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:2px; }
 .qa-step-kv-table th, .qa-step-kv-table td { padding:5px 8px !important; font-size:12px !important; }
 .qa-step-pre { max-height:320px; overflow:auto; margin:0; font-size:12px; line-height:1.55; }
+
+/* ===== 内容宽度断点：按 .qa-content 实测宽度分 xs(<640) / md(<900) / lg 三档 =====
+   宿主侧边栏展开时，1024 视口的内容区只有约 515px；按视口写的 media 查询会漏判，
+   因此页面内的多列布局统一由 ResizeObserver 写入的 data-qa-w 驱动（见 client.tsx WorkbenchPanel）。
+   分档只作用在内容区内部：弹窗/抽屉仍是 fixed 覆盖层，不受影响。 */
+/* 页面头部操作组：始终允许换行并限制在容器内，避免在窄内容区被右缘裁切 */
+.qa-page-head { flex-wrap:wrap; row-gap:10px; }
+.qa-page-head-text { flex:1 1 240px; }
+.qa-page-actions { flex-wrap:wrap; max-width:100%; }
+.qa-page-actions > .qa-select, .qa-page-actions > .qa-select-wrap { max-width:100%; }
+.qa-toolbar-actions { flex-wrap:wrap; }
+/* 页面级标签条：超出容器时自身横向滚动（不裁剪、不撑破父容器） */
+.qa-tabs { max-width:100%; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; }
+.qa-tabs::-webkit-scrollbar { height:0; }
+.qa-deps-tabs { flex-wrap:nowrap; }
+
+/* md：640–899px，两列/多列布局降档 */
+.qa-content[data-qa-w="md"] .qa-deps-layout { grid-template-columns:230px minmax(0,1fr); }
+.qa-content[data-qa-w="md"] .qa-deps-catalog { position:static; }
+.qa-content[data-qa-w="md"] .qa-qs-steps-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px 18px; }
+.qa-content[data-qa-w="md"] .qa-qs-steps-grid-3 { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px 18px; }
+.qa-content[data-qa-w="md"] .qa-kpis-5 { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+.qa-content[data-qa-w="md"] .qa-kanban { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+.qa-content[data-qa-w="md"] .qa-trace-summary { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+.qa-content[data-qa-w="md"] .qa-db-explorer { grid-template-columns:210px minmax(0, 1fr); }
+.qa-content[data-qa-w="md"] .qa-chart-grid { grid-template-columns:1fr; }
+.qa-content[data-qa-w="md"] .qa-step-grid { grid-template-columns:1fr; }
+
+/* xs：<640px，单列堆叠 */
+.qa-content[data-qa-w="xs"] .qa-page-actions { width:100%; justify-content:flex-start; }
+.qa-content[data-qa-w="xs"] .qa-deps-layout { grid-template-columns:1fr; }
+.qa-content[data-qa-w="xs"] .qa-deps-catalog { position:static; }
+.qa-content[data-qa-w="xs"] .qa-deps-catalog-list { max-height:240px; }
+.qa-content[data-qa-w="xs"] .qa-deps-flow-row { grid-template-columns:1fr; gap:6px; }
+.qa-content[data-qa-w="xs"] .qa-deps-graph { height:420px; }
+.qa-content[data-qa-w="xs"] .qa-qs-steps-grid,
+.qa-content[data-qa-w="xs"] .qa-qs-steps-grid-3 { grid-template-columns:1fr; gap:14px; }
+.qa-content[data-qa-w="xs"] .qa-kpis-5 { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+.qa-content[data-qa-w="xs"] .qa-kanban { grid-template-columns:1fr; }
+.qa-content[data-qa-w="xs"] .qa-trace-summary { grid-template-columns:1fr; }
+.qa-content[data-qa-w="xs"] .qa-rule-grid,
+.qa-content[data-qa-w="xs"] .qa-rule-grid-extract { grid-template-columns:1fr; }
+.qa-content[data-qa-w="xs"] .qa-db-explorer { grid-template-columns:1fr; }
+.qa-content[data-qa-w="xs"] .qa-db-form-grid { grid-template-columns:1fr; }
+.qa-content[data-qa-w="xs"] .qa-chart-grid,
+.qa-content[data-qa-w="xs"] .qa-step-grid,
+.qa-content[data-qa-w="xs"] .qa-dash-grid { grid-template-columns:1fr; }
+.qa-content[data-qa-w="xs"] .qa-kv { grid-template-columns:74px minmax(0, 1fr); }
+.qa-content[data-qa-w="xs"] .qa-table-scroll > .qa-table { min-width:680px; }
+.qa-content[data-qa-w="xs"] .qa-table-scroll > .qa-table.qa-table-fixed { min-width:720px; }
 `
 

@@ -1174,11 +1174,25 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** DSH 风格信息提示气泡（简洁文案 + i 图标，悬停展示详细说明）。 */
+    /** DSH 风格信息提示气泡（简洁文案 + i 图标，悬停展示详细说明）。
+     * 气泡采用 fixed 定位并在展开时按视口夹取坐标：内容区较窄时靠近右缘的提示不会再被 overflow 裁掉。 */
     function QaInfoTip(props: { text: string; label?: string }): JSX.Element {
+      const placePop = (event: React.FocusEvent<HTMLSpanElement> | React.MouseEvent<HTMLSpanElement>): void => {
+        const host = event.currentTarget
+        const pop = host.lastElementChild as HTMLElement | null
+        if (!pop || typeof window === 'undefined') return
+        const hostRect = host.getBoundingClientRect()
+        const popRect = pop.getBoundingClientRect()
+        const maxLeft = Math.max(8, window.innerWidth - popRect.width - 8)
+        const left = Math.min(Math.max(hostRect.left, 8), maxLeft)
+        const below = hostRect.bottom + 8
+        const top = below + popRect.height > window.innerHeight - 8 ? Math.max(8, hostRect.top - popRect.height - 8) : below
+        pop.style.left = `${Math.round(left)}px`
+        pop.style.top = `${Math.round(top)}px`
+      }
       return h(
         'span',
-        { className: 'qa-info-tip', tabIndex: 0, 'aria-label': props.label ?? '详细说明' },
+        { className: 'qa-info-tip', tabIndex: 0, 'aria-label': props.label ?? '详细说明', onMouseEnter: placePop, onFocus: placePop },
         h(
           'span',
           { className: 'qa-info-tip-btn', 'aria-hidden': 'true' },
@@ -3312,6 +3326,24 @@ window.__ModuleLoader__.load({
       const shortSubtitle = pageSubtitleText.length > 26 ? `${pageSubtitleText.slice(0, 24).replace(/[，。；：、]+$/, '')}…` : pageSubtitleText
       const workspacePageKey = `${hostWorkspaces.activeId || 'default'}:${module.id}:${currentPage?.id ?? 'none'}`
 
+      // 内容区宽度分档：以 .qa-content 的实测宽度（而非视口宽度）驱动窄屏样式。
+      // 宿主侧边栏展开时 1024 视口只有约 515px 可用，按视口判断的 media 查询会漏判。
+      const contentRef = React.useRef<HTMLElement | null>(null)
+      useEffect(() => {
+        const node = contentRef.current
+        if (!node) return
+        const apply = (): void => {
+          const width = node.clientWidth
+          const tier = width < 640 ? 'xs' : width < 900 ? 'md' : 'lg'
+          if (node.dataset.qaW !== tier) node.dataset.qaW = tier
+        }
+        apply()
+        if (typeof ResizeObserver === 'undefined') return
+        const observer = new ResizeObserver(apply)
+        observer.observe(node)
+        return () => observer.disconnect()
+      }, [])
+
       return h(
         'div',
         { className: 'qa-module' },
@@ -3448,7 +3480,7 @@ window.__ModuleLoader__.load({
             : null,
           h(
             'section',
-            { className: `qa-content${module.blank ? ' qa-content-blank' : ''}` },
+            { className: `qa-content${module.blank ? ' qa-content-blank' : ''}`, ref: contentRef },
             module.settings
               ? h(
                   React.Fragment,
