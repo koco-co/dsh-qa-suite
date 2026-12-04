@@ -238,7 +238,7 @@ export function createDocsSection(kit: ClientKit) {
                       null,
                       h('div', { className: 'qa-row', style: { gap: 6 } },
                         h('button', { className: 'qa-btn', onClick: () => openDoc(doc) }, '查看/编辑'),
-                        doc.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => confirm(doc.id) }, '确认') : h('span', { className: 'qa-hint' }, '已生效'),
+                        doc.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => confirm(doc.id) }, '确认') : null,
                         h('button', { className: 'qa-btn qa-btn-danger', onClick: () => { void removeDoc(doc) } }, '删除'),
                       ),
                     ),
