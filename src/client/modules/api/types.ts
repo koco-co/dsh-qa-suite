@@ -31,6 +31,9 @@ export interface ApiItem {
   assertions: ApiAssertion[]
   extracts: ApiExtract[]
   params?: Array<{ name: string; in: string; type?: string; required?: boolean }>
+  responseFields?: string[]
+  docSource?: { title: string; version?: string; fileName?: string } | null
+  responseExamples?: string[]
   updatedAt: string
 }
 

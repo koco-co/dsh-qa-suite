@@ -1151,6 +1151,9 @@ export function createInterfacesSection(kit: ClientKit) {
     const extracts = item?.extracts ?? []
     const bodyFields = topLevelBodyFields(item?.params)
     const bodyWarnings = bodyFieldWarnings(bodyText, item?.params)
+    const requestParams = (item?.params ?? []).filter((param) => param.in !== 'body')
+    const responseExamples = item?.responseExamples ?? []
+    const responseFields = item?.responseFields ?? []
 
     return h(
       Drawer,
@@ -1250,8 +1253,48 @@ export function createInterfacesSection(kit: ClientKit) {
               h(
                 DrawerSection,
                 { title: '响应说明' },
-                h('div', { className: 'qa-hint' }, '接口响应示例与异常码来自 OpenAPI 文档的 responses 定义；执行后的真实响应请切到「调试」查看，异常码可对照运行记录。'),
-                h('div', { className: 'qa-hint' }, `当前配置：断言 ${assertions.length} 条，变量提取 ${extracts.length} 条。`),
+                item.docSource
+                  ? h(
+                      'dl',
+                      { className: 'qa-kv' },
+                      h(Kv, { label: '来源文档' }, item.docSource.title),
+                      item.docSource.version ? h(Kv, { label: '文档版本' }, item.docSource.version) : null,
+                      item.docSource.fileName ? h(Kv, { label: '文件名' }, h('span', { className: 'qa-mono' }, item.docSource.fileName)) : null,
+                    )
+                  : h('div', { className: 'qa-hint' }, '手工登记的接口没有来源文档信息。'),
+                h('div', { className: 'qa-hint', style: { marginTop: 10 } }, '请求参数（路径 / 查询 / 请求头）'),
+                requestParams.length > 0
+                  ? h(
+                      'ul',
+                      { style: { margin: '4px 0 0 18px', padding: 0 } },
+                      requestParams.slice(0, 30).map((param) =>
+                        h(
+                          'li',
+                          { key: `${param.in}:${param.name}` },
+                          h('span', { className: 'qa-mono' }, param.name),
+                          `（${param.in === 'path' ? '路径' : param.in === 'query' ? '查询' : '请求头'}）`,
+                          param.required ? '必填' : '可选',
+                          param.type ? `，类型 ${param.type}` : '',
+                        ),
+                      ),
+                    )
+                  : h('div', { className: 'qa-hint' }, item.source === 'manual' ? '手工接口未登记参数。' : '文档未解析到路径 / 查询 / 请求头参数。'),
+                h('div', { className: 'qa-hint', style: { marginTop: 10 } }, '响应字段'),
+                responseFields.length > 0
+                  ? h('div', { className: 'qa-hint' }, responseFields.slice(0, 40).join('、') + (responseFields.length > 40 ? ' 等' : ''))
+                  : h('div', { className: 'qa-hint' }, '文档未解析到响应字段。'),
+                h('div', { className: 'qa-hint', style: { marginTop: 10 } }, '响应示例'),
+                responseExamples.length > 0
+                  ? responseExamples.map((example, index) =>
+                      h(
+                        'div',
+                        { key: `example-${index}`, style: { marginTop: 6 } },
+                        h('div', { className: 'qa-hint' }, `示例 ${index + 1}`),
+                        h('pre', { className: 'qa-code' }, example),
+                      ),
+                    )
+                  : h('div', { className: 'qa-hint' }, '文档未提供 2xx 响应示例；可切到「调试」查看真实响应。'),
+                h('div', { className: 'qa-hint', style: { marginTop: 10 } }, `当前配置：断言 ${assertions.length} 条，变量提取 ${extracts.length} 条。`),
                 h('div', { className: 'qa-hint' }, '断言与变量提取在上方「请求定义」中配置并保存；运行详情会展示每条断言的预期值与实际值，以及本次提取到的变量。'),
               ),
             ),

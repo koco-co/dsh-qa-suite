@@ -34,6 +34,10 @@ export interface ImportedInterface {
   body?: string
   /** 鉴权请求头（securitySchemes 推导），值使用 {{QA_TOKEN}} 等占位符，不含真实凭据。 */
   headers?: Record<string, string>
+  /** 来源文档信息（导入路由会补充实际文件名）。 */
+  docSource?: { title: string; version?: string; fileName?: string }
+  /** 2xx 响应示例（已脱敏，最多 3 条）。 */
+  responseExamples?: string[]
 }
 
 export interface ImportResult {
@@ -57,6 +61,8 @@ const MAX_DEPTH = 2
 const MAX_BODY_EXAMPLE_DEPTH = 4
 const MAX_BODY_EXAMPLE_PROPS = 30
 const MAX_BODY_LENGTH = 200_000
+const MAX_RESPONSE_EXAMPLES = 3
+const MAX_RESPONSE_EXAMPLE_LENGTH = 2000
 
 /** 示例中命中这些键名时置空，避免把真实口令 / 令牌带入接口定义。 */
 const SENSITIVE_KEYS = new Set([
@@ -341,6 +347,40 @@ function securityAuth(
   return { headers: {}, params: [] }
 }
 
+/** 响应示例：收集 2xx JSON 响应中的 example / examples[0].value / schema 推导示例，并做敏感字段脱敏。 */
+function collectResponseExamples(doc: Record<string, unknown>, op: Record<string, unknown>): string[] {
+  const responses = asRecord(op.responses)
+  const out: string[] = []
+  for (const code of Object.keys(responses).sort()) {
+    if (out.length >= MAX_RESPONSE_EXAMPLES) break
+    if (!/^2\d\d$/.test(code)) continue
+    const response = asRecord(resolveRef(doc, responses[code]))
+    const content = asRecord(response.content)
+    const json = content['application/json'] ?? content['application/*+json']
+    if (json === undefined) continue
+    const holder = asRecord(json)
+    let sample: unknown
+    if (holder.example !== undefined) {
+      sample = holder.example
+    } else {
+      const first = Object.values(asRecord(holder.examples))[0]
+      if (first !== undefined) {
+        const example = asRecord(resolveRef(doc, first))
+        if (example.value !== undefined) sample = example.value
+      }
+    }
+    if (sample === undefined) sample = sampleFromSchema(doc, holder.schema)
+    if (sample === undefined) continue
+    try {
+      const textValue = JSON.stringify(sanitizeSample(sample), null, 2).slice(0, MAX_RESPONSE_EXAMPLE_LENGTH)
+      if (textValue && !out.includes(textValue)) out.push(textValue)
+    } catch {
+      // 忽略无法序列化的示例
+    }
+  }
+  return out
+}
+
 /** 响应字段：优先 2xx，其次 default。 */
 function collectResponseFields(doc: Record<string, unknown>, op: Record<string, unknown>): string[] {
   const responses = asRecord(op.responses)
@@ -365,7 +405,7 @@ function collectResponseFields(doc: Record<string, unknown>, op: Record<string, 
   return []
 }
 
-export function parseOpenApi(content: string): ImportResult {
+export function parseOpenApi(content: string, meta?: { fileName?: string }): ImportResult {
   if (content.length > 1_500_000) throw new Error('OpenAPI 文档超过 1.5MB 上限')
   let doc: Record<string, unknown>
   try {
@@ -403,8 +443,10 @@ export function parseOpenApi(content: string): ImportResult {
         summary: summary.slice(0, 2000),
         params: collectParams(doc, op, path, auth.params),
         responseFields: collectResponseFields(doc, op),
+        responseExamples: collectResponseExamples(doc, op),
         body: bodyExampleOf(doc, op),
         headers: auth.headers,
+        docSource: { title: text(info.title) || 'OpenAPI', version: text(info.version) || undefined, fileName: meta?.fileName || undefined },
       })
     }
     if (Object.keys(item).filter((key) => !METHODS.includes(key as (typeof METHODS)[number])).length > 0) {

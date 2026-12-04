@@ -173,6 +173,13 @@ export const paramSchema = z.object({
   required: z.boolean().optional(),
 })
 
+/** 接口定义的来源文档（OpenAPI / Postman 导入时写入，手工接口为空）。 */
+export const docSourceSchema = z.object({
+  title: z.string().max(200),
+  version: z.string().max(80).optional(),
+  fileName: z.string().max(200).optional(),
+})
+
 export const interfaceSchema = z.object({
   id: z.string().regex(/^API-\d{3,}$/),
   projectId: z.string(),
@@ -190,6 +197,10 @@ export const interfaceSchema = z.object({
   params: z.array(paramSchema).max(100).default([]),
   /** OpenAPI 导入时解析出的响应字段（形如 token、items[].product_id；用于依赖图谱推断）。 */
   responseFields: z.array(z.string().max(160)).max(100).default([]),
+  /** 来源文档信息（OpenAPI / Postman 导入时写入，用于追溯定义出处）。 */
+  docSource: docSourceSchema.nullable().default(null),
+  /** OpenAPI 2xx 响应示例（已脱敏，最多 3 条）。 */
+  responseExamples: z.array(z.string().max(2000)).max(5).default([]),
   source: INTERFACE_SOURCE,
   status: z.enum(['draft', 'confirmed']),
   ...meta,
@@ -715,6 +726,8 @@ export const interfaceCreate = z.object({
   extracts: z.array(extractRuleSchema).max(20).optional(),
   params: z.array(paramSchema).max(100).optional(),
   responseFields: z.array(z.string().max(160)).max(100).optional(),
+  docSource: docSourceSchema.optional(),
+  responseExamples: z.array(z.string().max(2000)).max(5).optional(),
 })
 
 export const interfacePatch = z.object({
@@ -729,6 +742,8 @@ export const interfacePatch = z.object({
   extracts: z.array(extractRuleSchema).max(20).optional(),
   params: z.array(paramSchema).max(100).optional(),
   responseFields: z.array(z.string().max(160)).max(100).optional(),
+  docSource: docSourceSchema.nullable().optional(),
+  responseExamples: z.array(z.string().max(2000)).max(5).optional(),
   status: z.enum(['draft', 'confirmed']).optional(),
 })
 

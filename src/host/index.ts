@@ -2745,7 +2745,7 @@ export function apply(ctx: {
     }
 
     if (method === 'POST' && path === '/qa/api/interfaces/import') {
-      const rawBody = (await readJson(req, 2_000_000)) as { content?: unknown; filePath?: unknown }
+      const rawBody = (await readJson(req, 2_000_000)) as { content?: unknown; filePath?: unknown; fileName?: unknown }
       let rawContent = typeof rawBody.content === 'string' ? rawBody.content : ''
       if (!rawContent && typeof rawBody.filePath === 'string' && rawBody.filePath.trim()) {
         try {
@@ -2756,11 +2756,18 @@ export function apply(ctx: {
       }
       const input = interfaceImport.safeParse({ content: rawContent })
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const rawFileName =
+        typeof rawBody.fileName === 'string' && rawBody.fileName.trim()
+          ? basename(rawBody.fileName.trim())
+          : typeof rawBody.filePath === 'string' && rawBody.filePath.trim()
+            ? basename(rawBody.filePath.trim()).replace(/^\d+-[0-9a-f]+-/, '')
+            : ''
+      const fileName = rawFileName.slice(0, 200)
       let parsed: ReturnType<typeof parseOpenApi>
       try {
         parsed = isPostmanCollection(input.data.content)
-          ? parsePostmanCollection(input.data.content)
-          : parseOpenApi(input.data.content)
+          ? parsePostmanCollection(input.data.content, { fileName })
+          : parseOpenApi(input.data.content, { fileName })
       } catch (error) {
         throw new HttpError(422, error instanceof Error ? error.message : String(error))
       }
@@ -2778,13 +2785,20 @@ export function apply(ctx: {
           const fillResponseFields = duplicate.responseFields.length === 0 && item.responseFields.length > 0
           const fillBody = duplicate.body.trim() === '' && (item.body ?? '').trim() !== ''
           const fillHeaders = Object.keys(duplicate.headers).length === 0 && Object.keys(item.headers ?? {}).length > 0
-          if (fillParams || fillResponseFields || fillBody || fillHeaders) {
+          const fillDocSource = duplicate.docSource === null && item.docSource !== undefined
+          const fillResponseExamples =
+            duplicate.responseExamples.length === 0 && (item.responseExamples ?? []).length > 0
+          if (fillParams || fillResponseFields || fillBody || fillHeaders || fillDocSource || fillResponseExamples) {
             const next: Interface = {
               ...duplicate,
               params: fillParams ? item.params : duplicate.params,
               responseFields: fillResponseFields ? item.responseFields : duplicate.responseFields,
               body: fillBody ? (item.body as string) : duplicate.body,
               headers: fillHeaders ? (item.headers as Record<string, string>) : duplicate.headers,
+              docSource: fillDocSource ? (item.docSource as Interface['docSource']) : duplicate.docSource,
+              responseExamples: fillResponseExamples
+                ? (item.responseExamples as string[])
+                : duplicate.responseExamples,
               updatedAt: nowIso(),
             }
             await interfaces.put(next.id, next)
@@ -2810,6 +2824,8 @@ export function apply(ctx: {
           extracts: [],
           params: item.params,
           responseFields: item.responseFields,
+          docSource: item.docSource ?? null,
+          responseExamples: item.responseExamples ?? [],
           source: 'openapi',
           status: 'draft',
           createdAt: at,
@@ -2851,6 +2867,8 @@ export function apply(ctx: {
         extracts: input.data.extracts ?? [],
         params: input.data.params ?? [],
         responseFields: input.data.responseFields ?? [],
+        docSource: input.data.docSource ?? null,
+        responseExamples: input.data.responseExamples ?? [],
         source: 'manual',
         status: 'draft',
         createdAt: at,

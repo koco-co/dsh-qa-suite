@@ -120,7 +120,7 @@ const collectItems = (
   }
 }
 
-export function parsePostmanCollection(content: string): ImportResult {
+export function parsePostmanCollection(content: string, meta?: { fileName?: string }): ImportResult {
   let doc: Record<string, unknown>
   try {
     doc = asRecord(JSON.parse(content))
@@ -136,8 +136,10 @@ export function parsePostmanCollection(content: string): ImportResult {
   collectItems(items, 'Postman', interfaces)
   if (interfaces.length === 0) throw new Error('Collection 中没有可导入的请求')
   if (interfaces.length > 500) throw new Error('接口数量超过 500，请拆分 Collection 后导入')
+  const title = typeof info.name === 'string' ? info.name : 'Postman Collection'
+  for (const item of interfaces) item.docSource = { title, version: '2.x', fileName: meta?.fileName || undefined }
   return {
-    title: typeof info.name === 'string' ? info.name : 'Postman Collection',
+    title,
     version: '2.x',
     interfaces,
     skipped: 0,

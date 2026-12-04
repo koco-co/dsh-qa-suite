@@ -1297,7 +1297,8 @@ expect(
     postmanImport.body.items[1].params.some((param) => param.name === 'report_id' && param.in === 'path') &&
     postmanImport.body.items[0].headers.Authorization === 'Bearer {{QA_TOKEN}}' &&
     postmanImport.body.items[0].headers['Content-Type'] === 'application/json' &&
-    !JSON.stringify(postmanImport.body).includes('super-secret-token'),
+    !JSON.stringify(postmanImport.body).includes('super-secret-token') &&
+    postmanImport.body.items[0].docSource && postmanImport.body.items[0].docSource.title === 'Postman Demo',
   `Postman 导入失败：${JSON.stringify(postmanImport.body)}`,
 )
 const postmanAgain = await api('/qa/api/interfaces/import', {
@@ -1337,6 +1338,7 @@ const fidelitySpec = {
             description: 'ok',
             content: {
               'application/json': {
+                example: [{ id: 'ord-1', amount: 12.5, token: 'should-be-masked' }],
                 schema: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, amount: { type: 'number' } } } },
               },
             },
@@ -1359,6 +1361,8 @@ expect(pageParam && pageParam.in === 'query' && pageParam.required === false && 
 const productParam = (fidelityApi.params || []).find((item) => item.name === 'productId')
 expect(productParam && productParam.required === true && productParam.type === 'integer', '请求体必填/类型未解析：' + JSON.stringify(fidelityApi.params))
 expect(fidelityApi.responseFields.includes('id') && fidelityApi.responseFields.includes('amount'), '顶层数组响应字段未展开：' + JSON.stringify(fidelityApi.responseFields))
+expect(fidelityApi.docSource && fidelityApi.docSource.title === '保真度验证', '导入未写入来源文档：' + JSON.stringify(fidelityApi.docSource))
+expect(Array.isArray(fidelityApi.responseExamples) && fidelityApi.responseExamples.length === 1 && fidelityApi.responseExamples[0].includes('ord-1') && !fidelityApi.responseExamples[0].includes('should-be-masked'), '响应示例未收集或未脱敏：' + JSON.stringify(fidelityApi.responseExamples))
 const toolImport = await registeredTools.get('qa_import_interfaces').execute(
   { content: JSON.stringify({ openapi: '3.0.0', info: { title: 'tool', version: '1' }, paths: { '/api/tool-imported': { get: { summary: '工具导入' } } } }) },
   undefined,
