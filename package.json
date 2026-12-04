@@ -13,6 +13,7 @@
     "test:smoke": "node scripts/smoke-client.mjs",
     "target": "node examples/target/server.mjs",
     "test:web": "node scripts/smoke-web.mjs",
+    "audit:narrow": "node scripts/narrow-audit.mjs",
     "demo:db": "node scripts/make-demo-db.mjs"
   },
   "main": "./dist/host/index.js",
