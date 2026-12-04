@@ -128,7 +128,31 @@ pnpm audit:narrow   # 默认连接 http://127.0.0.1:7801
 `.github/workflows/narrow-audit.yml` 已接入窄屏巡检：需要一台安装 DSH 并登记为 self-hosted runner（标签 `dsh-qa`）的机器，工作流会自动 `pnpm build`、启动 `dsh qa-audit --port 7801`、按视口跑完全部页面并上传报告与截图（保留 7 天）。
 
 - 手动触发：Actions → Narrow Screen Audit → Run workflow，可自定义视口宽度（默认 `1440,1024,900` 快速档）。
-- 拉取请求：默认跳过，仓库变量 `QA_NARROW_AUDIT=true` 时对改动 `src/client/**` 的 PR 强制执行，避免未配置 runner 的仓库出现红叉。
+- 拉取请求：仓库变量 `QA_NARROW_AUDIT=true` 时对改动 `src/client/**` 的 PR 强制跑三档；未开启变量时给 PR 打 `narrow-audit` 标签同样会触发（按需门禁，避免未配置 runner 的仓库出现红叉）。
+- 定时巡检：每天 03:00（Asia/Taipei）全量 9 档跑完全部页面；`main` 上改动样式 / 表格组件 / 巡检脚本时也会自动触发。
 - 本地等价命令：`pnpm audit:narrow:fast`（三档视口，约 1 分钟）。
+
+接入为 PR 必过检查（需要仓库管理员，两步）：
+
+1. 在巡检机器上登记 self-hosted runner（标签 `dsh-qa`），仓库需已安装 DSH 并 `pnpm install` 过：
+
+   ```bash
+   gh api --method POST repos/koco-co/dsh-qa-suite/actions/runners/registration-token --jq .token
+   # 用上一步 token 配置 runner（URL 与 token 由 GitHub 页面「Settings → Actions → Runners → New self-hosted runner」给出）
+   ```
+
+2. 登记 runner 后把巡检设为必过检查：
+
+   ```bash
+   gh variable set QA_NARROW_AUDIT --body true
+   gh api --method PUT repos/koco-co/dsh-qa-suite/branches/main/protection      --input - <<'JSON'
+   { "required_status_checks": { "strict": false, "contexts": ["窄屏巡检"] },
+     "enforce_admins": false,
+     "required_pull_request_reviews": null,
+     "restrictions": null }
+   JSON
+   ```
+
+未配置 runner 前请勿开启上述变量，否则 PR 检查会长时间排队。
 
 脚本具备中途韧性：并行开发时客户端 bundle 可能被重新构建（页面会在下次请求时换新 rev 并重载），检测到面板丢失、bundle rev 变化或导航失联时，会自动重建页面上下文并重试当前页面，同时把资源加载类控制台噪声（404、`ERR_INCOMPLETE_CHUNKED_ENCODING` 等）与真正的脚本/页面报错分开统计，避免并行构建造成假失败。

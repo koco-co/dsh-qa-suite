@@ -5,7 +5,8 @@ name: Narrow Screen Audit
 # 该工作流需要一台已安装 DSH 并登记为 self-hosted runner（标签 dsh-qa）的机器，
 # 因为在 GitHub 托管 runner 上无法启动 `dsh qa-audit` 宿主。
 # - 手动触发：Actions → Narrow Screen Audit → Run workflow（可自定义视口宽度）。
-# - 拉取请求：仅当仓库变量 QA_NARROW_AUDIT 设为 true 时执行，避免未配置 runner 的仓库红叉。
+# - 拉取请求：仓库变量 QA_NARROW_AUDIT=true，或 PR 打上 narrow-audit 标签时执行快速档。
+# - 定时巡检：每天 03:00（Asia/Taipei）全量 9 档，覆盖所有页面。
 # - 日常本地自检：pnpm audit:narrow:fast（1440/1024/900 三档，约 1 分钟）。
 
 on:
@@ -16,9 +17,20 @@ on:
         required: false
         default: '1440,1024,900'
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'src/client/**'
       - 'src/client/styles.ts'
+      - 'scripts/narrow-audit.mjs'
+      - '.github/workflows/narrow-audit.yml'
+  schedule:
+    # 每日 19:00 UTC = 次日 03:00 Asia/Taipei，避开工作时间；全量视口兜底巡检。
+    - cron: '0 19 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'src/client/styles.ts'
+      - 'src/client/table.ts'
       - 'scripts/narrow-audit.mjs'
       - '.github/workflows/narrow-audit.yml'
 
@@ -32,7 +44,12 @@ concurrency:
 jobs:
   audit:
     name: 窄屏巡检
-    if: github.event_name == 'workflow_dispatch' || vars.QA_NARROW_AUDIT == 'true'
+    if: |
+      github.event_name == 'workflow_dispatch'
+      || github.event_name == 'schedule'
+      || github.event_name == 'push'
+      || vars.QA_NARROW_AUDIT == 'true'
+      || contains(github.event.pull_request.labels.*.name, 'narrow-audit')
     runs-on: [self-hosted, dsh-qa]
     timeout-minutes: 30
     steps:
@@ -62,7 +79,8 @@ jobs:
 
       - name: Audit narrow layouts
         env:
-          WIDTHS: ${{ github.event.inputs.widths || '1440,1024,900' }}
+          # 定时/推送触发跑全量九档；其余（手动默认值、PR 快速档）按输入或三档执行。
+          WIDTHS: ${{ github.event_name == 'schedule' && '1440,1280,1152,1024,960,900,860,820,768' || github.event.inputs.widths || '1440,1024,900' }}
         run: |
           node scripts/narrow-audit.mjs \
             --widths "$WIDTHS" \
@@ -73,7 +91,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: narrow-audit-report
+          name: narrow-audit-report-${{ github.run_id }}
           path: |
             /tmp/qa-audit/narrow/ci-report.json
             /tmp/qa-audit/narrow/ci-shots
