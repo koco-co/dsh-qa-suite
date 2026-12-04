@@ -1300,6 +1300,7 @@ export function createScenarioModule(kit: ClientKit) {
     const fixtures = useLoad<{ items: FixtureItem[] }>(() => call('/qa/api/fixtures'), [])
     const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
     const runs = useLoad<{ items: ScenarioRunRecord[] }>(() => call('/qa/api/runs?kind=scenario&limit=100'), [])
+    const cases = useLoad<{ items: Array<Record<string, any>> }>(() => call('/qa/api/cases'), [])
     const [editor, setEditor] = useState<{ mode: 'create' } | { mode: 'edit'; id: string } | null>(null)
     const [executeTarget, setExecuteTarget] = useState<ScenarioRecord | null>(null)
     const [resultTarget, setResultTarget] = useState<ScenarioRecord | null>(null)
@@ -1311,6 +1312,14 @@ export function createScenarioModule(kit: ClientKit) {
     /** 后台执行：本页会话内启动的 run 即时列表；服务端 active 运行在下方合并展示。 */
     const [bgRuns, setBgRuns] = useState<Record<string, ScenarioRunRecord>>({})
     const [bgNotice, setBgNotice] = useState<string | null>(null)
+    /** 用例库：搜索、来源/类型/验证状态筛选与详情。 */
+    const [caseQuery, setCaseQuery] = useState('')
+    const [caseSource, setCaseSource] = useState<'all' | 'scenario' | 'interface' | 'manual'>('all')
+    const [caseKind, setCaseKind] = useState<'all' | 'api' | 'web' | 'manual'>('all')
+    const [caseVerify, setCaseVerify] = useState<'all' | 'verified' | 'pending' | 'disabled'>('all')
+    const [caseDetailId, setCaseDetailId] = useState<string | null>(null)
+    const [caseBusy, setCaseBusy] = useState(false)
+    const [caseError, setCaseError] = useState<string | null>(null)
 
     const items = list.data?.items ?? []
     const apiMap = new Map<string, ApiItem>((interfaces.data?.items ?? []).map((item) => [item.id, item]))
@@ -1375,6 +1384,59 @@ export function createScenarioModule(kit: ClientKit) {
       list.reload()
       runs.reload()
     }
+    const caseItems = cases.data?.items ?? []
+    const caseKeyword = caseQuery.trim().toLowerCase()
+    const filteredCases = caseItems.filter((item) => {
+      if (caseSource === 'scenario' && !item.scenarioId) return false
+      if (caseSource === 'interface' && !item.interfaceId) return false
+      if (caseSource === 'manual' && (item.scenarioId || item.interfaceId)) return false
+      if (caseKind !== 'all' && item.kind !== caseKind) return false
+      if (caseVerify === 'verified' && item.review !== 'passed') return false
+      if (caseVerify === 'pending' && (item.status === 'deprecated' || item.review === 'passed')) return false
+      if (caseVerify === 'disabled' && item.status !== 'deprecated') return false
+      if (caseKeyword) {
+        const hay = `${item.id} ${item.title} ${(item.steps ?? []).join(' ')}`.toLowerCase()
+        if (!hay.includes(caseKeyword)) return false
+      }
+      return true
+    })
+    const caseSourceLabel = (item: Record<string, any>): string =>
+      item.scenarioId ? `场景用例 · ${item.scenarioId}` : item.interfaceId ? `接口用例 · ${item.interfaceId}` : '手工用例'
+    const caseVerifyLabel = (item: Record<string, any>): string => {
+      if (item.status === 'deprecated') return '已停用'
+      if (item.review === 'passed') return '已验证'
+      if (item.review === 'rejected') return '评审不通过'
+      return '待验证'
+    }
+    const caseStatusLabel = (item: Record<string, any>): string =>
+      item.status === 'confirmed' ? '启用' : item.status === 'deprecated' ? '已停用' : '草稿'
+    const patchCase = async (id: string, body: Record<string, unknown>, message = '用例状态已更新'): Promise<void> => {
+      setCaseBusy(true)
+      setCaseError(null)
+      try {
+        await call(`/qa/api/cases/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) })
+        setBgNotice(message)
+        cases.reload()
+      } catch (err) {
+        setCaseError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setCaseBusy(false)
+      }
+    }
+    const removeCase = async (item: Record<string, any>): Promise<void> => {
+      setCaseBusy(true)
+      setCaseError(null)
+      try {
+        await call(`/qa/api/cases/${encodeURIComponent(item.id)}`, { method: 'DELETE' })
+        if (caseDetailId === item.id) setCaseDetailId(null)
+        cases.reload()
+      } catch (err) {
+        setCaseError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setCaseBusy(false)
+      }
+    }
+    const caseDetail = caseDetailId ? caseItems.find((item) => item.id === caseDetailId) ?? null : null
     const confirmScenario = async (scenario: ScenarioRecord): Promise<void> => {
       setError(null)
       try {
@@ -1388,7 +1450,139 @@ export function createScenarioModule(kit: ClientKit) {
     return h(
       'div',
       { className: 'qa-stack' },
-      h(ErrorBanner, { error: list.error ?? runs.error ?? envs.error ?? interfaces.error ?? error ?? null }),
+      h(ErrorBanner, { error: list.error ?? runs.error ?? cases.error ?? envs.error ?? interfaces.error ?? caseError ?? error ?? null }),
+      h(
+        'div',
+        { className: 'qa-panel' },
+        h(
+          'div',
+          { className: 'qa-panel-head', style: { flexWrap: 'wrap', gap: 10 } },
+          h(
+            'div',
+            null,
+            h('h3', null, `用例库（${filteredCases.length}${filteredCases.length !== caseItems.length ? ` / ${caseItems.length}` : ''}）`),
+            h('div', { className: 'qa-hint', style: { marginTop: 2 } }, '统一查看单接口用例、场景用例与手工用例；支持搜索、来源/类型/验证状态筛选与评审。'),
+          ),
+          h(
+            'div',
+            { className: 'qa-row', style: { gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
+            h(
+              QaSelect,
+              { className: 'qa-select', value: caseSource, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setCaseSource(event.target.value as 'all' | 'scenario' | 'interface' | 'manual'), 'aria-label': '按用例来源筛选' },
+              h('option', { value: 'all' }, '全部来源'),
+              h('option', { value: 'scenario' }, '场景用例'),
+              h('option', { value: 'interface' }, '接口用例'),
+              h('option', { value: 'manual' }, '手工用例'),
+            ),
+            h(
+              QaSelect,
+              { className: 'qa-select', value: caseKind, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setCaseKind(event.target.value as 'all' | 'api' | 'web' | 'manual'), 'aria-label': '按用例类型筛选' },
+              h('option', { value: 'all' }, '全部用例类型'),
+              h('option', { value: 'api' }, '接口用例'),
+              h('option', { value: 'web' }, 'Web 用例'),
+              h('option', { value: 'manual' }, '手工用例'),
+            ),
+            h(
+              QaSelect,
+              { className: 'qa-select', value: caseVerify, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setCaseVerify(event.target.value as 'all' | 'verified' | 'pending' | 'disabled'), 'aria-label': '按验证状态筛选' },
+              h('option', { value: 'all' }, '全部验证状态'),
+              h('option', { value: 'verified' }, '已验证'),
+              h('option', { value: 'pending' }, '待验证'),
+              h('option', { value: 'disabled' }, '已停用'),
+            ),
+            h('button', { className: 'qa-btn', onClick: () => { setCaseQuery(''); setCaseSource('all'); setCaseKind('all'); setCaseVerify('all') } }, '清空筛选'),
+            h('button', { className: 'qa-btn', onClick: () => cases.reload() }, '刷新'),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'qa-row', style: { marginBottom: 8 } },
+          h('input', {
+            className: 'qa-input',
+            style: { maxWidth: 360 },
+            value: caseQuery,
+            onChange: (event: React.ChangeEvent<HTMLInputElement>) => setCaseQuery(event.target.value),
+            placeholder: '搜索用例名称、编号或步骤…',
+            'aria-label': '搜索测试用例',
+          }),
+        ),
+        cases.loading && caseItems.length === 0
+          ? h(Empty, { text: '加载中…' })
+          : caseItems.length === 0
+            ? h(Empty, { text: '还没有测试用例', hint: '可通过接口详情「生成用例」或节点流「按场景生成用例」生成草稿，生成后会统一出现在这里。' })
+            : filteredCases.length === 0
+              ? h(Empty, { text: '没有匹配的用例，试试调整搜索关键字或筛选条件。' })
+              : h(
+                  React.Fragment,
+                  null,
+                  h(
+                    'div',
+                    { className: 'qa-table-scroll' },
+                    h(
+                      'table',
+                      { className: 'qa-table' },
+                      h('thead', null, h('tr', null, ['用例名称', '用例类型', '来源', '步骤数', '验证状态', '启用状态', '更新时间', '操作'].map((label) => h('th', { key: label }, label)))),
+                      h(
+                        'tbody',
+                        null,
+                        filteredCases.map((item) =>
+                          h(
+                            'tr',
+                            { key: item.id },
+                            h(
+                              'td',
+                              { className: 'qa-col-title' },
+                              h('div', { style: { fontWeight: 500 } }, item.title),
+                              h('div', { className: 'qa-hint qa-mono' }, item.id),
+                            ),
+                            h('td', null, item.kind === 'api' ? '接口用例' : item.kind === 'web' ? 'Web 用例' : '手工用例'),
+                            h('td', { className: 'qa-hint qa-nowrap' }, caseSourceLabel(item)),
+                            h('td', { className: 'qa-mono qa-nowrap' }, String((item.steps ?? []).length)),
+                            h('td', { className: 'qa-nowrap' }, caseVerifyLabel(item)),
+                            h('td', { className: 'qa-nowrap' }, caseStatusLabel(item)),
+                            h('td', { className: 'qa-hint qa-nowrap' }, nowText(item.updatedAt)),
+                            h(
+                              'td',
+                              { className: 'qa-table-actions', style: { flexWrap: 'wrap' } },
+                              h('button', { className: 'qa-btn', onClick: () => setCaseDetailId(item.id) }, '查看'),
+                              item.status === 'draft'
+                                ? h('button', { className: 'qa-btn', disabled: caseBusy, onClick: () => { void patchCase(item.id, { status: 'confirmed' }) } }, '确认')
+                                : item.status === 'confirmed'
+                                  ? h('button', { className: 'qa-btn', disabled: caseBusy, onClick: () => { void patchCase(item.id, { status: 'deprecated' }, '用例已停用') } }, '停用')
+                                  : null,
+                              item.review !== 'passed' ? h('button', { className: 'qa-btn', disabled: caseBusy, onClick: () => { void patchCase(item.id, { review: 'passed' }, '评审已通过') } }, '评审通过') : null,
+                              h('button', { className: 'qa-btn qa-btn-danger', disabled: caseBusy, onClick: () => { void removeCase(item) } }, '删除'),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  h('div', { className: 'qa-hint', style: { marginTop: 6 } }, `共 ${filteredCases.length} 条，可横向滚动查看`),
+                ),
+      ),
+      caseDetail
+        ? h(
+            Drawer,
+            { title: caseDetail.title, subtitle: `${caseDetail.id} · ${caseVerifyLabel(caseDetail)} · ${caseStatusLabel(caseDetail)}`, wide: true, onClose: () => setCaseDetailId(null) },
+            h(
+              'dl',
+              { className: 'qa-kv' },
+              h(Kv, { label: '来源' }, caseSourceLabel(caseDetail)),
+              h(Kv, { label: '类型' }, caseDetail.kind === 'api' ? '接口用例' : caseDetail.kind === 'web' ? 'Web 用例' : '手工用例'),
+              h(Kv, { label: '优先级' }, caseDetail.priority ?? '—'),
+              h(Kv, { label: '更新时间' }, nowText(caseDetail.updatedAt)),
+              h(Kv, { label: '步骤' }, (caseDetail.steps ?? []).length > 0 ? h('ol', { className: 'qa-defect-steps' }, (caseDetail.steps ?? []).map((step: string, index: number) => h('li', { key: index }, step))) : '暂无步骤'),
+            ),
+            h(
+              'div',
+              { className: 'qa-form-actions' },
+              caseDetail.status === 'draft' ? h('button', { className: 'qa-btn qa-btn-primary', disabled: caseBusy, onClick: () => { void patchCase(caseDetail.id, { status: 'confirmed' }) } }, '确认启用') : null,
+              caseDetail.review !== 'passed' ? h('button', { className: 'qa-btn', disabled: caseBusy, onClick: () => { void patchCase(caseDetail.id, { review: 'passed' }, '评审已通过') } }, '评审通过') : null,
+              h('button', { className: 'qa-btn', onClick: () => setCaseDetailId(null) }, '关闭'),
+            ),
+          )
+        : null,
       generateOpen && generateTargetId
         ? h(GenerateCasesDrawer, {
             target: 'scenario',
