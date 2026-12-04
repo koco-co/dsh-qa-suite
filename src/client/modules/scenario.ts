@@ -1428,23 +1428,44 @@ export function createScenarioModule(kit: ClientKit) {
     }
     const batchPatchCases = async (body: Record<string, unknown>, message: string): Promise<void> => {
       if (caseSelected.length === 0) return
+      const targets = [...caseSelected]
       setCaseBusy(true)
       setCaseError(null)
       try {
-        await Promise.all(
-          caseSelected.map((id) => call(`/qa/api/cases/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) })),
+        const results = await Promise.allSettled(
+          targets.map((id) => call(`/qa/api/cases/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) })),
         )
-        setBgNotice(`${message}（${caseSelected.length} 条）`)
-        setCaseSelected([])
+        const failedIds = targets.filter((_, index) => results[index]?.status === 'rejected')
+        const succeeded = targets.length - failedIds.length
+        setCaseSelected(failedIds)
         cases.reload()
-      } catch (err) {
-        setCaseError(err instanceof Error ? err.message : String(err))
+        if (succeeded > 0) {
+          setBgNotice(`${message}（成功 ${succeeded} 条${failedIds.length > 0 ? `，失败 ${failedIds.length} 条` : ''}）`)
+        }
+        if (failedIds.length > 0) {
+          const reason = results.find((result) => result.status === 'rejected')
+          const detail = reason && reason.status === 'rejected' ? reason.reason : '未知错误'
+          setCaseError(`${failedIds.length} 条用例更新失败：${detail instanceof Error ? detail.message : String(detail)}`)
+        }
       } finally {
         setCaseBusy(false)
       }
     }
-    const exportCases = (): void => {
-      const rows = caseSelected.length > 0 ? caseItems.filter((item) => caseSelectedSet.has(String(item.id))) : filteredCases
+    const caseExportRows = (selectedOnly: boolean): Array<Record<string, any>> =>
+      selectedOnly ? caseItems.filter((item) => caseSelectedSet.has(String(item.id))) : filteredCases
+    const caseExportRecord = (item: Record<string, any>): Record<string, unknown> => ({
+      id: item.id,
+      title: item.title,
+      kind: item.kind === 'api' ? '接口用例' : item.kind === 'web' ? 'Web 用例' : '手工用例',
+      source: caseSourceLabel(item),
+      priority: item.priority ?? '',
+      verify: caseVerifyLabel(item),
+      status: caseStatusLabel(item),
+      steps: item.steps ?? [],
+      updatedAt: nowText(item.updatedAt),
+    })
+    const exportCasesCsv = (selectedOnly: boolean): void => {
+      const rows = caseExportRows(selectedOnly)
       const escape = (value: unknown): string => `"${String(value ?? '').replace(/"/g, '""')}"`
       const header = ['用例编号', '用例标题', '用例类型', '来源', '优先级', '验证状态', '启用状态', '步骤数', '更新时间', '步骤']
       const lines = rows.map((item) => [
@@ -1461,7 +1482,16 @@ export function createScenarioModule(kit: ClientKit) {
       ].map(escape).join(','))
       const content = `\ufeff${[header.map(escape).join(','), ...lines].join('\r\n')}\r\n`
       downloadFile(`测试用例-${new Date().toISOString().slice(0, 10)}.csv`, content, 'text/csv;charset=utf-8')
-      setBgNotice(`已导出 ${rows.length} 条用例`)
+      setBgNotice(`已导出 ${rows.length} 条用例（CSV）`)
+    }
+    const exportCasesJson = (): void => {
+      const rows = caseExportRows(false).map(caseExportRecord)
+      downloadFile(
+        `测试用例-${new Date().toISOString().slice(0, 10)}.json`,
+        JSON.stringify({ exportedAt: new Date().toISOString(), count: rows.length, items: rows }, null, 2),
+        'application/json;charset=utf-8',
+      )
+      setBgNotice(`已导出 ${rows.length} 条用例（JSON）`)
     }
     const patchCase = async (id: string, body: Record<string, unknown>, message = '用例状态已更新'): Promise<void> => {
       setCaseBusy(true)
@@ -1567,7 +1597,9 @@ export function createScenarioModule(kit: ClientKit) {
           h('span', { className: 'qa-hint' }, `已选 ${caseSelected.length} 条`),
           h('button', { className: 'qa-btn', type: 'button', disabled: caseBusy || caseSelected.length === 0, onClick: () => { void batchPatchCases({ status: 'confirmed' }, '已批量确认') } }, '批量确认'),
           h('button', { className: 'qa-btn', type: 'button', disabled: caseBusy || caseSelected.length === 0, onClick: () => { void batchPatchCases({ review: 'passed' }, '已批量评审通过') } }, '批量评审通过'),
-          h('button', { className: 'qa-btn', type: 'button', disabled: caseBusy || filteredCases.length === 0, onClick: exportCases }, caseSelected.length > 0 ? `导出选中 ${caseSelected.length} 条` : '导出当前筛选'),
+          h('button', { className: 'qa-btn', type: 'button', disabled: caseBusy || caseSelected.length === 0, onClick: () => exportCasesCsv(true) }, `仅导出选中 ${caseSelected.length} 条`),
+          h('button', { className: 'qa-btn', type: 'button', disabled: caseBusy || filteredCases.length === 0, onClick: () => exportCasesCsv(false) }, '导出当前筛选 CSV'),
+          h('button', { className: 'qa-btn', type: 'button', disabled: caseBusy || filteredCases.length === 0, onClick: exportCasesJson }, '导出当前筛选 JSON'),
           caseSelected.length > 0 ? h('button', { className: 'qa-btn', type: 'button', disabled: caseBusy, onClick: () => setCaseSelected([]) }, '清空选择') : null,
         ),
         cases.loading && caseItems.length === 0
