@@ -244,14 +244,50 @@ export function createDataSection(kit: ClientKit) {
 
 
   function SourcePage(): JSX.Element {
-    const overview = useLoad<{ branch: string; repo: string; status: string[]; commits: GitCommitItem[] }>(() => call('/qa/api/source/overview'), [])
+    const overview = useLoad<{ branch: string; repo: string; status: string[]; commits: GitCommitItem[]; sourceDir?: string; baseline?: string; baselineAt?: string; range?: string }>(() => call('/qa/api/source/overview'), [])
     const commits = overview.data?.commits ?? []
+    const [dirDraft, setDirDraft] = useState('')
+    const [configBusy, setConfigBusy] = useState(false)
+    const [configMsg, setConfigMsg] = useState<string | null>(null)
+    const [configError, setConfigError] = useState<string | null>(null)
+    /** 源码目录可能来自工作区路径；加载完成后仅在没有编辑草稿时同步，避免覆盖用户输入。 */
+    React.useEffect(() => {
+      if (overview.data?.sourceDir) setDirDraft(overview.data.sourceDir)
+    }, [overview.data?.sourceDir])
+    const saveDir = async (): Promise<void> => {
+      setConfigBusy(true)
+      setConfigError(null)
+      setConfigMsg(null)
+      try {
+        const data = (await call('/qa/api/source/config', { method: 'PATCH', body: JSON.stringify({ sourceDir: dirDraft.trim() }) })) as { sourceDir?: string }
+        setConfigMsg('源码目录已保存：' + (data.sourceDir ?? dirDraft.trim()) + '；后续变更影响按该仓库分析。')
+        overview.reload()
+      } catch (error) {
+        setConfigError(error instanceof Error ? error.message : String(error))
+      } finally {
+        setConfigBusy(false)
+      }
+    }
+    const saveBaseline = async (): Promise<void> => {
+      setConfigBusy(true)
+      setConfigError(null)
+      setConfigMsg(null)
+      try {
+        const data = (await call('/qa/api/source/baseline', { method: 'POST' })) as { baseline?: string; baselineAt?: string }
+        setConfigMsg('已保存当前版本作为分析基线：' + (data.baseline ?? '') + '；之后的分析会比较「基线..HEAD」。')
+        overview.reload()
+      } catch (error) {
+        setConfigError(error instanceof Error ? error.message : String(error))
+      } finally {
+        setConfigBusy(false)
+      }
+    }
     return h(
       'div',
       { className: 'qa-stack' },
       h(ErrorBanner, { error: overview.error }),
       h(QaQuickLinks, {
-        hint: '源码页只读：分析版本影响或从业务视角梳理模块请到「变更影响」「业务分析」。',
+        hint: '源码与版本页负责登记分析目录与基线；具体业务影响分析请到「变更影响」「业务分析」。',
         links: [
           { label: '去变更影响', moduleId: 'testsuite', pageId: 'change-impact' },
           { label: '去业务分析', moduleId: 'testsuite', pageId: 'business-analysis' },
@@ -261,12 +297,38 @@ export function createDataSection(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-panel' },
-        h('div', { className: 'qa-panel-head' }, h('h3', null, '源码与版本'), h('span', { className: 'qa-hint' }, '只读读取本插件仓库的 Git 信息（不解析外部被测仓库）')),
+        h('div', { className: 'qa-panel-head' }, h('h3', null, '源码与版本'), h('span', { className: 'qa-hint' }, '登记被测仓库目录并设置分析基线；留空时使用当前测试工作区路径')),
+        h(
+          'div',
+          { className: 'qa-stack', style: { padding: '0 16px 14px' } },
+          h(
+            'label',
+            { className: 'qa-field' },
+            h('span', null, '源码目录'),
+            h('input', {
+              className: 'qa-input qa-mono',
+              value: dirDraft,
+              placeholder: '源码目录（留空则使用当前测试工作区路径）',
+              onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDirDraft(event.target.value),
+              'aria-label': '源码目录',
+            }),
+            h('span', { className: 'qa-hint' }, '例如 ~/Projects/testing/crapi-e2e；必须是 Git 仓库，保存时会校验。'),
+          ),
+          h('div', { className: 'qa-row', style: { gap: 8, flexWrap: 'wrap' } },
+            h('button', { className: 'qa-btn', disabled: configBusy, onClick: () => { void saveDir() } }, configBusy ? '保存中…' : '保存目录'),
+            h('button', { className: 'qa-btn', disabled: configBusy, onClick: () => { void saveBaseline() } }, configBusy ? '保存中…' : '保存当前版本'),
+            h('span', { className: 'qa-hint' }, '「保存当前版本」把当前 HEAD 记为基线，后续只分析新增提交。'),
+          ),
+          configMsg ? h('div', { className: 'qa-success' }, configMsg) : null,
+          configError ? h('div', { className: 'qa-error' }, configError) : null,
+        ),
         overview.data
           ? h(
               'div',
-              { className: 'qa-stack' },
-              h('div', { className: 'qa-hint', title: overview.data.repo }, `仓库：${shortRepoPath(overview.data.repo)}`),
+              { className: 'qa-stack', style: { padding: '0 16px 16px' } },
+              h('div', { className: 'qa-hint', title: overview.data.sourceDir ?? overview.data.repo }, `分析目录：${overview.data.sourceDir ?? shortRepoPath(overview.data.repo)}`),
+              overview.data.baseline ? h('div', { className: 'qa-hint' }, `分析基线：${overview.data.baseline}${overview.data.baselineAt ? `（${overview.data.baselineAt} 保存）` : ''}`) : h('div', { className: 'qa-hint' }, '分析基线：未设置（默认分析最近一次提交）'),
+              overview.data.range ? h('div', { className: 'qa-hint' }, `分析范围：${overview.data.range}`) : null,
               h('div', { className: 'qa-hint' }, `分支：${overview.data.branch}`),
               h('div', { className: 'qa-hint' }, `工作区变更：${overview.data.status.length} 个文件`),
               overview.data.status.length > 0 ? h('pre', { className: 'qa-mono qa-doc-editor' }, overview.data.status.slice(0, 12).join('\n')) : null,
@@ -278,7 +340,7 @@ export function createDataSection(kit: ClientKit) {
                 h('tbody', null, commits.map((commit) => h('tr', { key: commit.hash }, h('td', { className: 'qa-mono' }, commit.hash), h('td', null, commit.date), h('td', null, commit.author), h('td', null, commit.subject)))),
               ),
             )
-          : h('div', { className: 'qa-hint' }, '加载中…'),
+          : h('div', { className: 'qa-hint', style: { padding: '0 16px 16px' } }, '加载中…'),
       ),
       h('div', { className: 'qa-analysis-muted' }, '需要基于提交 diff 做变更影响分析？到「变更影响」页发起 AI 分析。'),
     )

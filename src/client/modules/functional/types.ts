@@ -54,6 +54,10 @@ export interface SourceOverviewItem {
   branch: string
   status: string[]
   commits: GitCommitItem[]
+  sourceDir?: string
+  baseline?: string
+  baselineAt?: string
+  range?: string
 }
 
 

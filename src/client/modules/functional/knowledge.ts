@@ -15,6 +15,7 @@ export function createKnowledgeSection(kit: ClientKit) {
     useState,
     call,
     useLoad,
+    useEffect,
     startTestModeAiTask,
     nowText,
     shortRepoPath,
@@ -423,6 +424,38 @@ export function createKnowledgeSection(kit: ClientKit) {
     const [busy, setBusy] = useState(false)
     const [analysis, setAnalysis] = useState<SourceAnalyzeResult | null>(null)
     const [error, setError] = useState<string | null>(null)
+    const [dirDraft, setDirDraft] = useState('')
+    const [configBusy, setConfigBusy] = useState(false)
+    const [configMsg, setConfigMsg] = useState('')
+    useEffect(() => {
+      if (source.data?.sourceDir) setDirDraft(source.data.sourceDir)
+    }, [source.data?.sourceDir])
+    const saveSourceDir = async (): Promise<void> => {
+      setConfigBusy(true)
+      setConfigMsg('')
+      try {
+        const data = (await call('/qa/api/source/config', { method: 'PATCH', body: JSON.stringify({ sourceDir: dirDraft.trim() }) })) as { sourceDir?: string }
+        setConfigMsg('源码目录已保存：' + (data.sourceDir ?? dirDraft.trim()))
+        source.reload()
+      } catch (err) {
+        setConfigMsg(err instanceof Error ? err.message : String(err))
+      } finally {
+        setConfigBusy(false)
+      }
+    }
+    const saveBaseline = async (): Promise<void> => {
+      setConfigBusy(true)
+      setConfigMsg('')
+      try {
+        const data = (await call('/qa/api/source/baseline', { method: 'POST' })) as { baseline?: string }
+        setConfigMsg('已保存当前版本作为分析基线：' + (data.baseline ?? ''))
+        source.reload()
+      } catch (err) {
+        setConfigMsg(err instanceof Error ? err.message : String(err))
+      } finally {
+        setConfigBusy(false)
+      }
+    }
     const analyze = async (): Promise<void> => {
       setBusy(true)
       setError(null)
@@ -437,7 +470,7 @@ export function createKnowledgeSection(kit: ClientKit) {
     }
     const commits = source.data?.commits ?? []
     const moduleItems = modules.data?.items ?? []
-    const analysisText = analysis ? [analysis.summary].concat(analysis.risks, analysis.testSuggestions).join(' ') : ''
+    const analysisText = analysis ? [analysis.summary].concat(analysis.risks, analysis.testSuggestions, hint.trim() ? [hint.trim()] : []).join(' ') : ''
     const affected = analysis ? moduleItems.filter((mod) => analysisText.indexOf(mod.name) >= 0 || analysisText.indexOf(mod.id) >= 0) : []
     const latest = commits[0] ?? null
     return h(
@@ -448,6 +481,18 @@ export function createKnowledgeSection(kit: ClientKit) {
         'div',
         { className: 'qa-panel' },
         h('div', { className: 'qa-panel-head' }, h('h3', null, '版本信息'), h('button', { className: 'qa-btn', disabled: source.loading, onClick: () => source.reload() }, source.loading ? '刷新中…' : '刷新')),
+        h('div', { className: 'qa-row', style: { gap: 8, alignItems: 'center', paddingBottom: 10 } },
+          h('input', {
+            className: 'qa-input',
+            style: { flex: '1 1 320px' },
+            value: dirDraft,
+            placeholder: '源码目录（留空则使用当前测试工作区路径）',
+            onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDirDraft(event.target.value),
+          }),
+          h('button', { className: 'qa-btn', disabled: configBusy, onClick: () => { void saveSourceDir() } }, configBusy ? '保存中…' : '保存目录'),
+          h('button', { className: 'qa-btn', disabled: configBusy, onClick: () => { void saveBaseline() } }, configBusy ? '保存中…' : '保存当前版本'),
+        ),
+        configMsg ? h('div', { className: 'qa-hint' }, configMsg) : null,
         source.data
           ? h(
               'div',
@@ -474,7 +519,7 @@ export function createKnowledgeSection(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-panel' },
-        h('div', { className: 'qa-panel-head' }, h('h3', null, 'AI 变更影响分析'), h('span', { className: 'qa-hint' }, '基于最近一次提交的 diff 只读分析，不写数据')),
+        h('div', { className: 'qa-panel-head' }, h('h3', null, 'AI 变更影响分析'), h('span', { className: 'qa-hint' }, source.data?.baseline ? '基于基线 ' + source.data.baseline.slice(0, 8) + '..HEAD 的差异只读分析，不写数据' : '尚未保存版本基线，默认分析最近一次提交')),
         h(
           'div',
           { className: 'qa-row', style: { alignItems: 'flex-end', paddingBottom: 10 } },
