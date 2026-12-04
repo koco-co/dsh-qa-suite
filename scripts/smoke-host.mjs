@@ -112,6 +112,13 @@ const ctx = {
       return presetRoster
     },
   },
+  // 仅用于回归：会话 cwd 经 DSH 工作区登记反查为测试工作区 id（issue #27）。
+  workspaceRegistry: {
+    async resolveByPath(path) {
+      if (path === '/tmp/qa-smoke-ws-a') return { id: 'ws-a', title: '冒烟工作区 A' }
+      return undefined
+    },
+  },
   llm: {
     stream(options) {
       llmCalls.push(options)
@@ -2322,6 +2329,61 @@ const runAfterDefectDelete = await api(`/qa/api/runs/${noAssertRun.body.run.id}`
 expect(
   derivedDelete.status === 200 && runAfterDefectDelete.body.item.defectId === null,
   `删除关联缺陷后运行记录未解除关联：${JSON.stringify(runAfterDefectDelete.body.item && runAfterDefectDelete.body.item.defectId)}`,
+)
+
+// 回归（issue #27）：qa_* 工具按会话 cwd 反查工作区并透传，读写不落默认工作区
+const scopedExec = { agent: { session: { header: { cwd: '/tmp/qa-smoke-ws-a' } } } }
+const scopedInterface = await registeredTools.get('qa_create_interfaces').execute(
+  { interfaces: [{ name: '工作区隔离接口', method: 'GET', path: '/qa/api/health' }] },
+  scopedExec,
+)
+const scopedInterfaceId = scopedInterface.items[0].id
+const defaultInterfacesAfterScoped = await api('/qa/api/interfaces?limit=100')
+expect(
+  !defaultInterfacesAfterScoped.body.items.some((item) => item.id === scopedInterfaceId),
+  'qa_* 工具不应把数据写入默认工作区',
+)
+const wsAHeaders = { 'x-qa-workspace': 'ws-a', 'x-qa-workspace-name': encodeURIComponent('冒烟工作区 A') }
+const scopedInterfaces = await api('/qa/api/interfaces?limit=100', { headers: wsAHeaders })
+expect(
+  scopedInterfaces.body.items.some((item) => item.id === scopedInterfaceId),
+  'qa_* 工具未把数据写入会话所属工作区',
+)
+
+// 回归（issue #28）：Web 套件批量执行的内部请求按套件工作区透传，不再 404
+const scopedScriptSource =
+  "export default async function ({ page, baseUrl, step }) { await step('打开首页', async () => { await page.goto(baseUrl + '/health') }) }"
+const scopedScriptA = await api('/qa/api/webscripts', {
+  method: 'POST',
+  headers: wsAHeaders,
+  body: JSON.stringify({ name: '工作区脚本 A', source: scopedScriptSource }),
+})
+const scopedScriptB = await api('/qa/api/webscripts', {
+  method: 'POST',
+  headers: wsAHeaders,
+  body: JSON.stringify({ name: '工作区脚本 B', source: scopedScriptSource }),
+})
+expect(scopedScriptA.status === 201 && scopedScriptB.status === 201, '工作区 Web 脚本创建失败')
+const scopedEnv = await api('/qa/api/environments', {
+  method: 'POST',
+  headers: wsAHeaders,
+  body: JSON.stringify({ name: '工作区环境', baseUrl: base }),
+})
+expect(scopedEnv.status === 201, '工作区环境创建失败')
+const scopedSuite = await api('/qa/api/suites', {
+  method: 'POST',
+  headers: wsAHeaders,
+  body: JSON.stringify({ name: '工作区 Web 套件', kind: 'web', webScriptIds: [scopedScriptB.body.item.id] }),
+})
+expect(scopedSuite.status === 201, '工作区 Web 套件创建失败')
+const scopedSuiteRun = await api(`/qa/api/suites/${scopedSuite.body.item.id}/run`, {
+  method: 'POST',
+  headers: wsAHeaders,
+  body: JSON.stringify({ environmentId: scopedEnv.body.item.id }),
+})
+expect(
+  scopedSuiteRun.status === 200 && scopedSuiteRun.body.results[0].status === 'passed',
+  `工作区 Web 套件批量执行失败：${JSON.stringify(scopedSuiteRun.body)}`,
 )
 
 mediaServer.close()

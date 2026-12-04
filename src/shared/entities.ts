@@ -480,7 +480,8 @@ export type PerfCollectorPanel = z.infer<typeof perfCollectorPanelSchema>
  */
 export const perfCollectorSchema = z.object({
   id: z.string().regex(/^PCOLL-\d{3,}$/),
-  projectId: z.string().regex(/^PROJ-\d{3,}$/).nullable().default(null),
+  // 工作区隔离后 projectId 可能是 DSH 工作区 UUID（非 PROJ-xxx），与其他实体保持一致按字符串存储。
+  projectId: z.string().nullable().default(null),
   name: z.string().trim().min(1).max(120),
   description: z.string().max(500).default(''),
   baseUrl: z.string().trim().min(1).max(1_000),

@@ -6,9 +6,21 @@
  * 工具注册在宿主全局作用域（v1 所有会话可见；scope 化留待 preset 隔离修订）。
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks'
+
+export interface QaToolWorkspace {
+  id: string
+  title?: string
+}
+
 export interface QaToolDeps {
   token: string
   getOrigin: () => string | null
+  /**
+   * 解析本次工具调用所属的测试工作区：由宿主根据会话 cwd 反查 DSH 工作区登记。
+   * 返回 null 表示无法判定（回退到默认工作区，与历史行为一致）。
+   */
+  resolveWorkspace?: (exec: unknown) => Promise<QaToolWorkspace | null>
 }
 
 export interface QaToolDefinition {
@@ -72,14 +84,24 @@ const listSchema = (itemName: string) =>
 
 /** 生成一组 qa.* 工具定义；纯函数，便于冒烟直接断言。 */
 export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: () => string | null }): QaToolDefinition[] {
+  /** 单次工具调用所属工作区（并发安全：不同工具调用互不串扰）。 */
+  const workspaceScope = new AsyncLocalStorage<QaToolWorkspace | null>()
+
   const request = async (path: string, init: RequestInit = {}): Promise<Record<string, unknown>> => {
     const origin = deps.getOrigin()
     if (!origin) throw new Error('QA API 尚未就绪（无法解析宿主 address）')
+    const workspace = workspaceScope.getStore() ?? null
     const res = await fetch(`${origin}${path}`, {
       ...init,
       headers: {
         'content-type': 'application/json',
         'x-qa-token': deps.token,
+        ...(workspace?.id
+          ? {
+              'x-qa-workspace': workspace.id,
+              ...(workspace.title ? { 'x-qa-workspace-name': encodeURIComponent(workspace.title) } : {}),
+            }
+          : {}),
         ...((init.headers as Record<string, string> | undefined) ?? {}),
       },
     })
@@ -96,7 +118,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
     return query ? `?${query}` : ''
   }
 
-  return [
+  const definitions: QaToolDefinition[] = [
     {
       name: 'qa_list_documents',
       description: '列出知识库需求文档（id/标题/状态/更新时间），生成测试点前先调用它确认文档。',
@@ -1204,6 +1226,21 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
       },
     },
   ]
+
+  // 每次工具执行前解析会话所属测试工作区，并通过 AsyncLocalStorage 传给 request()，
+  // 确保全部 qa_* 读写落在当前工作区，而不是默认工作区。
+  return definitions.map((definition) => ({
+    ...definition,
+    execute: async (args, exec) => {
+      let workspace: QaToolWorkspace | null = null
+      try {
+        workspace = deps.resolveWorkspace ? await deps.resolveWorkspace(exec) : null
+      } catch {
+        workspace = null
+      }
+      return workspaceScope.run(workspace, () => definition.execute(args, exec))
+    },
+  }))
 }
 
 /** 工具名清单（顺序与 buildQaTools 一致），供 health 与文档使用。 */

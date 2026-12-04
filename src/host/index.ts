@@ -254,6 +254,7 @@ export const inject = [
   'agentDefaultModel',
   'subprocess',
   'credentials',
+  'workspaceRegistry',
 ]
 
 interface KvTable<T> {
@@ -940,6 +941,9 @@ export function apply(ctx: {
     set(ref: string, value: string): Promise<void>
     unset(ref: string): Promise<void>
   }
+  workspaceRegistry?: {
+    resolveByPath(path: string): Promise<{ id: string; title: string } | undefined>
+  }
   effect(fn: () => void | (() => void)): void
 }): void {
   const token = randomBytes(24).toString('hex')
@@ -952,6 +956,26 @@ export function apply(ctx: {
     try {
       const value = ctx.webServer.getOrigin?.()
       return typeof value === 'string' && value.length > 0 ? value.replace(/\/+$/, '') : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * qa_* 工具的工作区归属：AI 会话由测试工作区拉起，SessionHeader.cwd 即工作区目录。
+   * 用 DSH 工作区登记反查 id，再按页面同一套 x-qa-workspace 头透传给本机 API。
+   */
+  const resolveToolWorkspace = async (exec: unknown): Promise<{ id: string; title?: string } | null> => {
+    try {
+      const cwd = (exec as { agent?: { session?: { header?: { cwd?: unknown } } } } | undefined)?.agent?.session
+        ?.header?.cwd
+      if (typeof cwd !== 'string' || cwd.trim().length === 0) return null
+      const workspace = await ctx.workspaceRegistry?.resolveByPath(cwd)
+      if (!workspace?.id) return null
+      return {
+        id: String(workspace.id),
+        ...(typeof workspace.title === 'string' && workspace.title.length > 0 ? { title: workspace.title } : {}),
+      }
     } catch {
       return null
     }
@@ -1718,7 +1742,7 @@ export function apply(ctx: {
 
   if (ctx.tools) {
     try {
-      disposeTools = registerQaTools(ctx.tools, { token, getOrigin: origin })
+      disposeTools = registerQaTools(ctx.tools, { token, getOrigin: origin, resolveWorkspace: resolveToolWorkspace })
       toolNames.push(...QA_TOOL_NAMES)
     } catch (error) {
       toolError = error instanceof Error ? error.message : String(error)
