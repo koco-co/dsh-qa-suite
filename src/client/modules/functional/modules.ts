@@ -530,14 +530,14 @@ export function createModulesSection(kit: ClientKit) {
                 {
                   className: 'qa-table qa-table-fixed qa-table-cols-fixed',
                   columns: [
-                    { label: '用例编号', width: '8%', compact: true },
-                    { label: '用例标题', width: '36%' },
+                    { label: '用例编号', width: '9%', compact: true },
+                    { label: '用例标题', width: '35%' },
                     { label: '功能模块', width: '12%' },
-                    { label: '优先级', width: '6%', compact: true },
-                    { label: '状态', width: '9%', compact: true },
-                    { label: '评审结论', width: '8%', optional: true, compact: true },
-                    { label: '步骤数', width: '5%', optional: true, compact: true },
-                    { label: '操作', width: '16%' },
+                    { label: '优先级', width: '7%', compact: true, align: 'center' },
+                    { label: '状态', width: '9%', compact: true, align: 'center' },
+                    { label: '评审结论', width: '9%', optional: true, compact: true, align: 'center' },
+                    { label: '步骤数', width: '6%', optional: true, compact: true, align: 'right' },
+                    { label: '操作', width: '13%', align: 'center' },
                   ],
                 },
                 h(

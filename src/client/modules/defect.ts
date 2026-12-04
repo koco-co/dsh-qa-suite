@@ -62,6 +62,7 @@ export function createDefectModule(kit: ClientKit) {
     Empty,
     Field,
     RunDrawer,
+    QaTableFrame,
   } = kit
 
   const DEFECT_STATUS_CLASS: Record<DefectStatus, string> = {
@@ -563,25 +564,22 @@ export function createDefectModule(kit: ClientKit) {
                 })
               })()
             : h(
-                'table',
-                // 缺陷列表的每一列都参与分派与复验判断，窄屏下不折叠任何列，只保留首列吸附与横向滚动。
-                { className: 'qa-table', 'data-qa-no-fold': true },
-                h(
-                  'thead',
-                  null,
-                  h(
-                    'tr',
-                    null,
-                    h('th', null, '编号'),
-                    h('th', null, '标题'),
-                    h('th', null, '严重级'),
-                    h('th', null, '状态'),
-                    h('th', null, '指派'),
-                    h('th', null, '关联运行'),
-                    h('th', null, '更新时间'),
-                    h('th', null, '操作'),
-                  ),
-                ),
+                QaTableFrame,
+                {
+                  className: 'qa-table',
+                  // 缺陷列表每一列都参与分派与复验判断，窄屏不折叠，只保留首列吸附与横向滚动。
+                  noFold: true,
+                  columns: [
+                    { label: '编号', width: '9%', compact: true },
+                    { label: '标题', width: '28%' },
+                    { label: '严重级', width: '9%', compact: true, align: 'center' },
+                    { label: '状态', width: '9%', compact: true, align: 'center' },
+                    { label: '指派', width: '10%' },
+                    { label: '关联运行', width: '12%', compact: true, align: 'center' },
+                    { label: '更新时间', width: '12%', compact: true, align: 'right' },
+                    { label: '操作', width: '11%', align: 'center' },
+                  ],
+                },
                 h(
                   'tbody',
                   null,

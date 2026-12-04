@@ -215,13 +215,13 @@ export function createRunsSection(kit: ClientKit) {
               {
                 className: 'qa-table',
                 columns: [
-                  { label: '编号', compact: true },
-                  { label: '接口' },
-                  { label: '结果', compact: true },
-                  { label: '状态码', compact: true },
-                  { label: '耗时', compact: true },
-                  { label: '开始时间', optional: true },
-                  { label: '操作' },
+                  { label: '编号', width: '12%', compact: true },
+                  { label: '接口', width: '27%' },
+                  { label: '结果', width: '9%', compact: true, align: 'center' },
+                  { label: '状态码', width: '8%', compact: true, align: 'center' },
+                  { label: '耗时', width: '9%', compact: true, align: 'right' },
+                  { label: '开始时间', width: '14%', optional: true, compact: true, align: 'right' },
+                  { label: '操作', width: '21%', align: 'center' },
                 ],
               },
               h(

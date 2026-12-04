@@ -406,9 +406,17 @@ export function createPerfModule(kit: ClientKit) {
         items.length === 0
           ? h(Empty, { text: '还没有压测场景', hint: '定义目标 URL、并发与时长；绑定数据集后可按不同参数轮换压测。', action: h(QaButton, { variant: 'primary', onClick: openCreate }, '新建场景') })
           : h(
-              'table',
-              { className: 'qa-table' },
-              h('thead', null, h('tr', null, h('th', null, '场景名称'), h('th', null, '数据集'), h('th', null, '执行引擎'), h('th', null, '负载'), h('th', null, '操作'))),
+              QaTableFrame,
+              {
+                className: 'qa-table',
+                columns: [
+                  { label: '场景名称', width: '34%' },
+                  { label: '数据集', width: '24%' },
+                  { label: '执行引擎', width: '12%', compact: true, align: 'center' },
+                  { label: '负载', width: '16%', compact: true, align: 'center' },
+                  { label: '操作', width: '14%', align: 'center' },
+                ],
+              },
               h('tbody', null, items.map((scenario) => h('tr', { key: scenario.id },
                 h('td', null, h('div', null, h('div', null, scenario.name), h('div', { className: 'qa-mono qa-hint' }, scenario.id + ' · ' + scenario.method + ' ' + scenario.url))),
                 h('td', null, datasetOf(scenario.datasetId) ? h('span', null, datasetOf(scenario.datasetId)?.name + '（' + (datasetOf(scenario.datasetId)?.rows.length ?? 0) + ' 行）') : h('span', { className: 'qa-hint' }, '未绑定')),

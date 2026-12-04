@@ -37,7 +37,7 @@ export interface QaTableFrameProps {
 }
 
 export const TABLE_OPTIONAL_HEADERS = ['更新时间', '最近更新', '更新于', '创建时间', '备注']
-export const TABLE_COMPACT_HEADERS = ['状态', '优先级', '严重级', '结果', '结论']
+export const TABLE_COMPACT_HEADERS = ['状态', '优先级', '严重级', '结果', '结论', '耗时', '次数', '可用', '覆盖']
 export const TABLE_HEURISTIC_MIN_COLUMNS = 6
 export const TABLE_FOLD_MAX_WIDTH = 640
 /** 无操作列的宽表（≥ 该列数）在 xs 档同样降级为卡片列表，避免横向滚动里逐字挤压。 */
@@ -143,11 +143,18 @@ export function createTableFrame(
           const compact = compactFlagOf(label, index)
           if (compact) th.setAttribute('data-qa-col-compact', '1')
           else th.removeAttribute('data-qa-col-compact')
+          const align = columns && columns[index] ? columns[index].align : undefined
+          const applyAlign = (cell: HTMLElement): void => {
+            if (align) cell.setAttribute('data-qa-col-align', align)
+            else cell.removeAttribute('data-qa-col-align')
+          }
+          applyAlign(th)
           for (const row of bodyRows) {
             const cell = row.children[index] as HTMLElement | undefined
             if (!cell) continue
             if (compact) cell.setAttribute('data-qa-col-compact', '1')
             else cell.removeAttribute('data-qa-col-compact')
+            applyAlign(cell)
           }
         })
         // xs 档（外框 < 640px）宽表降级为卡片列表：所有列转为纵向字段行，
@@ -268,6 +275,8 @@ export function createTableFrame(
             'table',
             {
               className: props.className && props.className.includes('qa-table') ? props.className : `qa-table ${props.className ?? ''}`.trim(),
+              // 声明式列定义：列宽由 colgroup 决定，紧凑列不再强制 width:1% 抢宽。
+              'data-qa-declared': '1',
               // 外框自己已包裹滚动容器，避免 h 工厂二次包框造成嵌套。
               'data-no-scroll-wrap': true,
             },

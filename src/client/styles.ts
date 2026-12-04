@@ -1147,6 +1147,10 @@ export const CSS_TEXT = `
 .qa-table-frame-foldable:not(.qa-table-cols-all) .qa-table [data-qa-optional] { display:none; }
 /* 语义列（状态/优先级/结果等）按内容收缩成单行，避免被长文本列挤成竖排。 */
 .qa-table th[data-qa-col-compact="1"], .qa-table td[data-qa-col-compact="1"] { width:1%; white-space:nowrap; }
+/* 声明式列定义：显式 width 优先于紧凑列的 width:1%，保证编号/状态列宽度稳定。 */
+.qa-table[data-qa-declared="1"] th[data-qa-col-compact="1"], .qa-table[data-qa-declared="1"] td[data-qa-col-compact="1"] { width:auto; }
+.qa-table th[data-qa-col-align="center"], .qa-table td[data-qa-col-align="center"] { text-align:center; }
+.qa-table th[data-qa-col-align="right"], .qa-table td[data-qa-col-align="right"] { text-align:right; font-variant-numeric:tabular-nums; }
 /* 末列为「操作」时吸附右侧：横向滚动时操作按钮始终可见。 */
 .qa-table-frame-actions .qa-table thead th:last-child,
 .qa-table-frame-actions .qa-table tbody td:last-child { position:sticky; right:0; z-index:2; background:var(--dsw-alias-bg-layer-2,#fff); box-shadow:inset 1px 0 0 var(--dsw-alias-border-l1,#e9e9e9); }

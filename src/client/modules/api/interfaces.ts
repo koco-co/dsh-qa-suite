@@ -108,6 +108,7 @@ export function createInterfacesSection(kit: ClientKit) {
     CsvImportButton,
     buildInterfaceAiTask,
     buildScenarioAiTask,
+    QaTableFrame,
   } = kit
 
   const rulesEditor = createRulesEditor(kit)
@@ -495,23 +496,18 @@ export function createInterfacesSection(kit: ClientKit) {
           : filtered.length === 0
             ? h(Empty, { text: '没有匹配的接口，试试调整搜索或筛选条件。' })
             : h(
-                'table',
-                // 接口管理主列表：窄屏优先保留名称/方法/模块/用例数，收起「更新时间」。
-                { className: 'qa-table', 'data-optional-cols': '更新时间' },
-                h(
-                  'thead',
-                  null,
-                  h(
-                    'tr',
-                    null,
-                    h('th', null, '接口名称'),
-                    h('th', null, '方法 · 路径'),
-                    h('th', null, '模块'),
-                    h('th', null, '用例数'),
-                    h('th', null, '更新时间'),
-                    h('th', null, '操作'),
-                  ),
-                ),
+                QaTableFrame,
+                {
+                  className: 'qa-table',
+                  columns: [
+                    { label: '接口名称', width: '26%' },
+                    { label: '方法 · 路径', width: '24%' },
+                    { label: '模块', width: '12%' },
+                    { label: '用例数', width: '8%', compact: true, align: 'center' },
+                    { label: '更新时间', width: '12%', compact: true, align: 'right', optional: true },
+                    { label: '操作', width: '18%', align: 'center' },
+                  ],
+                },
                 h(
                   'tbody',
                   null,

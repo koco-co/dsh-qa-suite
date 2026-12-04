@@ -1949,6 +1949,7 @@ window.__ModuleLoader__.load({
       Empty,
       Field,
       RunDrawer: (p: any) => h(RunDrawer, p),
+      QaTableFrame,
     })
 
     const { AnalysisSection, ReportExportSection } = createRunDetailSection({
