@@ -7,7 +7,7 @@
  */
 
 import { build } from 'esbuild'
-import { rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 
 const root = new URL('..', import.meta.url)
 const abs = (p) => new URL(p, root).pathname
@@ -54,5 +54,26 @@ await build({
   legalComments: 'none',
   logLevel: 'warning',
 })
+
+// 版本一致性：package.json 是唯一来源；文档中的「当前版本」锚点必须与之同步，发版漏改直接失败。
+const pkg = JSON.parse(await readFile(abs('package.json'), 'utf8'))
+const VERSION_ANCHORS = [
+  ['README.md', /`v(\d+\.\d+\.\d+)`/],
+  ['AGENTS.md', /## 当前基准（v(\d+\.\d+\.\d+)）/],
+  ['docs/DETAIL.md', /^> 版本：v(\d+\.\d+\.\d+)/m],
+  ['docs/product/roadmap.md', /适用版本：v(\d+\.\d+\.\d+)/],
+  ['docs/architecture/overview.md', /适用版本：v(\d+\.\d+\.\d+)/],
+]
+const stale = []
+for (const [file, pattern] of VERSION_ANCHORS) {
+  const text = await readFile(abs(file), 'utf8')
+  const match = text.match(pattern)
+  if (!match) stale.push(`${file} 缺少版本锚点`)
+  else if (match[1] !== pkg.version) stale.push(`${file} 为 v${match[1]}，package.json 为 v${pkg.version}`)
+}
+if (stale.length > 0) {
+  console.error(`版本号不一致（package.json=${pkg.version}）：\n- ${stale.join('\n- ')}`)
+  process.exit(1)
+}
 
 console.log('build ok: dist/host/{index,preset-agent}.js, dist/client/client.js, dist/runner/web.cjs')
