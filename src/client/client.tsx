@@ -1739,6 +1739,8 @@ window.__ModuleLoader__.load({
       /** 用例节点流编排 / 执行结果抽屉：520px（与既有 wide 560px 区分）。 */
       flow?: boolean
       headerExtra?: React.ReactNode
+      /** 底部固定操作区：抽屉内容区独立滚动，操作区始终可见。 */
+      footer?: React.ReactNode
       onClose: () => void
       children?: React.ReactNode
     }): JSX.Element {
@@ -1767,6 +1769,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'qa-drawer-actions' }, props.headerExtra ?? null, h(DialogClose, { onClick: props.onClose })),
           ),
           h('div', { className: 'qa-drawer-body' }, props.children),
+          props.footer ? h('div', { className: 'qa-drawer-foot' }, props.footer) : null,
         ),
       )
     }

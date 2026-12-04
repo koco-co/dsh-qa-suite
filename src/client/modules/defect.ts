@@ -442,7 +442,7 @@ export function createDefectModule(kit: ClientKit) {
             'div',
             { className: 'qa-toolbar-actions' },
             h('button', { className: 'qa-btn', onClick: exportLedger, disabled: busy || counts.total === 0 }, busy ? '导出中…' : '导出台账（Markdown）'),
-            h('button', { className: `qa-btn${creating ? '' : ' qa-btn-primary'}`, onClick: () => setCreating((value) => !value) }, creating ? '收起表单' : '新建缺陷'),
+            h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setCreating(true) }, '新建缺陷'),
           ),
         ),
         h(
@@ -500,33 +500,39 @@ export function createDefectModule(kit: ClientKit) {
         ),
         creating
           ? h(
-              'form',
-              { className: 'qa-form', onSubmit: create },
-              h(Field, { label: '标题' }, h('input', { value: title, required: true, maxLength: 200, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setTitle(event.target.value) })),
+              Drawer,
+              {
+                title: '新建缺陷',
+                subtitle: '保存后列表保持原位；可继续在详情抽屉中补充信息与流转状态。',
+                onClose: () => setCreating(false),
+                footer: [
+                  h('button', { key: 'cancel', type: 'button', className: 'qa-btn', onClick: () => setCreating(false) }, '取消'),
+                  h('button', { key: 'save', type: 'submit', form: 'qa-defect-create-form', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '创建缺陷'),
+                ],
+              },
               h(
-                Field,
-                { label: '严重级' },
+                'form',
+                { id: 'qa-defect-create-form', className: 'qa-form-2col', onSubmit: create, noValidate: true },
+                h('div', { className: 'qa-form-2col-full' }, h(Field, { label: '标题' }, h('input', { value: title, required: true, maxLength: 200, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setTitle(event.target.value) }))),
                 h(
-                  QaSelect,
-                  {
-                    className: 'qa-select',
-                    value: severity,
-                    'aria-label': '严重级',
-                    onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setSeverity(event.target.value),
-                  },
-                  Object.keys(DEFECT_SEVERITY_LABEL).map((value) => h('option', { key: value, value }, DEFECT_SEVERITY_LABEL[value])),
+                  Field,
+                  { label: '严重级' },
+                  h(
+                    QaSelect,
+                    {
+                      className: 'qa-select',
+                      value: severity,
+                      'aria-label': '严重级',
+                      onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setSeverity(event.target.value),
+                    },
+                    Object.keys(DEFECT_SEVERITY_LABEL).map((value) => h('option', { key: value, value }, DEFECT_SEVERITY_LABEL[value])),
+                  ),
                 ),
-              ),
-              h(Field, { label: '指派给' }, h('input', { value: assignee, placeholder: '可留空，可选择已有成员或直接输入', maxLength: 40, list: 'qa-defect-assignees', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setAssignee(event.target.value) })),
-              h(Field, { label: '描述' }, h('textarea', { value: description, rows: 2, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(event.target.value) })),
-              h(Field, { label: '预期' }, h('input', { value: expected, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setExpected(event.target.value) })),
-              h(Field, { label: '实际' }, h('input', { value: actual, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setActual(event.target.value) })),
-              h(Field, { label: '复现步骤（每行一条）' }, h('textarea', { value: steps, rows: 3, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSteps(event.target.value) })),
-              h(
-                'div',
-                { className: 'qa-form-actions' },
-                h('button', { type: 'button', className: 'qa-btn', onClick: () => setCreating(false) }, '取消'),
-                h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '创建缺陷'),
+                h(Field, { label: '指派给' }, h('input', { value: assignee, placeholder: '可留空，可选择已有成员或直接输入', maxLength: 40, list: 'qa-defect-assignees', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setAssignee(event.target.value) })),
+                h('div', { className: 'qa-form-2col-full' }, h(Field, { label: '描述' }, h('textarea', { value: description, rows: 3, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(event.target.value) }))),
+                h(Field, { label: '预期' }, h('textarea', { value: expected, rows: 2, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setExpected(event.target.value) })),
+                h(Field, { label: '实际' }, h('textarea', { value: actual, rows: 2, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setActual(event.target.value) })),
+                h('div', { className: 'qa-form-2col-full' }, h(Field, { label: '复现步骤（每行一条）' }, h('textarea', { value: steps, rows: 3, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSteps(event.target.value) }))),
               ),
             )
           : null,

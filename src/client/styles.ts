@@ -106,6 +106,11 @@ export const CSS_TEXT = `
 .qa-drawer-title { margin:0; font-size:15px; font-weight:600; }
 .qa-drawer-actions { display:flex; align-items:center; gap:8px; flex-shrink:0; }
 .qa-drawer-body { flex:1 1 auto; min-height:0; overflow:auto; padding:16px 18px 28px; display:flex; flex-direction:column; gap:14px; }
+.qa-drawer-foot { display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:16px 24px; border-top:.5px solid var(--dsw-alias-border-l2,#dedede); background:var(--dsw-alias-bg-layer-2,#fff); }
+/* 抽屉内长表单两列网格：整行字段用 qa-form-2col-full 跨列 */
+.qa-form-2col { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px 16px; align-items:start; }
+.qa-form-2col-full { grid-column:1 / -1; }
+@media (max-width:560px) { .qa-form-2col { grid-template-columns:minmax(0,1fr); } }
 .qa-drawer-section { border:1px solid var(--dsw-alias-border-l1,#eef0f3); border-radius:10px; padding:12px 14px; display:flex; flex-direction:column; gap:8px; background:var(--dsw-alias-bg-base,#fff); }
 .qa-drawer-section h4 { margin:0; font-size:12px; font-weight:600; color:var(--dsw-alias-label-secondary,#374151); }
 .qa-kv { display:grid; grid-template-columns:88px minmax(0,1fr); gap:6px 10px; margin:0; font-size:12px; align-items:start; }
