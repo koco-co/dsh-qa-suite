@@ -833,6 +833,46 @@ export const CSS_TEXT = `
 .qa-table-scroll > .qa-table.qa-table-fixed.qa-table-cols-fixed { table-layout:fixed; min-width:820px; }
 .qa-drawer .qa-table-scroll > .qa-table { min-width:100%; }
 
+/* #62 长列表：表体内部滚动 + 表头吸顶 + 操作列右侧吸附 + 分页 */
+.qa-content .qa-table-scroll {
+  max-height: calc(100vh - 240px);
+  overflow-y: auto;
+}
+.qa-content .qa-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--dsw-alias-bg-layer-1, #fafafa);
+}
+.qa-content .qa-table [data-qa-actions="1"] {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background: var(--dsw-alias-bg-layer-2, #fff);
+  box-shadow: -8px 0 12px -12px rgba(0, 0, 0, 0.25);
+}
+.qa-content .qa-table thead th[data-qa-actions="1"] {
+  z-index: 4;
+  background: var(--dsw-alias-bg-layer-1, #fafafa);
+}
+.qa-content .qa-table tbody tr:hover td[data-qa-actions="1"] {
+  background: color-mix(in srgb, var(--dsw-alias-label-primary, #161616) 3%, var(--dsw-alias-bg-layer-2, #fff));
+}
+.qa-content .qa-table-frame[data-qa-cards="1"] [data-qa-actions="1"] {
+  position: static;
+  box-shadow: none;
+}
+.qa-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 4px 2px;
+}
+.qa-pager .qa-hint {
+  margin: 0;
+}
+
 /* 顶部栏视觉平衡与图标 */
 .qa-workbench-top { padding:10px 20px; gap:14px; background:var(--dsw-alias-bg-base,#fff); }
 .qa-topnav { gap:4px; padding:3px; border-radius:12px; }

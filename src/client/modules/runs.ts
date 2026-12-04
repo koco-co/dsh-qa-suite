@@ -8,7 +8,7 @@ import type { ApiItem, EnvItem } from './api/types.js'
 import type { RunRecord } from './run-types.js'
 
 export function createRunsSection(kit: ClientKit) {
-  const { React, h, useState, call, useLoad, useAutoRefresh, downloadFile, nowText, isRunActive, Badge, QaSelect, Field, ErrorBanner, Empty, RunCancelButton, QaTableFrame } = kit
+  const { React, h, useState, call, useLoad, useAutoRefresh, downloadFile, nowText, isRunActive, Badge, QaSelect, Field, ErrorBanner, Empty, RunCancelButton, QaTableFrame, QaPager, usePaged } = kit
   const RunDrawer = kit.RunDrawer
   type RunItem = RunRecord
 
@@ -105,6 +105,7 @@ export function createRunsSection(kit: ClientKit) {
     }
 
     const items = (list.data?.items ?? []).map((item) => runOverrides[item.id] ?? item)
+    const pagedRuns = usePaged(items)
     /** 存在排队中/执行中的行时每 2s 自动刷新；全部结束后自动停止。 */
     useAutoRefresh(items.some((item) => isRunActive(item.status)), list.reload, 2000)
     const applyCanceled = (run: RunItem): void => {
@@ -210,6 +211,9 @@ export function createRunsSection(kit: ClientKit) {
         newmanMessage ? h('div', { className: 'qa-hint' }, newmanMessage) : null,
         items.length > 0
           ? h(
+              React.Fragment,
+              null,
+              h(
               QaTableFrame,
               // 运行记录显式声明：窄屏下先收起「开始时间」，编号/接口/结果/状态码保持可见。
               {
@@ -228,7 +232,7 @@ export function createRunsSection(kit: ClientKit) {
               h(
                 'tbody',
                 null,
-                items.map((item) =>
+                pagedRuns.items.map((item: RunItem) =>
                   h(
                     'tr',
                     { key: item.id },
@@ -251,6 +255,8 @@ export function createRunsSection(kit: ClientKit) {
                   ),
                 ),
               ),
+              ),
+              h(QaPager, { page: pagedRuns.page, total: items.length, onPage: pagedRuns.setPage }),
             )
           : h(Empty, { text: statusFilter ? `没有状态为「${runStatusLabel(statusFilter)}」的运行记录。` : '暂无运行记录：选择接口与环境执行一次。' }),
       ),

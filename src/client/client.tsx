@@ -547,6 +547,34 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** 长列表分页（#62）：每页 20 条，筛选结果变化时回到第 1 页。 */
+    function usePaged<T>(items: T[], pageSize = 20): { page: number; setPage: (page: number) => void; items: T[]; pageCount: number } {
+      const [page, setPage] = React.useState(1)
+      const pageCount = Math.max(1, Math.ceil(items.length / pageSize))
+      React.useEffect(() => {
+        setPage((prev) => (prev > pageCount ? pageCount : prev))
+      }, [pageCount])
+      React.useEffect(() => {
+        setPage(1)
+      }, [items.length])
+      const safePage = Math.min(Math.max(1, page), pageCount)
+      return { page: safePage, setPage, items: items.slice((safePage - 1) * pageSize, safePage * pageSize), pageCount }
+    }
+
+    function QaPager(props: { page: number; total: number; pageSize?: number; onPage: (page: number) => void }): JSX.Element | null {
+      const pageSize = props.pageSize ?? 20
+      const pageCount = Math.max(1, Math.ceil(props.total / pageSize))
+      if (props.total <= pageSize) return null
+      const page = Math.min(Math.max(1, props.page), pageCount)
+      return h(
+        'div',
+        { className: 'qa-pager' },
+        h('span', { className: 'qa-hint' }, `第 ${page} / ${pageCount} 页 · 共 ${props.total} 条`),
+        h('button', { type: 'button', className: 'qa-btn qa-btn-sm', disabled: page <= 1, onClick: () => props.onPage(page - 1) }, '上一页'),
+        h('button', { type: 'button', className: 'qa-btn qa-btn-sm', disabled: page >= pageCount, onClick: () => props.onPage(page + 1) }, '下一页'),
+      )
+    }
+
     function Field(props: { label: string; children?: React.ReactNode }): JSX.Element {
       return h('div', { className: 'qa-field' }, h('label', null, props.label), props.children)
     }
@@ -1951,6 +1979,8 @@ window.__ModuleLoader__.load({
       Field,
       RunDrawer: (p: any) => h(RunDrawer, p),
       QaTableFrame,
+      QaPager,
+      usePaged,
     })
 
     const { AnalysisSection, ReportExportSection } = createRunDetailSection({
@@ -2316,6 +2346,8 @@ window.__ModuleLoader__.load({
       RunCancelButton,
       RunDrawer,
       QaTableFrame,
+      QaPager,
+      usePaged,
     })
 
     interface TrendDay {
@@ -2529,6 +2561,8 @@ window.__ModuleLoader__.load({
       buildInterfaceAiTask,
       buildScenarioAiTask,
       QaTableFrame,
+      QaPager,
+      usePaged,
     })
 
     // ---------------------------------------------------------------------
@@ -2833,6 +2867,8 @@ window.__ModuleLoader__.load({
       buildPerfScenarioAiTask,
       buildPerfAiTask,
       QaTableFrame,
+      QaPager,
+      usePaged,
     })
 
     const {
@@ -3045,6 +3081,8 @@ window.__ModuleLoader__.load({
       ProgressRow,
       RunDrawer,
       QaTableFrame,
+      QaPager,
+      usePaged,
       QaFilterBar,
       buildRequirementOrganizeTask,
       buildFailureTriageAiTask,

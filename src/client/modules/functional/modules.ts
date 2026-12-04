@@ -27,6 +27,8 @@ export function createModulesSection(kit: ClientKit) {
     QaRowActions,
     QaFilterBar,
     QaInfoTip,
+    QaPager,
+    usePaged,
   } = kit
 
   const REVIEW_LABEL: Record<string, string> = { pending: '待评审', passed: '评审通过', rejected: '评审不通过' }
@@ -357,6 +359,7 @@ export function createModulesSection(kit: ClientKit) {
       if (reviewFilter && item.review !== reviewFilter) return false
       return true
     })
+    const pagedCases = usePaged(filtered)
     const hasFilter = Boolean(moduleFilter || priorityFilter || statusFilter || reviewFilter)
     const ownerCount = new Set(items.map((item) => item.moduleId).filter((id): id is string => Boolean(id))).size
     const readyCount = items.filter((item) => item.status === 'confirmed').length
@@ -544,7 +547,7 @@ export function createModulesSection(kit: ClientKit) {
                 h(
                   'tbody',
                   null,
-                  filtered.map((item) =>
+                  pagedCases.items.map((item: CaseItem) =>
                     h(
                       'tr',
                       { key: item.id },
@@ -577,6 +580,7 @@ export function createModulesSection(kit: ClientKit) {
                   ),
                 ),
               ),
+        h(QaPager, { page: pagedCases.page, total: filtered.length, onPage: pagedCases.setPage }),
         formOpen
           ? h(
               'form',

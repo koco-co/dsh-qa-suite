@@ -109,6 +109,8 @@ export function createInterfacesSection(kit: ClientKit) {
     buildInterfaceAiTask,
     buildScenarioAiTask,
     QaTableFrame,
+    QaPager,
+    usePaged,
   } = kit
 
   const rulesEditor = createRulesEditor(kit)
@@ -399,6 +401,7 @@ export function createInterfacesSection(kit: ClientKit) {
       if (sourceFilter && item.source !== sourceFilter) return false
       return true
     })
+    const pagedInterfaces = usePaged(filtered)
     const hasFilter = Boolean(keyword || methodFilter || moduleFilter || sourceFilter)
     // 每个接口最近一次运行（/runs 已按开始时间倒序），用于卡片展示「最近执行」。
     const lastRunByInterface = new Map<string, RunItem>()
@@ -512,7 +515,7 @@ export function createInterfacesSection(kit: ClientKit) {
                 h(
                   'tbody',
                   null,
-                  filtered.map((item) => {
+                  pagedInterfaces.items.map((item: ApiItem) => {
                     const linked = casesByInterface.get(item.id) ?? []
                     const lastRun = lastRunByInterface.get(item.id)
                     return h(
@@ -552,6 +555,7 @@ export function createInterfacesSection(kit: ClientKit) {
                   }),
                 ),
               ),
+        h(QaPager, { page: pagedInterfaces.page, total: filtered.length, onPage: pagedInterfaces.setPage }),
         showImport
           ? h(
               QaModal,

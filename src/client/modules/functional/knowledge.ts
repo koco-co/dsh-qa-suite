@@ -31,6 +31,8 @@ export function createKnowledgeSection(kit: ClientKit) {
     StatCard,
     buildSourceAiTask,
     QaInfoTip,
+    QaPager,
+    usePaged,
   } = kit
 
   interface KnowledgeModuleItem {
@@ -606,6 +608,7 @@ export function createKnowledgeSection(kit: ClientKit) {
     })
     const kinds = entries.map((item) => item.kind).filter((value, index, list) => list.indexOf(value) === index)
     const filtered = entries.filter((item) => (kindFilter ? item.kind === kindFilter : true) && (moduleFilter ? (item.moduleId || 'none') === moduleFilter : true))
+    const pagedEntries = usePaged(filtered)
     const moduleName = (id: string): string => {
       if (!id) return '—'
       const hit = moduleItems.filter((mod) => mod.id === id)[0]
@@ -653,7 +656,7 @@ export function createKnowledgeSection(kit: ClientKit) {
               h(
                 'tbody',
                 null,
-                filtered.map((item) =>
+                pagedEntries.items.map((item: RegressionListEntry) =>
                   h(
                     'tr',
                     { key: item.key },
@@ -665,6 +668,7 @@ export function createKnowledgeSection(kit: ClientKit) {
                   ),
                 ),
               ),
+              h(QaPager, { page: pagedEntries.page, total: filtered.length, onPage: pagedEntries.setPage }),
             ),
       ),
     )

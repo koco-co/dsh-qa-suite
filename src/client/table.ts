@@ -188,6 +188,17 @@ export function createTableFrame(
         // xs 档（外框 < 640px）宽表降级为卡片列表：所有列转为纵向字段行，
         // 操作列不再被横向滚动裁切，触控按钮在 CSS 中放大到 44px（#92）。
         const hasActionsCell = Boolean(lastHead && /操作/.test(normalizeColumnName(headTextOf(lastHead))))
+        for (const th of heads) {
+          if (hasActionsCell && th === lastHead) th.setAttribute('data-qa-actions', '1')
+          else th.removeAttribute('data-qa-actions')
+        }
+        for (const row of bodyRows) {
+          Array.from(row.children).forEach((cell: Element, index: number) => {
+            const element = cell as HTMLElement
+            if (hasActionsCell && index === heads.length - 1) element.setAttribute('data-qa-actions', '1')
+            else element.removeAttribute('data-qa-actions')
+          })
+        }
         const cardMode =
           node.clientWidth > 0 &&
           node.clientWidth < TABLE_FOLD_MAX_WIDTH &&
