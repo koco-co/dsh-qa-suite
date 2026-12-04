@@ -111,6 +111,7 @@ export const CSS_TEXT = `
 .qa-kv { display:grid; grid-template-columns:88px minmax(0,1fr); gap:6px 10px; margin:0; font-size:12px; align-items:start; }
 .qa-kv dt { color:var(--dsw-alias-label-secondary,#6b7280); }
 .qa-kv dd { margin:0; word-break:break-word; }
+.qa-content .qa-kv code { display:inline-block; justify-self:start; width:fit-content; max-width:100%; padding:2px 6px; border-radius:4px; background:rgba(6,6,6,.05); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .qa-code { margin:0; padding:8px 10px; border:1px solid var(--dsw-alias-border-l1,#eef0f3); border-radius:8px; background:var(--dsw-alias-card-fill,#fafbfc); font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11px; line-height:1.5; color:var(--dsw-alias-label-secondary,#4b5563); overflow:auto; max-height:220px; white-space:pre-wrap; word-break:break-all; }
 .qa-break { word-break:break-word; }
 .qa-assert-row { display:flex; gap:8px; padding:6px 0; border-bottom:1px dashed var(--dsw-alias-border-l1,#eef0f3); font-size:11px; align-items:flex-start; }
