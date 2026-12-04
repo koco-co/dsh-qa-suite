@@ -1,5 +1,5 @@
 /**
- * dsh-qa-suite host 入口（v1.18.0）。
+ * dsh-qa-suite host 入口（版本号读取 package.json，不在此维护）。
  *
  * 职责：
  * - 打开 qa_suite 存储域（storageDomain v19，按工作区隔离 JSON per-record）；
@@ -11,6 +11,7 @@
 
 import { randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -230,6 +231,16 @@ export function cronNext(cron: string, from: Date = new Date()): Date {
 }
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/** 插件版本唯一来源：插件根目录 package.json（dist/host/index.js 上溯两级），发布时无需再改多处硬编码。 */
+const PLUGIN_VERSION: string = (() => {
+  try {
+    const parsed = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version?: unknown }
+    return typeof parsed.version === 'string' && parsed.version.length > 0 ? parsed.version : '0.0.0'
+  } catch {
+    return '0.0.0'
+  }
+})()
 
 export const name = 'qa-suite'
 export const inject = [
@@ -1800,7 +1811,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.18.0',
+        version: PLUGIN_VERSION,
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },

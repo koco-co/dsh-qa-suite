@@ -13,6 +13,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply, cronNext, inject, name } from '../dist/host/index.js'
 
+/** 版本号唯一来源：package.json；host health 与测试断言都从这里取值。 */
+const packageVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
+
 const tables = new Map()
 
 function tableOf(name) {
@@ -1664,7 +1667,7 @@ expect(
 )
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.18.0' &&
+  health2.body.version === packageVersion &&
     health2.body.tools.count === 35 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts >= 1 &&
