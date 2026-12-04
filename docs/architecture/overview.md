@@ -18,7 +18,7 @@ DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
 │                                  │
 │ dist/host/preset-agent.js        │          cordis.patch.yml
 │  └─ 注入测试模式工作流提示词       │ ◄─────── 声明 preset-test-mode (对齐标准模式)
-│                                  │           + 加载 skills/ 下 6 项测试技能
+│                                  │           + 加载 skills/ 下 6 项测试技能 + issue-rule
 └──────────────────────────────────┘
                │
                ▼ (ctx.subprocess)
@@ -59,13 +59,14 @@ DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
 - `workbench-config.ts`：7 大模块与子菜单 IA 定义、状态标签映射、错误快捷跳转与默认显隐配置。
 
 ### 2.3 测试模式与技能集成
-- `cordis.patch.yml` 随 bundle 声明 `preset-test-mode`（id: `test-mode`，name: `测试模式`），工具链对齐内置标准模式（23 项 composition），并通过 `customSkillDirs` 在测试模式作用域内加载 `skills/` 下 6 项专属技能：
+- `cordis.patch.yml` 随 bundle 声明 `preset-test-mode`（id: `test-mode`，name: `测试模式`），工具链对齐内置标准模式（23 项 composition），并通过 `customSkillDirs` 在测试模式作用域内加载 `skills/` 下的 6 项专属技能与 1 个 Issue 工作流技能：
   - `qa-requirement-design`（需求拆解、规则/测试点与变更回归）
   - `qa-api-case-orchestration`（接口文档导入、接口/节点流用例生成）
   - `qa-web-automation`（Playwright 脚本编写）
   - `qa-db-sql-assistant`（只读 SQL 编写与验证）
   - `qa-perf-analysis`（压测设计与结果分析）
   - `qa-failure-triage`（运行失败排查与缺陷分析）
+  - `issue-rule`（GitHub Issue 建单、拆分、上下游依赖登记与闭环）
 - 前端通过 `uiWorkspace.startSession(workspaceId, { agentPreset: 'test-mode', prompt })` 预填草稿（不自动发送，由用户确认后发送）；导入本地接口文档通过 `POST /qa/api/uploads` 落盘并只向对话传递文件路径。
 - `src/host/preset-agent.ts` 通过 `systemPrompt` 注入测试模式工作流约束（技能索引、归属/草稿/安全原则）与工作区文件落地规范：结构化资产写入存储域，文件仅在 `spec/`、`fixtures/`、`artifacts/`、`notes/`、`scripts/` 中按需落盘，工作区 `AGENTS.md` 优先。
 

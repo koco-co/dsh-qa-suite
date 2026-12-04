@@ -343,7 +343,7 @@ expect(notFound.status === 404, '未知文档应 404')
 
 // qa.* tools：工具注册 + 经 HTTP 调回 /qa/api 的闭环
 expect(registeredTools.size === 35, `应有 35 个 qa.* 工具，实际 ${registeredTools.size}`)
-// preset-agent：只注入测试模式提示词；6 个测试技能改由 skill-filesystem 在 preset 作用域加载
+// preset-agent：只注入测试模式提示词；6 个测试技能与 issue-rule 改由 skill-filesystem 在 preset 作用域加载
 const presetMod = await import('../dist/host/preset-agent.js')
 const promptSections = []
 presetMod.apply({

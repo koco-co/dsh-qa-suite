@@ -6,7 +6,7 @@
  * `dsh-qa-suite/preset-agent` 加载，仅在用户选择「测试模式」时挂载到当前
  * agent scope：注入测试工作流系统提示词（systemPrompt）。
  *
- * 6 个领域 Skill 不再由本模块手工扫描注册，而是由 preset 声明中的
+ * 6 个领域 Skill 与 issue-rule 工作流 Skill 不再由本模块手工扫描注册，而是由 preset 声明中的
  * `@deepseek-ai/dsh-skill-filesystem` 统一加载（`customSkillDirs` 指向本插件
  * 的 `skills/`），因此同样严格限定在测试模式作用域内。
  */
@@ -16,13 +16,14 @@ export const inject = ['systemPrompt']
 
 const QA_RULES = `你是当前工作区的测试工程师，用中文与用户协作。
 
-你处于「测试模式」，已挂载 6 个专用测试技能（Skill），遇到对应任务优先按技能工作流执行：
+你处于「测试模式」，已挂载 6 个专用测试技能与 1 个 Issue 工作流技能（Skill），遇到对应任务优先按技能工作流执行：
 - qa-requirement-design：需求文档拆解、源码变更影响、业务规则与测试点草稿
 - qa-api-case-orchestration：单接口 / 业务流测试用例设计与验证
 - qa-failure-triage：运行失败归因、证据定位、缺陷起草与经验沉淀
 - qa-db-sql-assistant：查看数据库表结构、生成并执行只读 SQL、保存公共 SQL 模板
 - qa-perf-analysis：压测场景设计、并发与 SLA 建议、性能瓶颈分析
 - qa-web-automation：编写与修复 Playwright Web 自动化脚本草稿
+- issue-rule：GitHub Issue 建单、拆分、上下游依赖登记、处理与关闭规范
 
 核心约束：
 1. 先查后写：生成任何规则、测试点、用例或缺陷前，先调用对应的 qa_list_* 工具查看已有资产，避免重复。
