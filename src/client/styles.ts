@@ -1141,6 +1141,54 @@ export const CSS_TEXT = `
   .qa-modal > :not(.qa-modal-title):not(.qa-modal-desc):not(.qa-modal-foot) { margin-left:18px; margin-right:18px; }
 }
 
+/* ===== xs 档宽表降级为卡片列表（#92） =====
+   内容区 xs（<640px）且外框宽度 <640px 的宽表由 QaTableFrame 打上 data-qa-cards：
+   表头隐藏，每行变为一张卡片，字段以「表头：值」纵向排列，操作按钮固定卡片底部并放大到
+   44px 触控高度。这样主操作不依赖横向滚动即可触达，长文本也不会被挤成逐字换行。
+   折叠列开关在卡片模式无意义：所有列都展示，由 CSS 覆盖折叠隐藏规则。 */
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] { max-width:none; }
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] .qa-table-scroll { overflow:visible; padding:0; background:none; }
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table {
+  display:block; min-width:0 !important; width:100%; border:0; border-collapse:separate; border-spacing:0; background:none;
+}
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table thead { display:none; }
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody { display:flex; flex-direction:column; gap:10px; background:none; }
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr {
+  display:flex; flex-wrap:wrap; align-items:flex-start; gap:6px 12px;
+  padding:12px 14px; border:.5px solid var(--dsw-alias-border-l2,#dedede); border-radius:12px;
+  background:var(--dsw-alias-bg-layer-2,#fff);
+}
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr:hover { background:var(--dsw-alias-bg-layer-2,#fff); }
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td {
+  position:static !important; display:block; width:auto !important; max-width:none !important; min-width:0;
+  padding:0 !important; border:0 !important; box-shadow:none !important; background:transparent !important;
+  white-space:normal !important; overflow:visible !important; overflow-wrap:anywhere;
+  font-size:13px; line-height:1.5; color:var(--dsw-alias-label-primary,#161616);
+}
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table [data-qa-optional] { display:block !important; }
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] .qa-table-cols-toggle { display:none !important; }
+/* 勾选列与语义列（编号 / 状态 / 优先级等）按内容横排，其余字段各占一行。 */
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="check"] { order:-3; flex:0 0 auto; padding-top:1px !important; }
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="field"] { flex:1 1 100%; }
+/* 语义列（状态 / 优先级 / 编号等）横排在同一行，减少卡片纵向高度。 */
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-col-compact="1"] { flex:0 0 auto; }
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-col-compact="1"]::before { display:inline; margin:0 4px 0 0; }
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-label]::before {
+  content:attr(data-qa-label) "："; margin-right:2px;
+  font-size:11px; font-weight:500; color:var(--dsw-alias-label-tertiary,#91888b);
+}
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="field"]::before { display:block; margin:0 0 2px; }
+/* 操作列：卡片底部整行按钮，触控高度 ≥ 44px、间距 8px。 */
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="actions"] {
+  flex:1 1 100%; display:flex !important; flex-wrap:wrap; align-items:center; gap:8px;
+  margin-top:6px; padding-top:10px !important; border-top:.5px dashed var(--dsw-alias-border-l2,#dedede) !important;
+}
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="actions"] .qa-btn,
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="actions"] button,
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="actions"] a[role="button"],
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="actions"] a.qa-btn {
+  min-height:44px; min-width:44px; flex:1 1 auto; justify-content:center; white-space:nowrap;
+}
 /* ===== 极窄内容区（模块宽度 < 706px）的模块 / 子页面选择器 =====
    该档位不渲染任何常驻子菜单（完整导航与图标栏都会挤占内容），由顶栏两个选择器替代：
    左侧「当前模块」+「当前子页面」按钮高 44px，保证触控目标；当前模块名与当前页面名始终可见。

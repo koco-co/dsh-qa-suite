@@ -40,6 +40,8 @@ export const TABLE_OPTIONAL_HEADERS = ['更新时间', '最近更新', '更新�
 export const TABLE_COMPACT_HEADERS = ['状态', '优先级', '严重级', '结果', '结论']
 export const TABLE_HEURISTIC_MIN_COLUMNS = 6
 export const TABLE_FOLD_MAX_WIDTH = 640
+/** 无操作列的宽表（≥ 该列数）在 xs 档同样降级为卡片列表，避免横向滚动里逐字挤压。 */
+export const TABLE_CARD_MIN_COLUMNS = 5
 /** 列表「显示全部列」的偏好按表头签名持久化，同一张表再次打开时沿用上次选择。 */
 const COLUMN_PREF_PREFIX = 'dsh-qa-suite:table-cols-all:'
 
@@ -139,6 +141,33 @@ export function createTableFrame(
             else cell.removeAttribute('data-qa-col-compact')
           }
         })
+        // xs 档（外框 < 640px）宽表降级为卡片列表：所有列转为纵向字段行，
+        // 操作列不再被横向滚动裁切，触控按钮在 CSS 中放大到 44px（#92）。
+        const hasActionsCell = Boolean(lastHead && /操作/.test(normalizeColumnName(lastHead.textContent || '')))
+        const cardMode =
+          node.clientWidth > 0 &&
+          node.clientWidth < TABLE_FOLD_MAX_WIDTH &&
+          (hasActionsCell || heads.length >= TABLE_CARD_MIN_COLUMNS)
+        if (cardMode) node.setAttribute('data-qa-cards', '1')
+        else node.removeAttribute('data-qa-cards')
+        for (const row of bodyRows) {
+          Array.from(row.children).forEach((cell: Element, index: number) => {
+            const element = cell as HTMLElement
+            const head = heads[index]
+            const rawLabel = (head?.textContent || '').trim()
+            const label = normalizeColumnName(rawLabel)
+            const isCheck = !label && Boolean(element.querySelector('input[type="checkbox"], input[type="radio"]'))
+            const kind = index === heads.length - 1 && hasActionsCell ? 'actions' : isCheck ? 'check' : 'field'
+            if (cardMode) {
+              element.setAttribute('data-qa-cell', kind)
+              if (kind === 'field' && label) element.setAttribute('data-qa-label', rawLabel.replace(/[＊*]$/, ''))
+              else element.removeAttribute('data-qa-label')
+            } else {
+              element.removeAttribute('data-qa-cell')
+              element.removeAttribute('data-qa-label')
+            }
+          })
+        }
         // 只清理运行时自动标记，保留源码中的 data-qa-optional="1" 显式声明。
         node.querySelectorAll('[data-qa-optional="auto"]').forEach((cell: Element) => cell.removeAttribute('data-qa-optional'))
         if (props.noFold) {
