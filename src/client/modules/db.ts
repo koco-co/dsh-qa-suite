@@ -518,6 +518,14 @@ export function createDbModule(kit: ClientKit) {
       note: note.trim(),
     })
 
+    /** 将 SQLite 路径类错误落到「数据库文件路径」字段，而不是顶部通用错误条。 */
+    const applySqlitePathError = (text: string): boolean => {
+      if (kind !== 'sqlite' || !/SQLite|数据库文件|路径/.test(text)) return false
+      setFieldErrors((prev) => ({ ...prev, path: text }))
+      setTestState(null)
+      return true
+    }
+
     const testConnection = async (): Promise<void> => {
       if (!validateForm()) return
       setBusy(true)
@@ -530,7 +538,8 @@ export function createDbModule(kit: ClientKit) {
         if (kind === 'sqlite' && result.path) setDbPath(result.path)
         setTestState({ ok: true, count: result.count, detail: result.path || `${host}:${port}/${database}` })
       } catch (cause) {
-        setTestState({ ok: false, message: cause instanceof Error ? cause.message : String(cause) })
+        const text = cause instanceof Error ? cause.message : String(cause)
+        if (!applySqlitePathError(text)) setTestState({ ok: false, message: text })
       } finally {
         setBusy(false)
       }
@@ -554,7 +563,7 @@ export function createDbModule(kit: ClientKit) {
         list.reload()
       } catch (err) {
         const text = err instanceof Error ? err.message : String(err)
-        setTestState({ ok: false, message: text })
+        if (!applySqlitePathError(text)) setTestState({ ok: false, message: text })
       } finally {
         setBusy(false)
       }
@@ -1742,7 +1751,7 @@ export function createDbModule(kit: ClientKit) {
         const finalSql = parsedParams.named ? bindSqlParams(runSql, parsedParams.named) : runSql
         const data = await call('/qa/api/db/query', {
           method: 'POST',
-          body: JSON.stringify({ connectionId: runConnectionId, sql: finalSql, params: parsedParams.positional }),
+          body: JSON.stringify({ connectionId: runConnectionId, sql: finalSql, params: parsedParams.positional, limit: 200 }),
         })
         setResult(data as SqlQueryResult)
       } catch (err) {
@@ -2014,7 +2023,18 @@ export function createDbModule(kit: ClientKit) {
         ? h(
             'div',
             { className: 'qa-panel' },
-            h('div', { className: 'qa-panel-head' }, h('h3', null, '查询结果'), h('span', { className: 'qa-hint' }, `返回 ${result.rowCount} 行 · ${result.ms}ms`)),
+            h(
+              'div',
+              { className: 'qa-panel-head' },
+              h('h3', null, '查询结果'),
+              h(
+                'span',
+                { className: 'qa-hint' },
+                result.rowCount > result.rows.length
+                  ? `返回 ${result.rows.length} 行（共 ${result.rowCount} 行，仅展示前 ${result.rows.length} 行） · ${result.ms}ms`
+                  : `返回 ${result.rowCount} 行 · ${result.ms}ms`,
+              ),
+            ),
             result.rows.length === 0
               ? h(Empty, { text: '查询没有返回数据' })
               : h(

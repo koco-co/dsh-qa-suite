@@ -915,7 +915,7 @@ export const dbQueryRequest = z.object({
   connectionId: z.string().regex(/^DB-\d{3,}$/),
   sql: z.string().trim().min(1).max(20_000),
   params: z.array(z.unknown()).optional(),
-  limit: z.number().int().min(1).max(200).default(100),
+  limit: z.number().int().min(1).max(200).default(200),
 })
 
 /** 数据库测试：公共 SQL 模板（v1.12），保存常用只读查询并按连接复用。 */
@@ -1163,8 +1163,9 @@ export const businessRulePatch = z.object({
 })
 
 export const workspaceSettingsPatch = z.object({
-  modules: z.record(z.string(), z.boolean()).optional(),
-  submenus: z.record(z.string(), z.boolean()).optional(),
+  // null 表示显式删除该键、回退默认值（子菜单默认可见、模块默认开启），用于精确回滚。
+  modules: z.record(z.string(), z.boolean().nullable()).optional(),
+  submenus: z.record(z.string(), z.boolean().nullable()).optional(),
 })
 
 /** 源码与版本：分析目录、基线版本与保存时间；目录为空时自动使用当前测试工作区路径。 */
@@ -1356,6 +1357,8 @@ export type ClarificationStatus = z.infer<typeof CLARIFICATION_STATUS>
 
 export type Overview = {
   project: Project | null
+  /** 当前请求工作区标识；非默认工作区不再回退展示 PROJ-001 演示项目（ADR-0059）。 */
+  workspace?: { id: string; isDefault: boolean; title: string | null }
   counts: {
     docs: number
     testpoints: number

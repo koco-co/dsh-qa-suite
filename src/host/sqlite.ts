@@ -54,12 +54,92 @@ export interface SqlResult {
   sql: string
 }
 
+/** 去掉 SQL 语句开头的空白与注释，用于识别语句类型。 */
+function stripLeadingSqlComments(sql: string): string {
+  let text = sql
+  for (;;) {
+    const before = text
+    text = text.replace(/^\s+/, '')
+    if (text.startsWith('--')) {
+      const index = text.indexOf('\n')
+      text = index === -1 ? '' : text.slice(index + 1)
+      continue
+    }
+    if (text.startsWith('/*')) {
+      const index = text.indexOf('*/')
+      text = index === -1 ? '' : text.slice(index + 2)
+      continue
+    }
+    if (text === before) break
+  }
+  return text
+}
+
+type SqliteExplainKind = 'query-plan' | 'bytecode' | null
+
+/**
+ * sqlite3 CLI 对 EXPLAIN 语句有独立的表格输出（不受 -json 影响）：
+ * 这里识别 EXPLAIN，并改走文本解析，避免被误判为「返回内容无法解析为 JSON 行」。
+ */
+function detectSqliteExplainKind(sql: string): SqliteExplainKind {
+  const head = stripLeadingSqlComments(sql)
+  if (!/^explain\b/i.test(head)) return null
+  return /^explain\s+query\s+plan\b/i.test(head) ? 'query-plan' : 'bytecode'
+}
+
+/** 解析 EXPLAIN 的字节码表格：按分隔行的列宽切分，保留 addr/opcode/p1…/comment 列。 */
+function parseExplainBytecode(text: string): Array<Record<string, unknown>> {
+  const lines = text.replace(/\r/g, '').split('\n')
+  const header = lines[0] ?? ''
+  const divider = lines[1] ?? ''
+  if (!header.trim() || !divider.includes('-')) {
+    return lines.filter((line) => line.trim().length > 0).map((line) => ({ detail: line.trimEnd() }))
+  }
+  const spans: Array<{ start: number; end: number; name: string }> = []
+  const matcher = /-+/g
+  let match: RegExpExecArray | null
+  while ((match = matcher.exec(divider)) !== null) {
+    const start = match.index
+    const end = start + match[0].length
+    spans.push({ start, end, name: header.slice(start, end).trim() })
+  }
+  if (spans.length === 0) {
+    return lines.filter((line) => line.trim().length > 0).map((line) => ({ detail: line.trimEnd() }))
+  }
+  const lastEnd = spans[spans.length - 1]!.end
+  return lines
+    .slice(2)
+    .filter((line) => line.trim().length > 0)
+    .map((line) => {
+      const padded = line.padEnd(lastEnd, ' ')
+      const row: Record<string, unknown> = {}
+      spans.forEach((span, index) => {
+        const key = span.name || `column${index + 1}`
+        const value = padded.slice(span.start, span.end).trim()
+        row[key] = value.length > 0 ? value : null
+      })
+      return row
+    })
+}
+
+/** 解析 EXPLAIN QUERY PLAN 的树形文本：每行计划存入 detail 列，保留缩进层级。 */
+function parseExplainQueryPlan(text: string): Array<Record<string, unknown>> {
+  return text
+    .replace(/\r/g, '')
+    .split('\n')
+    .map((line) => line.replace(/\s+$/, ''))
+    .filter((line) => line.trim().length > 0 && line.trim() !== 'QUERY PLAN')
+    .map((line) => ({ detail: line.trimEnd() }))
+}
+
 /** 执行只读查询；-readonly 由 sqlite3 CLI 强制，写操作会被拒绝。 */
 export async function runSqlite(filePath: string, sql: string, limit = 100): Promise<SqlResult> {
   const started = Date.now()
+  const explainKind = detectSqliteExplainKind(sql)
+  const cliArgs = explainKind ? ['-readonly', filePath, sql] : ['-readonly', '-json', filePath, sql]
   let stdout = ''
   try {
-    const result = await execFileAsync(SQLITE_BIN, ['-readonly', '-json', filePath, sql], {
+    const result = await execFileAsync(SQLITE_BIN, cliArgs, {
       timeout: QUERY_TIMEOUT_MS,
       maxBuffer: MAX_OUTPUT_BYTES,
     })
@@ -74,11 +154,17 @@ export async function runSqlite(filePath: string, sql: string, limit = 100): Pro
   const text = stdout.trim()
   let rows: Array<Record<string, unknown>> = []
   if (text.length > 0) {
-    try {
-      const parsed = JSON.parse(text) as unknown
-      rows = Array.isArray(parsed) ? (parsed as Array<Record<string, unknown>>) : []
-    } catch {
-      throw new Error('SQL 返回内容无法解析为 JSON 行')
+    if (explainKind === 'query-plan') {
+      rows = parseExplainQueryPlan(text)
+    } else if (explainKind === 'bytecode') {
+      rows = parseExplainBytecode(text)
+    } else {
+      try {
+        const parsed = JSON.parse(text) as unknown
+        rows = Array.isArray(parsed) ? (parsed as Array<Record<string, unknown>>) : []
+      } catch {
+        throw new Error('SQL 返回内容无法解析为 JSON 行')
+      }
     }
   }
   return { rows: rows.slice(0, limit), rowCount: rows.length, ms: Date.now() - started, sql }

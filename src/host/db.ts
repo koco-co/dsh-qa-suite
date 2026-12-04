@@ -362,7 +362,7 @@ export async function runDbQuery(
   options: { params?: unknown[]; limit?: number } = {},
 ): Promise<SqlResult> {
   assertReadOnlySql(sql)
-  const limit = Math.min(MAX_QUERY_ROWS, Math.max(1, options.limit ?? 100))
+  const limit = Math.min(MAX_QUERY_ROWS, Math.max(1, options.limit ?? MAX_QUERY_ROWS))
   const params = Array.isArray(options.params) ? options.params : []
   const started = Date.now()
 
