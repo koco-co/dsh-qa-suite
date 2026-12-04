@@ -2418,6 +2418,36 @@ const scopedPlanRunId = scopedPlanRun.body.results[0].runId
 const scopedPlanStoredRun = await api(`/qa/api/runs/${scopedPlanRunId}`, { headers: wsAHeaders })
 expect(scopedPlanStoredRun.status === 200 && scopedPlanStoredRun.body.item.projectId === 'ws-a', `Web 计划运行记录未写入套件工作区：${JSON.stringify(scopedPlanStoredRun.body)}`)
 
+// 一致性巡检：修剪套件失效引用、停用失效计划、清理悬空依赖映射。
+const staleSuite = await api('/qa/api/suites', {
+  method: 'POST',
+  body: JSON.stringify({ name: '巡检套件', kind: 'scenario', scenarioIds: ['SCN-001', 'SCN-999'] }),
+})
+expect(staleSuite.status === 201, `巡检套件创建失败：${JSON.stringify(staleSuite.body)}`)
+const stalePlan = await api('/qa/api/plans', {
+  method: 'POST',
+  body: JSON.stringify({ name: '巡检计划', suiteId: 'SUITE-999', enabled: false, cron: '0 9 * * 1-5' }),
+})
+expect(stalePlan.status === 201, `巡检计划创建失败：${JSON.stringify(stalePlan.body)}`)
+const mappingSource = await api('/qa/api/interfaces', { method: 'POST', body: JSON.stringify({ name: '巡检源接口', method: 'GET', path: '/__smoke/audit-source' }) })
+const mappingTarget = await api('/qa/api/interfaces', { method: 'POST', body: JSON.stringify({ name: '巡检目标接口', method: 'GET', path: '/__smoke/audit-target' }) })
+const orphanMapping = await api('/qa/api/dependencies/mappings', {
+  method: 'POST',
+  body: JSON.stringify({ sourceInterfaceId: mappingSource.body.item.id, sourceField: 'id', targetInterfaceId: mappingTarget.body.item.id, targetParam: 'id', note: '巡检悬空映射' }),
+})
+expect(orphanMapping.status === 201, `巡检映射创建失败：${JSON.stringify(orphanMapping.body)}`)
+await api(`/qa/api/interfaces/${mappingTarget.body.item.id}`, { method: 'DELETE' })
+const consistency = await api('/qa/api/maintenance/consistency', { method: 'POST' })
+expect(consistency.status === 200, `一致性巡检失败：${JSON.stringify(consistency.body)}`)
+expect(consistency.body.report.prunedSuiteRefs >= 1, `巡检未修剪套件失效引用：${JSON.stringify(consistency.body.report)}`)
+expect(consistency.body.report.disabledPlans >= 1, `巡检未停用失效计划：${JSON.stringify(consistency.body.report)}`)
+const suitesAfterAudit = await api('/qa/api/suites')
+const prunedSuite = suitesAfterAudit.body.items.find((item) => item.id === staleSuite.body.item.id)
+expect(prunedSuite?.scenarioIds.join(',') === 'SCN-001', `套件失效引用未清理：${JSON.stringify(prunedSuite?.scenarioIds)}`)
+const plansAfterAudit = await api('/qa/api/plans')
+const disabledPlan = plansAfterAudit.body.items.find((item) => item.id === stalePlan.body.item.id)
+expect(disabledPlan?.enabled === false && disabledPlan?.suiteId === null, `失效计划未停用：${JSON.stringify(disabledPlan)}`)
+
 // 重复导入应同步已有接口的 errorCodes，并清理悬空依赖映射。
 const errorCodeSpec = (code) => JSON.stringify({
   openapi: '3.0.0',

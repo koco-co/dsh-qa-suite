@@ -954,6 +954,7 @@ export function apply(ctx: {
 }): void {
   const token = randomBytes(24).toString('hex')
   let domain: Domain | null = null
+  let consistencyTimer: ReturnType<typeof setInterval> | null = null
   let schedulerInfo: () => { scheduledTimers: number } = () => ({ scheduledTimers: 0 })
   let openError: Error | null = null
   let disposeTools: (() => void) | null = null
@@ -1456,6 +1457,96 @@ export function apply(ctx: {
     return domain.table<T>(tableName)
   }
 
+  interface ConsistencyReport {
+    at: string
+    trigger: 'startup' | 'scheduled' | 'manual'
+    cleanedMappings: number
+    prunedSuiteRefs: number
+    updatedSuites: number
+    disabledPlans: number
+    checkedSuites: number
+    checkedPlans: number
+  }
+
+  let lastConsistencyReport: ConsistencyReport | null = null
+
+  /**
+   * 一致性巡检：清理悬空依赖映射，并修剪套件/计划中指向已删除资产的引用。
+   * 手动触发与启动/每 6 小时定时执行共用同一实现。
+   */
+  const runConsistencyAudit = async (trigger: ConsistencyReport['trigger']): Promise<ConsistencyReport> => {
+    const at = nowIso()
+    const report: ConsistencyReport = {
+      at,
+      trigger,
+      cleanedMappings: 0,
+      prunedSuiteRefs: 0,
+      updatedSuites: 0,
+      disabledPlans: 0,
+      checkedSuites: 0,
+      checkedPlans: 0,
+    }
+    const interfaces = tableOf<Interface>('interfaces')
+    const mappingTable = tableOf<DependencyMappingRecord>('dependencymaps')
+    for (const mapping of await collect(mappingTable)) {
+      const [source, target] = await Promise.all([interfaces.get(mapping.sourceInterfaceId), interfaces.get(mapping.targetInterfaceId)])
+      if (!source || !target) {
+        await mappingTable.delete?.(mapping.id)
+        report.cleanedMappings += 1
+      }
+    }
+
+    const [scenarioIds, webScriptIds, appScriptIds, suiteIds, environmentIds] = await Promise.all([
+      collect(tableOf<Scenario>('scenarios')).then((rows) => new Set(rows.map((item) => item.id))),
+      collect(tableOf<WebScript>('webscripts')).then((rows) => new Set(rows.map((item) => item.id))),
+      collect(tableOf<AppScript>('appscripts')).then((rows) => new Set(rows.map((item) => item.id))),
+      collect(tableOf<Suite>('suites')).then((rows) => new Set(rows.map((item) => item.id))),
+      collect(tableOf<Environment>('environments')).then((rows) => new Set(rows.map((item) => item.id))),
+    ])
+
+    const suites = tableOf<Suite>('suites')
+    for (const suite of await collect(suites)) {
+      report.checkedSuites += 1
+      const nextScenarioIds = suite.scenarioIds.filter((id) => scenarioIds.has(id))
+      const nextWebScriptIds = suite.webScriptIds.filter((id) => webScriptIds.has(id))
+      const nextAppScriptIds = suite.appScriptIds.filter((id) => appScriptIds.has(id))
+      const pruned = suite.scenarioIds.length + suite.webScriptIds.length + suite.appScriptIds.length - nextScenarioIds.length - nextWebScriptIds.length - nextAppScriptIds.length
+      if (pruned > 0) {
+        report.prunedSuiteRefs += pruned
+        report.updatedSuites += 1
+        await suites.put(suite.id, {
+          ...suite,
+          scenarioIds: nextScenarioIds,
+          webScriptIds: nextWebScriptIds,
+          appScriptIds: nextAppScriptIds,
+          updatedAt: at,
+        })
+      }
+    }
+
+    const plans = tableOf<Plan>('plans')
+    for (const plan of await collect(plans)) {
+      report.checkedPlans += 1
+      const missingSuite = Boolean(plan.suiteId && !suiteIds.has(plan.suiteId))
+      const missingEnvironment = Boolean(plan.environmentId && !environmentIds.has(plan.environmentId))
+      if (!missingSuite && !missingEnvironment) continue
+      report.disabledPlans += 1
+      await plans.put(plan.id, {
+        ...plan,
+        suiteId: missingSuite ? null : plan.suiteId,
+        environmentId: missingEnvironment ? null : plan.environmentId,
+        enabled: false,
+        lastError: missingSuite
+          ? `关联套件不存在：${plan.suiteId}`
+          : `关联测试环境不存在：${plan.environmentId}`,
+        updatedAt: at,
+      })
+    }
+
+    lastConsistencyReport = report
+    return report
+  }
+
   /**
    * 执行一个压测场景并落 RUN 记录（v1.13 抽出）：手动压测路由与压测计划调度共用同一实现。
    * 场景绑定数据集时按行轮换替换 {{变量}}；每一行拼出的 URL 都会先做回环/白名单校验。
@@ -1779,6 +1870,11 @@ export function apply(ctx: {
       domain = await ctx.storageDomain.open(domainSpec)
       await ensureDefaultProject(domain)
       await startScheduler()
+      void runConsistencyAudit('startup').catch(() => {})
+      consistencyTimer = setInterval(() => {
+        void runConsistencyAudit('scheduled').catch(() => {})
+      }, 6 * 60 * 60 * 1000)
+      consistencyTimer.unref?.()
     } catch (error) {
       openError = error instanceof Error ? error : new Error(String(error))
     }
@@ -1851,6 +1947,18 @@ export function apply(ctx: {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     const path = url.pathname.replace(/\/+$/, '') || '/'
     const method = req.method ?? 'GET'
+
+    if (path === '/qa/api/maintenance/consistency') {
+      if (method === 'GET') {
+        send(res, 200, { ok: true, last: lastConsistencyReport })
+        return
+      }
+      if (method === 'POST') {
+        const report = await runConsistencyAudit('manual')
+        send(res, 200, { ok: true, report })
+        return
+      }
+    }
 
     if (path === '/qa/api/health') {
       if (!isLoopback(req)) throw new HttpError(403, '仅允许本机访问')
@@ -2072,6 +2180,7 @@ export function apply(ctx: {
         ok: true,
         routes: [
           'GET /qa/api/health',
+          'GET|POST /qa/api/maintenance/consistency',
           'GET /qa/api/bootstrap',
           'GET /qa/api/overview',
           'POST /qa/api/ai/chat',
@@ -5795,4 +5904,8 @@ export function apply(ctx: {
     },
   })
   ctx.effect(() => dispose)
+  ctx.effect(() => () => {
+    if (consistencyTimer) clearInterval(consistencyTimer)
+    consistencyTimer = null
+  })
 }
