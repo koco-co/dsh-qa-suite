@@ -1255,7 +1255,7 @@ export function apply(ctx: {
     const created: TestCase[] = []
     for (const item of data.cases.slice(0, count)) {
       const at = nowIso()
-      const id = await nextEntityId(domain, workspaceId, 'case')
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'case')
       const testCase: TestCase = {
         id,
         projectId: workspaceId,
@@ -1342,7 +1342,7 @@ export function apply(ctx: {
     const created: TestCase[] = []
     for (const item of data.cases.slice(0, count)) {
       const at = nowIso()
-      const id = await nextEntityId(domain, workspaceId, 'case')
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'case')
       const testCase: TestCase = {
         id,
         projectId: workspaceId,
@@ -1401,7 +1401,7 @@ export function apply(ctx: {
       timeoutMs: input.timeoutMs,
     })
     const finishedAt = nowIso()
-    const runId = await nextEntityId(domain, workspaceId, 'run')
+    const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
     const run: Run = {
       id: runId,
       projectId: workspaceId,
@@ -1487,7 +1487,7 @@ export function apply(ctx: {
       throw new HttpError(422, error instanceof Error ? error.message : '压测执行失败')
     }
     const finishedAt = nowIso()
-    const runId = await nextEntityId(domain, workspaceId, 'run')
+    const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
     const status: Run['status'] = outcome.perf.total === 0 ? 'error' : outcome.perf.failed === 0 ? 'passed' : 'failed'
     const run: Run = {
       id: runId,
@@ -2929,7 +2929,7 @@ export function apply(ctx: {
       const input = testCaseCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       const at = nowIso()
-      const id = await nextEntityId(domain, activeProjectId, 'case')
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'case')
       const item: TestCase = {
         id,
         projectId: activeProjectId,
@@ -3077,7 +3077,7 @@ export function apply(ctx: {
         if (seen.has(key)) continue
         seen.add(key)
         const at = nowIso()
-        const id = await nextEntityId(domain, activeProjectId, 'api')
+        const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'api')
         const api: Interface = {
           id,
           projectId: activeProjectId,
@@ -3123,7 +3123,7 @@ export function apply(ctx: {
       const input = interfaceCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       const at = nowIso()
-      const id = await nextEntityId(domain, activeProjectId, 'api')
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'api')
       const item: Interface = {
         id,
         projectId: activeProjectId,
@@ -3217,7 +3217,7 @@ export function apply(ctx: {
         focus: input.data.focus,
       }, activeProjectId)
       const scenarioTable = store.table<Scenario>('scenarios')
-      const scenarioId = await nextEntityId(domain, activeProjectId, 'scenario')
+      const scenarioId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'scenario')
       const at = nowIso()
       const scenario: Scenario = {
         id: scenarioId,
@@ -3595,7 +3595,7 @@ export function apply(ctx: {
         if (activeRuns.size >= MAX_ACTIVE_RUNS) {
           throw new HttpError(429, `当前并发执行已达上限（${MAX_ACTIVE_RUNS}），请稍后重试`)
         }
-        const runId = await nextEntityId(domain, activeProjectId, 'run')
+        const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
         const createdAt = nowIso()
         const controller = new AbortController()
         const stub: Run = {
