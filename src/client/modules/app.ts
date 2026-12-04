@@ -90,6 +90,30 @@ export function createAppModule(kit: ClientKit) {
     offline: 'qa-badge-deprecated',
   }
 
+  /** adb 环境探测结果（设备管理页与设备工作台共用）。 */
+  interface DeviceDetectResult {
+    adb: { available: boolean; path: string | null }
+    devices: DetectedDevice[]
+    hint: string | null
+    error: string | null
+  }
+
+  /** 测试环境摘要（仅展示，编辑入口在接口自动化模块）。 */
+  interface EnvironmentItem {
+    id: string
+    name: string
+    baseUrl: string
+    variables: Array<{ key: string; value: string; secret: boolean; masked?: string | null }>
+    updatedAt: string
+  }
+
+  /** 行内校验失败时把焦点移到第一个出错的输入框（原生 HTML5 校验已按红线禁用）。 */
+  const focusField = (id: string): void => {
+    if (typeof document === 'undefined') return
+    const element = document.getElementById(id)
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) element.focus()
+  }
+
   function DevicesPage(): JSX.Element {
     const list = useLoad<{ items: DeviceItem[] }>(() => call('/qa/api/devices'), [])
     const [name, setName] = useState('')
@@ -97,9 +121,11 @@ export function createAppModule(kit: ClientKit) {
     const [serial, setSerial] = useState('')
     const [note, setNote] = useState('')
     const [showForm, setShowForm] = useState(false)
-    const [detect, setDetect] = useState<{ adb: { available: boolean; path: string | null }; devices: DetectedDevice[]; hint: string | null; error: string | null } | null>(null)
+    const [detect, setDetect] = useState<DeviceDetectResult | null>(null)
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [notice, setNotice] = useState<string | null>(null)
+    const [nameError, setNameError] = useState('')
     const items = list.data?.items ?? []
     const available = items.filter((item) => item.status === 'online').length
     const occupied = items.filter((item) => item.status === 'busy').length
@@ -108,10 +134,18 @@ export function createAppModule(kit: ClientKit) {
 
     const submit = async (event: React.FormEvent): Promise<void> => {
       event.preventDefault()
-      setBusy(true)
       setError(null)
+      setNotice(null)
+      if (!name.trim()) {
+        setNameError('请填写设备名称')
+        focusField('qa-device-name')
+        return
+      }
+      setBusy(true)
       try {
         await call('/qa/api/devices', { method: 'POST', body: JSON.stringify({ name, platform, serial, note }) })
+        setNotice(`设备「${name.trim()}」已登记。`)
+        setNameError('')
         setName('')
         setSerial('')
         setNote('')
@@ -122,6 +156,12 @@ export function createAppModule(kit: ClientKit) {
       } finally {
         setBusy(false)
       }
+    }
+
+    /** 打开登记弹窗时清空上一次的行内校验错误，避免旧提示回显。 */
+    const openForm = (): void => {
+      setNameError('')
+      setShowForm(true)
     }
 
     const runDetect = async (): Promise<void> => {
@@ -138,8 +178,32 @@ export function createAppModule(kit: ClientKit) {
 
     const patchStatus = async (id: string, status: string): Promise<void> => {
       setBusy(true)
+      setNotice(null)
       try {
         await call('/qa/api/devices/' + id, { method: 'PATCH', body: JSON.stringify({ status }) })
+        const target = items.find((item) => item.id === id)
+        setNotice(`已将「${target?.name ?? id}」标记为「${DEVICE_STATUS_LABEL[status] ?? status}」。`)
+        list.reload()
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setBusy(false)
+      }
+    }
+
+    /** 删除设备：#35 走全局自定义确认弹窗，禁止浏览器原生 confirm，且只能由弹窗内按钮关闭。 */
+    const remove = async (item: DeviceItem): Promise<void> => {
+      const confirmed = await qaConfirm(
+        `确定删除设备「${item.name}」？删除后该设备会从已登记清单移除，需要重新登记并配置；已有脚本与套件不会被删除。`,
+        { title: '删除设备', confirmLabel: '删除设备', danger: true },
+      )
+      if (!confirmed) return
+      setBusy(true)
+      setError(null)
+      setNotice(null)
+      try {
+        await call('/qa/api/devices/' + item.id, { method: 'DELETE' })
+        setNotice(`设备「${item.name}」已删除，设备列表已刷新。`)
         list.reload()
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause))
@@ -153,13 +217,14 @@ export function createAppModule(kit: ClientKit) {
       setPlatform('android')
       setSerial(device.serial)
       setNote(device.os ? device.os + (device.resolution ? ' · ' + device.resolution : '') : '')
-      setShowForm(true)
+      openForm()
     }
 
     return h(
       'div',
       { className: 'qa-stack' },
       h(ErrorBanner, { error: error ?? list.error }),
+      notice ? h('div', { className: 'qa-success' }, notice) : null,
       h(
         'div',
         { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
@@ -169,7 +234,7 @@ export function createAppModule(kit: ClientKit) {
           { className: 'qa-row', style: { gap: 8 } },
           h(QaButton, { onClick: runDetect, disabled: busy }, busy ? '检查中…' : '检查执行环境'),
           h(QaButton, { onClick: () => list.reload() }, '刷新设备'),
-          h(QaButton, { variant: 'primary', onClick: () => setShowForm(true) }, '登记设备'),
+          h(QaButton, { variant: 'primary', onClick: openForm }, '登记设备'),
         ),
       ),
       h(
@@ -228,11 +293,11 @@ export function createAppModule(kit: ClientKit) {
                   h(QaSelect, { className: 'qa-select', value: item.status, 'aria-label': '设置 ' + item.id + ' 状态', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => patchStatus(item.id, event.target.value) },
                     Object.keys(DEVICE_STATUS_LABEL).map((status) => h('option', { key: status, value: status }, DEVICE_STATUS_LABEL[status])),
                   ),
-                  h(QaButton, { size: 'sm', disabled: true, title: '真机投屏与操作工作台处于实验阶段' }, '在工作台使用'),
+                  h(QaButton, { size: 'sm', onClick: () => requestPageAction('app', 'device-workbench', 'select-device', { deviceId: item.id }) }, '在工作台使用'),
                 ),
                 h('div', { className: 'qa-row', style: { justifyContent: 'space-between' } },
                   h('span', { className: 'qa-hint' }, '更新 ' + nowText(item.meta.updatedAt)),
-                  h(QaButton, { size: 'sm', variant: 'danger', onClick: async () => { await call('/qa/api/devices/' + item.id, { method: 'DELETE' }); list.reload() } }, '删除'),
+                  h(QaButton, { size: 'sm', variant: 'danger', disabled: busy, onClick: () => { void remove(item) } }, '删除'),
                 ),
               ))),
       ),
@@ -240,14 +305,23 @@ export function createAppModule(kit: ClientKit) {
         ? h(QaModal, {
             title: '登记设备',
             description: '登记设备后可统一管理状态；真机投屏与自动执行目前处于实验阶段。',
-            onClose: () => setShowForm(false),
+            onClose: () => { setNameError(''); setShowForm(false) },
             footer: h('div', { className: 'qa-row', style: { justifyContent: 'flex-end' } },
               h(QaButton, { onClick: () => setShowForm(false) }, '取消'),
               h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { const form = document.getElementById('qa-device-form'); if (form instanceof HTMLFormElement) form.requestSubmit() } }, busy ? '保存中…' : '登记设备'),
             ),
           },
-          h('form', { id: 'qa-device-form', className: 'qa-form', onSubmit: submit },
-            h('label', null, '设备名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：Pixel 7 模拟器', required: true })),
+          h('form', { id: 'qa-device-form', className: 'qa-form', noValidate: true, onSubmit: submit },
+            h('label', null, '设备名称',
+              h('input', {
+                id: 'qa-device-name',
+                className: nameError ? 'qa-input-err' : undefined,
+                value: name,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setName(event.target.value); if (nameError) setNameError('') },
+                placeholder: '例如：Pixel 7 模拟器',
+              }),
+              nameError ? h('div', { className: 'qa-field-err' }, nameError) : null,
+            ),
             h('label', null, '平台', h(QaSelect, { value: platform, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPlatform(event.target.value) }, h('option', { value: 'android' }, 'Android'), h('option', { value: 'ios' }, 'iOS'))),
             h('label', null, '序列号/地址', h('input', { value: serial, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setSerial(event.target.value), placeholder: '可选，例如 emulator-5554' })),
             h('label', null, '备注', h('input', { value: note, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setNote(event.target.value), placeholder: '可选' })),
@@ -267,6 +341,7 @@ export function createAppModule(kit: ClientKit) {
     const [source, setSource] = useState('')
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [nameError, setNameError] = useState('')
     const items = list.data?.items ?? []
 
     const reset = (): void => {
@@ -275,6 +350,7 @@ export function createAppModule(kit: ClientKit) {
       setPlatform('android')
       setDescription('')
       setSource('')
+      setNameError('')
     }
 
     const openCreate = (): void => {
@@ -290,13 +366,19 @@ export function createAppModule(kit: ClientKit) {
       setDescription(item.description)
       setSource(item.source)
       setError(null)
+      setNameError('')
       setFormOpen(true)
     }
 
     const save = async (event: React.FormEvent): Promise<void> => {
       event.preventDefault()
-      setBusy(true)
       setError(null)
+      if (!name.trim()) {
+        setNameError('请填写用例名称')
+        focusField('qa-appscript-name')
+        return
+      }
+      setBusy(true)
       try {
         if (editing) {
           await call(`/qa/api/appscripts/${editing}`, { method: 'PATCH', body: JSON.stringify({ name, platform, description, source }) })
@@ -392,8 +474,17 @@ export function createAppModule(kit: ClientKit) {
             },
             h(
               'form',
-              { className: 'qa-form', onSubmit: (event: React.FormEvent) => { void save(event) } },
-              h('label', null, '名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如 登录流程冒烟', required: true })),
+              { className: 'qa-form', noValidate: true, onSubmit: (event: React.FormEvent) => { void save(event) } },
+              h('label', null, '名称',
+                h('input', {
+                  id: 'qa-appscript-name',
+                  className: nameError ? 'qa-input-err' : undefined,
+                  value: name,
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setName(event.target.value); if (nameError) setNameError('') },
+                  placeholder: '例如 登录流程冒烟',
+                }),
+                nameError ? h('div', { className: 'qa-field-err' }, nameError) : null,
+              ),
               h('label', null, '平台', h(QaSelect, { value: platform, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPlatform(event.target.value) }, h('option', { value: 'android' }, 'Android'), h('option', { value: 'ios' }, 'iOS'))),
               h('label', null, '说明（可选）', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '这个脚本覆盖什么场景' })),
               h('label', null, '脚本内容（Appium / WebdriverIO，TS/JS）', h('textarea', { value: source, rows: 10, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSource(event.target.value), placeholder: '// 例如：await driver.$("~login").click()' })),
@@ -436,6 +527,7 @@ export function createAppModule(kit: ClientKit) {
     const [content, setContent] = useState('')
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [nameError, setNameError] = useState('')
     const items = list.data?.items ?? []
     const totalChars = items.reduce((sum, item) => sum + item.content.length, 0)
 
@@ -444,6 +536,7 @@ export function createAppModule(kit: ClientKit) {
       setName('')
       setDescription('')
       setContent('')
+      setNameError('')
     }
 
     const openCreate = (): void => {
@@ -458,13 +551,19 @@ export function createAppModule(kit: ClientKit) {
       setDescription(item.description)
       setContent(item.content)
       setError(null)
+      setNameError('')
       setFormOpen(true)
     }
 
     const save = async (event: React.FormEvent): Promise<void> => {
       event.preventDefault()
-      setBusy(true)
       setError(null)
+      if (!name.trim()) {
+        setNameError('请填写流程名称')
+        focusField('qa-appflow-name')
+        return
+      }
+      setBusy(true)
       try {
         const body = JSON.stringify({ name, description, content })
         if (editing) await call('/qa/api/appflows/' + editing, { method: 'PATCH', body })
@@ -563,8 +662,17 @@ export function createAppModule(kit: ClientKit) {
             },
             h(
               'form',
-              { id: 'qa-appflow-form', className: 'qa-form', onSubmit: (event: React.FormEvent) => { void save(event) } },
-              h('label', null, '名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：登录并进入首页', required: true })),
+              { id: 'qa-appflow-form', className: 'qa-form', noValidate: true, onSubmit: (event: React.FormEvent) => { void save(event) } },
+              h('label', null, '名称',
+                h('input', {
+                  id: 'qa-appflow-name',
+                  className: nameError ? 'qa-input-err' : undefined,
+                  value: name,
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setName(event.target.value); if (nameError) setNameError('') },
+                  placeholder: '例如：登录并进入首页',
+                }),
+                nameError ? h('div', { className: 'qa-field-err' }, nameError) : null,
+              ),
               h('label', null, '说明（可选）', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '这个流程覆盖什么操作' })),
               h('label', null, '步骤内容', h('textarea', { value: content, rows: 10, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setContent(event.target.value), placeholder: '1. 打开 App\n2. 输入账号密码\n3. 点击登录\n4. 断言进入首页' })),
               h(
@@ -599,6 +707,7 @@ export function createAppModule(kit: ClientKit) {
     const [selected, setSelected] = useState<string[]>([])
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [nameError, setNameError] = useState('')
     const items = suites.data?.items ?? []
     const scriptItems = scripts.data?.items ?? []
     const referenced = new Set<string>()
@@ -609,6 +718,7 @@ export function createAppModule(kit: ClientKit) {
       setName('')
       setDescription('')
       setSelected([])
+      setNameError('')
     }
 
     const openCreate = (): void => {
@@ -623,6 +733,7 @@ export function createAppModule(kit: ClientKit) {
       setDescription(item.description)
       setSelected([...item.appScriptIds])
       setError(null)
+      setNameError('')
       setFormOpen(true)
     }
 
@@ -632,8 +743,13 @@ export function createAppModule(kit: ClientKit) {
 
     const save = async (event: React.FormEvent): Promise<void> => {
       event.preventDefault()
-      setBusy(true)
       setError(null)
+      if (!name.trim()) {
+        setNameError('请填写套件名称')
+        focusField('qa-appsuite-name')
+        return
+      }
+      setBusy(true)
       try {
         const body = JSON.stringify({ name, description, kind: 'app', appScriptIds: selected })
         if (editing) await call('/qa/api/suites/' + editing, { method: 'PATCH', body })
@@ -723,8 +839,17 @@ export function createAppModule(kit: ClientKit) {
             },
             h(
               'form',
-              { id: 'qa-appsuite-form', className: 'qa-form', onSubmit: (event: React.FormEvent) => { void save(event) } },
-              h('label', null, '名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：登录到下单单据回归', required: true })),
+              { id: 'qa-appsuite-form', className: 'qa-form', noValidate: true, onSubmit: (event: React.FormEvent) => { void save(event) } },
+              h('label', null, '名称',
+                h('input', {
+                  id: 'qa-appsuite-name',
+                  className: nameError ? 'qa-input-err' : undefined,
+                  value: name,
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setName(event.target.value); if (nameError) setNameError('') },
+                  placeholder: '例如：登录到下单单据回归',
+                }),
+                nameError ? h('div', { className: 'qa-field-err' }, nameError) : null,
+              ),
               h('label', null, '说明（可选）', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '这个套件覆盖什么回归场景' })),
               h(
                 'div',
@@ -958,6 +1083,443 @@ export function createAppModule(kit: ClientKit) {
     )
   }
 
+  /** 跨页动作：设备管理 →「在工作台使用」时携带当前设备 ID。 */
+  interface WorkbenchDevicePayload {
+    deviceId?: string
+  }
+
+  /**
+   * 设备工作台（#34 / #36 v1）：
+   * 提供设备选择、设备信息、登记状态同步与 adb 依赖说明；投屏、自由操控与视觉识别依赖 adb + scrcpy，待 v2 接入。
+   */
+  function AppDeviceWorkbenchPage(): JSX.Element {
+    const list = useLoad<{ items: DeviceItem[] }>(() => call('/qa/api/devices'), [])
+    const devices = list.data?.items ?? []
+    const [selectedId, setSelectedId] = useState<string | null>(null)
+    const [tab, setTab] = useState<'manual' | 'target' | 'evidence'>('manual')
+    const [detect, setDetect] = useState<DeviceDetectResult | null>(null)
+    const [busy, setBusy] = useState(false)
+    const [notice, setNotice] = useState<string | null>(null)
+    const [error, setError] = useState<string | null>(null)
+
+    // 设备管理页点「在工作台使用」后跳转到这里，并携带 deviceId 选中对应设备。
+    usePageAction<WorkbenchDevicePayload>('select-device', (payload) => {
+      if (payload?.deviceId) {
+        setSelectedId(payload.deviceId)
+        setNotice(null)
+      }
+    })
+
+    const selected = devices.find((item) => item.id === selectedId) ?? devices.find((item) => item.status === 'online') ?? devices[0] ?? null
+    const selectedStatusLabel = selected ? DEVICE_STATUS_LABEL[selected.status] ?? selected.status : '未选择'
+    const detected = detect?.devices ?? []
+    const onlineCount = devices.filter((item) => item.status === 'online').length
+
+    const runDetect = async (): Promise<void> => {
+      setBusy(true)
+      setError(null)
+      try {
+        setDetect((await call('/qa/api/devices/detect')) as DeviceDetectResult)
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setBusy(false)
+      }
+    }
+
+    const changeStatus = async (status: 'online' | 'offline'): Promise<void> => {
+      if (!selected) return
+      setBusy(true)
+      setError(null)
+      setNotice(null)
+      try {
+        await call('/qa/api/devices/' + selected.id, { method: 'PATCH', body: JSON.stringify({ status }) })
+        setNotice(
+          status === 'online'
+            ? `已将「${selected.name}」的登记状态同步为在线。v1 的「连接设备」只同步平台登记状态，真机投屏与操控需 v2 接入 adb + scrcpy。`
+            : `已将「${selected.name}」的登记状态同步为离线。`,
+        )
+        list.reload()
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setBusy(false)
+      }
+    }
+
+    const tabButton = (id: 'manual' | 'target' | 'evidence', label: string): JSX.Element =>
+      h(
+        'button',
+        { key: id, type: 'button', role: 'tab', 'aria-selected': tab === id, className: `qa-tab${tab === id ? ' qa-tab-active' : ''}`, onClick: () => setTab(id) },
+        label,
+      )
+
+    const statusPanel = selected
+      ? selected.status === 'online'
+        ? h('div', { className: 'qa-success' }, '设备当前登记为在线。v1 尚未打通真机链路，投屏与操控待 v2 接入 adb + scrcpy 后开放。')
+        : h(
+            'div',
+            { className: 'qa-alert-bar' },
+            h(
+              'div',
+              { className: 'qa-alert-main' },
+              h(
+                'span',
+                { className: 'qa-alert-text' },
+                selected.status === 'unauthorized'
+                  ? `设备当前状态为「${selectedStatusLabel}」：手机尚未授权 USB 调试。请在设备上允许调试，回到「设备管理」重新检测后再使用工作台。`
+                  : `设备当前状态为「${selectedStatusLabel}」，暂时没有真机画面与操控能力。可点击「连接设备」把平台登记状态同步为在线；真机链路需 v2 接入 adb + scrcpy。`,
+              ),
+            ),
+          )
+      : null
+
+    const infoPanel = selected
+      ? h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, '设备信息'),
+            h('span', { className: 'qa-badge ' + (DEVICE_STATE_CLASS[selected.status] ?? 'qa-badge-draft') }, selectedStatusLabel),
+          ),
+          h(
+            'div',
+            { style: { padding: '12px 16px' } },
+            h('div', { className: 'qa-kv' }, h('span', null, '设备名称'), h('span', null, selected.name)),
+            h('div', { className: 'qa-kv' }, h('span', null, '设备编号'), h('span', { className: 'qa-mono' }, selected.id)),
+            h('div', { className: 'qa-kv' }, h('span', null, '平台'), h('span', null, selected.platform === 'ios' ? 'iOS' : 'Android')),
+            h('div', { className: 'qa-kv' }, h('span', null, '序列号'), h('code', { className: 'qa-mono' }, selected.serial || '—')),
+            h('div', { className: 'qa-kv' }, h('span', null, '来源'), h('span', null, selected.source === 'adb' ? 'adb 探测' : '手动登记')),
+            selected.note ? h('div', { className: 'qa-kv' }, h('span', null, '备注'), h('span', { className: 'qa-hint' }, selected.note)) : null,
+            h('div', { className: 'qa-kv' }, h('span', null, '更新时间'), h('span', { className: 'qa-hint' }, nowText(selected.meta.updatedAt))),
+            h(
+              'div',
+              { className: 'qa-kv' },
+              h('span', null, 'adb 识别'),
+              h(
+                'span',
+                { className: 'qa-hint' },
+                detect
+                  ? detected.some((device) => device.serial && device.serial === selected.serial)
+                    ? '已识别到相同的设备序列号'
+                    : '当前未识别到该序列号，请确认设备已连接并开启 USB 调试'
+                  : '尚未检测，可点上方「检测 adb 环境」',
+              ),
+            ),
+          ),
+        )
+      : null
+
+    const detectPanel = detect
+      ? h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, 'adb 环境检查'),
+            h('span', { className: 'qa-hint' }, detect.adb.available ? 'adb：' + (detect.adb.path ?? '已找到') : '未找到 adb'),
+          ),
+          h(
+            'p',
+            { className: 'qa-hint', style: { padding: '0 16px' } },
+            detect.adb.available
+              ? detected.length === 0
+                ? '已找到 adb，但当前没有已连接且授权调试的设备。连接设备并开启 USB 调试后可再次检测。'
+                : `检测到 ${detected.length} 台设备；设备管理页可把识别到的设备登记为平台资产。`
+              : detect.hint ?? '未检测到本机 adb，请先安装 Android SDK platform-tools。',
+          ),
+          detect.error ? h('p', { className: 'qa-error', style: { padding: '0 24px' } }, detect.error) : null,
+          detected.length === 0
+            ? null
+            : h(
+                'div',
+                { className: 'qa-grid', style: { padding: '12px 16px' } },
+                detected.map((device) =>
+                  h(
+                    'div',
+                    { key: device.serial, className: 'qa-card qa-stack' },
+                    h(
+                      'div',
+                      { className: 'qa-row', style: { justifyContent: 'space-between' } },
+                      h('strong', null, device.model || device.serial),
+                      h('span', { className: 'qa-badge ' + (DEVICE_STATE_CLASS[device.state] ?? 'qa-badge-draft') }, device.state),
+                    ),
+                    h('div', { className: 'qa-kv' }, h('span', null, '序列号'), h('code', { className: 'qa-mono' }, device.serial)),
+                    h('div', { className: 'qa-kv' }, h('span', null, '系统'), h('span', null, device.os || '—')),
+                    devices.some((item) => item.serial && item.serial === device.serial)
+                      ? h('div', { className: 'qa-hint' }, '该序列号已登记为平台设备资产。')
+                      : null,
+                  ),
+                ),
+              ),
+        )
+      : null
+
+    const operationPanel = h(
+      'div',
+      { className: 'qa-panel' },
+      h(
+        'div',
+        { className: 'qa-panel-head' },
+        h('h3', null, '操作区域'),
+        h('span', { className: 'qa-hint' }, '实验性 · 待接入 adb + scrcpy'),
+      ),
+      h(
+        'div',
+        { style: { padding: '12px 16px 0' } },
+        h(
+          'div',
+          { className: 'qa-tabs', role: 'tablist' },
+          tabButton('manual', '人工操作'),
+          tabButton('target', '目标执行'),
+          tabButton('evidence', '逐步证据'),
+        ),
+      ),
+      h(
+        'div',
+        { style: { padding: '12px 16px' } },
+        tab === 'manual'
+          ? h(
+              'div',
+              null,
+              h(Empty, {
+                text: '人工操作需接入真机镜像流',
+                hint: 'v1 不提供投屏与触控，也不会伪造画面；待 v2 接入 adb + scrcpy 后开放设备返回键、主页键、最近任务、截屏与打开应用。',
+              }),
+              h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'center', paddingBottom: 4 } },
+                ['设备返回键', '设备主页键', '最近任务', '截屏'].map((label) =>
+                  h(QaButton, { key: label, size: 'sm', disabled: true, title: '需接入 adb + scrcpy 镜像流（v2）' }, label),
+                ),
+              ),
+            )
+          : tab === 'target'
+            ? h(Empty, {
+                text: '目标执行尚未接入',
+                hint: 'v2 将支持按控件或文本定位并执行点击与输入；当前只保存设备与脚本资产，不生成执行结果。',
+              })
+            : h(Empty, {
+                text: '暂无逐步证据',
+                hint: '真机执行接入后，每一步操作、截图与日志会按时间线展示；当前不伪造证据。',
+              }),
+      ),
+    )
+
+    return h(
+      'div',
+      { className: 'qa-stack' },
+      h(ErrorBanner, { error: error ?? list.error }),
+      notice ? h('div', { className: 'qa-success' }, notice) : null,
+      h(PageHead, {
+        title: '设备工作台',
+        subtitle: '选择已登记设备查看状态并同步连接状态；投屏、自由操控与视觉识别需 v2 接入 adb + scrcpy。',
+        actions: h(
+          'div',
+          { className: 'qa-table-actions' },
+          h(QaButton, { onClick: () => list.reload() }, '刷新设备'),
+          h(QaButton, { onClick: () => { void runDetect() }, disabled: busy }, busy ? '检测中…' : '检测 adb 环境'),
+          h(QaNavButton, { moduleId: 'app', pageId: 'devices', variant: 'primary' }, '返回设备管理'),
+        ),
+      }),
+      list.loading
+        ? h(Empty, { text: '正在加载已登记设备…' })
+        : devices.length === 0
+          ? h(Empty, {
+              text: '还没有登记设备',
+              hint: '先到设备管理检测 adb 环境或手动登记一台设备，再回到工作台选择并使用。',
+              action: h(QaNavButton, { moduleId: 'app', pageId: 'devices', variant: 'primary' }, '去设备管理'),
+            })
+          : h(
+              'div',
+              { className: 'qa-stack' },
+              h(
+                'div',
+                { className: 'qa-panel' },
+                h(
+                  'div',
+                  { className: 'qa-panel-head' },
+                  h('h3', null, '工作台设备'),
+                  h('span', { className: 'qa-hint' }, `${devices.length} 台已登记 · ${onlineCount} 台在线`),
+                ),
+                h(
+                  'div',
+                  { className: 'qa-row', style: { padding: '12px 16px', alignItems: 'center' } },
+                  h('span', { className: 'qa-hint' }, '选择设备'),
+                  h(
+                    QaSelect,
+                    {
+                      value: selected?.id ?? '',
+                      'aria-label': '选择工作台设备',
+                      onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
+                        setSelectedId(event.target.value)
+                        setNotice(null)
+                        setError(null)
+                      },
+                    },
+                    devices.map((item) =>
+                      h('option', { key: item.id, value: item.id }, `${item.name}（${DEVICE_STATUS_LABEL[item.status] ?? item.status}）`),
+                    ),
+                  ),
+                  h(
+                    QaButton,
+                    { size: 'sm', disabled: busy || !selected || selected.status === 'online', onClick: () => { void changeStatus('online') } },
+                    '连接设备',
+                  ),
+                  h(
+                    QaButton,
+                    { size: 'sm', variant: 'danger', disabled: busy || !selected || selected.status === 'offline', onClick: () => { void changeStatus('offline') } },
+                    '断开设备',
+                  ),
+                ),
+                h(
+                  'p',
+                  { className: 'qa-hint', style: { padding: '0 16px 14px' } },
+                  '「连接设备 / 断开设备」调用设备登记接口同步状态；真机连接与投屏链路待 v2 接入 adb + scrcpy 后开放，当前不会伪造画面。',
+                ),
+              ),
+              infoPanel,
+              statusPanel,
+              detectPanel,
+              operationPanel,
+            ),
+    )
+  }
+
+  /**
+   * 环境与模拟（#34 v1）：汇总测试环境与已登记设备；模拟器启停、端口转发受宿主能力限制，按钮禁用并说明。
+   */
+  function AppEnvSimulatorPage(): JSX.Element {
+    const envs = useLoad<{ items: EnvironmentItem[] }>(() => call('/qa/api/environments'), [])
+    const devices = useLoad<{ items: DeviceItem[] }>(() => call('/qa/api/devices'), [])
+    const envItems = envs.data?.items ?? []
+    const deviceItems = devices.data?.items ?? []
+    const onlineDevices = deviceItems.filter((item) => item.status === 'online').length
+
+    return h(
+      'div',
+      { className: 'qa-stack' },
+      h(ErrorBanner, { error: envs.error ?? devices.error }),
+      h(PageHead, {
+        title: '环境与模拟',
+        subtitle: '汇总当前测试环境与已登记设备；模拟器启停、端口转发等运行环境能力由宿主提供，v1 先呈现清单与依赖状态。',
+        actions: h(
+          'div',
+          { className: 'qa-table-actions' },
+          h(QaButton, { onClick: () => { envs.reload(); devices.reload() } }, '刷新'),
+          h(QaNavButton, { moduleId: 'api', pageId: 'environments' }, '去环境管理'),
+          h(QaNavButton, { moduleId: 'app', pageId: 'devices', variant: 'primary' }, '去设备管理'),
+        ),
+      }),
+      h(
+        'div',
+        { className: 'qa-kpis' },
+        h(StatCard, { label: '测试环境', value: String(envItems.length), hint: '来自接口自动化的环境配置' }),
+        h(StatCard, { label: '已登记设备', value: String(deviceItems.length), hint: 'APP 设备清单' }),
+        h(StatCard, { label: '在线设备', value: String(onlineDevices), hint: '状态为在线的设备' }),
+        h(StatCard, { label: '运行环境能力', value: '未接入', hint: '模拟器与端口转发依赖宿主 v2 能力' }),
+      ),
+      h(
+        'div',
+        { className: 'qa-panel' },
+        h('div', { className: 'qa-panel-head' }, h('h3', null, '测试环境'), h('span', { className: 'qa-hint' }, `${envItems.length} 个环境`)),
+        envs.loading
+          ? h(Empty, { text: '加载中…' })
+          : envItems.length === 0
+            ? h(Empty, {
+                text: '还没有配置测试环境',
+                hint: '测试环境由接口自动化模块统一维护；配置 Base URL 与变量后，APP 用例可在该环境上执行。',
+                action: h(QaNavButton, { moduleId: 'api', pageId: 'environments', variant: 'primary' }, '去环境管理'),
+              })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, 'Base URL'), h('th', null, '变量'), h('th', null, '更新时间'))),
+                h(
+                  'tbody',
+                  null,
+                  envItems.map((env) =>
+                    h(
+                      'tr',
+                      { key: env.id },
+                      h('td', { className: 'qa-mono' }, env.id),
+                      h('td', { className: 'qa-ellipsis', title: env.name }, env.name),
+                      h('td', { className: 'qa-mono qa-ellipsis', title: env.baseUrl }, env.baseUrl || '—'),
+                      h('td', { className: 'qa-mono' }, `${env.variables.length} 项`),
+                      h('td', { className: 'qa-hint' }, nowText(env.updatedAt)),
+                    ),
+                  ),
+                ),
+              ),
+      ),
+      h(
+        'div',
+        { className: 'qa-panel' },
+        h('div', { className: 'qa-panel-head' }, h('h3', null, '模拟器与设备'), h('span', { className: 'qa-hint' }, `${deviceItems.length} 台已登记 · ${onlineDevices} 台在线`)),
+        devices.loading
+          ? h(Empty, { text: '加载中…' })
+          : deviceItems.length === 0
+            ? h(Empty, {
+                text: '还没有登记移动设备',
+                hint: '先到设备管理检测 adb 环境或手动登记设备，再回来查看模拟器与设备状态。',
+                action: h(QaNavButton, { moduleId: 'app', pageId: 'devices', variant: 'primary' }, '去设备管理'),
+              })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '名称'), h('th', null, '平台'), h('th', null, '序列号'), h('th', null, '状态'), h('th', null, '操作'))),
+                h(
+                  'tbody',
+                  null,
+                  deviceItems.map((device) =>
+                    h(
+                      'tr',
+                      { key: device.id },
+                      h('td', { className: 'qa-ellipsis', title: device.name }, device.name),
+                      h('td', null, device.platform === 'ios' ? 'iOS' : 'Android'),
+                      h('td', { className: 'qa-mono' }, device.serial || '—'),
+                      h('td', null, h('span', { className: 'qa-badge ' + (DEVICE_STATE_CLASS[device.status] ?? 'qa-badge-draft') }, DEVICE_STATUS_LABEL[device.status] ?? device.status)),
+                      h(
+                        'td',
+                        null,
+                        h(
+                          'div',
+                          { className: 'qa-table-actions' },
+                          h(
+                            QaButton,
+                            { size: 'sm', onClick: () => requestPageAction('app', 'device-workbench', 'select-device', { deviceId: device.id }) },
+                            '在工作台使用',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+      ),
+      h(
+        'div',
+        { className: 'qa-panel' },
+        h('div', { className: 'qa-panel-head' }, h('h3', null, '模拟器与端口转发'), h('span', { className: 'qa-hint' }, 'v2 能力，当前禁用')),
+        h(
+          'div',
+          { className: 'qa-row', style: { padding: '12px 16px' } },
+          h(QaButton, { size: 'sm', disabled: true, title: '宿主未提供模拟器启动 API（v2）' }, '启动模拟器'),
+          h(QaButton, { size: 'sm', disabled: true, title: '宿主未提供模拟器停止 API（v2）' }, '停止模拟器'),
+          h(QaButton, { size: 'sm', disabled: true, title: '宿主未提供端口转发 API（v2）' }, '端口转发'),
+        ),
+        h(
+          'p',
+          { className: 'qa-hint', style: { padding: '0 16px 14px' } },
+          '宿主当前未提供模拟器控制、adb 会话与端口转发接口，因此上述按钮保持禁用；设备登记状态可在设备工作台同步，避免写入无法兑现的假数据。',
+        ),
+      ),
+    )
+  }
+
   /** Web 测试概览：KPI 带口径副行 + 回放趋势 + 结果分布 + 最近活动（对齐视频 L56）。 */
 
   function AppQuickstartPage(): JSX.Element {
@@ -1013,5 +1575,7 @@ export function createAppModule(kit: ClientKit) {
     AppReportsPage,
     AppCoveragePage,
     AppQuickstartPage,
+    AppDeviceWorkbenchPage,
+    AppEnvSimulatorPage,
   }
 }

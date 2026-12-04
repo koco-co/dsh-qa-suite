@@ -105,7 +105,10 @@ window.__ModuleLoader__.load({
         props.className.includes('qa-table') &&
         !props['data-no-scroll-wrap']
       ) {
-        return rawH(QaTableFrame, null, rawH(type, props, ...children))
+        // 宽表格：整表折叠开关与显式列清单从表格属性透传给 QaTableFrame（契约见 docs/architecture/narrow-screen.md）。
+        const noFold = props['data-qa-no-fold'] === true || props['data-qa-no-fold'] === ''
+        const optionalCols = typeof props['data-optional-cols'] === 'string' ? props['data-optional-cols'] : ''
+        return rawH(QaTableFrame, { noFold, optionalCols }, rawH(type, props, ...children))
       }
       if (
         type === 'input' &&
@@ -535,10 +538,16 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'qa-field' }, h('label', null, props.label), props.children)
     }
 
-    // 宽表格增强：首列吸附（CSS）；更新时间、创建时间等低优先级列在窄内容区自动折叠，可按表恢复。
+    // 宽表格增强：首列吸附（CSS）；低优先级列在窄内容区可折叠，支持逐表显式标注与自动恢复。
+    // 契约（优先级从高到低）：
+    // 1. 表格属性 data-qa-no-fold：整表不折叠（列都有决策价值时用）；
+    // 2. 表格属性 data-optional-cols="更新时间,备注"：显式指定可折叠列，覆盖关键词启发式；
+    // 3. 表头 th 上 data-qa-optional="1"：单列显式声明（运行时自动标记统一用 "auto" 区分，不写回源码）；
+    // 4. 以上都没有时按 TABLE_OPTIONAL_HEADERS 关键词启发式兜底。
     const TABLE_OPTIONAL_HEADERS = ['更新时间', '最近更新', '更新于', '创建时间', '备注']
     const TABLE_FOLD_MAX_WIDTH = 640
-    function QaTableFrame(props: { children?: React.ReactNode }): JSX.Element {
+    const normalizeColumnName = (text: string): string => text.replace(/\s+/g, '').replace(/[＊*]$/, '')
+    function QaTableFrame(props: { noFold?: boolean; optionalCols?: string; children?: React.ReactNode }): JSX.Element {
       const frameRef = React.useRef<HTMLDivElement | null>(null)
       const [foldable, setFoldable] = useState(false)
       const [showAll, setShowAll] = useState(false)
@@ -549,16 +558,35 @@ window.__ModuleLoader__.load({
         const scan = (): void => {
           const table = node.querySelector('table')
           if (!table) return
-          node.querySelectorAll('[data-qa-optional]').forEach((cell) => cell.removeAttribute('data-qa-optional'))
+          // 只清理运行时自动标记，保留源码中的 data-qa-optional="1" 显式声明。
+          node.querySelectorAll('[data-qa-optional="auto"]').forEach((cell) => cell.removeAttribute('data-qa-optional'))
+          if (props.noFold) {
+            setShowAll(false)
+            setFoldable(false)
+            return
+          }
           if (node.clientWidth >= TABLE_FOLD_MAX_WIDTH) {
             setFoldable(false)
             return
           }
           const heads = Array.from(table.querySelectorAll('thead th')) as HTMLElement[]
+          const explicit = (props.optionalCols || '')
+            .split(',')
+            .map(normalizeColumnName)
+            .filter(Boolean)
           const indexes: number[] = []
           heads.forEach((th, index) => {
-            const text = (th.textContent || '').replace(/\s+/g, '')
-            if (TABLE_OPTIONAL_HEADERS.some((key) => text.includes(key))) indexes.push(index)
+            if (th.getAttribute('data-qa-optional') === '1') {
+              indexes.push(index)
+              return
+            }
+            const text = normalizeColumnName(th.textContent || '')
+            if (text.length === 0) return
+            const matched =
+              explicit.length > 0
+                ? explicit.some((key) => text === key || text.includes(key))
+                : TABLE_OPTIONAL_HEADERS.some((key) => text.includes(key))
+            if (matched) indexes.push(index)
           })
           if (indexes.length === 0) {
             setFoldable(false)
@@ -566,8 +594,9 @@ window.__ModuleLoader__.load({
           }
           const bodyRows = Array.from(table.querySelectorAll('tbody tr')) as HTMLElement[]
           for (const index of indexes) {
-            heads[index]?.setAttribute('data-qa-optional', '1')
-            for (const row of bodyRows) (row.children[index] as HTMLElement | undefined)?.setAttribute('data-qa-optional', '1')
+            const head = heads[index]
+            if (head && head.getAttribute('data-qa-optional') !== '1') head.setAttribute('data-qa-optional', 'auto')
+            for (const row of bodyRows) (row.children[index] as HTMLElement | undefined)?.setAttribute('data-qa-optional', 'auto')
           }
           setFoldable(true)
         }
@@ -585,7 +614,7 @@ window.__ModuleLoader__.load({
           observer.disconnect()
           resizeObserver?.disconnect()
         }
-      }, [])
+      }, [props.noFold, props.optionalCols])
       const className = `qa-table-frame${foldable ? ' qa-table-frame-foldable' : ''}${showAll ? ' qa-table-cols-all' : ''}`
       return h(
         'div',
@@ -722,7 +751,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { ref: wrapRef, className: 'qa-select-wrap', style: props.style },
+        { ref: wrapRef, className: props.className ? `qa-select-wrap ${props.className}` : 'qa-select-wrap', style: props.style },
         h(
           'button',
           {
@@ -1748,6 +1777,10 @@ window.__ModuleLoader__.load({
       branch: string
       status: string[]
       commits: GitCommitItem[]
+      sourceDir?: string
+      baseline?: string
+      baselineAt?: string
+      range?: string
     }
 
     interface ExperienceItem {
@@ -2681,6 +2714,8 @@ window.__ModuleLoader__.load({
       AppReportsPage,
       AppCoveragePage,
       AppQuickstartPage,
+      AppDeviceWorkbenchPage,
+      AppEnvSimulatorPage,
     } = createAppModule({
       React,
       h,
@@ -3018,18 +3053,8 @@ window.__ModuleLoader__.load({
       // 视频里存在、但依赖外部能力（adb/模拟器、Prometheus/JMeter、MySQL/PG）的页面：
       // 统一渲染「规划中」说明页，给出推迟原因与当前替代能力，不给不可用的假入口。
       'db:shared-sql': DbSharedSqlPage,
-      'app:device-workbench': () => h(PlannedPage, {
-        title: '设备工作台',
-        reason: '设备投屏、自由操控与视觉识别依赖 adb + 设备镜像流（scrcpy 类链路），宿主与 v1 插件都不内置该链路；因此不做无法操作的「黑屏投屏」。',
-        now: ['设备管理页可登记设备，并探测本机 adb 是否可用', '自动化用例页可登记/编辑 APP 脚本资产（步骤脚本与说明）', '公共流程与套件数据已入库，待真机执行接入后直接复用'],
-        links: [{ label: '去设备管理', moduleId: 'app', pageId: 'devices' }],
-      }),
-      'app:env-simulator': () => h(PlannedPage, {
-        title: '环境与模拟',
-        reason: '模拟器/环境管理需要 Android SDK、emulator 或 iOS 模拟器与端口转发能力，属于计划中的外部依赖。',
-        now: ['设备管理页可登记真机或模拟器的名称、平台、分辨率与状态', 'APP 脚本资产可标注目标设备与环境说明', '接口与 Web 的测试环境（baseUrl、变量、密钥）已可管理'],
-        links: [{ label: '去设备管理', moduleId: 'app', pageId: 'devices' }],
-      }),
+      'app:device-workbench': AppDeviceWorkbenchPage,
+      'app:env-simulator': AppEnvSimulatorPage,
       'app:flows': AppFlowsPage,
       'app:serial-suites': AppSuitesPage,
       'app:regressions': AppRegressionsPage,
@@ -3724,7 +3749,10 @@ window.__ModuleLoader__.load({
                     })
                     return 'test-mode-draft'
                   }
-                  const sessionId = await sessions.create({ agentPreset: 'test-mode' })
+                  const sessionId = await sessions.create({
+                    agentPreset: 'test-mode',
+                    ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
+                  })
                   await uiWorkspace.openSession(sessionId)
                   return String(sessionId)
                 }
