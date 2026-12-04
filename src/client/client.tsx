@@ -105,7 +105,7 @@ window.__ModuleLoader__.load({
         props.className.includes('qa-table') &&
         !props['data-no-scroll-wrap']
       ) {
-        return rawH('div', { className: 'qa-table-scroll' }, rawH(type, props, ...children))
+        return rawH(QaTableFrame, null, rawH(type, props, ...children))
       }
       if (
         type === 'input' &&
@@ -533,6 +533,77 @@ window.__ModuleLoader__.load({
 
     function Field(props: { label: string; children?: React.ReactNode }): JSX.Element {
       return h('div', { className: 'qa-field' }, h('label', null, props.label), props.children)
+    }
+
+    // 宽表格增强：首列吸附（CSS）；更新时间、创建时间等低优先级列在窄内容区自动折叠，可按表恢复。
+    const TABLE_OPTIONAL_HEADERS = ['更新时间', '最近更新', '更新于', '创建时间', '备注']
+    const TABLE_FOLD_MAX_WIDTH = 640
+    function QaTableFrame(props: { children?: React.ReactNode }): JSX.Element {
+      const frameRef = React.useRef<HTMLDivElement | null>(null)
+      const [foldable, setFoldable] = useState(false)
+      const [showAll, setShowAll] = useState(false)
+      useEffect(() => {
+        const node = frameRef.current
+        if (!node) return
+        let timer = 0
+        const scan = (): void => {
+          const table = node.querySelector('table')
+          if (!table) return
+          node.querySelectorAll('[data-qa-optional]').forEach((cell) => cell.removeAttribute('data-qa-optional'))
+          if (node.clientWidth >= TABLE_FOLD_MAX_WIDTH) {
+            setFoldable(false)
+            return
+          }
+          const heads = Array.from(table.querySelectorAll('thead th')) as HTMLElement[]
+          const indexes: number[] = []
+          heads.forEach((th, index) => {
+            const text = (th.textContent || '').replace(/\s+/g, '')
+            if (TABLE_OPTIONAL_HEADERS.some((key) => text.includes(key))) indexes.push(index)
+          })
+          if (indexes.length === 0) {
+            setFoldable(false)
+            return
+          }
+          const bodyRows = Array.from(table.querySelectorAll('tbody tr')) as HTMLElement[]
+          for (const index of indexes) {
+            heads[index]?.setAttribute('data-qa-optional', '1')
+            for (const row of bodyRows) (row.children[index] as HTMLElement | undefined)?.setAttribute('data-qa-optional', '1')
+          }
+          setFoldable(true)
+        }
+        const schedule = (): void => {
+          window.clearTimeout(timer)
+          timer = window.setTimeout(scan, 80)
+        }
+        scan()
+        const observer = new MutationObserver(schedule)
+        observer.observe(node, { childList: true, subtree: true })
+        const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+        resizeObserver?.observe(node)
+        return () => {
+          window.clearTimeout(timer)
+          observer.disconnect()
+          resizeObserver?.disconnect()
+        }
+      }, [])
+      const className = `qa-table-frame${foldable ? ' qa-table-frame-foldable' : ''}${showAll ? ' qa-table-cols-all' : ''}`
+      return h(
+        'div',
+        { className, ref: frameRef },
+        h('div', { className: 'qa-table-scroll' }, props.children),
+        foldable
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'qa-table-cols-toggle',
+                onClick: () => setShowAll((prev) => !prev),
+                'aria-pressed': showAll,
+              },
+              showAll ? '精简低优先级列' : '显示全部列',
+            )
+          : null,
+      )
     }
 
     /** 按钮前缀图标：对齐 DSH 原生（刷新 ↻ / 新建 + / 查询 🔍 / 导入 / 导出 / AI）。 */
@@ -3298,15 +3369,14 @@ window.__ModuleLoader__.load({
         }
       })
       const toggleSubnav = (): void => {
-        setSubnavCollapsed((prev) => {
-          const next = !prev
-          try {
-            if (typeof window !== 'undefined') window.localStorage?.setItem('dsh-qa-suite:subnav-collapsed', next ? '1' : '0')
-          } catch {
-            // ignore storage errors
-          }
-          return next
-        })
+        const next = !subnavCollapsed
+        if (!next) setSubnavRailOverride(true)
+        setSubnavCollapsed(next)
+        try {
+          if (typeof window !== 'undefined') window.localStorage?.setItem('dsh-qa-suite:subnav-collapsed', next ? '1' : '0')
+        } catch {
+          // ignore storage errors
+        }
       }
       const hostWorkspaces = useHostWorkspaces()
       const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
@@ -3326,6 +3396,31 @@ window.__ModuleLoader__.load({
       const shortSubtitle = pageSubtitleText.length > 26 ? `${pageSubtitleText.slice(0, 24).replace(/[，。；：、]+$/, '')}…` : pageSubtitleText
       const workspacePageKey = `${hostWorkspaces.activeId || 'default'}:${module.id}:${currentPage?.id ?? 'none'}`
 
+      // 子菜单自动图标栏：模块宽度不足时收起文字导航，把横向空间让给内容区。
+      // 以模块自身宽度判定（不受子菜单收起后的反馈影响），并用 800/820 滞回避免边界抖动；
+      // 用户点「展开完整导航」后强制保持完整导航，模块宽度恢复到 820 以上时自动清除这一覆盖。
+      const [subnavRailAuto, setSubnavRailAuto] = useState<boolean>(false)
+      const [subnavRailOverride, setSubnavRailOverride] = useState<boolean>(false)
+      const moduleRef = React.useRef<HTMLDivElement | null>(null)
+      useEffect(() => {
+        const node = moduleRef.current
+        if (!node) return
+        const apply = (): void => {
+          const width = node.clientWidth
+          setSubnavRailAuto((prev) => {
+            if (width < 800) return true
+            if (width >= 820) return false
+            return prev
+          })
+          if (width >= 820) setSubnavRailOverride(false)
+        }
+        apply()
+        if (typeof ResizeObserver === 'undefined') return
+        const observer = new ResizeObserver(apply)
+        observer.observe(node)
+        return () => observer.disconnect()
+      }, [])
+
       // 内容区宽度分档：以 .qa-content 的实测宽度（而非视口宽度）驱动窄屏样式。
       // 宿主侧边栏展开时 1024 视口只有约 515px 可用，按视口判断的 media 查询会漏判。
       const contentRef = React.useRef<HTMLElement | null>(null)
@@ -3344,9 +3439,11 @@ window.__ModuleLoader__.load({
         return () => observer.disconnect()
       }, [])
 
+      const railActive = hasSubnav && !subnavCollapsed && subnavRailAuto && !subnavRailOverride
+
       return h(
         'div',
-        { className: 'qa-module' },
+        { className: 'qa-module', ref: moduleRef },
         h(QaConfirmHost),
         h(
           'header',
@@ -3398,7 +3495,69 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'qa-module-body' },
           hasSubnav && !subnavCollapsed
-            ? h(
+            ? railActive
+              ? h(
+                  'nav',
+                  { className: 'qa-subnav qa-subnav-rail', 'aria-label': `${t(module.labelKey)}导航（图标）` },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'qa-subnav-rail-btn',
+                      onClick: () => setSubnavRailOverride(true),
+                      title: '展开完整导航',
+                      'aria-label': '展开完整导航',
+                    },
+                    SidebarToggleIcon(true),
+                  ),
+                  quickstartPage
+                    ? h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: `qa-subnav-rail-item${currentPage && currentPage.id === quickstartPage.id ? ' qa-subnav-item-active' : ''}`,
+                          title: t(quickstartPage.labelKey),
+                          'aria-label': t(quickstartPage.labelKey),
+                          'aria-current': currentPage && currentPage.id === quickstartPage.id ? 'page' : undefined,
+                          onClick: () => setActivePageByModule((prev) => ({ ...prev, [module.id]: quickstartPage.id })),
+                        },
+                        renderSubmenuIcon(quickstartPage.id),
+                      )
+                    : null,
+                  childGroups.map((group, groupIndex) =>
+                    h(
+                      'div',
+                      { key: `${module.id}-${groupIndex}`, className: 'qa-subnav-rail-group' },
+                      group.items.map((page) =>
+                        h(
+                          'button',
+                          {
+                            key: page.id,
+                            type: 'button',
+                            className: `qa-subnav-rail-item${currentPage && page.id === currentPage.id ? ' qa-subnav-item-active' : ''}`,
+                            title: t(page.labelKey),
+                            'aria-label': t(page.labelKey),
+                            'aria-current': currentPage && page.id === currentPage.id ? 'page' : undefined,
+                            onClick: () => setActivePageByModule((prev) => ({ ...prev, [module.id]: page.id })),
+                          },
+                          renderSubmenuIcon(page.id),
+                        ),
+                      ),
+                    ),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'qa-subnav-rail-btn',
+                      onClick: toggleSubnav,
+                      title: '收起导航',
+                      'aria-label': '收起导航',
+                    },
+                    SidebarToggleIcon(false),
+                  ),
+                )
+              : h(
                 'nav',
                 { className: 'qa-subnav', 'aria-label': `${t(module.labelKey)}导航` },
                 h(
