@@ -1201,12 +1201,14 @@ export function apply(ctx: {
   const generateCasesForInterface = async (
     iface: Interface,
     input: { count?: number; focus?: string },
+    workspaceId: string = DEFAULT_PROJECT_ID,
   ): Promise<{ created: TestCase[]; model: string; notes: string | null }> => {
     if (!ctx.llm || !ctx.agentDefaultModel) {
       throw new HttpError(503, '当前宿主未提供 llm/agentDefaultModel 服务，无法生成测试用例')
     }
     if (!domain) throw new HttpError(503, '测试资产存储尚未就绪，请稍后重试')
-    const caseTable = domain.table<TestCase>('cases')
+    const scoped = createScopedDomain(domain, workspaceId)
+    const caseTable = scoped.table<TestCase>('cases')
     const selection = ctx.agentDefaultModel.currentSelection()
     if (!selection?.provider || !selection?.model) {
       throw new HttpError(503, '未配置默认模型，请先在 DSH 设置中选择模型后再试')
@@ -1253,10 +1255,10 @@ export function apply(ctx: {
     const created: TestCase[] = []
     for (const item of data.cases.slice(0, count)) {
       const at = nowIso()
-      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'case')
+      const id = await nextEntityId(domain, workspaceId, 'case')
       const testCase: TestCase = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: workspaceId,
         testPointId: null,
         moduleId: null,
         interfaceId: iface.id,
@@ -1281,13 +1283,15 @@ export function apply(ctx: {
   const generateCasesForScenario = async (
     scenario: Scenario,
     input: { count?: number; focus?: string },
+    workspaceId: string = DEFAULT_PROJECT_ID,
   ): Promise<{ created: TestCase[]; model: string; notes: string | null }> => {
     if (!ctx.llm || !ctx.agentDefaultModel) {
       throw new HttpError(503, '当前宿主未提供 llm/agentDefaultModel 服务，无法生成测试用例')
     }
     if (!domain) throw new HttpError(503, '测试资产存储尚未就绪，请稍后重试')
-    const interfaceTable = domain.table<Interface>('interfaces')
-    const caseTable = domain.table<TestCase>('cases')
+    const scoped = createScopedDomain(domain, workspaceId)
+    const interfaceTable = scoped.table<Interface>('interfaces')
+    const caseTable = scoped.table<TestCase>('cases')
     const selection = ctx.agentDefaultModel.currentSelection()
     if (!selection?.provider || !selection?.model) {
       throw new HttpError(503, '未配置默认模型，请先在 DSH 设置中选择模型后再试')
@@ -1338,10 +1342,10 @@ export function apply(ctx: {
     const created: TestCase[] = []
     for (const item of data.cases.slice(0, count)) {
       const at = nowIso()
-      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'case')
+      const id = await nextEntityId(domain, workspaceId, 'case')
       const testCase: TestCase = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: workspaceId,
         testPointId: null,
         moduleId: null,
         interfaceId: null,
@@ -2925,10 +2929,10 @@ export function apply(ctx: {
       const input = testCaseCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       const at = nowIso()
-      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'case')
+      const id = await nextEntityId(domain, activeProjectId, 'case')
       const item: TestCase = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         testPointId: input.data.testPointId ?? null,
         moduleId: input.data.moduleId ?? null,
         interfaceId: input.data.interfaceId ?? null,
@@ -3073,10 +3077,10 @@ export function apply(ctx: {
         if (seen.has(key)) continue
         seen.add(key)
         const at = nowIso()
-        const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'api')
+        const id = await nextEntityId(domain, activeProjectId, 'api')
         const api: Interface = {
           id,
-          projectId: DEFAULT_PROJECT_ID,
+          projectId: activeProjectId,
           name: item.name,
           method: item.method,
           path: item.path,
@@ -3118,10 +3122,10 @@ export function apply(ctx: {
       const input = interfaceCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       const at = nowIso()
-      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'api')
+      const id = await nextEntityId(domain, activeProjectId, 'api')
       const item: Interface = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         name: input.data.name,
         method: input.data.method,
         path: input.data.path,
@@ -3174,7 +3178,7 @@ export function apply(ctx: {
       if (!iface) throw new HttpError(404, `接口不存在：${generateMatch[1]}`)
       const input = generateCasesRequest.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
-      const result = await generateCasesForInterface(iface, input.data)
+      const result = await generateCasesForInterface(iface, input.data, activeProjectId)
       send(res, 201, { ok: true, ...result })
       return
     }
@@ -3193,9 +3197,9 @@ export function apply(ctx: {
       const generated = await generateCasesForInterface(iface, {
         count: input.data.count,
         focus: input.data.focus,
-      })
+      }, activeProjectId)
       const scenarioTable = store.table<Scenario>('scenarios')
-      const scenarioId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'scenario')
+      const scenarioId = await nextEntityId(domain, activeProjectId, 'scenario')
       const at = nowIso()
       const scenario: Scenario = {
         id: scenarioId,
@@ -3497,7 +3501,7 @@ export function apply(ctx: {
       if (!scenario) throw new HttpError(404, `节点流不存在：${id}`)
       const input = generateCasesRequest.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
-      const result = await generateCasesForScenario(scenario, input.data)
+      const result = await generateCasesForScenario(scenario, input.data, activeProjectId)
       send(res, 201, { ok: true, ...result })
       return
     }
@@ -3515,7 +3519,7 @@ export function apply(ctx: {
       const generated = await generateCasesForScenario(scenario, {
         count: input.data.count,
         focus: input.data.focus,
-      })
+      }, activeProjectId)
       const { run, result } = await executeScenarioAndRecord(scenario, env, {
         variables: input.data.variables,
         timeoutMs: input.data.timeoutMs,
