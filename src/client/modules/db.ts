@@ -1842,61 +1842,57 @@ export function createDbModule(kit: ClientKit) {
         { className: 'qa-panel', style: { padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 } },
         h(
           'div',
-          { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' } },
+          { className: 'qa-row', style: { alignItems: 'center', flexWrap: 'wrap', gap: 8 } },
+          h(
+            QaSelect,
+            {
+              value: selectedId,
+              onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setConnectionId(event.target.value),
+              'aria-label': '选择数据库',
+            },
+            items.length > 0
+              ? items.map((item) => h('option', { key: item.id, value: item.id }, `数据库 ${item.name}`))
+              : h('option', { value: '' }, '暂无数据库连接'),
+          ),
+          h(
+            QaSelect,
+            {
+              value: '',
+              onChange: (event: React.ChangeEvent<HTMLSelectElement>) => loadSnippet(event.target.value),
+              'aria-label': '从公共 SQL 载入',
+            },
+            h('option', { value: '' }, '载入公共 SQL…'),
+            (snippets.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)),
+          ),
+          h(
+            QaButton,
+            {
+              onClick: () => {
+                setError(null)
+                void startTestModeAiTask(
+                  buildDbSqlAiTask(activeConn ? { id: activeConn.id, name: activeConn.name } : null, sql),
+                ).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+              },
+            },
+            'AI 生成查询 SQL',
+          ),
+          h(
+            QaButton,
+            {
+              disabled: sql.trim() === '' || selectedId === '',
+              onClick: () => { setError(null); setSaveOpen(true) },
+            },
+            '另存为公共 SQL',
+          ),
           h(
             'div',
-            { className: 'qa-row', style: { alignItems: 'center' } },
+            { style: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 } },
             h(QaButton, {
               variant: 'primary',
               disabled: busy,
               title: selectedCharCount > 0 ? '仅执行选中的 SQL 片段' : '执行编辑区全部 SQL',
               onClick: () => { void runFromEditor() },
             }, busy ? '运行中…' : '运行查询'),
-            h(
-              QaButton,
-              {
-                onClick: () => {
-                  setError(null)
-                  void startTestModeAiTask(
-                    buildDbSqlAiTask(activeConn ? { id: activeConn.id, name: activeConn.name } : null, sql),
-                  ).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
-                },
-              },
-              'AI 生成查询 SQL',
-            ),
-            h(
-              QaButton,
-              {
-                disabled: sql.trim() === '' || selectedId === '',
-                onClick: () => { setError(null); setSaveOpen(true) },
-              },
-              '另存为公共 SQL',
-            ),
-          ),
-          h(
-            'div',
-            { className: 'qa-row', style: { alignItems: 'center' } },
-            h(
-              QaSelect,
-              {
-                value: selectedId,
-                onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setConnectionId(event.target.value),
-                'aria-label': '选择数据库',
-              },
-              items.length > 0
-                ? items.map((item) => h('option', { key: item.id, value: item.id }, `数据库 ${item.name}`))
-                : h('option', { value: '' }, '暂无数据库连接'),
-            ),
-            h(
-              QaSelect,
-              {
-                value: '',
-                onChange: (event: React.ChangeEvent<HTMLSelectElement>) => loadSnippet(event.target.value),
-                'aria-label': '从公共 SQL 载入',
-              },
-              h('option', { value: '' }, '载入公共 SQL…'),
-              (snippets.data?.items ?? []).map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}`)),
-            ),
           ),
         ),
         h(
