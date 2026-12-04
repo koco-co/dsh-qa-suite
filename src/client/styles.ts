@@ -646,7 +646,8 @@ export const CSS_TEXT = `
 .qa-tabs, .qa-seg { display:inline-flex; gap:2px; align-items:center; padding:2px; border-radius:14px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 5%, var(--dsw-alias-bg-base,#fff)); width:max-content; }
 .qa-tab, .qa-seg-item { height:30px; padding:0 12px; border:0; border-radius:var(--dsw-radius-md,12px); background:transparent; color:var(--dsw-alias-label-secondary,#70696b); font-size:14px; font-weight:500; line-height:1; cursor:pointer; }
 .qa-tab:hover, .qa-seg-item:hover { color:var(--dsw-alias-label-primary,#161616); }
-.qa-tab-active, .qa-seg-item-active { background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-primary,#161616); box-shadow:0 0 0 .5px rgba(0,0,0,.08); }
+.qa-tab-active, .qa-seg-item-active { background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-state-business-primary,#247bbf); box-shadow:0 0 0 1px var(--dsw-alias-state-business-primary,#247bbf), 0 1px 2px rgba(0,0,0,.06); }
+.qa-tab-active { font-weight:600; }
 .qa-seg-item-active { font-weight:500; }
 .qa-deps-tabs { border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); background:transparent; gap:4px; padding:6px 12px; }
 /* 表格内容细节 */

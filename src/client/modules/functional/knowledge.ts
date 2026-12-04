@@ -322,10 +322,10 @@ export function createKnowledgeSection(kit: ClientKit) {
               ),
               h(
                 'div',
-                { className: 'qa-row', style: { gap: 4, padding: '0 0 6px' } },
-                h('button', { className: 'qa-tab' + (tab === 'testpoints' ? ' qa-tab-active' : ''), onClick: () => setTab('testpoints') }, '测试点（' + tpItems.length + '）'),
-                h('button', { className: 'qa-tab' + (tab === 'rules' ? ' qa-tab-active' : ''), onClick: () => setTab('rules') }, '规则与证据（' + ruleItems.length + '）'),
-                h('button', { className: 'qa-tab' + (tab === 'scope' ? ' qa-tab-active' : ''), onClick: () => setTab('scope') }, '梳理范围'),
+                { className: 'qa-tabs', role: 'tablist', 'aria-label': '业务分析视图', style: { margin: '0 0 8px' } },
+                h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'testpoints', tabIndex: tab === 'testpoints' ? 0 : -1, className: 'qa-tab' + (tab === 'testpoints' ? ' qa-tab-active' : ''), onClick: () => setTab('testpoints') }, '测试点（' + tpItems.length + '）'),
+                h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'rules', tabIndex: tab === 'rules' ? 0 : -1, className: 'qa-tab' + (tab === 'rules' ? ' qa-tab-active' : ''), onClick: () => setTab('rules') }, '规则与证据（' + ruleItems.length + '）'),
+                h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'scope', tabIndex: tab === 'scope' ? 0 : -1, className: 'qa-tab' + (tab === 'scope' ? ' qa-tab-active' : ''), onClick: () => setTab('scope') }, '梳理范围'),
               ),
               tab === 'testpoints'
                 ? tpItems.length === 0
