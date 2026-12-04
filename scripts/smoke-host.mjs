@@ -62,6 +62,7 @@ const presetRoster = [
   },
 ]
 const llmCalls = []
+let sourceAnalyzeFailOnce = true
 const credentials = new Map()
 const ctx = {
   credentials: {
@@ -115,6 +116,27 @@ const ctx = {
       if (system.includes('内嵌助手')) {
         return (async function* () {
           yield { type: 'text-delta', index: 0, text: '这是内嵌助手的冒烟回答：请先在接口模块完成导入。' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        })()
+      }
+      if (system.includes('测试负责人')) {
+        if (sourceAnalyzeFailOnce) {
+          sourceAnalyzeFailOnce = false
+          return (async function* () {
+            yield { type: 'text-delta', index: 0, text: '这次先不输出 JSON，稍后再修正。' }
+            yield { type: 'finish', reason: { kind: 'stop' } }
+          })()
+        }
+        return (async function* () {
+          yield {
+            type: 'text-delta',
+            index: 0,
+            text: JSON.stringify({
+              summary: '冒烟：变更影响分析成功',
+              risks: ['冒烟风险：执行计划环境来源'],
+              testSuggestions: ['冒烟建议：覆盖立即执行回退'],
+            }),
+          }
           yield { type: 'finish', reason: { kind: 'stop' } }
         })()
       }
@@ -668,6 +690,15 @@ expect(
 )
 const analyzePassed = await api(`/qa/api/runs/${scenarioRun.body.run.id}/analyze`, { method: 'POST' })
 expect(analyzePassed.status === 422, `通过的运行不应归因，实际 ${analyzePassed.status}`)
+const sourceLlmBefore = llmCalls.length
+const sourceAnalyze = await api('/qa/api/source/analyze', { method: 'POST', body: JSON.stringify({ hint: '冒烟：验证模型输出重试' }) })
+expect(
+  sourceAnalyze.status === 200 &&
+    sourceAnalyze.body.ok === true &&
+    String(sourceAnalyze.body.summary).includes('冒烟') &&
+    llmCalls.length === sourceLlmBefore + 2,
+  `变更分析重试异常：status=${sourceAnalyze.status} calls=${llmCalls.length - sourceLlmBefore} body=${JSON.stringify(sourceAnalyze.body).slice(0, 300)}`,
+)
 
 const defect = await api('/qa/api/defects', {
   method: 'POST',

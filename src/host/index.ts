@@ -998,6 +998,47 @@ export function apply(ctx: {
   const toolNames: string[] = []
   let toolError: string | null = null
 
+  /** 调用默认模型并解析 JSON：解析失败自动重试一次（追加更严格的「只输出 JSON」提示），最终错误用中文，不暴露底层英文校验信息。 */
+  const callModelForJson = async <T>(options: {
+    selection: { provider: string; model: string }
+    system: string
+    prompt: string
+    temperature: number
+    schema: { safeParse: (input: unknown) => { success: true; data: T } | { success: false } }
+    label: string
+  }): Promise<T> => {
+    if (!ctx.llm) throw new HttpError(503, '当前宿主未提供 llm 服务，无法执行 AI 分析')
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const prompt =
+        attempt === 1
+          ? options.prompt
+          : `${options.prompt}\n\n重要：上一次输出没有解析成目标 JSON。请严格只输出一个 JSON 对象：不要 Markdown 代码围栏，不要任何解释文字，不要省略引号。`
+      let text = ''
+      let finish: LlmStreamChunkLike['reason'] | null = null
+      try {
+        const stream = ctx.llm.stream({
+          provider: options.selection.provider,
+          model: options.selection.model,
+          system: options.system,
+          messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+          temperature: options.temperature,
+        })
+        for await (const chunk of stream) {
+          if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+          if (chunk.type === 'finish') finish = chunk.reason ?? null
+        }
+      } catch (error) {
+        throw new HttpError(502, `模型调用失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (!finish || (finish.kind !== 'stop' && finish.kind !== 'tool-calls')) {
+        throw new HttpError(502, `模型调用失败：${finish?.failure?.message ?? finish?.kind ?? '未收到完成事件'}`)
+      }
+      const parsed = options.schema.safeParse(extractJsonObject(text))
+      if (parsed.success) return parsed.data
+    }
+    throw new HttpError(502, `模型输出无法解析为${options.label} JSON：已自动重试一次仍未得到合法结果，请稍后重试；若持续失败可更换默认模型。`)
+  }
+
   /** 用当前默认模型做一次失败归因；只读执行证据，不修改运行记录。 */
   const analyzeRun = async (run: Run): Promise<RunAnalysis> => {
     if (!ctx.llm || !ctx.agentDefaultModel) {
@@ -1048,32 +1089,15 @@ export function apply(ctx: {
       JSON.stringify(evidence, null, 2),
     ].join('\n')
 
-    let text = ''
-    let finish: LlmStreamChunkLike['reason'] | null = null
-    try {
-      const stream = ctx.llm.stream({
-        provider: selection.provider,
-        model: selection.model,
-        system,
-        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-        temperature: 0,
-      })
-      for await (const chunk of stream) {
-        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
-        if (chunk.type === 'finish') finish = chunk.reason ?? null
-      }
-    } catch (error) {
-      throw new HttpError(502, `模型调用失败：${error instanceof Error ? error.message : String(error)}`)
-    }
-    if (!finish || (finish.kind !== 'stop' && finish.kind !== 'tool-calls')) {
-      throw new HttpError(502, `模型调用失败：${finish?.failure?.message ?? finish?.kind ?? '未收到完成事件'}`)
-    }
-    const raw = extractJsonObject(text)
-    const parsed = runAnalysisSchema.omit({ model: true, at: true }).safeParse(raw)
-    if (!parsed.success) {
-      throw new HttpError(502, `模型输出无法解析为归因 JSON：${parsed.error.issues[0]?.message ?? '格式不符'}`)
-    }
-    return { ...parsed.data, model: `${selection.provider}/${selection.model}`, at: nowIso() }
+    const data = await callModelForJson({
+      selection: { provider: selection.provider, model: selection.model },
+      system,
+      prompt,
+      temperature: 0,
+      schema: runAnalysisSchema.omit({ model: true, at: true }),
+      label: '归因',
+    })
+    return { ...data, model: `${selection.provider}/${selection.model}`, at: nowIso() }
   }
 
   /** 根据接口定义用当前默认模型生成测试用例草稿（只写 draft，人工确认后生效，ADR-0023）。 */
@@ -1121,33 +1145,16 @@ export function apply(ctx: {
       .filter((line) => line !== '')
       .join('\n')
 
-    let text = ''
-    let finish: LlmStreamChunkLike['reason'] | null = null
-    try {
-      const stream = ctx.llm.stream({
-        provider: selection.provider,
-        model: selection.model,
-        system,
-        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-        temperature: 0.3,
-      })
-      for await (const chunk of stream) {
-        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
-        if (chunk.type === 'finish') finish = chunk.reason ?? null
-      }
-    } catch (error) {
-      throw new HttpError(502, `模型调用失败：${error instanceof Error ? error.message : String(error)}`)
-    }
-    if (!finish || (finish.kind !== 'stop' && finish.kind !== 'tool-calls')) {
-      throw new HttpError(502, `模型调用失败：${finish?.failure?.message ?? finish?.kind ?? '未收到完成事件'}`)
-    }
-    const raw = extractJsonObject(text)
-    const parsed = generatedCasesSchema.safeParse(raw)
-    if (!parsed.success) {
-      throw new HttpError(502, `模型输出无法解析为用例 JSON：${parsed.error.issues[0]?.message ?? '格式不符'}`)
-    }
+    const data = await callModelForJson({
+      selection: { provider: selection.provider, model: selection.model },
+      system,
+      prompt,
+      temperature: 0.3,
+      schema: generatedCasesSchema,
+      label: '用例',
+    })
     const created: TestCase[] = []
-    for (const item of parsed.data.cases.slice(0, count)) {
+    for (const item of data.cases.slice(0, count)) {
       const at = nowIso()
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'case')
       const testCase: TestCase = {
@@ -1170,7 +1177,7 @@ export function apply(ctx: {
       await caseTable.put(id, testCase)
       created.push(testCase)
     }
-    return { created, model: `${selection.provider}/${selection.model}`, notes: parsed.data.notes ?? null }
+    return { created, model: `${selection.provider}/${selection.model}`, notes: data.notes ?? null }
   }
 
   /** 根据节点流步骤用当前默认模型生成端到端用例草稿（只写 draft，回链 scenarioId，ADR-0023）。 */
@@ -1223,33 +1230,16 @@ export function apply(ctx: {
       .filter((line) => line !== '')
       .join('\n')
 
-    let text = ''
-    let finish: LlmStreamChunkLike['reason'] | null = null
-    try {
-      const stream = ctx.llm.stream({
-        provider: selection.provider,
-        model: selection.model,
-        system,
-        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-        temperature: 0.3,
-      })
-      for await (const chunk of stream) {
-        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
-        if (chunk.type === 'finish') finish = chunk.reason ?? null
-      }
-    } catch (error) {
-      throw new HttpError(502, `模型调用失败：${error instanceof Error ? error.message : String(error)}`)
-    }
-    if (!finish || (finish.kind !== 'stop' && finish.kind !== 'tool-calls')) {
-      throw new HttpError(502, `模型调用失败：${finish?.failure?.message ?? finish?.kind ?? '未收到完成事件'}`)
-    }
-    const raw = extractJsonObject(text)
-    const parsed = generatedCasesSchema.safeParse(raw)
-    if (!parsed.success) {
-      throw new HttpError(502, `模型输出无法解析为用例 JSON：${parsed.error.issues[0]?.message ?? '格式不符'}`)
-    }
+    const data = await callModelForJson({
+      selection: { provider: selection.provider, model: selection.model },
+      system,
+      prompt,
+      temperature: 0.3,
+      schema: generatedCasesSchema,
+      label: '用例',
+    })
     const created: TestCase[] = []
-    for (const item of parsed.data.cases.slice(0, count)) {
+    for (const item of data.cases.slice(0, count)) {
       const at = nowIso()
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'case')
       const testCase: TestCase = {
@@ -1272,7 +1262,7 @@ export function apply(ctx: {
       await caseTable.put(id, testCase)
       created.push(testCase)
     }
-    return { created, model: `${selection.provider}/${selection.model}`, notes: parsed.data.notes ?? null }
+    return { created, model: `${selection.provider}/${selection.model}`, notes: data.notes ?? null }
   }
 
   /** 合并节点流绑定的测试夹具步骤：夹具步骤在前（nodeId P1、P2…），失败即停。 */
@@ -2038,7 +2028,7 @@ export function apply(ctx: {
     if (method === 'POST' && path === '/qa/api/source/analyze') {
       if (!ctx.llm || !ctx.agentDefaultModel) throw new HttpError(503, '当前宿主未提供 llm/agentDefaultModel 服务，无法分析变更影响')
       const selection = ctx.agentDefaultModel.currentSelection()
-      if (!selection) throw new HttpError(503, '未配置默认模型，请在宿主设置中选择模型后再试')
+      if (!selection?.provider || !selection?.model) throw new HttpError(503, '未配置默认模型，请在宿主设置中选择模型后再试')
       const input = sourceAnalyzeRequest.safeParse(await readJson(req).catch(() => ({})))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       let diff: { stat: string; diff: string }
@@ -2060,29 +2050,15 @@ export function apply(ctx: {
         '',
         input.data.hint ? `补充说明：${input.data.hint}` : '',
       ].join('\n')
-      let text = ''
-      let finish: LlmStreamChunkLike['reason'] | null = null
-      try {
-        const stream = ctx.llm.stream({
-          provider: selection.provider,
-          model: selection.model,
-          system,
-          messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-          temperature: 0.2,
-        })
-        for await (const chunk of stream) {
-          if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
-          if (chunk.type === 'finish') finish = chunk.reason ?? null
-        }
-      } catch (error) {
-        throw new HttpError(502, `模型调用失败：${error instanceof Error ? error.message : String(error)}`)
-      }
-      if (!finish || (finish.kind !== 'stop' && finish.kind !== 'tool-calls')) {
-        throw new HttpError(502, `模型调用失败：${finish?.failure?.message ?? finish?.kind ?? '未收到完成事件'}`)
-      }
-      const parsed = sourceAnalysisSchema.safeParse(extractJsonObject(text))
-      if (!parsed.success) throw new HttpError(502, `模型输出无法解析为变更分析 JSON：${parsed.error.issues[0]?.message ?? '格式不符'}`)
-      send(res, 200, { ok: true, ...parsed.data, model: `${selection.provider}/${selection.model}` })
+      const data = await callModelForJson({
+        selection: { provider: selection.provider, model: selection.model },
+        system,
+        prompt,
+        temperature: 0.2,
+        schema: sourceAnalysisSchema,
+        label: '变更分析',
+      })
+      send(res, 200, { ok: true, ...data, model: `${selection.provider}/${selection.model}` })
       return
     }
 
