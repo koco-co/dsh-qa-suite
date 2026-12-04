@@ -783,6 +783,32 @@ const defectClosed = await api('/qa/api/defects/BUG-001', {
   body: JSON.stringify({ status: 'closed' }),
 })
 expect(defectResolved.body.item.status === 'resolved' && defectClosed.body.item.status === 'closed', '缺陷关闭失败')
+const defectEdited = await api('/qa/api/defects/BUG-001', {
+  method: 'PATCH',
+  body: JSON.stringify({
+    title: '冒烟：缺陷编辑验证',
+    severity: 'blocker',
+    description: '编辑后的描述',
+    expected: '编辑后的预期',
+    actual: '编辑后的实际',
+    steps: ['打开页面', '点击按钮'],
+    assignee: 'poco',
+  }),
+})
+expect(
+  defectEdited.status === 200 &&
+    defectEdited.body.item.title === '冒烟：缺陷编辑验证' &&
+    defectEdited.body.item.severity === 'blocker' &&
+    defectEdited.body.item.description === '编辑后的描述' &&
+    defectEdited.body.item.expected === '编辑后的预期' &&
+    defectEdited.body.item.actual === '编辑后的实际' &&
+    defectEdited.body.item.steps.length === 2 &&
+    defectEdited.body.item.assignee === 'poco' &&
+    defectEdited.body.item.status === 'closed',
+  `缺陷编辑保存错误：${JSON.stringify(defectEdited.body)}`,
+)
+const defectEditEmpty = await api('/qa/api/defects/BUG-001', { method: 'PATCH', body: JSON.stringify({ title: '  ' }) })
+expect(defectEditEmpty.status === 422, `缺陷标题为空应 422，实际 ${defectEditEmpty.status}`)
 
 /* ---------- v1.1：运行报告导出（Markdown / JSON / HTML） ---------- */
 const reportMd = await api(`/qa/api/runs/${failRun.body.run.id}/report?format=md`)
@@ -2085,6 +2111,25 @@ expect(
     derivedDefect.body.item.steps.some((step) => String(step).includes('401')) &&
     !derivedDefect.body.item.steps.some((step) => String(step).includes('断言')),
   `无断言运行派生缺陷内容错误：${JSON.stringify(derivedDefect.body.item)}`,
+)
+
+const removableDefect = await api('/qa/api/defects', { method: 'POST', body: JSON.stringify({ title: '冒烟：可删除缺陷', severity: 'minor' }) })
+expect(removableDefect.status === 201, '可删除缺陷创建失败')
+const defectDeleted = await api(`/qa/api/defects/${removableDefect.body.item.id}`, { method: 'DELETE' })
+expect(defectDeleted.status === 200 && defectDeleted.body.id === removableDefect.body.item.id, '缺陷删除失败')
+const defectListAfterDelete = await api('/qa/api/defects?limit=100')
+expect(
+  defectListAfterDelete.status === 200 &&
+    !defectListAfterDelete.body.items.some((item) => item.id === removableDefect.body.item.id),
+  '删除后的缺陷仍出现在列表中',
+)
+const defectDeleteAgain = await api(`/qa/api/defects/${removableDefect.body.item.id}`, { method: 'DELETE' })
+expect(defectDeleteAgain.status === 404, `重复删除缺陷应 404，实际 ${defectDeleteAgain.status}`)
+const derivedDelete = await api(`/qa/api/defects/${derivedDefect.body.item.id}`, { method: 'DELETE' })
+const runAfterDefectDelete = await api(`/qa/api/runs/${noAssertRun.body.run.id}`)
+expect(
+  derivedDelete.status === 200 && runAfterDefectDelete.body.item.defectId === null,
+  `删除关联缺陷后运行记录未解除关联：${JSON.stringify(runAfterDefectDelete.body.item && runAfterDefectDelete.body.item.defectId)}`,
 )
 
 server.close()

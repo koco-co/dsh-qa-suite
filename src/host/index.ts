@@ -2020,7 +2020,7 @@ export function apply(ctx: {
           'GET|POST /qa/api/defects',
           'GET /qa/api/defects/export',
           'GET /qa/api/assets/export',
-          'PATCH /qa/api/defects/:id',
+          'PATCH|DELETE /qa/api/defects/:id',
           'GET|POST /qa/api/webscripts',
           'GET|PATCH /qa/api/webscripts/:id',
           'POST /qa/api/webscripts/:id/execute',
@@ -5242,6 +5242,21 @@ export function apply(ctx: {
       const updated: Defect = { ...existing, ...input.data, updatedAt: nowIso() }
       await defects.put(id, updated)
       send(res, 200, { ok: true, item: updated })
+      return
+    }
+
+    if (method === 'DELETE' && idMatch('/qa/api/defects')) {
+      const id = idMatch('/qa/api/defects') as string
+      const existing = await defects.get(id)
+      if (!existing) throw new HttpError(404, `缺陷不存在：${id}`)
+      if (existing.runId) {
+        const linked = await runs.get(existing.runId)
+        if (linked && linked.defectId === id) {
+          await runs.put(linked.id, { ...linked, defectId: null, updatedAt: nowIso() })
+        }
+      }
+      await defects.delete?.(id)
+      send(res, 200, { ok: true, id })
       return
     }
 

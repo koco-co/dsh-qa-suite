@@ -447,6 +447,9 @@ for (const expected of [
   '/analyze',
   '/qa/api/defects',
   'qa-defect-row-badge',
+  '编辑缺陷',
+  '删除缺陷',
+  'qa-defect-assignees',
 ]) {
   assert(clientBundleText.includes(expected), `run drawer analysis/defect UI is missing ${JSON.stringify(expected)}`)
 }
@@ -763,9 +766,11 @@ for (const expected of [
   '处理中',
   '已关闭',
   '搜索缺陷编号或标题…',
+  '按指派人筛选…',
   '全部状态',
   '全部严重级',
   '新建缺陷',
+  'qa-defect-assignees',
   '暂无缺陷',
   '严重级分布',
   '列表视图',

@@ -54,6 +54,7 @@ export function createDefectModule(kit: ClientKit) {
     QaButton,
     QaSelect,
     QaSeg,
+    qaConfirm,
     ErrorBanner,
     Drawer,
     DrawerSection,
@@ -131,6 +132,16 @@ export function createDefectModule(kit: ClientKit) {
     const [assignee, setAssignee] = useState('')
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [editId, setEditId] = useState<string | null>(null)
+    const [editTitle, setEditTitle] = useState('')
+    const [editSeverity, setEditSeverity] = useState('normal')
+    const [editDescription, setEditDescription] = useState('')
+    const [editExpected, setEditExpected] = useState('')
+    const [editActual, setEditActual] = useState('')
+    const [editSteps, setEditSteps] = useState('')
+    const [editAssignee, setEditAssignee] = useState('')
+    const [editError, setEditError] = useState<string | null>(null)
+    const [editBusy, setEditBusy] = useState(false)
 
     const list = useLoad<{ items: DefectRecord[]; counts: { total: number; open: number } }>(
       () =>
@@ -143,6 +154,10 @@ export function createDefectModule(kit: ClientKit) {
     )
     const items = list.data?.items ?? []
     const counts = list.data?.counts ?? { total: items.length, open: 0 }
+    /** 指派人候选：来自现有缺陷去重（当前无工作区成员目录），仍允许手工输入新成员。 */
+    const assigneeOptions = Array.from(
+      new Set(items.map((item) => (item.assignee ?? '').trim()).filter(Boolean)),
+    ).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
     const filtered = items.filter((item) => {
       if (severityFilter && item.severity !== severityFilter) return false
       if (!query.trim()) return true
@@ -216,6 +231,74 @@ export function createDefectModule(kit: ClientKit) {
       }
     }
 
+    const openEdit = (item: DefectRecord): void => {
+      setEditId(item.id)
+      setEditTitle(item.title)
+      setEditSeverity(item.severity)
+      setEditDescription(item.description)
+      setEditExpected(item.expected)
+      setEditActual(item.actual)
+      setEditSteps(item.steps.map((step) => stripStepNumber(step)).join('\n'))
+      setEditAssignee(item.assignee ?? '')
+      setEditError(null)
+    }
+
+    const saveEdit = async (event: React.FormEvent): Promise<void> => {
+      event.preventDefault()
+      if (!editTitle.trim()) {
+        setEditError('请填写标题')
+        return
+      }
+      const id = editId
+      if (!id) return
+      setEditBusy(true)
+      setEditError(null)
+      try {
+        await call(`/qa/api/defects/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            title: editTitle.trim(),
+            severity: editSeverity,
+            description: editDescription.trim(),
+            expected: editExpected.trim(),
+            actual: editActual.trim(),
+            steps: editSteps
+              .split('\n')
+              .map((line) => line.trim())
+              .filter(Boolean),
+            assignee: editAssignee.trim(),
+          }),
+        })
+        setEditId(null)
+        list.reload()
+      } catch (err) {
+        setEditError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setEditBusy(false)
+      }
+    }
+
+    const removeDefect = async (item: DefectRecord): Promise<void> => {
+      const confirmed = await qaConfirm(`确定删除缺陷「${item.title}」吗？删除后不可恢复，关联运行的缺陷关联会同步解除。`, {
+        title: '删除缺陷',
+        confirmLabel: '确定删除',
+        danger: true,
+      })
+      if (!confirmed) return
+      setBusy(true)
+      setError(null)
+      try {
+        await call(`/qa/api/defects/${encodeURIComponent(item.id)}`, { method: 'DELETE' })
+        if (selectedId === item.id) setSelectedId(null)
+        if (editId === item.id) setEditId(null)
+        list.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setBusy(false)
+      }
+    }
+
     /** v1.16 缺陷看板：按状态机四列展示，卡片可直接流转状态与打开详情。 */
     const renderBoard = (): JSX.Element => {
       const statusOrder: DefectStatus[] = ['open', 'in_progress', 'resolved', 'closed']
@@ -278,6 +361,8 @@ export function createDefectModule(kit: ClientKit) {
                         'div',
                         { className: 'qa-kanban-actions', onClick: (event: React.MouseEvent) => event.stopPropagation() },
                         h('button', { className: 'qa-btn qa-btn-sm', onClick: () => setSelectedId(item.id) }, '详情'),
+                        h('button', { className: 'qa-btn qa-btn-sm', onClick: () => openEdit(item) }, '编辑'),
+                        h('button', { className: 'qa-btn qa-btn-sm qa-btn-danger', disabled: busy, onClick: () => void removeDefect(item) }, '删除'),
                         ...DEFECT_ACTIONS[item.status].map((action) =>
                           h(
                             'button',
@@ -298,6 +383,11 @@ export function createDefectModule(kit: ClientKit) {
       'div',
       { className: 'qa-stack' },
       h(ErrorBanner, { error: list.error ?? error }),
+      h(
+        'datalist',
+        { id: 'qa-defect-assignees' },
+        assigneeOptions.map((name) => h('option', { key: name, value: name })),
+      ),
       h(
         'div',
         { className: 'qa-grid', style: { gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' } },
@@ -361,6 +451,7 @@ export function createDefectModule(kit: ClientKit) {
               className: 'qa-input',
               value: assigneeFilter,
               placeholder: '按指派人筛选…',
+              list: 'qa-defect-assignees',
               'aria-label': '按指派人筛选',
               onChange: (event: React.ChangeEvent<HTMLInputElement>) => setAssigneeFilter(event.target.value),
               style: { width: 160 },
@@ -417,7 +508,7 @@ export function createDefectModule(kit: ClientKit) {
                   Object.keys(DEFECT_SEVERITY_LABEL).map((value) => h('option', { key: value, value }, DEFECT_SEVERITY_LABEL[value])),
                 ),
               ),
-              h(Field, { label: '指派给' }, h('input', { value: assignee, placeholder: '可留空', maxLength: 40, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setAssignee(event.target.value) })),
+              h(Field, { label: '指派给' }, h('input', { value: assignee, placeholder: '可留空，可选择已有成员或直接输入', maxLength: 40, list: 'qa-defect-assignees', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setAssignee(event.target.value) })),
               h(Field, { label: '描述' }, h('textarea', { value: description, rows: 2, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(event.target.value) })),
               h(Field, { label: '预期' }, h('input', { value: expected, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setExpected(event.target.value) })),
               h(Field, { label: '实际' }, h('input', { value: actual, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setActual(event.target.value) })),
@@ -475,6 +566,8 @@ export function createDefectModule(kit: ClientKit) {
                           'div',
                           { className: 'qa-row', style: { gap: 6 } },
                           h('button', { className: 'qa-btn qa-btn-sm', onClick: () => setSelectedId(item.id) }, '查看'),
+                          h('button', { className: 'qa-btn qa-btn-sm', onClick: () => openEdit(item) }, '编辑'),
+                          h('button', { className: 'qa-btn qa-btn-sm qa-btn-danger', disabled: busy, onClick: () => void removeDefect(item) }, '删除'),
                           ...DEFECT_ACTIONS[item.status].map((action) =>
                             h(
                               'button',
@@ -496,7 +589,52 @@ export function createDefectModule(kit: ClientKit) {
             busy,
             onClose: () => setSelectedId(null),
             onStatus: (status) => void patchStatus(selected.id, status),
+            onEdit: () => openEdit(selected),
+            onDelete: () => void removeDefect(selected),
           })
+        : null,
+      editId
+        ? h(
+            Drawer,
+            {
+              title: `编辑缺陷 ${editId}`,
+              subtitle: '保存后立即写入缺陷记录，可同步调整指派人与复现步骤',
+              wide: true,
+              onClose: () => setEditId(null),
+            },
+            h(
+              'form',
+              { className: 'qa-form', onSubmit: saveEdit },
+              h(Field, { label: '标题' }, h('input', { value: editTitle, maxLength: 200, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setEditTitle(event.target.value) })),
+              editError ? h('div', { className: 'qa-field-err' }, editError) : null,
+              h(
+                Field,
+                { label: '严重级' },
+                h(
+                  QaSelect,
+                  {
+                    className: 'qa-select',
+                    value: editSeverity,
+                    'aria-label': '编辑严重级',
+                    onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEditSeverity(event.target.value),
+                  },
+                  Object.keys(DEFECT_SEVERITY_LABEL).map((value) => h('option', { key: value, value }, DEFECT_SEVERITY_LABEL[value])),
+                ),
+              ),
+              h(Field, { label: '指派给' }, h('input', { value: editAssignee, placeholder: '可留空，可选择已有成员或直接输入', maxLength: 40, list: 'qa-defect-assignees', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setEditAssignee(event.target.value) })),
+              h(Field, { label: '描述' }, h('textarea', { value: editDescription, rows: 2, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setEditDescription(event.target.value) })),
+              h(Field, { label: '预期' }, h('input', { value: editExpected, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setEditExpected(event.target.value) })),
+              h(Field, { label: '实际' }, h('input', { value: editActual, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setEditActual(event.target.value) })),
+              h(Field, { label: '复现步骤（每行一条）' }, h('textarea', { value: editSteps, rows: 3, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setEditSteps(event.target.value) })),
+              h(
+                'div',
+                { className: 'qa-form-actions' },
+                h('button', { type: 'button', className: 'qa-btn qa-btn-danger', disabled: editBusy, onClick: () => { const current = items.find((item) => item.id === editId); if (current) void removeDefect(current) } }, '删除缺陷'),
+                h('button', { type: 'button', className: 'qa-btn', onClick: () => setEditId(null) }, '取消'),
+                h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: editBusy }, editBusy ? '保存中…' : '保存修改'),
+              ),
+            ),
+          )
         : null,
       openRunId ? h(RunDrawer, { runId: openRunId, onClose: () => setOpenRunId(null) }) : null,
     )
@@ -508,6 +646,8 @@ export function createDefectModule(kit: ClientKit) {
     busy: boolean
     onClose: () => void
     onStatus: (status: DefectStatus) => void
+    onEdit: () => void
+    onDelete: () => void
   }): JSX.Element {
     const defect = props.defect
     const [openRun, setOpenRun] = useState<string | null>(null)
@@ -541,6 +681,8 @@ export function createDefectModule(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-form-actions' },
+        h('button', { className: 'qa-btn', onClick: props.onEdit }, '编辑'),
+        h('button', { className: 'qa-btn qa-btn-danger', disabled: props.busy, onClick: props.onDelete }, '删除'),
         ...DEFECT_ACTIONS[defect.status].map((action) =>
           h('button', { key: action.next, className: 'qa-btn', disabled: props.busy, onClick: () => props.onStatus(action.next) }, action.label),
         ),
