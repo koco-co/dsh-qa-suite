@@ -548,11 +548,14 @@ window.__ModuleLoader__.load({
     const TABLE_OPTIONAL_HEADERS = ['更新时间', '最近更新', '更新于', '创建时间', '备注']
     const TABLE_HEURISTIC_MIN_COLUMNS = 6
     const TABLE_FOLD_MAX_WIDTH = 640
+    // 语义列窄屏按内容收缩，避免被长文本列挤成竖排；操作列吸附右侧，横向滚动时始终可点。
+    const TABLE_COMPACT_HEADERS = ['状态', '优先级', '严重级', '结果', '结论']
     const normalizeColumnName = (text: string): string => text.replace(/\s+/g, '').replace(/[＊*]$/, '')
     function QaTableFrame(props: { noFold?: boolean; optionalCols?: string; children?: React.ReactNode }): JSX.Element {
       const frameRef = React.useRef<HTMLDivElement | null>(null)
       const [foldable, setFoldable] = useState(false)
       const [showAll, setShowAll] = useState(false)
+      const [actionsColumn, setActionsColumn] = useState(false)
       useEffect(() => {
         const node = frameRef.current
         if (!node) return
@@ -560,6 +563,23 @@ window.__ModuleLoader__.load({
         const scan = (): void => {
           const table = node.querySelector('table')
           if (!table) return
+          // 结构性标记与宽度无关，先做：末列为「操作」时吸附右侧，状态类列按内容收缩。
+          const heads = Array.from(table.querySelectorAll('thead th')) as HTMLElement[]
+          const bodyRows = Array.from(table.querySelectorAll('tbody tr')) as HTMLElement[]
+          const lastHead = heads[heads.length - 1]
+          setActionsColumn(Boolean(lastHead && /操作/.test(normalizeColumnName(lastHead.textContent || ''))))
+          heads.forEach((th, index) => {
+            const compact = TABLE_COMPACT_HEADERS.some((key) => normalizeColumnName(th.textContent || '').includes(key))
+            const flag = compact ? '1' : null
+            if (flag) th.setAttribute('data-qa-col-compact', flag)
+            else th.removeAttribute('data-qa-col-compact')
+            for (const row of bodyRows) {
+              const cell = row.children[index] as HTMLElement | undefined
+              if (!cell) continue
+              if (flag) cell.setAttribute('data-qa-col-compact', flag)
+              else cell.removeAttribute('data-qa-col-compact')
+            }
+          })
           // 只清理运行时自动标记，保留源码中的 data-qa-optional="1" 显式声明。
           node.querySelectorAll('[data-qa-optional="auto"]').forEach((cell) => cell.removeAttribute('data-qa-optional'))
           if (props.noFold) {
@@ -571,7 +591,6 @@ window.__ModuleLoader__.load({
             setFoldable(false)
             return
           }
-          const heads = Array.from(table.querySelectorAll('thead th')) as HTMLElement[]
           const explicit = (props.optionalCols || '')
             .split(',')
             .map(normalizeColumnName)
@@ -594,7 +613,6 @@ window.__ModuleLoader__.load({
             setFoldable(false)
             return
           }
-          const bodyRows = Array.from(table.querySelectorAll('tbody tr')) as HTMLElement[]
           for (const index of indexes) {
             const head = heads[index]
             if (head && head.getAttribute('data-qa-optional') !== '1') head.setAttribute('data-qa-optional', 'auto')
@@ -617,7 +635,7 @@ window.__ModuleLoader__.load({
           resizeObserver?.disconnect()
         }
       }, [props.noFold, props.optionalCols])
-      const className = `qa-table-frame${foldable ? ' qa-table-frame-foldable' : ''}${showAll ? ' qa-table-cols-all' : ''}`
+      const className = `qa-table-frame${foldable ? ' qa-table-frame-foldable' : ''}${showAll ? ' qa-table-cols-all' : ''}${actionsColumn ? ' qa-table-frame-actions' : ''}`
       return h(
         'div',
         { className, ref: frameRef },

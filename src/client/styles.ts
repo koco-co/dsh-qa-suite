@@ -1092,6 +1092,13 @@ export const CSS_TEXT = `
 .qa-table-cols-toggle:hover { color:var(--dsw-alias-label-primary,#161616); background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.05)); }
 .qa-table-frame-foldable .qa-table-cols-toggle { display:inline-flex; }
 .qa-table-frame-foldable:not(.qa-table-cols-all) .qa-table [data-qa-optional] { display:none; }
+/* 语义列（状态/优先级/结果等）按内容收缩成单行，避免被长文本列挤成竖排。 */
+.qa-table th[data-qa-col-compact="1"], .qa-table td[data-qa-col-compact="1"] { width:1%; white-space:nowrap; }
+/* 末列为「操作」时吸附右侧：横向滚动时操作按钮始终可见。 */
+.qa-table-frame-actions .qa-table thead th:last-child,
+.qa-table-frame-actions .qa-table tbody td:last-child { position:sticky; right:0; z-index:2; background:var(--dsw-alias-bg-layer-2,#fff); box-shadow:inset 1px 0 0 var(--dsw-alias-border-l1,#e9e9e9); }
+.qa-table-frame-actions .qa-table thead th:last-child { z-index:3; background:var(--dsw-alias-bg-layer-1,#fafafa); }
+.qa-table-frame-actions .qa-table tbody tr:hover td:last-child { background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 3%, var(--dsw-alias-bg-layer-2,#fff)); }
 
 /* 弹层宽度：以内容区实测宽度（--qa-content-w）为基准，并按内容档位收敛内部网格。
    窄内容区下弹层贴近内容区宽度，避免整块遮挡视线；宽内容区维持紧凑弹层，不抢占阅读上下文。 */
