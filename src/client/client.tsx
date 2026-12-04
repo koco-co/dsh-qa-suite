@@ -747,6 +747,50 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * 筛选条：宽内容区直接平铺；xs 档收为「筛选」按钮 + 展开行，节省纵向空间。
+     * 展开状态只影响呈现，筛选控件的状态仍由页面自己持有，避免重复挂载控件。
+     */
+    function QaFilterBar(props: { activeCount?: number; children?: React.ReactNode }): JSX.Element {
+      const [open, setOpen] = useState(false)
+      // 以筛选条自身宽度判断是否收敛：内容区 679px 时控件已换行成两排，低于 640px 收进按钮。
+      const [compact, setCompact] = useState(false)
+      const barRef = React.useRef<HTMLDivElement | null>(null)
+      useEffect(() => {
+        const node = barRef.current
+        if (!node) return undefined
+        const apply = (width: number): void => setCompact(width < 640)
+        apply(node.clientWidth)
+        if (typeof ResizeObserver === 'undefined') return undefined
+        const observer = new ResizeObserver((entries) => {
+          const width = entries[0]?.contentRect.width
+          if (typeof width === 'number') apply(width)
+        })
+        observer.observe(node)
+        return () => observer.disconnect()
+      }, [])
+      const count = props.activeCount ?? 0
+      return h(
+        'div',
+        {
+          ref: barRef,
+          className: `qa-filter-bar qa-filter-bar-collapsible${compact ? ' qa-filter-bar-compact' : ''}${open ? ' qa-filter-bar-open' : ''}`,
+        },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'qa-filter-bar-toggle',
+            'aria-expanded': open,
+            onClick: () => setOpen((value) => !value),
+          },
+          count > 0 ? `筛选（${count}）` : '筛选',
+          h('span', { className: 'qa-filter-bar-caret', 'aria-hidden': 'true' }, open ? '▴' : '▾'),
+        ),
+        h('div', { className: 'qa-filter-bar-body' }, props.children),
+      )
+    }
+
     /** 组件层：模态框（禁用遮罩点击与 ESC 误关，必须通过内部操作按钮关闭）。 */
     function QaModal(props: { title: string; description?: string; onClose: () => void; footer?: React.ReactNode; children?: React.ReactNode; wide?: boolean }): JSX.Element {
       return h(
@@ -2303,6 +2347,7 @@ window.__ModuleLoader__.load({
       Empty,
       Field,
       StatCard,
+      QaFilterBar,
       AssertionsTable,
       CsvImportButton,
       RunCancelButton,
@@ -2818,6 +2863,7 @@ window.__ModuleLoader__.load({
       ProgressRow,
       RunDrawer,
       QaTableFrame,
+      QaFilterBar,
       buildRequirementOrganizeTask,
       buildFailureTriageAiTask,
       buildSourceAiTask,

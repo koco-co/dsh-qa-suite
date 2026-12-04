@@ -1099,6 +1099,15 @@ export const CSS_TEXT = `
 .qa-table-frame-actions .qa-table tbody td:last-child { position:sticky; right:0; z-index:2; background:var(--dsw-alias-bg-layer-2,#fff); box-shadow:inset 1px 0 0 var(--dsw-alias-border-l1,#e9e9e9); }
 .qa-table-frame-actions .qa-table thead th:last-child { z-index:3; background:var(--dsw-alias-bg-layer-1,#fafafa); }
 .qa-table-frame-actions .qa-table tbody tr:hover td:last-child { background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 3%, var(--dsw-alias-bg-layer-2,#fff)); }
+/* 筛选条：宽内容区平铺；筛选条自身宽度 < 640px 时收为「筛选」按钮，展开后控件换行排列。 */
+.qa-filter-bar-body { display:contents; }
+.qa-filter-bar-toggle { display:none; align-items:center; gap:6px; height:30px; padding:0 10px; border-radius:8px; border:.5px solid var(--dsw-alias-border-l1,#e9e9e9); background:var(--dsw-alias-bg-layer-2,#fff); color:var(--dsw-alias-label-primary,#161616); font:inherit; font-size:12px; cursor:pointer; }
+.qa-filter-bar-toggle:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.05)); }
+.qa-filter-bar-caret { font-size:10px; color:var(--dsw-alias-label-secondary,#70696b); }
+.qa-filter-bar-compact .qa-filter-bar-toggle { display:inline-flex; }
+.qa-filter-bar-compact .qa-filter-bar-body { display:none; width:100%; flex-wrap:wrap; gap:8px; align-items:center; }
+.qa-filter-bar-compact.qa-filter-bar-open .qa-filter-bar-body { display:flex; }
+.qa-filter-bar-compact .qa-filter-bar-body .qa-select { flex:1 1 150px; max-width:none; }
 
 /* 弹层宽度：以内容区实测宽度（--qa-content-w）为基准，并按内容档位收敛内部网格。
    窄内容区下弹层贴近内容区宽度，避免整块遮挡视线；宽内容区维持紧凑弹层，不抢占阅读上下文。 */

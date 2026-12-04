@@ -103,6 +103,7 @@ export function createInterfacesSection(kit: ClientKit) {
     Empty,
     Field,
     StatCard,
+    QaFilterBar,
     AssertionsTable,
     CsvImportButton,
     buildInterfaceAiTask,
@@ -450,8 +451,9 @@ export function createInterfacesSection(kit: ClientKit) {
           ),
         ),
         h(
-          'div',
-          { className: 'qa-filter-bar' },
+          QaFilterBar,
+          // 窄屏收敛：搜索与三个下拉收进「筛选」按钮，操作按钮始终可见。
+          { activeCount: [query, methodFilter, moduleFilter, sourceFilter].filter(Boolean).length },
           h('input', {
             className: 'qa-input qa-filter-search',
             value: query,

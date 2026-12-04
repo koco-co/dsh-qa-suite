@@ -24,6 +24,7 @@ export function createModulesSection(kit: ClientKit) {
     Drawer,
     qaConfirm,
     QaTableFrame,
+    QaFilterBar,
   } = kit
 
   const REVIEW_LABEL: Record<string, string> = { pending: '待评审', passed: '评审通过', rejected: '评审不通过' }
@@ -481,8 +482,9 @@ export function createModulesSection(kit: ClientKit) {
           h('button', { className: `qa-btn${formOpen ? '' : ' qa-btn-primary'}`, onClick: () => setFormOpen((value) => !value) }, formOpen ? '收起' : '+ 新建用例'),
         ),
         h(
-          'div',
-          { className: 'qa-filter-bar' },
+          QaFilterBar,
+          // 窄屏收敛：四个筛选下拉收进「筛选」按钮，避免占满一屏纵向空间。
+          { activeCount: [moduleFilter, priorityFilter, statusFilter, reviewFilter].filter(Boolean).length },
           h(
             QaSelect,
             { className: 'qa-select', value: moduleFilter, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setModuleFilter(event.target.value), 'aria-label': '按功能模块筛选' },
