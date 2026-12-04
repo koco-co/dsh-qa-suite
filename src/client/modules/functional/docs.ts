@@ -18,6 +18,8 @@ export function createDocsSection(kit: ClientKit) {
     Drawer,
     Empty,
     Field,
+    QaModal,
+    qaConfirm,
   } = kit
 
   function DocsTab(): JSX.Element {
@@ -34,11 +36,15 @@ export function createDocsSection(kit: ClientKit) {
     const [error, setError] = useState<string | null>(null)
     const [importBusy, setImportBusy] = useState(false)
     const [importMessage, setImportMessage] = useState<string | null>(null)
+    const [pendingFile, setPendingFile] = useState<File | null>(null)
+    const [pendingError, setPendingError] = useState<string | null>(null)
+    const [pending, setPending] = useState<{ name: string; format: string; size: number; chars: number; openapi: boolean; docx: boolean } | null>(null)
     const fileRef = React.useRef<HTMLInputElement | null>(null)
 
     const importFile = async (file: File): Promise<void> => {
       setImportBusy(true)
       setError(null)
+      setPendingError(null)
       setImportMessage(null)
       try {
         const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -53,12 +59,65 @@ export function createDocsSection(kit: ClientKit) {
           body: JSON.stringify({ fileName: file.name, base64 }),
         })
         setImportMessage(`已导入 ${data.item.id}（${data.item.format}，${String(data.item.content ?? '').length} 字符）`)
+        setPending(null)
+        setPendingFile(null)
         docs.reload()
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err))
+        setPendingError(err instanceof Error ? err.message : String(err))
       } finally {
         setImportBusy(false)
         if (fileRef.current) fileRef.current.value = ''
+      }
+    }
+
+    const pickFile = async (file: File): Promise<void> => {
+      setImportMessage(null)
+      setPendingError(null)
+      const ext = file.name.includes('.') ? file.name.slice(file.name.lastIndexOf('.')).toLowerCase() : ''
+      if (!['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.docx'].includes(ext)) {
+        setError(`不支持的文件格式${ext ? '：' + ext : ''}，仅支持 .md / .markdown / .txt / .json / .yaml / .yml / .docx`)
+        return
+      }
+      if (file.size > 6 * 1024 * 1024) {
+        setError(`文件过大（${(file.size / 1024 / 1024).toFixed(1)} MB），单个文档上限 6 MB`)
+        return
+      }
+      let chars = 0
+      let openapi = false
+      if (ext !== '.docx') {
+        try {
+          const text = await file.text()
+          chars = text.length
+          openapi = /["']?openapi["']?\s*:/.test(text) || /["']?swagger["']?\s*:/.test(text)
+        } catch {
+          chars = 0
+        }
+      }
+      setError(null)
+      setPendingFile(file)
+      setPending({
+        name: file.name,
+        format: ext.replace('.', ''),
+        size: file.size,
+        chars,
+        openapi: openapi && (ext === '.json' || ext === '.yaml' || ext === '.yml'),
+        docx: ext === '.docx',
+      })
+    }
+
+    const removeDoc = async (doc: DocItem): Promise<void> => {
+      const ok = await qaConfirm(`确定删除文档「${doc.title}」吗？删除后不可恢复；被测试点引用的文档需先解除引用。`, {
+        title: '删除需求文档',
+        confirmLabel: '确定删除',
+        danger: true,
+      })
+      if (!ok) return
+      try {
+        await call(`/qa/api/docs/${doc.id}`, { method: 'DELETE' })
+        if (selected?.id === doc.id) setSelected(null)
+        docs.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
       }
     }
 
@@ -151,7 +210,7 @@ export function createDocsSection(kit: ClientKit) {
               style: { display: 'none' },
               onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
                 const file = event.target.files?.[0]
-                if (file) void importFile(file)
+                if (file) void pickFile(file)
               },
             }),
             h('button', { className: `qa-btn${openForm ? '' : ' qa-btn-primary'}`, onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建文档'),
@@ -180,6 +239,7 @@ export function createDocsSection(kit: ClientKit) {
                       h('div', { className: 'qa-row', style: { gap: 6 } },
                         h('button', { className: 'qa-btn', onClick: () => openDoc(doc) }, '查看/编辑'),
                         doc.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => confirm(doc.id) }, '确认') : h('span', { className: 'qa-hint' }, '已生效'),
+                        h('button', { className: 'qa-btn qa-btn-danger', onClick: () => { void removeDoc(doc) } }, '删除'),
                       ),
                     ),
                   ),
@@ -197,6 +257,35 @@ export function createDocsSection(kit: ClientKit) {
             )
           : null,
       ),
+      pending && pendingFile
+        ? h(
+            QaModal,
+            {
+              title: '导入需求文档',
+              description: '确认后将作为需求文档保存，可用于 AI 拆解业务规则与测试点；接口定义请到「接口自动化 → 接口管理」导入。',
+              onClose: () => {
+                if (importBusy) return
+                setPending(null)
+                setPendingFile(null)
+                setPendingError(null)
+              },
+              footer: h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h('button', { type: 'button', className: 'qa-btn', disabled: importBusy, onClick: () => { setPending(null); setPendingFile(null); setPendingError(null) } }, '取消'),
+                h('button', { type: 'button', className: 'qa-btn qa-btn-primary', disabled: importBusy, onClick: () => { if (pendingFile) void importFile(pendingFile) } }, importBusy ? '导入中…' : '确认导入'),
+              ),
+            },
+            h('div', { className: 'qa-defect-fields' },
+              h('dt', null, '文件名'), h('dd', null, pending.name),
+              h('dt', null, '识别类型'), h('dd', null, pending.docx ? 'Word 文档（docx）' : pending.openapi ? `接口定义（${pending.format.toUpperCase()}，将按普通文档保存）` : pending.format.toUpperCase()),
+              h('dt', null, '文件大小'), h('dd', null, `${(pending.size / 1024).toFixed(1)} KB`),
+              h('dt', null, '预估字符'), h('dd', null, pending.docx ? '—（docx 由宿主解析）' : `${pending.chars} 字符`),
+            ),
+            pending.openapi ? h('p', { className: 'qa-hint' }, '检测到接口定义内容：文档会整篇保存为需求文档；若需要导入接口清单，请改用「接口自动化 → 接口管理 → 导入接口」。') : null,
+            pendingError ? h('p', { className: 'qa-field-err' }, pendingError) : null,
+          )
+        : null,
       selected
         ? h(
             Drawer,

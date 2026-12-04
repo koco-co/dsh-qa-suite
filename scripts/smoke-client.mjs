@@ -470,6 +470,11 @@ for (const expected of ['上传文档', '导入中…', '已导入', '.docx']) {
   assert(clientBundleText.includes(expected), `docs import UI is missing ${JSON.stringify(expected)}`)
 }
 
+// 项目文档上传确认、格式校验与删除入口。
+for (const expected of ['导入需求文档', '识别类型', '确认导入', '删除需求文档', '不支持的文件格式']) {
+  assert(clientBundleText.includes(expected), `docs import guard UI is missing ${JSON.stringify(expected)}`)
+}
+
 // 数据库配置（PostgreSQL / MySQL / SQLite 只读客户端）页面与文案。
 for (const expected of ['新建数据库连接', '数据库文件路径', 'PostgreSQL', 'MySQL', 'SQLite', '测试连接', '表结构', 'SQL 查询', '运行查询', 'AI 生成查询 SQL', '另存为公共 SQL', '绑定参数', '新建 SQL', '公共 SQL']) {
   assert(clientBundleText.includes(expected), `db UI is missing ${JSON.stringify(expected)}`)

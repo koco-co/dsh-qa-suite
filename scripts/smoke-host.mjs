@@ -1658,7 +1658,32 @@ const badDocx = await api('/qa/api/docs/import', {
   body: JSON.stringify({ fileName: 'broken.docx', base64: Buffer.from('not-a-zip').toString('base64') }),
 })
 expect(badDocx.status === 422 && String(badDocx.body.error ?? '').includes('DOCX'), `非法 docx 应 422：${JSON.stringify(badDocx.body)}`)
-console.log(`- v1.3: 文档导入 txt=${txtImport.body.item.id} docx=${docxImport.body.item.id}`)
+const dupImport = await api('/qa/api/docs/import', {
+  method: 'POST',
+  body: JSON.stringify({ fileName: '登录需求说明.txt', base64: Buffer.from('登录支持账号密码与短信验证码。').toString('base64') }),
+})
+expect(
+  dupImport.status === 409 && String(dupImport.body.error ?? '').includes(txtImport.body.item.id),
+  `重复导入应 409 并指出已有文档：${JSON.stringify(dupImport.body)}`,
+)
+const badExtImport = await api('/qa/api/docs/import', {
+  method: 'POST',
+  body: JSON.stringify({ fileName: 'payload.exe', base64: Buffer.from('MZ').toString('base64') }),
+})
+expect(
+  badExtImport.status === 422 && String(badExtImport.body.error ?? '').includes('不支持的文件格式'),
+  `非法扩展名应 422：${JSON.stringify(badExtImport.body)}`,
+)
+const delReferencedDoc = await api(`/qa/api/docs/${doc.body.item.id}`, { method: 'DELETE' })
+expect(
+  delReferencedDoc.status === 409 && String(delReferencedDoc.body.error ?? '').includes('测试点引用'),
+  `被测试点引用的文档删除应 409：${JSON.stringify(delReferencedDoc.body)}`,
+)
+const delDocx = await api(`/qa/api/docs/${docxImport.body.item.id}`, { method: 'DELETE' })
+expect(delDocx.status === 200, `未被引用的文档应可删除：${JSON.stringify(delDocx.body)}`)
+const delDocxAgain = await api(`/qa/api/docs/${docxImport.body.item.id}`, { method: 'DELETE' })
+expect(delDocxAgain.status === 404, `重复删除文档应 404：${JSON.stringify(delDocxAgain.body)}`)
+console.log(`- v1.3: 文档导入 txt=${txtImport.body.item.id} docx=${docxImport.body.item.id} 重复导入/非法格式/引用拦截/删除=ok`)
 
 // v1.3：数据驱动执行（同一接口多行数据）
 const dataDriven = await api('/qa/api/execute/data-driven', {

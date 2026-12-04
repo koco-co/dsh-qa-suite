@@ -1973,7 +1973,7 @@ export function apply(ctx: {
           'GET|POST /qa/api/projects',
           'GET|POST /qa/api/docs',
           'POST /qa/api/docs/import',
-          'GET|PATCH /qa/api/docs/:id',
+          'GET|PATCH|DELETE /qa/api/docs/:id',
           'GET|POST /qa/api/testpoints',
           'PATCH /qa/api/testpoints/:id',
           'GET|POST /qa/api/cases',
@@ -2580,6 +2580,10 @@ export function apply(ctx: {
     if (method === 'POST' && path === '/qa/api/docs/import') {
       const body = (await readJson(req)) as { fileName?: unknown; base64?: unknown }
       const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : ''
+      const ext = fileName.includes('.') ? fileName.slice(fileName.lastIndexOf('.')).toLowerCase() : ''
+      if (!['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.docx'].includes(ext)) {
+        throw new HttpError(422, `不支持的文件格式${ext ? '：' + ext : ''}，仅支持 .md / .markdown / .txt / .json / .yaml / .yml / .docx`)
+      }
       if (typeof body.base64 !== 'string' || body.base64.trim().length === 0) {
         throw new HttpError(422, '缺少文件内容（base64）')
       }
@@ -2610,6 +2614,8 @@ export function apply(ctx: {
       }
       if (content.trim().length === 0) throw new HttpError(422, '文档中没有可导入的文字内容')
       if (content.length > 200_000) throw new HttpError(422, `文档正文过长（${content.length} 字符，上限 200000）`)
+      const duplicate = (await collect(docs)).find((item) => item.content === content)
+      if (duplicate) throw new HttpError(409, `该文档已存在（${duplicate.id}），未重复导入`)
       const bareName = fileName.replace(/\.[^.]+$/, '').trim()
       const title = (bareName.length > 0 ? bareName : '导入文档').slice(0, 200)
       const at = nowIso()
@@ -2648,6 +2654,19 @@ export function apply(ctx: {
       const item: Doc = { ...existing, ...input.data, updatedAt: nowIso() }
       await docs.put(id, item)
       send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'DELETE' && idMatch('/qa/api/docs')) {
+      const id = idMatch('/qa/api/docs') as string
+      const existing = await docs.get(id)
+      if (!existing) throw new HttpError(404, `文档不存在：${id}`)
+      const linked = (await collect(testpoints)).filter((item) => item.docId === id)
+      if (linked.length > 0) {
+        throw new HttpError(409, `文档正被测试点引用：${linked.map((item) => item.id).join('、')}，请先解除引用后再删除`)
+      }
+      await docs.delete?.(id)
+      send(res, 200, { ok: true, id })
       return
     }
 
