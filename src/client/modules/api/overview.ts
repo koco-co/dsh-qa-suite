@@ -466,7 +466,7 @@ export function createOverviewSection(kit: ClientKit) {
         ),
         h(
           'div',
-          { className: 'qa-panel' },
+          { className: 'qa-panel', style: { gridColumn: '1 / -1' } },
           h('div', { className: 'qa-panel-head' }, h('h3', null, '模块覆盖'), h('span', { className: 'qa-hint' }, '按接口所属模块聚合')),
           moduleRows.length === 0
             ? h(Empty, { text: '暂无模块数据。' })
