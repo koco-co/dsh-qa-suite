@@ -485,9 +485,11 @@ function buildRunReport(
   run: Run,
   defect: Defect | null,
   format: 'md' | 'json' | 'html',
+  webScript: { id: string; name: string } | null = null,
 ): { format: string; filename: string; contentType: string; content: string } {
   const generatedAt = nowIso()
   const assertions = reportAssertions(run)
+  const webScriptId = run.kind === 'web' ? run.request.url.replace(/^web:\/\//, '') : ''
   const meta = [
     ['运行状态', reportStatusLabel(run.status)],
     ['运行类型', reportKindLabel(run.kind)],
@@ -495,8 +497,21 @@ function buildRunReport(
     ['结束时间', reportTime(run.finishedAt)],
     ['生成时间', reportTime(generatedAt)],
   ]
+  if (webScriptId) {
+    meta.push(['执行脚本', `${webScript?.name ?? '（脚本已删除）'}（${webScript?.id ?? webScriptId}）`], ['执行环境', run.environmentId ?? '未指定环境'])
+  }
   if (format === 'json') {
-    const content = JSON.stringify({ reportVersion: 1, generatedAt, run, defect }, null, 2)
+    const content = JSON.stringify(
+      {
+        reportVersion: 1,
+        generatedAt,
+        run,
+        defect,
+        ...(webScriptId ? { web: { scriptId: webScript?.id ?? webScriptId, scriptName: webScript?.name ?? null, environmentId: run.environmentId } } : {}),
+      },
+      null,
+      2,
+    )
     return { format, filename: `${run.id}.json`, contentType: 'application/json; charset=utf-8', content }
   }
   if (format === 'html') {
@@ -542,6 +557,9 @@ ${run.error ? `<h2>错误</h2><p>${escapeHtmlText(run.error)}</p>` : ''}
   }
   const lines: string[] = [`# 运行报告 ${run.id}`, '']
   lines.push(`- 运行状态：${reportStatusLabel(run.status)}`, `- 运行类型：${reportKindLabel(run.kind)}`, `- 开始时间：${reportTime(run.startedAt)}`, `- 结束时间：${reportTime(run.finishedAt)}`, `- 生成时间：${reportTime(generatedAt)}`)
+  if (webScriptId) {
+    lines.push(`- 执行脚本：${webScript?.name ?? '（脚本已删除）'}（${webScript?.id ?? webScriptId}）`, `- 执行环境：${run.environmentId ?? '未指定环境'}`)
+  }
   if (run.kind !== 'web') {
     lines.push('', '## 请求', '', `- 方法：${run.request.method}`, `- 地址：${run.request.url}`, `- 请求头：\`${JSON.stringify(run.request.headers ?? {})}\``, `- 请求体：${run.request.body ?? '无'}`)
     lines.push('', '## 响应', '', `- 状态码：${run.response?.status ?? '—'}`, `- 耗时：${run.response?.ms ?? 0}ms`, '', '```json', run.response?.bodyPreview ?? '（无响应）', '```')
@@ -783,7 +801,12 @@ async function getWorkspaceSettings(domain: Domain): Promise<WorkspaceSettings> 
   }
   const modules: Record<string, boolean> = { ...DEFAULT_WORKSPACE_MODULES, ...storedModules }
   for (const locked of LOCKED_MODULES) modules[locked] = true
-  return { modules, submenus: base.submenus }
+  // 归一化输出：子菜单默认可见，只保留显式关闭（false）项，避免历史 true 键累积污染契约（RI-settings-01）。
+  const submenus: Record<string, boolean> = {}
+  for (const [key, value] of Object.entries(base.submenus)) {
+    if (value === false) submenus[key] = false
+  }
+  return { modules, submenus }
 }
 
 async function saveWorkspaceSettings(domain: Domain, settings: WorkspaceSettings): Promise<void> {
@@ -2235,7 +2258,7 @@ export function apply(ctx: {
           'PATCH /qa/api/fixtures/:id',
           'DELETE /qa/api/fixtures/:id',
           'GET|POST /qa/api/suites',
-          'PATCH /qa/api/suites/:id',
+          'PATCH|DELETE /qa/api/suites/:id',
           'POST /qa/api/suites/:id/run',
           'GET|POST /qa/api/plans',
           'PATCH|DELETE /qa/api/plans/:id',
@@ -2597,14 +2620,28 @@ export function apply(ctx: {
       const allCases = await collect(cases)
       const allModules = await collect(functionModules)
       const allRules = await collect(businessRules)
-      const project = allProjects.find((p) => p.id === DEFAULT_PROJECT_ID) ?? null
+      // 实体编号与项目行全局唯一（ADR-0059）：仅默认工作区暴露 PROJ-001 演示项目元数据，
+      // 非默认工作区不虚构项目行，改为显式返回当前工作区标识。
+      const isDefaultWorkspace = activeProjectId === DEFAULT_PROJECT_ID
+      const project = isDefaultWorkspace ? (allProjects.find((p) => p.id === DEFAULT_PROJECT_ID) ?? null) : null
+      let workspaceTitle: string | null = null
+      if (!isDefaultWorkspace) {
+        try {
+          const resolved = await Promise.resolve(ctx.workspaceRegistry?.get?.(activeProjectId))
+          workspaceTitle = typeof resolved?.title === 'string' ? resolved.title : null
+        } catch {
+          workspaceTitle = null
+        }
+      }
+      const workspace = { id: activeProjectId, isDefault: isDefaultWorkspace, title: workspaceTitle }
       const allRuns = (await collect(runs)).sort((a, b) => b.startedAt.localeCompare(a.startedAt))
       const allDefects = await collect(store.table<Defect>('defects'))
       const allClarifications = await collect(clarifications)
       const overview: Overview = {
         project,
+        workspace,
         counts: {
-          projects: allProjects.length,
+          projects: isDefaultWorkspace ? allProjects.length : 0,
           docs: allDocs.length,
           testpoints: allTestpoints.length,
           cases: allCases.length,
@@ -2741,14 +2778,30 @@ export function apply(ctx: {
       const input = workspaceSettingsPatch.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       const current = await getWorkspaceSettings(domain)
-      const modules: Record<string, boolean> = { ...current.modules, ...(input.data.modules ?? {}) }
-      for (const locked of LOCKED_MODULES) modules[locked] = true
-      const settings: WorkspaceSettings = {
-        modules,
-        submenus: { ...current.submenus, ...(input.data.submenus ?? {}) },
+      // 应用补丁：null 表示删除该键、回退默认（子菜单默认可见、模块默认开启）。
+      const modules: Record<string, boolean> = { ...current.modules }
+      for (const [key, value] of Object.entries(input.data.modules ?? {})) {
+        if (value === null) delete modules[key]
+        else modules[key] = value
       }
+      for (const locked of LOCKED_MODULES) modules[locked] = true
+      const submenus: Record<string, boolean> = { ...current.submenus }
+      for (const [key, value] of Object.entries(input.data.submenus ?? {})) {
+        if (value === null) delete submenus[key]
+        else submenus[key] = value
+      }
+      // 只落库与默认值不同的差异项：true 键会被清理，避免关闭/开启父模块后残留（RI-settings-01）。
+      const storedModules: Record<string, boolean> = {}
+      for (const [key, value] of Object.entries(modules)) {
+        if (value === false && !(LOCKED_MODULES as readonly string[]).includes(key)) storedModules[key] = false
+      }
+      const storedSubmenus: Record<string, boolean> = {}
+      for (const [key, value] of Object.entries(submenus)) {
+        if (value === false) storedSubmenus[key] = false
+      }
+      const settings: WorkspaceSettings = { modules: storedModules, submenus: storedSubmenus }
       await saveWorkspaceSettings(domain, settings)
-      send(res, 200, { ok: true, settings })
+      send(res, 200, { ok: true, settings: await getWorkspaceSettings(domain) })
       return
     }
 
@@ -2769,12 +2822,16 @@ export function apply(ctx: {
     if (method === 'POST' && path === '/qa/api/function-modules') {
       const input = functionModuleCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const name = input.data.name.trim()
+      if (name.length === 0) throw new HttpError(422, '功能模块名称不能为空')
+      const duplicate = (await collect(functionModules)).find((module) => module.name.trim() === name)
+      if (duplicate) throw new HttpError(409, `功能模块名称已存在：${name}（${duplicate.id}），请换一个名称`)
       const at = nowIso()
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'mod')
       const item: FunctionModule = {
         id,
         projectId: DEFAULT_PROJECT_ID,
-        name: input.data.name,
+        name,
         description: input.data.description ?? '',
         status: 'draft',
         createdAt: at,
@@ -2792,6 +2849,12 @@ export function apply(ctx: {
       if (!existing) throw new HttpError(404, `功能模块不存在：${id}`)
       const input = functionModulePatch.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      if (input.data.name !== undefined) {
+        const name = input.data.name.trim()
+        if (name.length === 0) throw new HttpError(422, '功能模块名称不能为空')
+        const duplicate = (await collect(functionModules)).find((module) => module.id !== id && module.name.trim() === name)
+        if (duplicate) throw new HttpError(409, `功能模块名称已存在：${name}（${duplicate.id}），请换一个名称`)
+      }
       const item: FunctionModule = { ...existing, ...input.data, updatedAt: nowIso() }
       await functionModules.put(id, item)
       send(res, 200, { ok: true, item })
@@ -3030,7 +3093,8 @@ export function apply(ctx: {
     }
 
     if (method === 'GET' && path === '/qa/api/cases') {
-      send(res, 200, { ok: true, items: (await collect(cases)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) })
+      const all = (await collect(cases)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      send(res, 200, { ok: true, items: all, total: all.length })
       return
     }
 
@@ -5047,8 +5111,9 @@ export function apply(ctx: {
       if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
       const requested = (url.searchParams.get('format') ?? 'md').toLowerCase()
       const linked = item.defectId ? ((await defects.get(item.defectId)) ?? null) : null
+      const webScript = item.kind === 'web' ? ((await webscripts.get(item.request.url.replace(/^web:\/\//, ''))) ?? null) : null
       if (requested === 'pdf') {
-        const html = buildRunReport(item, linked, 'html').content
+        const html = buildRunReport(item, linked, 'html', webScript).content
         try {
           const pdf = await renderReportPdf(html)
           send(res, 200, { ok: true, format: 'pdf', filename: `${item.id}.pdf`, contentType: 'application/pdf', contentBase64: pdf.toString('base64') })
@@ -5058,7 +5123,7 @@ export function apply(ctx: {
         return
       }
       const format = requested === 'json' || requested === 'html' ? requested : 'md'
-      send(res, 200, { ok: true, ...buildRunReport(item, linked, format) })
+      send(res, 200, { ok: true, ...buildRunReport(item, linked, format, webScript) })
       return
     }
 
@@ -5243,6 +5308,19 @@ export function apply(ctx: {
       const item: Suite = { ...current, ...input.data, updatedAt: nowIso() }
       await suites.put(id, item)
       send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'DELETE' && /^\/qa\/api\/suites\/[^/]+$/.test(path)) {
+      const id = decodeURIComponent(path.slice('/qa/api/suites/'.length))
+      const current = (await suites.get(id)) ?? null
+      if (!current) throw new HttpError(404, `测试套件不存在：${id}`)
+      const referencingPlans = (await collect(plans)).filter((plan) => plan.suiteId === id)
+      if (referencingPlans.length > 0) {
+        throw new HttpError(409, `测试套件正被测试计划引用：${referencingPlans.map((plan) => plan.id).join('、')}，请先解除引用后再删除`)
+      }
+      await suites.delete?.(id)
+      send(res, 200, { ok: true, id })
       return
     }
 
@@ -5455,7 +5533,7 @@ export function apply(ctx: {
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'clar')
       const item: Clarification = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         moduleId: input.data.moduleId ?? null,
         title: input.data.title,
         detail: input.data.detail ?? '',
