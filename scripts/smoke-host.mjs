@@ -2253,6 +2253,19 @@ console.log(`- v1.7: 资产导出=YAML/JSON ok`)
 const sourceOverview = await api('/qa/api/source/overview')
 expect(sourceOverview.status === 200 && typeof sourceOverview.body.branch === 'string', `源码概览失败：${sourceOverview.status} ${JSON.stringify(sourceOverview.body)}`)
 expect(Array.isArray(sourceOverview.body.commits) && sourceOverview.body.commits.length >= 1, '源码提交列表为空')
+expect(typeof sourceOverview.body.sourceDir === 'string' && sourceOverview.body.sourceDir.length > 0, '源码概览未返回分析目录')
+
+// 保存当前版本作为分析基线，并验证目录登记与非法目录校验（issue #30）
+const sourceBaseline = await api('/qa/api/source/baseline', { method: 'POST' })
+expect(sourceBaseline.status === 200 && /^[0-9a-f]{7,40}$/.test(sourceBaseline.body.baseline), `保存源码基线失败：${JSON.stringify(sourceBaseline.body)}`)
+const sourceOverviewAfterBaseline = await api('/qa/api/source/overview')
+expect(sourceOverviewAfterBaseline.body.baseline === sourceBaseline.body.baseline && String(sourceOverviewAfterBaseline.body.range).includes('..HEAD'), '源码概览未回显基线范围')
+const sourceConfigBad = await api('/qa/api/source/config', { method: 'PATCH', body: JSON.stringify({ sourceDir: '/tmp/qa-suite-not-a-repo' }) })
+expect(sourceConfigBad.status === 422, `非法源码目录应 422：${sourceConfigBad.status}`)
+const sourceConfigOk = await api('/qa/api/source/config', { method: 'PATCH', body: JSON.stringify({ sourceDir: process.cwd() }) })
+expect(sourceConfigOk.status === 200 && sourceConfigOk.body.sourceDir === process.cwd(), `保存源码目录失败：${JSON.stringify(sourceConfigOk.body)}`)
+const sourceConfigReset = await api('/qa/api/source/config', { method: 'PATCH', body: JSON.stringify({ sourceDir: '' }) })
+expect(sourceConfigReset.status === 200 && sourceConfigReset.body.sourceDir !== '', '清空源码目录后应回退到当前工作区/插件仓库')
 
 const expCreate = await api('/qa/api/experiences', { method: 'POST', body: JSON.stringify({ title: '登录用例设计经验', content: '先覆盖正常路径，再补边界与异常。', tags: ['登录', '用例设计'] }) })
 expect(expCreate.status === 201 && expCreate.body.item.id === 'EXP-001', '经验沉淀创建失败')
@@ -2385,6 +2398,25 @@ expect(
   scopedSuiteRun.status === 200 && scopedSuiteRun.body.results[0].status === 'passed',
   `工作区 Web 套件批量执行失败：${JSON.stringify(scopedSuiteRun.body)}`,
 )
+const scopedSuiteRunId = scopedSuiteRun.body.results[0].runId
+const scopedStoredRun = await api(`/qa/api/runs/${scopedSuiteRunId}`, { headers: wsAHeaders })
+expect(scopedStoredRun.status === 200 && scopedStoredRun.body.item.projectId === 'ws-a', `Web 套件运行记录未写入套件工作区：${JSON.stringify(scopedStoredRun.body)}`)
+
+// 计划立即执行同样走内部 Web 套件批量执行，必须沿用套件所属工作区
+const scopedPlan = await api('/qa/api/plans', {
+  method: 'POST',
+  headers: wsAHeaders,
+  body: JSON.stringify({ name: '工作区 Web 计划', suiteId: scopedSuite.body.item.id, environmentId: scopedEnv.body.item.id, cron: '0 9 * * 1-5', enabled: false }),
+})
+expect(scopedPlan.status === 201, `工作区 Web 计划创建失败：${JSON.stringify(scopedPlan.body)}`)
+const scopedPlanRun = await api(`/qa/api/plans/${scopedPlan.body.item.id}/run`, { method: 'POST', headers: wsAHeaders, body: JSON.stringify({}) })
+expect(
+  scopedPlanRun.status === 200 && scopedPlanRun.body.results[0]?.status === 'passed',
+  `工作区 Web 计划立即执行失败：${JSON.stringify(scopedPlanRun.body)}`,
+)
+const scopedPlanRunId = scopedPlanRun.body.results[0].runId
+const scopedPlanStoredRun = await api(`/qa/api/runs/${scopedPlanRunId}`, { headers: wsAHeaders })
+expect(scopedPlanStoredRun.status === 200 && scopedPlanStoredRun.body.item.projectId === 'ws-a', `Web 计划运行记录未写入套件工作区：${JSON.stringify(scopedPlanStoredRun.body)}`)
 
 mediaServer.close()
 server.close()
