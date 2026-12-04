@@ -141,6 +141,16 @@ export const businessRuleSchema = z.object({
 export const WORKSPACE_SETTINGS_KEY = 'workspace'
 export const LOCKED_MODULES = ['functional'] as const
 
+/** 已登记为测试目录的 DSH 工作区清单（全局设置，不分工作区；只记录 workspaceId）。 */
+export const REGISTERED_WORKSPACES_KEY = 'registered-workspaces'
+
+export const registeredWorkspacesPut = z.object({
+  workspaceIds: z
+    .array(z.string().trim().min(1, '工作区标识不能为空').max(200))
+    .min(1, '至少保留一个测试工作区')
+    .max(200, '登记的工作区数量过多'),
+})
+
 export const workspaceSettingsSchema = z.object({
   modules: z.record(z.string(), z.boolean()).default({}),
   submenus: z.record(z.string(), z.boolean()).default({}),

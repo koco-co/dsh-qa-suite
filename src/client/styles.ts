@@ -604,6 +604,22 @@ export const CSS_TEXT = `
 .qa-workspace-select .qa-select-wrap { min-width:156px; max-width:220px; }
 .qa-workspace-select .qa-select-trigger { height:32px; border-radius:10px; font-size:12.5px; }
 .qa-workspace-select .qa-select-menu { right:0; left:auto; }
+.qa-workspace-select .qa-select-menu { max-width:280px; }
+.qa-ws-row { position:relative; display:flex; align-items:center; }
+.qa-ws-row .qa-select-option { flex:1; min-width:0; }
+.qa-ws-remove { position:absolute; right:6px; width:22px; height:22px; border:0; border-radius:8px; background:transparent; color:var(--dsw-alias-label-tertiary,#91888b); display:none; align-items:center; justify-content:center; cursor:pointer; }
+.qa-ws-row:hover .qa-ws-remove, .qa-ws-remove:focus-visible { display:inline-flex; }
+.qa-ws-remove:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.08)); color:var(--dsw-alias-state-error-primary,#ec1313); }
+.qa-ws-divider { height:.5px; margin:4px 2px; background:var(--dsw-alias-border-l2,#dedede); }
+.qa-ws-add { justify-content:flex-start; color:var(--dsw-alias-state-business-primary,#d97757); }
+.qa-ws-picker { display:flex; flex-direction:column; gap:10px; }
+.qa-ws-picker-list { max-height:300px; overflow-y:auto; display:flex; flex-direction:column; gap:2px; }
+.qa-ws-picker-item { display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:10px; cursor:pointer; }
+.qa-ws-picker-item:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.05)); }
+.qa-ws-picker-item > input[type="checkbox"] { width:16px; height:16px; flex:0 0 auto; accent-color:var(--dsw-alias-state-business-primary,#d97757); }
+.qa-ws-picker-text { display:flex; flex-direction:column; min-width:0; }
+.qa-ws-picker-title { font-size:13px; color:var(--dsw-alias-label-primary,#161616); }
+.qa-ws-picker-path { font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .qa-table .qa-select-wrap { max-width:220px; }
 .qa-settings-rows { display:flex; flex-direction:column; }
 /* 开关：原生 36x20、拇指 16、强调色开启 */

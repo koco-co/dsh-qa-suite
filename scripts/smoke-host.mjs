@@ -771,6 +771,16 @@ expect(
   `设置更新错误：${JSON.stringify(settingsPatch.body.settings)}`,
 )
 
+// 测试工作区登记清单：初始未初始化，PUT 去重落库，空清单被拒，且不随工作区头隔离。
+const registryEmpty = await api('/qa/api/workspace-registry')
+expect(registryEmpty.body.initialized === false && registryEmpty.body.workspaceIds.length === 0, `登记清单初始状态错误：${JSON.stringify(registryEmpty.body)}`)
+const registryPut = await api('/qa/api/workspace-registry', { method: 'PUT', body: JSON.stringify({ workspaceIds: ['ws-a', 'ws-b', 'ws-a'] }) })
+expect(registryPut.status === 200 && registryPut.body.workspaceIds.join(',') === 'ws-a,ws-b', `登记清单保存错误：${JSON.stringify(registryPut.body)}`)
+const registryOther = await api('/qa/api/workspace-registry', { headers: { 'x-qa-workspace': 'ws-other' } })
+expect(registryOther.body.initialized === true && registryOther.body.workspaceIds.join(',') === 'ws-a,ws-b', `登记清单应全局共享：${JSON.stringify(registryOther.body)}`)
+const registryReject = await api('/qa/api/workspace-registry', { method: 'PUT', body: JSON.stringify({ workspaceIds: [] }) })
+expect(registryReject.status === 422, `空清单应被拒绝：${registryReject.status}`)
+
 const failRun = await api('/qa/api/execute', {
   method: 'POST',
   body: JSON.stringify({

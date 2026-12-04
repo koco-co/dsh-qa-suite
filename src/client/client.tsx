@@ -177,17 +177,73 @@ window.__ModuleLoader__.load({
       title: string
       path?: string
     }
-    let workspaceSnapshot: { items: WorkspaceOption[]; activeId: string } = { items: [], activeId: '' }
+    /** items 为 DSH 全部工作区；registered 为已登记的测试工作区 ID（null = 尚未加载）；registryState 标记清单是否已在宿主初始化。 */
+    let workspaceSnapshot: { items: WorkspaceOption[]; activeId: string; registered: string[] | null } = {
+      items: [],
+      activeId: '',
+      registered: null,
+    }
+    let workspaceRegistryState: 'unloaded' | 'uninitialized' | 'ready' = 'unloaded'
     const workspaceListeners = new Set<() => void>()
     const notifyWorkspaceListeners = (): void => {
       for (const listener of workspaceListeners) listener()
+    }
+    function visibleWorkspaces(snap: typeof workspaceSnapshot): WorkspaceOption[] {
+      if (!snap.registered) return []
+      const registered = new Set(snap.registered)
+      return snap.items.filter((item) => registered.has(item.workspaceId))
+    }
+    /** 保证当前选中项始终落在已登记清单内。 */
+    function reconcileWorkspaceSnapshot(next: typeof workspaceSnapshot): typeof workspaceSnapshot {
+      const visible = visibleWorkspaces(next)
+      const activeId = visible.some((item) => item.workspaceId === next.activeId) ? next.activeId : visible[0]?.workspaceId ?? ''
+      return { ...next, activeId }
     }
     function setActiveWorkspaceId(workspaceId: string): void {
       if (workspaceSnapshot.activeId === workspaceId) return
       workspaceSnapshot = { ...workspaceSnapshot, activeId: workspaceId }
       notifyWorkspaceListeners()
     }
-    function useHostWorkspaces(): { items: WorkspaceOption[]; activeId: string; setActiveId: (id: string) => void } {
+    async function saveWorkspaceRegistry(workspaceIds: string[]): Promise<void> {
+      const data = await call('/qa/api/workspace-registry', { method: 'PUT', body: JSON.stringify({ workspaceIds }) })
+      workspaceRegistryState = 'ready'
+      workspaceSnapshot = reconcileWorkspaceSnapshot({ ...workspaceSnapshot, registered: data.workspaceIds as string[] })
+      notifyWorkspaceListeners()
+    }
+    /** 首次升级时清单为空：自动迁入 dsh-qa-suite（找不到则取第一个），避免页面空白。 */
+    async function seedWorkspaceRegistryIfNeeded(): Promise<void> {
+      if (workspaceRegistryState !== 'uninitialized' || workspaceSnapshot.items.length === 0) return
+      const preferred = workspaceSnapshot.items.find((item) => item.title === 'dsh-qa-suite') ?? workspaceSnapshot.items[0]
+      workspaceRegistryState = 'ready'
+      try {
+        await saveWorkspaceRegistry([preferred.workspaceId])
+      } catch {
+        workspaceRegistryState = 'uninitialized'
+      }
+    }
+    async function loadWorkspaceRegistry(): Promise<void> {
+      try {
+        const data = await call('/qa/api/workspace-registry')
+        if (data.initialized) {
+          workspaceRegistryState = 'ready'
+          workspaceSnapshot = reconcileWorkspaceSnapshot({ ...workspaceSnapshot, registered: data.workspaceIds as string[] })
+          notifyWorkspaceListeners()
+        } else {
+          workspaceRegistryState = 'uninitialized'
+          await seedWorkspaceRegistryIfNeeded()
+        }
+      } catch (error) {
+        console.error('[dsh-qa-suite] workspace registry unavailable:', error)
+      }
+    }
+    function useHostWorkspaces(): {
+      items: WorkspaceOption[]
+      allItems: WorkspaceOption[]
+      activeId: string
+      setActiveId: (id: string) => void
+      addWorkspaces: (ids: string[]) => Promise<void>
+      removeWorkspace: (id: string) => Promise<void>
+    } {
       const [snap, setSnap] = useState(workspaceSnapshot)
       useEffect(() => {
         setSnap(workspaceSnapshot)
@@ -197,7 +253,20 @@ window.__ModuleLoader__.load({
           workspaceListeners.delete(onUpdate)
         }
       }, [])
-      return { items: snap.items, activeId: snap.activeId, setActiveId: setActiveWorkspaceId }
+      return {
+        items: visibleWorkspaces(snap),
+        allItems: snap.items,
+        activeId: snap.activeId,
+        setActiveId: setActiveWorkspaceId,
+        addWorkspaces: async (ids: string[]) => {
+          const current = workspaceSnapshot.registered ?? []
+          await saveWorkspaceRegistry([...current, ...ids.filter((id) => !current.includes(id))])
+        },
+        removeWorkspace: async (id: string) => {
+          const current = workspaceSnapshot.registered ?? []
+          await saveWorkspaceRegistry(current.filter((item) => item !== id))
+        },
+      }
     }
     /** 跨面板共享的平台菜单开关状态：DSH 系统设置「测试一体化平台」与主面板实时同步。 */
     let sharedSettingsSnap: { data: WorkspaceSettingsData | null; flash: string | null; error: string | null } = {
@@ -711,6 +780,229 @@ window.__ModuleLoader__.load({
           h('div', { className: 'qa-modal-body' }, props.children),
           props.footer ? h('div', { className: 'qa-modal-foot' }, props.footer) : null,
         ),
+      )
+    }
+
+    /** 右上角工作区切换器：仅展示已登记的测试工作区，底部可从 DSH 工作区中手动添加，条目可移除（不删数据）。 */
+    function WorkspaceSwitcher(props: { workspaces: ReturnType<typeof useHostWorkspaces> }): JSX.Element {
+      const { items, allItems, activeId, setActiveId, addWorkspaces, removeWorkspace } = props.workspaces
+      const [open, setOpen] = useState(false)
+      const [adding, setAdding] = useState(false)
+      const [picked, setPicked] = useState<string[]>([])
+      const [query, setQuery] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const wrapRef = React.useRef<HTMLDivElement | null>(null)
+      const active = items.find((item) => item.workspaceId === activeId)
+      const candidates = allItems.filter((item) => !items.some((it) => it.workspaceId === item.workspaceId))
+      const keyword = query.trim().toLowerCase()
+      const shown = keyword ? candidates.filter((item) => (item.title + ' ' + (item.path ?? '')).toLowerCase().includes(keyword)) : candidates
+
+      useEffect(() => {
+        if (!open) return
+        const onDocClick = (event: MouseEvent): void => {
+          if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false)
+        }
+        const onKey = (event: KeyboardEvent): void => {
+          if (event.key === 'Escape') setOpen(false)
+        }
+        document.addEventListener('mousedown', onDocClick)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('mousedown', onDocClick)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [open])
+
+      const openAdd = (): void => {
+        setOpen(false)
+        setPicked([])
+        setQuery('')
+        setError(null)
+        setAdding(true)
+      }
+      const closeAdd = (): void => {
+        if (busy) return
+        setAdding(false)
+      }
+      const confirmAdd = async (): Promise<void> => {
+        if (picked.length === 0) {
+          setError('请至少选择一个工作区')
+          return
+        }
+        setBusy(true)
+        try {
+          await addWorkspaces(picked)
+          setAdding(false)
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const remove = async (item: WorkspaceOption): Promise<void> => {
+        const ok = await qaConfirm(`将「${item.title}」移出测试工作区列表？不会删除该工作区已有的测试数据，之后可重新添加。`, {
+          title: '移除测试工作区',
+          confirmLabel: '确定移除',
+        })
+        if (!ok) return
+        try {
+          await removeWorkspace(item.workspaceId)
+        } catch (err) {
+          console.error('[dsh-qa-suite] remove workspace failed:', err)
+        }
+      }
+
+      return h(
+        'div',
+        { className: 'qa-workspace-select', title: '切换当前项目工作区' },
+        h(
+          'div',
+          { ref: wrapRef, className: 'qa-select-wrap' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'qa-select-trigger',
+              'aria-label': '切换工作区',
+              'aria-haspopup': 'listbox',
+              'aria-expanded': open,
+              onClick: () => setOpen((prev) => !prev),
+            },
+            h('span', { className: 'qa-select-label' }, active ? active.title : items.length === 0 ? '请添加工作区' : '默认工作区'),
+            h(
+              'svg',
+              { className: 'qa-select-chevron', width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+              h('path', { d: 'M4.5 6.5L8 10L11.5 6.5', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+            ),
+          ),
+          open
+            ? h(
+                'div',
+                { className: 'qa-select-menu', role: 'listbox' },
+                items.length === 0 ? h('div', { className: 'qa-select-empty' }, '暂无测试工作区') : null,
+                items.map((item) => {
+                  const isSelected = item.workspaceId === activeId
+                  const removable = !isSelected && items.length > 1
+                  return h(
+                    'div',
+                    { key: item.workspaceId, className: 'qa-ws-row' },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        role: 'option',
+                        'aria-selected': isSelected,
+                        title: item.path ?? item.title,
+                        className: `qa-select-option${isSelected ? ' qa-select-option-active' : ''}`,
+                        onClick: () => {
+                          setOpen(false)
+                          setActiveId(item.workspaceId)
+                        },
+                      },
+                      h('span', { className: 'qa-ellipsis' }, item.title),
+                      isSelected
+                        ? h(
+                            'svg',
+                            { className: 'qa-select-check', width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                            h('path', { d: 'M3.5 8.5L6.5 11.5L12.5 5', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+                          )
+                        : null,
+                    ),
+                    removable
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'qa-ws-remove',
+                            title: '移出测试工作区',
+                            'aria-label': `移除工作区 ${item.title}`,
+                            onClick: () => {
+                              setOpen(false)
+                              void remove(item)
+                            },
+                          },
+                          h(
+                            'svg',
+                            { width: 12, height: 12, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                            h('path', { d: 'M4 4l8 8M12 4l-8 8', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }),
+                          ),
+                        )
+                      : null,
+                  )
+                }),
+                h('div', { className: 'qa-ws-divider' }),
+                h(
+                  'button',
+                  { type: 'button', className: 'qa-select-option qa-ws-add', onClick: openAdd },
+                  h(
+                    'svg',
+                    { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                    h('path', { d: 'M8 3v10M3 8h10', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }),
+                  ),
+                  h('span', null, '添加工作区'),
+                ),
+              )
+            : null,
+        ),
+        adding
+          ? h(
+              QaModal,
+              {
+                title: '添加测试工作区',
+                description: '从 DSH 已创建的工作区中选择作为测试项目的目录，各工作区的测试数据相互隔离。',
+                onClose: closeAdd,
+                footer: [
+                  h('button', { key: 'cancel', type: 'button', className: 'qa-btn', disabled: busy, onClick: closeAdd }, '取消'),
+                  h(
+                    'button',
+                    { key: 'ok', type: 'button', className: 'qa-btn qa-btn-primary', disabled: busy, onClick: () => { void confirmAdd() } },
+                    picked.length > 0 ? `添加（${picked.length}）` : '添加',
+                  ),
+                ],
+              },
+              candidates.length === 0
+                ? h('div', { className: 'qa-select-empty' }, 'DSH 中的工作区均已添加，如需新增请先在 DSH 中创建工作区。')
+                : h(
+                    'div',
+                    { className: 'qa-ws-picker' },
+                    h('input', {
+                      className: 'qa-input',
+                      value: query,
+                      placeholder: '搜索工作区名称或路径…',
+                      'aria-label': '搜索工作区',
+                      onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
+                    }),
+                    h(
+                      'div',
+                      { className: 'qa-ws-picker-list' },
+                      shown.length === 0
+                        ? h('div', { className: 'qa-select-empty' }, '没有匹配的工作区')
+                        : shown.map((item) =>
+                            h(
+                              'label',
+                              { key: item.workspaceId, className: 'qa-ws-picker-item' },
+                              h('input', {
+                                type: 'checkbox',
+                                checked: picked.includes(item.workspaceId),
+                                onChange: () => {
+                                  setError(null)
+                                  setPicked((prev) => (prev.includes(item.workspaceId) ? prev.filter((id) => id !== item.workspaceId) : [...prev, item.workspaceId]))
+                                },
+                              }),
+                              h(
+                                'span',
+                                { className: 'qa-ws-picker-text' },
+                                h('span', { className: 'qa-ws-picker-title' }, item.title),
+                                item.path ? h('span', { className: 'qa-ws-picker-path' }, item.path) : null,
+                              ),
+                            ),
+                          ),
+                    ),
+                    error ? h('div', { className: 'qa-field-err', role: 'alert' }, error) : null,
+                  ),
+            )
+          : null,
       )
     }
 
@@ -2933,23 +3225,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'qa-workbench-top-right' },
-            h(
-              'div',
-              { className: 'qa-workspace-select', title: '切换当前项目工作区' },
-              h(
-                QaSelect,
-                {
-                  value: hostWorkspaces.activeId,
-                  'aria-label': '切换工作区',
-                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => hostWorkspaces.setActiveId(event.target.value),
-                },
-                hostWorkspaces.items.length > 0
-                  ? hostWorkspaces.items.map((ws) =>
-                      h('option', { key: ws.workspaceId, value: ws.workspaceId }, ws.title),
-                    )
-                  : h('option', { value: '' }, '默认工作区'),
-              ),
-            ),
+            h(WorkspaceSwitcher, { workspaces: hostWorkspaces }),
           ),
         ),
         h(
@@ -3146,17 +3422,15 @@ window.__ModuleLoader__.load({
                     title: String(row.title || row.name || row.path || row.workspaceId || '未命名工作区'),
                     path: typeof row.path === 'string' ? row.path : undefined,
                   })).filter((row: WorkspaceOption) => row.workspaceId.length > 0)
-                  const prevActive = workspaceSnapshot.activeId
-                  const activeId = items.some((item) => item.workspaceId === prevActive)
-                    ? prevActive
-                    : items[0]?.workspaceId ?? ''
-                  workspaceSnapshot = { items, activeId }
+                  workspaceSnapshot = reconcileWorkspaceSnapshot({ ...workspaceSnapshot, items })
                   notifyWorkspaceListeners()
+                  void seedWorkspaceRegistryIfNeeded()
                 } catch {
                   // ignore workspace snapshot errors
                 }
               }
               syncWorkspaces()
+              void loadWorkspaceRegistry()
               const unsub = typeof workspaces?.list?.subscribe === 'function' ? workspaces.list.subscribe(syncWorkspaces) : null
               return () => {
                 if (typeof unsub === 'function') unsub()

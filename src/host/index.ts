@@ -88,6 +88,8 @@ import {
   workspaceSettingsPatch,
   workspaceSettingsSchema,
   WORKSPACE_SETTINGS_KEY,
+  REGISTERED_WORKSPACES_KEY,
+  registeredWorkspacesPut,
   testCaseCreate,
   testCasePatch,
   testPointCreate,
@@ -2002,6 +2004,7 @@ export function apply(ctx: {
           'POST /qa/api/environments/import',
           'POST /qa/api/environments/:id/rotate-secret',
           'GET|POST /qa/api/projects',
+          'GET|PUT /qa/api/workspace-registry',
           'GET|POST /qa/api/docs',
           'POST /qa/api/docs/import',
           'GET|PATCH|DELETE /qa/api/docs/:id',
@@ -2464,6 +2467,26 @@ export function apply(ctx: {
       }
       await projects.put(id, project)
       send(res, 201, { ok: true, item: project })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/workspace-registry') {
+      const row = await domain.table<SettingsRow>('settings').get(REGISTERED_WORKSPACES_KEY)
+      const ids = (row?.value as { workspaceIds?: unknown } | undefined)?.workspaceIds
+      const initialized = Array.isArray(ids)
+      send(res, 200, { ok: true, initialized, workspaceIds: initialized ? (ids as unknown[]).filter((v): v is string => typeof v === 'string') : [] })
+      return
+    }
+
+    if (method === 'PUT' && path === '/qa/api/workspace-registry') {
+      const input = registeredWorkspacesPut.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const workspaceIds = Array.from(new Set(input.data.workspaceIds))
+      await domain.table<SettingsRow>('settings').put(REGISTERED_WORKSPACES_KEY, {
+        key: REGISTERED_WORKSPACES_KEY,
+        value: { workspaceIds, updatedAt: new Date().toISOString() },
+      })
+      send(res, 200, { ok: true, initialized: true, workspaceIds })
       return
     }
 
