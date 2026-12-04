@@ -42,6 +42,9 @@ window.__ModuleLoader__.load({
     const React = req('react') as typeof import('react')
     const { useEffect, useState, useCallback } = React
     const rawH = React.createElement
+    // 全局表单包装：统一设置 noValidate 屏蔽浏览器原生校验气泡，并在提交时按 [required] 渲染输入框下方的行内红字。
+    // 因此 JSX 里的 required 仅作为行内校验的锚点（同时保留无障碍语义），不会再触发原生气泡；
+    // 新增表单请继续使用 required 而不是自造校验，才能复用这套行内提示。
     const h = ((type: any, props: any, ...children: any[]) => {
       if (type === 'form' && props) {
         const origSubmit = props.onSubmit
