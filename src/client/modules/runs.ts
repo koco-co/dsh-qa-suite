@@ -36,6 +36,12 @@ export function createRunsSection(kit: ClientKit) {
     const [newmanBusy, setNewmanBusy] = useState(false)
     const [newmanMessage, setNewmanMessage] = useState<string | null>(null)
     const newmanRef = React.useRef<HTMLInputElement | null>(null)
+    /** 轻提示 5 秒后自动消失，避免筛选/切换 tab 后仍残留上一次导入反馈。 */
+    React.useEffect(() => {
+      if (!newmanMessage) return undefined
+      const timer = window.setTimeout(() => setNewmanMessage(null), 5000)
+      return () => window.clearTimeout(timer)
+    }, [newmanMessage])
     const importNewman = async (file: File): Promise<void> => {
       setNewmanBusy(true)
       setNewmanMessage(null)
@@ -45,7 +51,7 @@ export function createRunsSection(kit: ClientKit) {
         setNewmanMessage(`已导入 ${data.imported} 条运行记录${data.skipped ? `，跳过 ${data.skipped} 条` : ''}`)
         list.reload()
       } catch (err) {
-        setExportError(err instanceof Error ? err.message : String(err))
+        setNewmanMessage(`导入失败：${err instanceof Error ? err.message : String(err)}`)
       } finally {
         setNewmanBusy(false)
         if (newmanRef.current) newmanRef.current.value = ''

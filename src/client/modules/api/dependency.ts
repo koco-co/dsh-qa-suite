@@ -556,6 +556,12 @@ export function createDependencySection(kit: ClientKit) {
     const [mapIn, setMapIn] = useState('body')
     const [mapBusy, setMapBusy] = useState(false)
     const [mapMessage, setMapMessage] = useState<string | null>(null)
+    /** 手工映射的轻提示自动消失，避免切换筛选或 tab 后残留过期反馈。 */
+    React.useEffect(() => {
+      if (!mapMessage) return undefined
+      const timer = window.setTimeout(() => setMapMessage(null), 5000)
+      return () => window.clearTimeout(timer)
+    }, [mapMessage])
     const createMapping = async (): Promise<void> => {
       if (!mapSource || !mapTarget || !mapField.trim() || !mapParam.trim()) {
         setMapMessage('请完整选择源/目标接口并填写字段与参数名')
@@ -643,7 +649,7 @@ export function createDependencySection(kit: ClientKit) {
       h(
         'div',
         null,
-        h('h2', { className: 'qa-content-title' }, '接口依赖图谱'),
+        h('h2', { className: 'qa-content-title' }, '接口依赖图谱', h('span', { className: 'qa-exp-badge' }, '实验性')),
         h('p', { className: 'qa-content-sub' }, '从响应字段到请求参数，查看每一条数据传递关系'),
       ),
       h(

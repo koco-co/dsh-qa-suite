@@ -553,6 +553,7 @@ export function createWebModule(kit: ClientKit) {
             Field,
             { label: 'baseUrl（仅允许回环地址）' },
             h('input', {
+              className: 'qa-input',
               value: baseUrl,
               placeholder: WEB_DEFAULT_BASE_URL,
               onChange: (event) => setBaseUrl(event.target.value),
@@ -1308,6 +1309,7 @@ export function createWebModule(kit: ClientKit) {
       if (!(await qaConfirm(`删除公共流程「${flow.name}」？`, { title: '删除公共流程' }))) return
       try {
         await call(`/qa/api/weflows/${flow.id}`, { method: 'DELETE' })
+        setMessage(`公共流程「${flow.name}」已删除`)
         list.reload()
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
@@ -1399,6 +1401,7 @@ export function createWebModule(kit: ClientKit) {
     const scripts = useLoad<{ items: WebScript[] }>(() => call('/qa/api/webscripts'), [])
     const environments = useLoad<{ items: Array<{ id: string; name: string }> }>(() => call('/qa/api/environments'), [])
     const [open, setOpen] = useState(false)
+    const [editingId, setEditingId] = useState<string | null>(null)
     const [name, setName] = useState('')
     const [description, setDescription] = useState('')
     const [selected, setSelected] = useState<string[]>([])
@@ -1412,19 +1415,67 @@ export function createWebModule(kit: ClientKit) {
     const toggleScript = (id: string): void => {
       setSelected((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
     }
+    const closeForm = (): void => {
+      setOpen(false)
+      setEditingId(null)
+      setName('')
+      setDescription('')
+      setSelected([])
+    }
+    const startCreate = (): void => {
+      setEditingId(null)
+      setName('')
+      setDescription('')
+      setSelected([])
+      setError(null)
+      setOpen(true)
+    }
+    const startEdit = (item: SuiteItem): void => {
+      setEditingId(item.id)
+      setName(item.name)
+      setDescription(item.description)
+      setSelected(item.webScriptIds)
+      setError(null)
+      setMessage(null)
+      setOpen(true)
+    }
     const submit = async (event: React.FormEvent): Promise<void> => {
       event.preventDefault()
+      if (name.trim().length === 0) {
+        setError('请填写套件名称')
+        return
+      }
       setBusy(true)
       setError(null)
       try {
-        await call('/qa/api/suites', {
-          method: 'POST',
-          body: JSON.stringify({ name: name.trim(), description: description.trim(), kind: 'web', webScriptIds: selected }),
-        })
-        setOpen(false)
-        setName('')
-        setDescription('')
-        setSelected([])
+        if (editingId) {
+          await call(`/qa/api/suites/${editingId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ name: name.trim(), description: description.trim(), webScriptIds: selected }),
+          })
+          setMessage(`测试套件 ${editingId} 已更新`)
+        } else {
+          await call('/qa/api/suites', {
+            method: 'POST',
+            body: JSON.stringify({ name: name.trim(), description: description.trim(), kind: 'web', webScriptIds: selected }),
+          })
+          setMessage('测试套件已创建')
+        }
+        closeForm()
+        await list.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setBusy(false)
+      }
+    }
+    const removeSuite = async (item: SuiteItem): Promise<void> => {
+      if (!(await qaConfirm(`删除测试套件「${item.name}」？`, { title: '删除测试套件' }))) return
+      setBusy(true)
+      setError(null)
+      try {
+        await call(`/qa/api/suites/${item.id}`, { method: 'DELETE' })
+        setMessage(`测试套件 ${item.id} 已删除`)
         await list.reload()
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
@@ -1469,7 +1520,7 @@ export function createWebModule(kit: ClientKit) {
             h('option', { value: '' }, envItems.length > 0 ? '选择执行环境' : '无可用环境'),
             ...envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} · ${env.name}`)),
           ),
-          h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpen(true) }, '新建套件'),
+          h('button', { className: 'qa-btn qa-btn-primary', onClick: startCreate }, '新建套件'),
         ),
       ),
       message ? h('div', { className: 'qa-success' }, message) : null,
@@ -1486,14 +1537,18 @@ export function createWebModule(kit: ClientKit) {
                 h('td', { className: 'qa-mono' }, item.webScriptIds.length),
                 h('td', { className: 'qa-mono' }, item.webScriptIds.join('、') || '—'),
                 h('td', { className: 'qa-mono' }, nowText(item.updatedAt)),
-                h('td', null, h('button', { className: 'qa-btn qa-btn-sm', onClick: () => runSuite(item), disabled: busy }, '批量执行')),
+                h('td', null,
+                  h('button', { className: 'qa-btn qa-btn-sm', onClick: () => { void runSuite(item) }, disabled: busy }, '批量执行'),
+                  h('button', { className: 'qa-btn qa-btn-sm', onClick: () => startEdit(item) }, '编辑'),
+                  h('button', { className: 'qa-btn qa-btn-sm qa-btn-danger', onClick: () => { void removeSuite(item) }, disabled: busy }, '删除'),
+                ),
               )),
             ),
           ),
       open
         ? h(
             Drawer,
-            { title: '新建 Web 测试套件', onClose: () => setOpen(false) },
+            { title: editingId ? `编辑 ${editingId}` : '新建 Web 测试套件', onClose: closeForm },
             h(
               'form',
               { onSubmit: submit },
@@ -1509,7 +1564,7 @@ export function createWebModule(kit: ClientKit) {
                       )),
                     ),
               ),
-              h('div', { className: 'qa-form-actions' }, h('button', { className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
+              h('div', { className: 'qa-form-actions' }, h('button', { className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : editingId ? '保存修改' : '保存')),
             ),
           )
         : null,

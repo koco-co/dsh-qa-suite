@@ -121,6 +121,14 @@ export function createPerfModule(kit: ClientKit) {
   /** 压测报告使用的默认 SLA（本机 HTTP 压测，v1.9 固定阈值）。 */
   const PERF_SLA = { p95Ms: 2000, p99Ms: 5000, errorRate: 0.01 }
 
+  /** 亚毫秒级延迟保留两位小数，避免 0.29ms 被四舍五入成 0ms 丢失精度。 */
+  function formatLatency(ms: number): string {
+    if (!Number.isFinite(ms)) return '—'
+    if (ms >= 100) return Math.round(ms) + ' ms'
+    if (ms >= 10) return ms.toFixed(1) + ' ms'
+    return ms.toFixed(2) + ' ms'
+  }
+
   function PerfRunBadge(props: { status: string }): JSX.Element {
     return h(Badge, { status: props.status })
   }
@@ -142,8 +150,8 @@ export function createPerfModule(kit: ClientKit) {
       { key: 'max', label: '最大', value: maxMs, color: 'var(--dsw-alias-label-tertiary,#9ca3af)' },
     ]
     const slaRows = [
-      { metric: 'P95 延迟', target: '≤ ' + PERF_SLA.p95Ms + ' ms', actual: Math.round(p95) + ' ms', pass: p95 <= PERF_SLA.p95Ms },
-      { metric: 'P99 延迟', target: '≤ ' + PERF_SLA.p99Ms + ' ms', actual: Math.round(p99) + ' ms', pass: p99 <= PERF_SLA.p99Ms },
+      { metric: 'P95 延迟', target: '≤ ' + PERF_SLA.p95Ms + ' ms', actual: formatLatency(p95), pass: p95 <= PERF_SLA.p95Ms },
+      { metric: 'P99 延迟', target: '≤ ' + PERF_SLA.p99Ms + ' ms', actual: formatLatency(p99), pass: p99 <= PERF_SLA.p99Ms },
       { metric: '错误率', target: '≤ ' + (PERF_SLA.errorRate * 100).toFixed(0) + '%', actual: (result.errorRate * 100).toFixed(2) + '%', pass: result.errorRate <= PERF_SLA.errorRate },
     ]
     // 旧记录可能因一次时钟混用含负 sec（schema 已容忍）；展示时按相对秒数归零并排序，避免出现负标签。
@@ -172,8 +180,8 @@ export function createPerfModule(kit: ClientKit) {
         { className: 'qa-grid' },
         h(StatCard, { label: '请求数', value: result.total.toLocaleString(), hint: '成功 ' + result.success + ' / 失败 ' + result.failed }),
         h(StatCard, { label: 'TPS', value: tps.toFixed(1), hint: '每秒成功请求数' }),
-        h(StatCard, { label: 'P95 延迟', value: Math.round(p95) + ' ms', hint: '平均 ' + Math.round(result.avgMs) + ' ms' }),
-        h(StatCard, { label: 'P99 延迟', value: Math.round(p99) + ' ms', hint: '最大 ' + Math.round(maxMs) + ' ms' }),
+        h(StatCard, { label: 'P95 延迟', value: formatLatency(p95), hint: '平均 ' + formatLatency(result.avgMs) }),
+        h(StatCard, { label: 'P99 延迟', value: formatLatency(p99), hint: '最大 ' + formatLatency(maxMs) }),
         h(StatCard, { label: '错误率', value: (result.errorRate * 100).toFixed(2) + '%', hint: '失败 ' + result.failed + ' 个请求' }),
       ),
       h(
@@ -199,7 +207,7 @@ export function createPerfModule(kit: ClientKit) {
         h('div', { className: 'qa-sev-list', style: { padding: '4px 2px' } }, latencyRows.map((row) => h('div', { key: row.key, className: 'qa-sev-row' },
           h('span', { className: 'qa-sev-name' }, row.label),
           h('div', { className: 'qa-sev-bar' }, h('div', { style: { width: Math.max(2, Math.round((row.value / latencyMax) * 100)) + '%', background: row.color } })),
-          h('span', { className: 'qa-sev-num', style: { width: 64 } }, Math.round(row.value) + ' ms'),
+          h('span', { className: 'qa-sev-num', style: { width: 64 } }, formatLatency(row.value)),
         ))),
       ),
       series.length > 0
@@ -956,7 +964,7 @@ export function createPerfModule(kit: ClientKit) {
                   h('td', null, '内置 HTTP'),
                   h('td', null, h(PerfRunBadge, { status: run.status })),
                   h('td', { className: 'qa-mono' }, run.perf ? String(run.perf.total) : '—'),
-                  h('td', { className: 'qa-mono' }, run.perf ? Math.round(run.perf.p95Ms) + ' ms' : '—'),
+                  h('td', { className: 'qa-mono' }, run.perf ? formatLatency(run.perf.p95Ms) : '—'),
                   h('td', { className: 'qa-mono' }, nowText(run.startedAt)),
                   h('td', null, h(QaButton, { size: 'sm', onClick: () => setOpenId(run.id) }, '查看报告')),
                 ))),
@@ -1015,11 +1023,11 @@ export function createPerfModule(kit: ClientKit) {
         title: '快速开始',
         subtitle: '快速创建压测场景、配置监控采集或发起性能瓶颈分析，并在下方查看压测概览。',
         actions: [
-          h(QaButton, { key: 'new', size: 'sm', variant: 'primary', onClick: () => requestPageAction('perf', 'scenarios', 'perf:new-scenario'), title: '打开新建压测场景' }, '新建场景'),
-          h(QaButton, { key: 'ai', size: 'sm', disabled: aiBusy, onClick: () => { void launchAi() }, title: '新开测试模式会话并预填压测上下文，确认后分析性能瓶颈' }, aiBusy ? '准备中…' : 'AI 分析瓶颈'),
-          h(QaButton, { key: 'datasets', size: 'sm', onClick: () => navigateWorkbench('perf', 'datasets') }, '数据集'),
-          h(QaButton, { key: 'plans', size: 'sm', onClick: () => navigateWorkbench('perf', 'plans') }, '计划'),
-          h(QaButton, { key: 'refresh', size: 'sm', onClick: refresh, title: '重新拉取场景、数据集、计划、运行与环境' }, '刷新'),
+          h('button', { key: 'new', type: 'button', className: 'qa-btn qa-btn-primary qa-btn-sm', onClick: () => requestPageAction('perf', 'scenarios', 'perf:new-scenario'), title: '打开新建压测场景', 'aria-label': '打开新建压测场景', 'data-testid': 'perf-quick-new-scenario' }, '新建场景'),
+          h('button', { key: 'ai', type: 'button', className: 'qa-btn qa-btn-sm', disabled: aiBusy, onClick: () => { void launchAi() }, title: '新开测试模式会话并预填压测上下文，确认后分析性能瓶颈', 'aria-label': '使用 AI 分析压测瓶颈', 'data-testid': 'perf-quick-ai-analysis' }, aiBusy ? '准备中…' : 'AI 分析瓶颈'),
+          h('button', { key: 'datasets', type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => navigateWorkbench('perf', 'datasets'), 'aria-label': '打开压测数据集', 'data-testid': 'perf-quick-datasets' }, '数据集'),
+          h('button', { key: 'plans', type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => navigateWorkbench('perf', 'plans'), 'aria-label': '打开压测计划', 'data-testid': 'perf-quick-plans' }, '计划'),
+          h('button', { key: 'refresh', type: 'button', className: 'qa-btn qa-btn-sm', onClick: refresh, title: '重新拉取场景、数据集、计划、运行与环境', 'aria-label': '刷新压测概览' }, '刷新'),
         ],
       }),
       aiSessionId ? h('p', { className: 'qa-hint' }, '已打开测试模式新会话并预填好压测上下文，确认或补充后即可发送分析。') : null,
@@ -1062,8 +1070,8 @@ export function createPerfModule(kit: ClientKit) {
             ? h('div', { className: 'qa-stack', style: { padding: '12px 16px' } },
                 h('div', { className: 'qa-kv' }, h('span', null, '请求数'), h('span', { className: 'qa-mono' }, String(last.perf.total))),
                 h('div', { className: 'qa-kv' }, h('span', null, 'TPS'), h('span', { className: 'qa-mono' }, (last.perf.tps ?? last.perf.rps).toFixed(1))),
-                h('div', { className: 'qa-kv' }, h('span', null, 'P95'), h('span', { className: 'qa-mono' }, Math.round(last.perf.p95Ms) + ' ms')),
-                h('div', { className: 'qa-kv' }, h('span', null, 'P99'), h('span', { className: 'qa-mono' }, Math.round(last.perf.p99Ms ?? last.perf.p95Ms) + ' ms')),
+                h('div', { className: 'qa-kv' }, h('span', null, 'P95'), h('span', { className: 'qa-mono' }, formatLatency(last.perf.p95Ms))),
+                h('div', { className: 'qa-kv' }, h('span', null, 'P99'), h('span', { className: 'qa-mono' }, formatLatency(last.perf.p99Ms ?? last.perf.p95Ms))),
                 h('div', { className: 'qa-kv' }, h('span', null, '错误率'), h('span', { className: 'qa-mono' }, (last.perf.errorRate * 100).toFixed(2) + '%')),
                 h('div', { className: 'qa-row' }, h(QaButton, { size: 'sm', onClick: () => setReportId(last.id) }, '查看报告')),
               )
@@ -1085,7 +1093,7 @@ export function createPerfModule(kit: ClientKit) {
                 h('td', null, '内置 HTTP'),
                 h('td', null, h(PerfRunBadge, { status: run.status })),
                 h('td', { className: 'qa-mono' }, run.perf ? String(run.perf.total) : '—'),
-                h('td', { className: 'qa-mono' }, run.perf ? Math.round(run.perf.p95Ms) + ' ms' : '—'),
+                h('td', { className: 'qa-mono' }, run.perf ? formatLatency(run.perf.p95Ms) : '—'),
                 h('td', { className: 'qa-mono' }, nowText(run.startedAt)),
                 h('td', null, h(QaButton, { size: 'sm', onClick: () => setReportId(run.id) }, '查看报告')),
               ))),

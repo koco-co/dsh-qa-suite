@@ -764,6 +764,20 @@ export function createAppModule(kit: ClientKit) {
       }
     }
 
+    const remove = async (item: SuiteItem): Promise<void> => {
+      if (!(await qaConfirm(`删除串行套件「${item.name}」？`, { title: '删除 APP 串行套件' }))) return
+      setBusy(true)
+      setError(null)
+      try {
+        await call(`/qa/api/suites/${item.id}`, { method: 'DELETE' })
+        suites.reload()
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setBusy(false)
+      }
+    }
+
     return h(
       'div',
       { className: 'qa-stack' },
@@ -821,7 +835,14 @@ export function createAppModule(kit: ClientKit) {
                           { className: 'qa-table-actions' },
                           h(QaButton, { size: 'sm', onClick: () => setViewing(item) }, '查看'),
                           h(QaButton, { size: 'sm', onClick: () => startEdit(item) }, '编辑'),
-                          h(QaButton, { size: 'sm', disabled: true, title: 'APP 串行套件自动执行处于实验阶段' }, '执行（实验性）'),
+                          h(QaButton, { size: 'sm', variant: 'danger', disabled: busy, onClick: () => { void remove(item) } }, '删除'),
+                          h('button', {
+                            type: 'button',
+                            className: 'qa-btn qa-btn-sm',
+                            disabled: true,
+                            title: 'APP 串行套件自动执行处于实验阶段：依赖 Appium 与真机/模拟器，v2 开放',
+                            'aria-label': '执行 APP 串行套件（实验性，依赖 Appium 与真机/模拟器，v2 开放）',
+                          }, '执行（实验性）'),
                         ),
                       ),
                     ),

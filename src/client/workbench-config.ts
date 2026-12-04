@@ -170,7 +170,7 @@ export const MODULES: WorkbenchModuleDef[] = [
         items: [
           { id: 'source', labelKey: 'pageTestsuiteSource', subtitle: '查看源码仓库提交记录与工作区状态，作为变更分析与回归的依据。' },
           { id: 'business-analysis', labelKey: 'pageTestsuiteBusinessAnalysis', subtitle: '按功能模块梳理测试点、规则与代码证据，AI 可基于当前版本补充建议。' },
-          { id: 'change-impact', labelKey: 'pageTestsuiteChangeImpact', subtitle: '基于最近一次提交 diff 分析变更风险与建议补充的测试，并可生成回归清单。' },
+          { id: 'change-impact', labelKey: 'pageTestsuiteChangeImpact', subtitle: '基于最近一次提交 diff 分析变更风险与建议补充的测试。' },
           { id: 'regression', labelKey: 'pageTestsuiteRegression', subtitle: '基于未关闭缺陷、近期失败记录与未覆盖模块自动整理待回归清单。' },
         ],
       },
@@ -183,7 +183,7 @@ export const MODULES: WorkbenchModuleDef[] = [
           { id: 'traceability', labelKey: 'pageTestsuiteTraceability', subtitle: '按功能模块串起来源文档、业务规则、测试点与测试用例，定位断开的追溯链路。' },
           { id: 'standards', labelKey: 'pageTestsuiteStandards', subtitle: '团队级测试设计、评审与追溯规范。' },
           { id: 'db-design', labelKey: 'pageTestsuiteDbDesign', subtitle: '数据库测试的数据设计与断言约定。' },
-          { id: 'data', labelKey: 'pageTestsuiteData', subtitle: '需求文档、用例与经验沉淀的汇总检索入口。' },
+          { id: 'data', labelKey: 'pageTestsuiteData', subtitle: '需求文档的只读索引；用例与经验请到对应页面检索。' },
           { id: 'settings-data', labelKey: 'pageTestsuiteSettingsData', subtitle: '项目数据表统计、备份恢复与资产导出。' },
         ],
       },

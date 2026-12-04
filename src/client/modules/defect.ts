@@ -143,7 +143,7 @@ export function createDefectModule(kit: ClientKit) {
     const [editError, setEditError] = useState<string | null>(null)
     const [editBusy, setEditBusy] = useState(false)
 
-    const list = useLoad<{ items: DefectRecord[]; counts: { total: number; open: number } }>(
+    const list = useLoad<{ items: DefectRecord[]; counts: { total: number; open: number; byStatus?: Record<DefectStatus, number> } }>(
       () =>
         call(
           `/qa/api/defects?limit=100${statusFilter ? `&status=${encodeURIComponent(statusFilter)}` : ''}${
@@ -153,7 +153,7 @@ export function createDefectModule(kit: ClientKit) {
       [statusFilter, assigneeFilter],
     )
     const items = list.data?.items ?? []
-    const counts = list.data?.counts ?? { total: items.length, open: 0 }
+    const counts = list.data?.counts ?? { total: items.length, open: 0, byStatus: undefined }
     /** 指派人候选：来自现有缺陷去重（当前无工作区成员目录），仍允许手工输入新成员。 */
     const assigneeOptions = Array.from(
       new Set(items.map((item) => (item.assignee ?? '').trim()).filter(Boolean)),
@@ -164,7 +164,9 @@ export function createDefectModule(kit: ClientKit) {
       const text = `${item.id} ${item.title} ${item.description}`.toLowerCase()
       return text.includes(query.trim().toLowerCase())
     })
-    const byStatus = (status: DefectStatus): number => items.filter((item) => item.status === status).length
+    /** KPI 与列表同源：优先使用服务端按当前筛选条件返回的状态分布，避免只统计当前页/100 条。 */
+    const byStatus = (status: DefectStatus): number =>
+      counts.byStatus?.[status] ?? items.filter((item) => item.status === status).length
     const selected = selectedId ? items.find((item) => item.id === selectedId) ?? null : null
 
     const patchStatus = async (id: string, status: DefectStatus): Promise<void> => {
@@ -391,7 +393,7 @@ export function createDefectModule(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-grid', style: { gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' } },
-        h(StatCard, { label: '缺陷总数', value: counts.total, hint: '全部缺陷记录' }),
+        h(StatCard, { label: '缺陷总数', value: counts.total, hint: statusFilter || assigneeFilter.trim() ? '当前筛选结果' : '全部缺陷记录' }),
         h(StatCard, { label: '待处理', value: byStatus('open'), hint: '等待分派或开始处理' }),
         h(StatCard, { label: '处理中', value: byStatus('in_progress'), hint: '正在排查或修复' }),
         h(StatCard, { label: '已解决', value: byStatus('resolved'), hint: '等待复验关闭' }),
@@ -504,7 +506,12 @@ export function createDefectModule(kit: ClientKit) {
                 { label: '严重级' },
                 h(
                   QaSelect,
-                  { className: 'qa-select', value: severity, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setSeverity(event.target.value) },
+                  {
+                    className: 'qa-select',
+                    value: severity,
+                    'aria-label': '严重级',
+                    onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setSeverity(event.target.value),
+                  },
                   Object.keys(DEFECT_SEVERITY_LABEL).map((value) => h('option', { key: value, value }, DEFECT_SEVERITY_LABEL[value])),
                 ),
               ),
@@ -525,7 +532,28 @@ export function createDefectModule(kit: ClientKit) {
           ? renderBoard()
           : (
           filtered.length === 0
-            ? h(Empty, { text: statusFilter || severityFilter || query ? '没有符合筛选条件的缺陷。' : '暂无缺陷：可在失败的运行详情里「一键创建缺陷」。' })
+            ? (() => {
+                const hasFilter = Boolean(statusFilter || severityFilter || assigneeFilter.trim() || query.trim())
+                return h(Empty, {
+                  text: hasFilter ? '没有符合筛选条件的缺陷。' : '暂无缺陷：可在失败的运行详情里「一键创建缺陷」。',
+                  hint: hasFilter ? '当前筛选条件下无结果，可清除筛选查看全部缺陷。' : undefined,
+                  action: hasFilter
+                    ? h(
+                        QaButton,
+                        {
+                          size: 'sm',
+                          onClick: () => {
+                            setStatusFilter('')
+                            setSeverityFilter('')
+                            setAssigneeFilter('')
+                            setQuery('')
+                          },
+                        },
+                        '清除筛选',
+                      )
+                    : undefined,
+                })
+              })()
             : h(
                 'table',
                 // 缺陷列表的每一列都参与分派与复验判断，窄屏下不折叠任何列，只保留首列吸附与横向滚动。
