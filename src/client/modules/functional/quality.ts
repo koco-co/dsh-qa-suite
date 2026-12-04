@@ -115,7 +115,7 @@ export function createQualitySection(kit: ClientKit) {
                   h('td', { className: 'qa-mono' }, item.id),
                   h('td', null, item.title, item.detail ? h('div', { className: 'qa-hint' }, item.detail) : null),
                   h('td', { className: 'qa-mono' }, item.moduleId ?? '—'),
-                  h('td', null, h(Badge, { status: item.status === 'open' ? 'draft' : 'confirmed' })),
+                  h('td', null, h(Badge, { status: item.status })),
                   h('td', null, h('button', { className: 'qa-btn qa-btn-sm', onClick: () => resolve(item) }, item.status === 'open' ? '标记已澄清' : '重新打开')),
                 ),
               ),

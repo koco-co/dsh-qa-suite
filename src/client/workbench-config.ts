@@ -12,6 +12,8 @@ export const STATUS_LABEL: Record<string, string> = {
   queued: '排队中',
   running: '执行中',
   canceled: '已取消',
+  open: '待澄清',
+  resolved: '已澄清',
 }
 /** 运行状态徽标配色：排队灰蓝、执行中蓝、通过绿、失败/错误红、已取消灰。 */
 export const RUN_STATUS_CLASS: Record<string, string> = {
@@ -21,6 +23,8 @@ export const RUN_STATUS_CLASS: Record<string, string> = {
   failed: 'qa-badge-failed',
   error: 'qa-badge-failed',
   canceled: 'qa-badge-canceled',
+  open: 'qa-badge-queued',
+  resolved: 'qa-badge-confirmed',
 }
 /** 运行中心统一状态映射：所有 run.status 文案与配色都必须经由此函数，禁止各处硬编码。 */
 export function statusMeta(status: string): { label: string; className: string } {
