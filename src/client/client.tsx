@@ -923,7 +923,7 @@ window.__ModuleLoader__.load({
     }
 
     /** 右上角工作区切换器：仅展示已登记的测试工作区，底部可从 DSH 工作区中手动添加，条目可移除（不删数据）。 */
-    function WorkspaceSwitcher(props: { workspaces: ReturnType<typeof useHostWorkspaces> }): JSX.Element {
+    function WorkspaceSwitcher(props: { workspaces: ReturnType<typeof useHostWorkspaces>; compact?: boolean }): JSX.Element {
       const { items, staleIds, activeId, setActiveId, removeWorkspace } = props.workspaces
       const [open, setOpen] = useState(false)
       const [adding, setAdding] = useState(false)
@@ -975,9 +975,10 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const switchLabel = active ? active.title : items.length === 0 ? '请添加工作区' : '默认工作区'
       return h(
         'div',
-        { className: 'qa-workspace-select', title: '切换当前项目工作区' },
+        { className: 'qa-workspace-select', title: props.compact ? `当前工作区：${switchLabel}` : '切换当前项目工作区' },
         h(
           'div',
           { ref: wrapRef, className: 'qa-select-wrap' },
@@ -985,18 +986,32 @@ window.__ModuleLoader__.load({
             'button',
             {
               type: 'button',
-              className: 'qa-select-trigger',
-              'aria-label': '切换工作区',
+              className: `qa-select-trigger${props.compact ? ' qa-select-trigger-icon' : ''}`,
+              'aria-label': props.compact ? `切换工作区（当前：${switchLabel}）` : '切换工作区',
               'aria-haspopup': 'listbox',
               'aria-expanded': open,
+              title: props.compact ? `切换工作区（当前：${switchLabel}）` : undefined,
               onClick: () => setOpen((prev) => !prev),
             },
-            h('span', { className: 'qa-select-label' }, active ? active.title : items.length === 0 ? '请添加工作区' : '默认工作区'),
-            h(
-              'svg',
-              { className: 'qa-select-chevron', width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
-              h('path', { d: 'M4.5 6.5L8 10L11.5 6.5', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }),
-            ),
+            props.compact
+              ? h(
+                  'svg',
+                  { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                  h('path', {
+                    d: 'M2.2 5.2c0-.72.58-1.3 1.3-1.3h2.36l1.36 1.5h5.02c.72 0 1.3.58 1.3 1.3v5.05c0 .72-.58 1.3-1.3 1.3H3.5c-.72 0-1.3-.58-1.3-1.3V5.2z',
+                    stroke: 'currentColor',
+                    strokeWidth: 1.35,
+                    strokeLinejoin: 'round',
+                  }),
+                )
+              : h('span', { className: 'qa-select-label' }, switchLabel),
+            props.compact
+              ? null
+              : h(
+                  'svg',
+                  { className: 'qa-select-chevron', width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                  h('path', { d: 'M4.5 6.5L8 10L11.5 6.5', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+                ),
           ),
           open
             ? h(
@@ -3382,12 +3397,15 @@ window.__ModuleLoader__.load({
       // 用户点「展开完整导航」后强制保持完整导航，模块宽度恢复到 820 以上时自动清除这一覆盖。
       const [subnavRailAuto, setSubnavRailAuto] = useState<boolean>(false)
       const [subnavRailOverride, setSubnavRailOverride] = useState<boolean>(false)
+      // 模块实测宽度：与图标栏自动收起的观察器共用，用于判定极窄内容区（见 compactNav）。
+      const [moduleWidth, setModuleWidth] = useState<number>(0)
       const moduleRef = React.useRef<HTMLDivElement | null>(null)
       useEffect(() => {
         const node = moduleRef.current
         if (!node) return
         const apply = (): void => {
           const width = node.clientWidth
+          setModuleWidth(width)
           setSubnavRailAuto((prev) => {
             if (width < 800) return true
             if (width >= 820) return false
@@ -3423,6 +3441,21 @@ window.__ModuleLoader__.load({
       }, [])
 
       const railActive = hasSubnav && !subnavCollapsed && subnavRailAuto && !subnavRailOverride
+      // 极窄内容区（模块宽度 < 640 内容档 + 65px 图标栏 + 1px 边框）不保留任何常驻子菜单：
+      // 完整导航与图标栏都会挤占内容，改为顶栏「模块 / 子页面」两个选择器，内容区占满宿主宽度。
+      // 选择器入口高 44px，保证触控目标；当前模块名与当前子页面名始终可见。
+      const compactNav = moduleWidth > 0 && moduleWidth < 706
+      const [mobileNavOpen, setMobileNavOpen] = useState<'module' | 'page' | null>(null)
+      const mobilePageLabel = currentPage ? t(currentPage.labelKey) : hasSubnav ? '选择子页面' : ''
+      const mobileNavCaret = h(
+        'svg',
+        { className: 'qa-mobile-nav-caret', width: 13, height: 13, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+        h('path', { d: 'M4.5 6.5L8 10L11.5 6.5', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+      )
+      const goPage = (pageId: string): void => {
+        setActivePageByModule((prev) => ({ ...prev, [module.id]: pageId }))
+        setMobileNavOpen(null)
+      }
 
       return h(
         'div',
@@ -3430,54 +3463,96 @@ window.__ModuleLoader__.load({
         h(QaConfirmHost),
         h(
           'header',
-          { className: 'qa-workbench-top' },
+          { className: `qa-workbench-top${compactNav ? ' qa-workbench-top-compact' : ''}` },
           h(
             'div',
             { className: 'qa-workbench-top-left' },
-            hasSubnav && subnavCollapsed
+            compactNav
               ? h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'qa-subnav-toggle',
-                    onClick: toggleSubnav,
-                    title: '展开侧边栏',
-                    'aria-label': '展开侧边栏',
-                  },
-                  SidebarToggleIcon(true),
+                  React.Fragment,
+                  null,
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'qa-mobile-nav-btn qa-mobile-module-picker',
+                      'data-qa-mobile-picker': 'module',
+                      title: `切换模块（当前：${t(module.labelKey)}）`,
+                      'aria-label': `切换模块（当前：${t(module.labelKey)}）`,
+                      'aria-haspopup': 'dialog',
+                      'aria-expanded': mobileNavOpen === 'module',
+                      onClick: () => setMobileNavOpen('module'),
+                    },
+                    renderModuleIcon(module.id),
+                    h('span', { className: 'qa-mobile-nav-btn-label' }, t(module.labelKey)),
+                    mobileNavCaret,
+                  ),
+                  hasSubnav
+                    ? h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'qa-mobile-nav-btn qa-mobile-page-picker',
+                          'data-qa-mobile-picker': 'page',
+                          title: `切换子页面（当前：${mobilePageLabel}）`,
+                          'aria-label': `切换子页面（当前：${mobilePageLabel}）`,
+                          'aria-haspopup': 'dialog',
+                          'aria-expanded': mobileNavOpen === 'page',
+                          onClick: () => setMobileNavOpen('page'),
+                        },
+                        currentPage ? renderSubmenuIcon(currentPage.id) : null,
+                        h('span', { className: 'qa-mobile-nav-btn-label' }, mobilePageLabel),
+                        mobileNavCaret,
+                      )
+                    : null,
                 )
-              : null,
-            h(
-              'nav',
-              { className: 'qa-topnav', role: 'tablist', 'aria-label': t('navWorkbench') },
-              topModules.map((item) =>
-                h(
-                  'button',
-                  {
-                    key: item.id,
-                    type: 'button',
-                    role: 'tab',
-                    'aria-selected': item.id === module.id,
-                    className: `qa-topnav-item${item.id === module.id ? ' qa-topnav-item-active' : ''}`,
-                    title: t(item.labelKey),
-                    onClick: () => setActiveModuleId(item.id),
-                  },
-                  renderModuleIcon(item.id),
-                  h('span', { className: 'qa-topnav-label' }, t(item.labelKey)),
-                ),
-              ),
-            ),
+              : [
+                  hasSubnav && subnavCollapsed
+                    ? h(
+                        'button',
+                        {
+                          key: 'subnav-toggle',
+                          type: 'button',
+                          className: 'qa-subnav-toggle',
+                          onClick: toggleSubnav,
+                          title: '展开侧边栏',
+                          'aria-label': '展开侧边栏',
+                        },
+                        SidebarToggleIcon(true),
+                      )
+                    : null,
+                  h(
+                    'nav',
+                    { key: 'topnav', className: 'qa-topnav', role: 'tablist', 'aria-label': t('navWorkbench') },
+                    topModules.map((item) =>
+                      h(
+                        'button',
+                        {
+                          key: item.id,
+                          type: 'button',
+                          role: 'tab',
+                          'aria-selected': item.id === module.id,
+                          className: `qa-topnav-item${item.id === module.id ? ' qa-topnav-item-active' : ''}`,
+                          title: t(item.labelKey),
+                          onClick: () => setActiveModuleId(item.id),
+                        },
+                        renderModuleIcon(item.id),
+                        h('span', { className: 'qa-topnav-label' }, t(item.labelKey)),
+                      ),
+                    ),
+                  ),
+                ],
           ),
           h(
             'div',
             { className: 'qa-workbench-top-right' },
-            h(WorkspaceSwitcher, { workspaces: hostWorkspaces }),
+            h(WorkspaceSwitcher, { workspaces: hostWorkspaces, compact: compactNav }),
           ),
         ),
         h(
           'div',
           { className: 'qa-module-body' },
-          hasSubnav && !subnavCollapsed
+          hasSubnav && !subnavCollapsed && !compactNav
             ? railActive
               ? h(
                   'nav',
@@ -3675,6 +3750,111 @@ window.__ModuleLoader__.load({
                     )
                   : h(Empty, { text: '该模块下没有可见的子菜单，请在系统设置「测试一体化平台」中开启。' }),
           ),
+          compactNav && mobileNavOpen === 'module'
+            ? h(
+                QaModal,
+                {
+                  title: '切换模块',
+                  description: '选择要进入的测试模块；进入后可在「切换子页面」中继续选择子页面。',
+                  onClose: () => setMobileNavOpen(null),
+                  footer: h('button', { type: 'button', className: 'qa-btn', onClick: () => setMobileNavOpen(null) }, '关闭'),
+                },
+                h(
+                  'div',
+                  { className: 'qa-mobile-nav-list', role: 'menu', 'aria-label': '模块列表' },
+                  topModules.map((item) =>
+                    h(
+                      'button',
+                      {
+                        key: item.id,
+                        type: 'button',
+                        role: 'menuitemradio',
+                        'aria-checked': item.id === module.id,
+                        className: `qa-mobile-nav-option${item.id === module.id ? ' qa-mobile-nav-option-active' : ''}`,
+                        onClick: () => {
+                          setActiveModuleId(item.id)
+                          setMobileNavOpen(null)
+                        },
+                      },
+                      h(
+                        'span',
+                        { className: 'qa-mobile-nav-option-main' },
+                        renderModuleIcon(item.id),
+                        h('span', { className: 'qa-mobile-nav-option-label' }, t(item.labelKey)),
+                      ),
+                      item.id === module.id
+                        ? h(
+                            'svg',
+                            { className: 'qa-mobile-nav-check', width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                            h('path', { d: 'M3.5 8.5L6.5 11.5L12.5 5', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+                          )
+                        : null,
+                    ),
+                  ),
+                ),
+              )
+            : null,
+          compactNav && mobileNavOpen === 'page'
+            ? h(
+                QaModal,
+                {
+                  title: '切换子页面',
+                  description: `当前模块：${t(module.labelKey)}`,
+                  onClose: () => setMobileNavOpen(null),
+                  footer: h('button', { type: 'button', className: 'qa-btn', onClick: () => setMobileNavOpen(null) }, '关闭'),
+                },
+                h(
+                  'div',
+                  { className: 'qa-mobile-nav-list', role: 'menu', 'aria-label': '子页面列表' },
+                  quickstartPage
+                    ? h(
+                        'button',
+                        {
+                          type: 'button',
+                          role: 'menuitemradio',
+                          'aria-checked': currentPage ? currentPage.id === quickstartPage.id : false,
+                          className: `qa-mobile-nav-option${currentPage && currentPage.id === quickstartPage.id ? ' qa-mobile-nav-option-active' : ''}`,
+                          onClick: () => goPage(quickstartPage.id),
+                        },
+                        h(
+                          'span',
+                          { className: 'qa-mobile-nav-option-main' },
+                          renderSubmenuIcon(quickstartPage.id),
+                          h('span', { className: 'qa-mobile-nav-option-label' }, t(quickstartPage.labelKey)),
+                        ),
+                        h('span', { className: 'qa-exp-badge' }, '实验性'),
+                      )
+                    : null,
+                  childGroups.map((group, groupIndex) =>
+                    h(
+                      'div',
+                      { key: `${module.id}-${groupIndex}`, className: 'qa-mobile-nav-group' },
+                      group.title ? h('div', { className: 'qa-mobile-nav-group-title' }, group.title) : null,
+                      group.items.map((page) =>
+                        h(
+                          'button',
+                          {
+                            key: page.id,
+                            type: 'button',
+                            role: 'menuitemradio',
+                            'aria-checked': currentPage ? currentPage.id === page.id : false,
+                            className: `qa-mobile-nav-option${currentPage && currentPage.id === page.id ? ' qa-mobile-nav-option-active' : ''}`,
+                            onClick: () => goPage(page.id),
+                          },
+                          h(
+                            'span',
+                            { className: 'qa-mobile-nav-option-main' },
+                            renderSubmenuIcon(page.id),
+                            h('span', { className: 'qa-mobile-nav-option-label' }, t(page.labelKey)),
+                          ),
+                          h('span', { className: 'qa-exp-badge' }, '实验性'),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : null,
         ),
       )
     }

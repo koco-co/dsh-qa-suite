@@ -236,6 +236,10 @@ function overflows() {
   return {
     contentWidth: Math.round(cr.width),
     tier: content.dataset.qaW || null,
+    // 极窄内容区（<706px）应不保留常驻子菜单，由顶栏「模块 / 子页面」选择器替代（#91 / #95）。
+    subnavWidth: Math.round(document.querySelector('.qa-subnav')?.getBoundingClientRect().width || 0),
+    moduleWidth: Math.round(document.querySelector('.qa-module')?.getBoundingClientRect().width || 0),
+    mobileNav: Boolean(document.querySelector('[data-qa-mobile-picker="module"]') && document.querySelector('[data-qa-mobile-picker="page"]')),
     contentOverflowX: Math.round(content.scrollWidth - content.clientWidth),
     docOverflowX: Math.round(document.documentElement.scrollWidth - document.documentElement.clientWidth),
     issues: issues.slice(0, 8),
@@ -365,9 +369,18 @@ async function runPresets() {
               page: modules[m].pages[p].label,
               ...measured,
             }
+            if (spec.subnav === 'collapsed') {
+              // 移动档（内容区 350px）硬性断言：不得保留 65px 图标栏，内容区占满模块宽度，
+              // 且必须提供带文字的模块 / 子页面选择器，保证页面切换始终可达。
+              const navViolations = []
+              if ((measured.subnavWidth || 0) > 0) navViolations.push(`子菜单/图标栏仍占 ${measured.subnavWidth}px`)
+              if ((measured.contentWidth || 0) + 1 < (measured.moduleWidth || 0)) navViolations.push(`内容区未占满模块宽度（${measured.contentWidth}/${measured.moduleWidth}）`)
+              if (!measured.mobileNav) navViolations.push('缺少模块 / 子页面选择器')
+              if (navViolations.length) entry.navViolations = navViolations
+            }
             records.push(entry)
             await shot(spec, m, p)
-            if (isBad(entry)) failures.push(entry)
+            if (isBad(entry) || (entry.navViolations || []).length) failures.push(entry)
           }
 
           // 恢复到桌面导航形态，供下一页点击子菜单。
@@ -483,8 +496,9 @@ for (const f of failures.slice(0, 20)) {
     console.log(`  ✗ @${f.width} ${f.module}/${f.page} 导航/测量失败：${f.error}`)
     continue
   }
-  console.log(`  ✗ @${f.width} ${f.module}/${f.page} content=${f.contentWidth} ovf=${f.contentOverflowX} unwrapped=${f.unwrappedTables}`)
+  console.log(`  ✗ @${f.preset || f.width} ${f.module}/${f.page} content=${f.contentWidth} ovf=${f.contentOverflowX} unwrapped=${f.unwrappedTables}`)
   for (const issue of f.issues) console.log(`      ${issue.selector} +${issue.overflow}px ${issue.text ? `(${issue.text})` : ''}`)
+  for (const violation of f.navViolations || []) console.log(`      导航断言失败：${violation}`)
 }
 if (resourceNoise) console.log(`\n环境噪声（资源加载失败，不计入失败）：${resourceNoise} 条`)
 if (badConsole.length) {

@@ -1140,5 +1140,48 @@ export const CSS_TEXT = `
   .qa-modal-title, .qa-modal-desc, .qa-modal-foot { padding-left:18px; padding-right:18px; }
   .qa-modal > :not(.qa-modal-title):not(.qa-modal-desc):not(.qa-modal-foot) { margin-left:18px; margin-right:18px; }
 }
+
+/* ===== 极窄内容区（模块宽度 < 706px）的模块 / 子页面选择器 =====
+   该档位不渲染任何常驻子菜单（完整导航与图标栏都会挤占内容），由顶栏两个选择器替代：
+   左侧「当前模块」+「当前子页面」按钮高 44px，保证触控目标；当前模块名与当前页面名始终可见。
+   选择器使用居中模态框（只允许内部「关闭」按钮关闭，禁止遮罩点击），当前项高亮。 */
+.qa-workbench-top-compact { align-items:center !important; gap:10px !important; padding:10px 12px !important; }
+.qa-workbench-top-compact .qa-workbench-top-left { gap:8px; }
+.qa-mobile-nav-btn {
+  flex:1 1 0; min-width:0; height:44px; padding:0 10px;
+  border-radius:12px; border:.5px solid var(--dsw-alias-border-l2,#dedede);
+  background:var(--dsw-alias-bg-layer-2,#fff); color:var(--dsw-alias-label-primary,#161616);
+  font:inherit; font-size:13px; line-height:1.2;
+  display:inline-flex; align-items:center; justify-content:flex-start; gap:6px;
+  cursor:pointer; box-sizing:border-box; transition:background .12s ease, border-color .12s ease;
+}
+.qa-mobile-nav-btn:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.04)); border-color:var(--dsw-alias-border-l3,#b5b5b5); }
+.qa-mobile-nav-btn:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary,#d97757); outline-offset:1px; }
+.qa-mobile-nav-btn .qa-nav-ico { flex:0 0 auto; width:16px; height:16px; }
+.qa-mobile-nav-btn-label { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
+.qa-mobile-nav-caret { flex:0 0 auto; color:var(--dsw-alias-label-secondary,#70696b); }
+/* 工作区切换器在极窄顶栏收为 44×44 图标按钮（下拉菜单右对齐，从按钮左侧展开），当前名称进 tooltip/aria-label。 */
+.qa-workspace-select .qa-select-trigger-icon { width:44px; height:44px !important; padding:0 !important; justify-content:center; border-radius:12px; }
+.qa-workspace-select .qa-select-trigger-icon:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.05)); }
+.qa-workbench-top-compact .qa-workspace-select .qa-select-wrap { min-width:44px; max-width:44px; }
+/* 选择器弹层：纵向选项列表，每项 ≥44px，分组标题弱化 */
+.qa-mobile-nav-list { display:flex; flex-direction:column; gap:2px; max-height:min(52vh, 420px); overflow-y:auto; }
+.qa-mobile-nav-group { display:flex; flex-direction:column; gap:2px; }
+.qa-mobile-nav-group + .qa-mobile-nav-group { margin-top:6px; }
+.qa-mobile-nav-group-title { padding:8px 10px 4px; font-size:11px; font-weight:600; letter-spacing:.02em; color:var(--dsw-alias-label-tertiary,#91888b); }
+.qa-mobile-nav-option {
+  width:100%; min-height:44px; padding:6px 10px; border:0; border-radius:10px;
+  background:transparent; color:var(--dsw-alias-label-primary,#161616); font:inherit; font-size:13.5px; line-height:1.35;
+  display:flex; align-items:center; justify-content:space-between; gap:10px; text-align:left; cursor:pointer;
+  transition:background .1s ease;
+}
+.qa-mobile-nav-option:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.06)); }
+.qa-mobile-nav-option:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary,#d97757); outline-offset:-1px; }
+.qa-mobile-nav-option-active { background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 10%, transparent); font-weight:600; }
+.qa-mobile-nav-option-main { display:inline-flex; align-items:center; gap:8px; min-width:0; }
+.qa-mobile-nav-option-main .qa-nav-ico { flex:0 0 auto; width:16px; height:16px; }
+.qa-mobile-nav-option-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.qa-mobile-nav-option .qa-exp-badge { flex:0 0 auto; }
+.qa-mobile-nav-check { flex:0 0 auto; color:var(--dsw-alias-state-business-primary,#d97757); }
 `
 
