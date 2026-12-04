@@ -303,6 +303,7 @@ export function createDefectModule(kit: ClientKit) {
         h(StatCard, { label: '缺陷总数', value: counts.total, hint: '全部缺陷记录' }),
         h(StatCard, { label: '待处理', value: byStatus('open'), hint: '等待分派或开始处理' }),
         h(StatCard, { label: '处理中', value: byStatus('in_progress'), hint: '正在排查或修复' }),
+        h(StatCard, { label: '已解决', value: byStatus('resolved'), hint: '等待复验关闭' }),
         h(StatCard, { label: '已关闭', value: byStatus('closed'), hint: '验证通过后关闭' }),
       ),
       h(
