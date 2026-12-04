@@ -883,7 +883,7 @@ export function createWebModule(kit: ClientKit) {
     const settled = runs.filter((item) => item.status === 'passed' || item.status === 'failed' || item.status === 'error')
     const passed = settled.filter((item) => item.status === 'passed').length
     const failed = settled.filter((item) => item.status === 'failed' || item.status === 'error').length
-    const passRate = settled.length > 0 ? `${Math.round((passed / settled.length) * 100)}%` : '—'
+    const passRate = settled.length > 0 ? `${((passed / settled.length) * 100).toFixed(1)}%` : '—'
     const lastRun = runs[0] ?? null
     /** 存在排队中/执行中的 Web 运行，每 2s 自动刷新列表；全部结束后停止。 */
     useAutoRefresh(runs.some((item) => isRunActive(item.status)), runsQuery.reload, 2000)
@@ -967,7 +967,7 @@ export function createWebModule(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-grid' },
-        h(StatCard, { label: '通过率', value: passRate, hint: `通过 ${passed} / 共 ${runs.length} 次` }),
+        h(StatCard, { label: '通过率', value: passRate, hint: `通过 ${passed} / ${settled.length} 次已判定` }),
         h(StatCard, { label: '运行总数', value: runs.length, hint: '最近 100 条运行中的 Web 记录' }),
         h(StatCard, { label: '失败与错误', value: failed, hint: '打开详情查看步骤与证据' }),
         h(StatCard, {
