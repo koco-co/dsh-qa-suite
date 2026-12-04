@@ -3201,6 +3201,17 @@ window.__ModuleLoader__.load({
       'perf:plans': PerfPlansPage,
     }
 
+    interface ConsistencyAuditReport {
+      at: string
+      trigger: 'startup' | 'scheduled' | 'manual'
+      cleanedMappings: number
+      prunedSuiteRefs: number
+      updatedSuites: number
+      disabledPlans: number
+      checkedSuites: number
+      checkedPlans: number
+    }
+
     /** 系统设置「测试一体化平台」：父子级树状折叠列表，父菜单批量控制子菜单，操作子菜单不影响父菜单。 */
     function WorkbenchSettingsPage(props: {
       t: (key: string) => string
@@ -3214,7 +3225,35 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = useState('')
       const [expanded, setExpanded] = useState<Record<string, boolean>>(() => ({ testsuite: true, api: true }))
       const [prefMsg, setPrefMsg] = useState('')
+      const [auditBusy, setAuditBusy] = useState(false)
+      const [auditMsg, setAuditMsg] = useState('')
+      const [auditError, setAuditError] = useState('')
       const health = useLoad<{ version?: string }>(() => call('/qa/api/health'), [])
+      const consistency = useLoad<{ last: ConsistencyAuditReport | null }>(() => call('/qa/api/maintenance/consistency'), [])
+      const runConsistencyNow = async (): Promise<void> => {
+        setAuditBusy(true)
+        setAuditError('')
+        setAuditMsg('')
+        try {
+          const data = await call('/qa/api/maintenance/consistency', { method: 'POST' })
+          const report: ConsistencyAuditReport | undefined = data?.report
+          consistency.reload()
+          if (report) {
+            const cleaned = report.cleanedMappings + report.prunedSuiteRefs + report.disabledPlans
+            setAuditMsg(
+              cleaned > 0
+                ? `巡检完成：已清理 ${cleaned} 项（映射 ${report.cleanedMappings} · 套件引用 ${report.prunedSuiteRefs} · 执行计划 ${report.disabledPlans}）`
+                : '巡检完成：未发现失效引用',
+            )
+          } else {
+            setAuditMsg('巡检完成')
+          }
+        } catch (err) {
+          setAuditError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setAuditBusy(false)
+        }
+      }
       const versionText = health.data?.version ? `v${health.data.version}` : ''
       const keyword = query.trim().toLowerCase()
       const toggleExpand = (moduleId: string): void => {
@@ -3369,6 +3408,41 @@ window.__ModuleLoader__.load({
             ),
           ),
           prefMsg ? h('span', { className: 'qa-success', style: { fontSize: 12 } }, prefMsg) : null,
+        ),
+        h(
+          'div',
+          { className: 'qa-tree-card', style: { padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 } },
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+              h('strong', { style: { fontSize: 13, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, '数据维护'),
+              h('span', { className: 'qa-hint', style: { margin: 0 } }, '巡检只清理已删除资产留下的悬空引用（依赖映射、套件引用与执行计划），不校验业务数据正确性。'),
+            ),
+            h(
+              QaButton,
+              { size: 'sm', disabled: auditBusy, onClick: () => { void runConsistencyNow() } },
+              auditBusy ? '巡检中…' : '立即巡检',
+            ),
+          ),
+          consistency.data?.last
+            ? h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+                h(
+                  'span',
+                  { className: 'qa-hint', style: { margin: 0 } },
+                  `最近巡检：${formatDate(consistency.data.last.at, { withTime: true })}（${consistency.data.last.trigger === 'manual' ? '手动触发' : consistency.data.last.trigger === 'scheduled' ? '定时巡检' : '宿主启动'}）｜检查 ${consistency.data.last.checkedSuites} 个套件、${consistency.data.last.checkedPlans} 个计划｜清理映射 ${consistency.data.last.cleanedMappings} 项、修剪引用 ${consistency.data.last.prunedSuiteRefs} 条、停用计划 ${consistency.data.last.disabledPlans} 个`,
+                ),
+                consistency.data.last.cleanedMappings + consistency.data.last.prunedSuiteRefs + consistency.data.last.disabledPlans > 0
+                  ? h('span', { className: 'qa-success', style: { fontSize: 12 } }, `已清理 ${consistency.data.last.cleanedMappings + consistency.data.last.prunedSuiteRefs + consistency.data.last.disabledPlans} 项`)
+                  : h('span', { className: 'qa-hint', style: { margin: 0 } }, '未发现失效引用'),
+              )
+            : h('span', { className: 'qa-hint', style: { margin: 0 } }, consistency.error ? `巡检状态读取失败：${consistency.error}` : '暂无巡检记录：宿主启动时会自动执行一次，之后每 6 小时执行一次。'),
+          auditMsg ? h('span', { className: 'qa-success', style: { fontSize: 12 } }, auditMsg) : null,
+          auditError ? h('span', { className: 'qa-error', style: { fontSize: 12 } }, `巡检失败：${auditError}`) : null,
         ),
       )
     }
