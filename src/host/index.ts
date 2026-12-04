@@ -1967,7 +1967,7 @@ export function apply(ctx: {
           'PATCH /qa/api/suites/:id',
           'POST /qa/api/suites/:id/run',
           'GET|POST /qa/api/plans',
-          'PATCH /qa/api/plans/:id',
+          'PATCH|DELETE /qa/api/plans/:id',
           'POST /qa/api/plans/:id/run',
           'GET|POST /qa/api/clarifications',
           'PATCH /qa/api/clarifications/:id',
@@ -4925,6 +4925,16 @@ export function apply(ctx: {
           scheduleError: planScheduleError(item),
         },
       })
+      return
+    }
+
+    if (method === 'DELETE' && /^\/qa\/api\/plans\/[^/]+$/.test(path)) {
+      const id = decodeURIComponent(path.slice('/qa/api/plans/'.length))
+      const current = (await plans.get(id)) ?? null
+      if (!current) throw new HttpError(404, `执行计划不存在：${id}`)
+      clearPlanTimer(id)
+      await plans.delete?.(id)
+      send(res, 200, { ok: true })
       return
     }
 

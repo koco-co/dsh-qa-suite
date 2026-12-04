@@ -1205,6 +1205,16 @@ const planDisable = await api(`/qa/api/plans/${plan.body.item.id}`, {
 expect(planDisable.body.item.nextRunAt === null, '停用计划后 nextRunAt 应为 null')
 const planList = await api('/qa/api/plans')
 expect(planList.body.items[0].nextRunAt === null, '停用计划不应有 nextRunAt')
+const planDisposable = await api('/qa/api/plans', {
+  method: 'POST',
+  body: JSON.stringify({ name: '待删除计划', suiteId: suite.body.item.id, environmentId: 'ENV-001', cron: '0 9 * * 1-5', enabled: false }),
+})
+const planDeleted = await api(`/qa/api/plans/${planDisposable.body.item.id}`, { method: 'DELETE' })
+expect(planDeleted.status === 200 && planDeleted.body.ok === true, `删除计划失败：${JSON.stringify(planDeleted.body)}`)
+const planDeleteAgain = await api(`/qa/api/plans/${planDisposable.body.item.id}`, { method: 'DELETE' })
+expect(planDeleteAgain.status === 404, `重复删除计划应 404：${planDeleteAgain.status}`)
+const planAfterDelete = await api('/qa/api/plans')
+expect(!planAfterDelete.body.items.some((entry) => entry.id === planDisposable.body.item.id), '删除后计划不应在计划列表中')
 const cronFrom = new Date(2026, 11, 3, 10, 0, 0)
 const cronNextAt = cronNext('0 9 * * 1-5', cronFrom)
 expect(

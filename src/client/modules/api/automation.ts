@@ -12,6 +12,7 @@ export function createAutomationSection(kit: ClientKit) {
     h,
     useState,
     call,
+    qaConfirm,
     useLoad,
     nowText,
     Badge,
@@ -502,29 +503,70 @@ export function createAutomationSection(kit: ClientKit) {
     const suites = useLoad<{ items: SuiteItem[] }>(() => call('/qa/api/suites'), [])
     const environments = useLoad<{ items: Array<{ id: string; name: string }> }>(() => call('/qa/api/environments'), [])
     const [open, setOpen] = useState(false)
+    const [editing, setEditing] = useState<PlanItem | null>(null)
     const [name, setName] = useState('')
     const [suiteId, setSuiteId] = useState('')
     const [cron, setCron] = useState('0 9 * * 1-5')
     const [enabled, setEnabled] = useState(false)
     const [scheduleEnv, setScheduleEnv] = useState('')
     const [runEnv, setRunEnv] = useState('')
+    const [errs, setErrs] = useState<Record<string, string>>({})
     const [message, setMessage] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
     const [busy, setBusy] = useState(false)
     const items = list.data?.items ?? []
     const suiteItems = suites.data?.items ?? []
     const envItems = environments.data?.items ?? []
+    const kindOf = (suite: SuiteItem | undefined): 'scenario' | 'web' | 'app' => (suite?.kind === 'web' ? 'web' : suite?.kind === 'app' ? 'app' : 'scenario')
+    const kindLabel = (kind: 'scenario' | 'web' | 'app'): string => (kind === 'web' ? 'Web 套件' : kind === 'app' ? 'APP 套件' : '节点流套件')
+    const unitLabel = (kind: 'scenario' | 'web' | 'app'): string => (kind === 'web' ? '个 Web 用例' : kind === 'app' ? '个 APP 用例' : '个节点流')
+    const resetForm = (): void => {
+      setEditing(null)
+      setName('')
+      setSuiteId('')
+      setCron('0 9 * * 1-5')
+      setEnabled(false)
+      setScheduleEnv('')
+      setErrs({})
+    }
+    const openCreate = (): void => {
+      resetForm()
+      setOpen(true)
+    }
+    const openEdit = (item: PlanItem): void => {
+      setEditing(item)
+      setName(item.name)
+      setSuiteId(item.suiteId ?? '')
+      setCron(item.cron)
+      setEnabled(item.enabled)
+      setScheduleEnv(item.environmentId ?? '')
+      setErrs({})
+      setOpen(true)
+    }
+    const validate = (): boolean => {
+      const next: Record<string, string> = {}
+      if (!name.trim()) next.name = '请填写计划名称'
+      if (!suiteId) next.suiteId = '请选择要执行的测试套件'
+      if (enabled && !scheduleEnv) next.scheduleEnv = '启用定时执行前请选择执行环境'
+      const cronText = cron.trim()
+      const cronParts = cronText.length > 0 ? cronText.split(' ').filter((part) => part.length > 0) : []
+      if (cronParts.length === 0) next.cron = '请填写 cron 执行时间'
+      else if (cronParts.length !== 5) next.cron = 'cron 表达式需要 5 段（分 时 日 月 周）'
+      setErrs(next)
+      return Object.keys(next).length === 0
+    }
     const submit = async (event: React.FormEvent): Promise<void> => {
       event.preventDefault()
+      if (!validate()) return
       setBusy(true)
       setError(null)
       try {
-        await call('/qa/api/plans', {
-          method: 'POST',
-          body: JSON.stringify({ name: name.trim(), suiteId: suiteId || null, environmentId: scheduleEnv || null, cron, enabled }),
-        })
+        const body = JSON.stringify({ name: name.trim(), suiteId, environmentId: scheduleEnv || null, cron: cron.trim(), enabled })
+        if (editing) await call('/qa/api/plans/' + editing.id, { method: 'PATCH', body })
+        else await call('/qa/api/plans', { method: 'POST', body })
         setOpen(false)
-        setName('')
+        setMessage(editing ? '执行计划已更新' : '执行计划已创建')
+        resetForm()
         await list.reload()
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
@@ -535,22 +577,22 @@ export function createAutomationSection(kit: ClientKit) {
     const runPlan = async (item: PlanItem): Promise<void> => {
       const environmentId = runEnv || item.environmentId || ''
       if (!environmentId) {
-        setError('该计划未绑定执行环境：请先在工具栏选择执行环境，或重新创建计划时绑定环境')
+        setError('该计划未绑定执行环境：请先在工具栏选择执行环境，或编辑计划绑定环境')
         return
       }
       setBusy(true)
       setError(null)
       setMessage(null)
       try {
-        const res: { results: Array<{ runId: string; status: string }> } = await call(`/qa/api/plans/${item.id}/run`, {
+        const res: { results: Array<{ runId: string; status: string }> } = await call('/qa/api/plans/' + item.id + '/run', {
           method: 'POST',
           body: JSON.stringify({ environmentId }),
         })
         const suite = suiteItems.find((entry) => entry.id === item.suiteId)
-        const unit = suite?.kind === 'web' ? '个 Web 用例' : suite?.kind === 'app' ? '个 APP 用例' : '个节点流'
+        const unit = unitLabel(kindOf(suite))
         const env = envItems.find((entry) => entry.id === environmentId)
-        const envLabel = env ? `${env.id} · ${env.name}` : environmentId
-        setMessage(`已执行 ${res.results.length} ${unit}（环境 ${envLabel}）：${res.results.map((entry) => `${entry.runId}(${entry.status})`).join('、')}`)
+        const envLabel = env ? env.id + ' · ' + env.name : environmentId
+        setMessage('已执行 ' + res.results.length + ' ' + unit + '（环境 ' + envLabel + '）：' + res.results.map((entry) => entry.runId + '(' + entry.status + ')').join('、'))
         await list.reload()
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
@@ -561,10 +603,22 @@ export function createAutomationSection(kit: ClientKit) {
     const toggle = async (item: PlanItem): Promise<void> => {
       setError(null)
       try {
-        await call(`/qa/api/plans/${item.id}`, {
+        await call('/qa/api/plans/' + item.id, {
           method: 'PATCH',
           body: JSON.stringify({ enabled: !item.enabled, environmentId: item.environmentId ?? (runEnv || null) }),
         })
+        await list.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    }
+    const removePlan = async (item: PlanItem): Promise<void> => {
+      const ok = await qaConfirm('删除执行计划「' + item.name + '」？删除后将不再按 cron 调度。', { title: '删除执行计划' })
+      if (!ok) return
+      setError(null)
+      try {
+        await call('/qa/api/plans/' + item.id, { method: 'DELETE' })
+        setMessage('执行计划已删除')
         await list.reload()
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
@@ -577,15 +631,15 @@ export function createAutomationSection(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-toolbar' },
-        h('div', { className: 'qa-toolbar-info' }, h('strong', null, `执行计划（${items.length}）`), h('span', { className: 'qa-hint' }, '绑定节点流套件或 Web 套件与执行环境后按 cron 定时执行（插件存活期间生效），也可立即执行；工具栏选择的环境优先于计划绑定环境')),
+        h('div', { className: 'qa-toolbar-info' }, h('strong', null, '执行计划（' + items.length + '）'), h('span', { className: 'qa-hint' }, '绑定节点流套件或 Web 套件与执行环境后按 cron 定时执行（插件存活期间生效），也可立即执行；工具栏选择的环境优先于计划绑定环境')),
         h(
           'div',
           { className: 'qa-toolbar-actions' },
           h(QaSelect, { className: 'qa-select', value: runEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setRunEnv(e.target.value), 'aria-label': '立即执行环境' },
             h('option', { value: '' }, envItems.length > 0 ? '选择执行环境' : '无可用环境'),
-            ...envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} · ${env.name}`)),
+            ...envItems.map((env) => h('option', { key: env.id, value: env.id }, env.id + ' · ' + env.name)),
           ),
-          h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setOpen(true) }, '新建计划'),
+          h('button', { className: 'qa-btn qa-btn-primary', onClick: openCreate }, '新建计划'),
         ),
       ),
       message ? h('div', { className: 'qa-success' }, message) : null,
@@ -604,13 +658,13 @@ export function createAutomationSection(kit: ClientKit) {
                   { key: item.id },
                   h('td', { className: 'qa-mono' }, item.id),
                   h('td', null, item.name),
-                  h('td', { className: 'qa-mono' }, item.suiteId ?? '—'),
-                  h('td', { className: 'qa-mono' }, item.environmentId ?? '—'),
+                  h('td', { className: 'qa-mono' }, item.suiteId || '—'),
+                  h('td', { className: 'qa-mono' }, item.environmentId || '—'),
                   h('td', { className: 'qa-mono' }, item.cron),
                   h('td', { className: 'qa-mono' }, item.nextRunAt ? nowText(item.nextRunAt) : '—'),
                   h('td', null,
                     item.enabled ? h('span', { className: 'qa-pill qa-pill-green' }, '已启用') : h('span', { className: 'qa-pill qa-pill-gray' }, '未启用'),
-                    item.lastError ? h('div', { className: 'qa-hint', title: item.lastError }, `上次失败：${item.lastError.slice(0, 60)}`) : null,
+                    item.lastError ? h('div', { className: 'qa-hint', title: item.lastError }, '上次失败：' + item.lastError.slice(0, 60)) : null,
                   ),
                   h(
                     'td',
@@ -618,6 +672,10 @@ export function createAutomationSection(kit: ClientKit) {
                     h('button', { className: 'qa-btn qa-btn-sm', onClick: () => runPlan(item), disabled: busy }, '立即执行'),
                     ' ',
                     h('button', { className: 'qa-btn qa-btn-sm', onClick: () => toggle(item) }, item.enabled ? '停用' : '启用'),
+                    ' ',
+                    h('button', { className: 'qa-btn qa-btn-sm', onClick: () => openEdit(item) }, '编辑'),
+                    ' ',
+                    h('button', { className: 'qa-btn qa-btn-sm qa-btn-danger', onClick: () => removePlan(item) }, '删除'),
                   ),
                 ),
               ),
@@ -626,22 +684,32 @@ export function createAutomationSection(kit: ClientKit) {
       open
         ? h(
             Drawer,
-            { title: '新建执行计划', onClose: () => setOpen(false) },
+            { title: editing ? '编辑执行计划 ' + editing.id : '新建执行计划', onClose: () => setOpen(false) },
             h(
               'form',
               { onSubmit: submit },
-              h(Field, { label: '名称' }, h('input', { value: name, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value), required: true, className: 'qa-input' })),
-              h(Field, { label: '测试套件' }, h(QaSelect, { value: suiteId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setSuiteId(e.target.value), className: 'qa-select' },
-                h('option', { value: '' }, '选择测试套件'),
-                ...suiteItems.map((suite) =>
-                  h('option', { key: suite.id, value: suite.id }, `${suite.id} · ${suite.name}（${suite.kind === 'web' ? 'Web 套件' : suite.kind === 'app' ? 'APP 套件' : '节点流套件'}）`),
+              h(Field, { label: '名称' },
+                h('input', { value: name, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value), required: true, className: 'qa-input' + (errs.name ? ' qa-input-err' : '') }),
+                errs.name ? h('div', { className: 'qa-field-err' }, errs.name) : null,
+              ),
+              h(Field, { label: '测试套件' },
+                h(QaSelect, { value: suiteId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setSuiteId(e.target.value), className: 'qa-select' },
+                  h('option', { value: '' }, '选择测试套件'),
+                  ...suiteItems.map((suite) => h('option', { key: suite.id, value: suite.id }, suite.id + ' · ' + suite.name + '（' + kindLabel(kindOf(suite)) + '）')),
                 ),
-              )),
-              h(Field, { label: '执行环境（定时执行必选）' }, h(QaSelect, { value: scheduleEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setScheduleEnv(e.target.value), className: 'qa-select' },
-                h('option', { value: '' }, '选择执行环境'),
-                ...envItems.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} · ${env.name}`)),
-              )),
-              h(Field, { label: '执行时间（5 段 cron，如 0 9 * * 1-5）' }, h('input', { value: cron, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setCron(e.target.value), className: 'qa-input' })),
+                errs.suiteId ? h('div', { className: 'qa-field-err' }, errs.suiteId) : null,
+              ),
+              h(Field, { label: '执行环境（定时执行必选）' },
+                h(QaSelect, { value: scheduleEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setScheduleEnv(e.target.value), className: 'qa-select' },
+                  h('option', { value: '' }, '选择执行环境'),
+                  ...envItems.map((env) => h('option', { key: env.id, value: env.id }, env.id + ' · ' + env.name)),
+                ),
+                errs.scheduleEnv ? h('div', { className: 'qa-field-err' }, errs.scheduleEnv) : null,
+              ),
+              h(Field, { label: '执行时间（5 段 cron，如 0 9 * * 1-5）' },
+                h('input', { value: cron, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setCron(e.target.value), className: 'qa-input' + (errs.cron ? ' qa-input-err' : '') }),
+                errs.cron ? h('div', { className: 'qa-field-err' }, errs.cron) : null,
+              ),
               h(Field, { label: '启用' }, h('input', { type: 'checkbox', checked: enabled, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setEnabled(e.target.checked) })),
               h('div', { className: 'qa-form-actions' }, h('button', { className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
             ),
