@@ -44,6 +44,8 @@ export interface ImportedInterface {
   docSource?: { title: string; version?: string; fileName?: string }
   /** 2xx 响应示例（已脱敏，最多 3 条；非 JSON 响应以媒体类型占位）。 */
   responseExamples?: string[]
+  /** 非 2xx 响应的错误码定义（状态码 + 业务错误码 + 说明）。 */
+  errorCodes?: Array<{ code: string; status?: number; description: string }>
   /** 请求内容类型（application/json / application/x-www-form-urlencoded / multipart/form-data）。 */
   contentType?: string
   /** multipart / urlencoded 表单字段。 */
@@ -475,6 +477,31 @@ function collectResponseFields(doc: Record<string, unknown>, op: Record<string, 
   return []
 }
 
+/** 错误码：收集非 2xx 响应（含 default），优先使用响应示例中的业务 code。 */
+function collectErrorCodes(doc: Record<string, unknown>, op: Record<string, unknown>): ImportedInterface['errorCodes'] {
+  const responses = asRecord(op.responses)
+  const out: Array<{ code: string; status?: number; description: string }> = []
+  const seen = new Set<string>()
+  for (const key of Object.keys(responses).sort()) {
+    if (out.length >= 20) break
+    const numeric = /^\d{3}$/.test(key) ? Number(key) : undefined
+    if (numeric !== undefined && numeric >= 200 && numeric < 400) continue
+    const response = asRecord(resolveRef(doc, responses[key]))
+    const description = text(response.description) || (key === 'default' ? '默认错误响应' : '')
+    let code = numeric !== undefined ? String(numeric) : 'default'
+    const content = asRecord(response.content)
+    const json = asRecord(content['application/json'])
+    const holder = asRecord(json.example)
+    const bizCode = text(holder.code) || text(holder.errorCode) || text(holder.error_code)
+    if (bizCode) code = bizCode.slice(0, 80)
+    const dedupe = `${code}|${numeric ?? ''}`
+    if (seen.has(dedupe)) continue
+    seen.add(dedupe)
+    out.push({ code, status: numeric, description: description.slice(0, 1000) })
+  }
+  return out.length > 0 ? out : undefined
+}
+
 export function parseOpenApi(content: string, meta?: { fileName?: string }): ImportResult {
   if (content.length > 1_500_000) throw new Error('OpenAPI 文档超过 1.5MB 上限')
   let doc: Record<string, unknown>
@@ -516,6 +543,7 @@ export function parseOpenApi(content: string, meta?: { fileName?: string }): Imp
         params: collectParams(doc, op, path, auth.params),
         responseFields: collectResponseFields(doc, op),
         responseExamples: collectResponseExamples(doc, op),
+        errorCodes: collectErrorCodes(doc, op),
         contentType: request?.contentType,
         formData: formRequest && request ? formFieldsOf(doc, request.media) : undefined,
         body: bodyExampleOf(doc, op),

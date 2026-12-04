@@ -2418,6 +2418,22 @@ const scopedPlanRunId = scopedPlanRun.body.results[0].runId
 const scopedPlanStoredRun = await api(`/qa/api/runs/${scopedPlanRunId}`, { headers: wsAHeaders })
 expect(scopedPlanStoredRun.status === 200 && scopedPlanStoredRun.body.item.projectId === 'ws-a', `Web 计划运行记录未写入套件工作区：${JSON.stringify(scopedPlanStoredRun.body)}`)
 
+// 接口错误码契约与删除：errorCodes 可写入/回读，删除后详情 404。
+const deletable = await api('/qa/api/interfaces', {
+  method: 'POST',
+  body: JSON.stringify({ name: '待删除接口', method: 'GET', path: '/__smoke/delete-me', errorCodes: [{ code: 'SMOKE_401', status: 401, description: '冒烟错误码' }] }),
+})
+expect(deletable.status === 201 && deletable.body.item.errorCodes?.[0]?.code === 'SMOKE_401', `接口错误码创建失败：${JSON.stringify(deletable.body)}`)
+const deletablePatched = await api(`/qa/api/interfaces/${deletable.body.item.id}`, {
+  method: 'PATCH',
+  body: JSON.stringify({ errorCodes: [{ code: 'SMOKE_429', status: 429, description: '限流' }] }),
+})
+expect(deletablePatched.status === 200 && deletablePatched.body.item.errorCodes?.[0]?.status === 429, '接口错误码更新失败')
+const deletableDeleted = await api(`/qa/api/interfaces/${deletable.body.item.id}`, { method: 'DELETE' })
+expect(deletableDeleted.status === 200 && deletableDeleted.body.id === deletable.body.item.id, `接口删除失败：${JSON.stringify(deletableDeleted.body)}`)
+const deletableGone = await api(`/qa/api/interfaces/${deletable.body.item.id}`)
+expect(deletableGone.status === 404, `接口删除后仍可读取：${deletableGone.status}`)
+
 mediaServer.close()
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })

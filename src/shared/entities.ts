@@ -183,6 +183,13 @@ export const paramSchema = z.object({
   required: z.boolean().optional(),
 })
 
+/** 接口错误码定义：状态码 + 业务错误码 + 说明，来源为 OpenAPI 文档或人工补充。 */
+export const errorCodeSchema = z.object({
+  code: z.string().trim().min(1).max(80),
+  status: z.number().int().min(100).max(599).optional(),
+  description: z.string().max(1000).default(''),
+})
+
 /** 接口定义的来源文档（OpenAPI / Postman 导入时写入，手工接口为空）。 */
 export const docSourceSchema = z.object({
   title: z.string().max(200),
@@ -222,6 +229,8 @@ export const interfaceSchema = z.object({
   docSource: docSourceSchema.nullable().default(null),
   /** OpenAPI 2xx 响应示例（已脱敏，最多 3 条；二进制响应以「[二进制响应 media/type]」占位）。 */
   responseExamples: z.array(z.string().max(2000)).max(5).default([]),
+  /** 错误码定义（OpenAPI 非 2xx 响应解析，手工接口可为空）。 */
+  errorCodes: z.array(errorCodeSchema).max(50).default([]),
   /** 请求内容类型；默认 JSON，导入 multipart / urlencoded 接口时按文档写入。 */
   contentType: z.string().max(120).default('application/json'),
   /** 表单字段（multipart / urlencoded）；JSON 请求体为空。 */
@@ -760,6 +769,7 @@ export const interfaceCreate = z.object({
   responseFields: z.array(z.string().max(160)).max(100).optional(),
   docSource: docSourceSchema.optional(),
   responseExamples: z.array(z.string().max(2000)).max(5).optional(),
+  errorCodes: z.array(errorCodeSchema).max(50).optional(),
   contentType: z.string().trim().min(1).max(120).optional(),
   formData: z.array(formFieldSchema).max(50).optional(),
 })
@@ -778,6 +788,7 @@ export const interfacePatch = z.object({
   responseFields: z.array(z.string().max(160)).max(100).optional(),
   docSource: docSourceSchema.nullable().optional(),
   responseExamples: z.array(z.string().max(2000)).max(5).optional(),
+  errorCodes: z.array(errorCodeSchema).max(50).optional(),
   contentType: z.string().trim().min(1).max(120).optional(),
   formData: z.array(formFieldSchema).max(50).optional(),
   status: z.enum(['draft', 'confirmed']).optional(),

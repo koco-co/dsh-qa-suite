@@ -1491,6 +1491,25 @@ export function createInterfacesSection(kit: ClientKit) {
       }
     }
 
+    const removeInterface = async (): Promise<void> => {
+      if (!item) return
+      setMoreOpen(false)
+      const confirmed = await qaConfirm(`删除接口「${item.name}」？删除后其请求定义与错误码一并移除，已生成的用例与节点流不会被删除，但会失去与接口定义的关联。`, {
+        title: '删除接口',
+        confirmLabel: '删除接口',
+        danger: true,
+      })
+      if (!confirmed) return
+      setActionError(null)
+      try {
+        await call(`/qa/api/interfaces/${encodeURIComponent(item.id)}`, { method: 'DELETE' })
+        props.onDeleted?.(item)
+        props.onClose()
+      } catch (err) {
+        setActionError(`删除失败：${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+
     /** 按场景生成用例：仅有一个关联节点流时直接打开生成弹窗，多个时先让用户选择。 */
     const openScenarioGenerate = (): void => {
       setMoreOpen(false)
@@ -1520,8 +1539,7 @@ export function createInterfacesSection(kit: ClientKit) {
     const requestParams = (item?.params ?? []).filter((param) => param.in !== 'body')
     const responseExamples = item?.responseExamples ?? []
     const responseFields = item?.responseFields ?? []
-    /** 接口错误码尚未进入 shared 契约，兼容宿主或后续导入文档补充的 errorCodes 字段。 */
-    type ErrorCodeEntry = { code?: string | number; status?: string | number; description?: string; message?: string; reason?: string }
+    type ErrorCodeEntry = { code?: string | number; status?: number; description?: string; message?: string; reason?: string }
     const errorCodes = ((item as (ApiItem & { errorCodes?: ErrorCodeEntry[] }) | null)?.errorCodes ?? []).slice(0, 20)
 
     return h(
@@ -1612,6 +1630,7 @@ export function createInterfacesSection(kit: ClientKit) {
                             },
                           },
                           h('button', { type: 'button', role: 'menuitem', style: MENU_ITEM_STYLE, onClick: () => { void copyPath() } }, '复制接口路径'),
+                          h('button', { type: 'button', role: 'menuitem', style: { ...MENU_ITEM_STYLE, color: 'var(--dsw-alias-label-danger,#c62828)' }, onClick: () => { void removeInterface() } }, '删除接口'),
                         )
                       : null,
                   ),
@@ -1796,7 +1815,7 @@ export function createInterfacesSection(kit: ClientKit) {
                         h(
                           'li',
                           { key: `${entry.code ?? entry.status ?? index}` },
-                          h('span', { className: 'qa-mono' }, String(entry.code ?? entry.status ?? '—')),
+                          h('span', { className: 'qa-mono' }, entry.status && entry.code && String(entry.code) !== String(entry.status) ? `${entry.status} · ${entry.code}` : String(entry.status ?? entry.code ?? '—')),
                           entry.description || entry.message || entry.reason ? `：${entry.description ?? entry.message ?? entry.reason}` : '',
                         ),
                       ),

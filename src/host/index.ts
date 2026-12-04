@@ -2102,7 +2102,7 @@ export function apply(ctx: {
           'GET|POST /qa/api/interfaces',
           'POST /qa/api/uploads',
           'POST /qa/api/interfaces/import',
-          'GET|PATCH /qa/api/interfaces/:id',
+          'GET|PATCH|DELETE /qa/api/interfaces/:id',
           'GET /qa/api/dependencies',
           'POST /qa/api/dependencies/mappings',
           'DELETE /qa/api/dependencies/mappings/:id',
@@ -3094,6 +3094,7 @@ export function apply(ctx: {
           responseFields: item.responseFields,
           docSource: item.docSource ?? null,
           responseExamples: item.responseExamples ?? [],
+          errorCodes: item.errorCodes ?? [],
           contentType: item.contentType ?? 'application/json',
           formData: item.formData ?? [],
           source: 'openapi',
@@ -3139,6 +3140,7 @@ export function apply(ctx: {
         responseFields: input.data.responseFields ?? [],
         docSource: input.data.docSource ?? null,
         responseExamples: input.data.responseExamples ?? [],
+        errorCodes: input.data.errorCodes ?? [],
         contentType: input.data.contentType ?? 'application/json',
         formData: input.data.formData ?? [],
         source: 'manual',
@@ -3169,6 +3171,22 @@ export function apply(ctx: {
       const item: Interface = { ...existing, ...input.data, updatedAt: nowIso() }
       await interfaces.put(id, item)
       send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'DELETE' && idMatch('/qa/api/interfaces')) {
+      const id = idMatch('/qa/api/interfaces') as string
+      const existing = await interfaces.get(id)
+      if (!existing) throw new HttpError(404, `接口不存在：${id}`)
+      await interfaces.delete?.(id)
+      // 清理引用该接口的依赖映射，避免图谱里留下悬空节点。
+      const mappings = await collect(tableOf<Record<string, any>>('dependencymaps'))
+      for (const mapping of mappings) {
+        if (mapping.fromInterfaceId === id || mapping.toInterfaceId === id) {
+          await tableOf<Record<string, any>>('dependencymaps').delete?.(String(mapping.id))
+        }
+      }
+      send(res, 200, { ok: true, id })
       return
     }
 
