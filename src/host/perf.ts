@@ -126,6 +126,7 @@ export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> 
 
   await Promise.all(Array.from({ length: spec.vus }, () => worker()))
 
+  const capped = issued >= MAX_TOTAL_REQUESTS && Date.now() < deadline
   const elapsed = Math.max(Date.now() - started, 1)
   const sorted = [...latencies].sort((a, b) => a - b)
   const total = success + failed
@@ -159,6 +160,8 @@ export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> 
       errors,
       series,
       ...(rows.length > 0 ? { datasetRows: rows.length } : {}),
+      // 达到单次请求上限而提前结束时显式标记，前端在报告顶部提示避免误读为完整时长结果。
+      ...(capped ? { capped: true, capLimit: MAX_TOTAL_REQUESTS } : {}),
     },
   }
 }

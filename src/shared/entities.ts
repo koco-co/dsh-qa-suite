@@ -507,6 +507,10 @@ export const perfResultSchema = z.object({
   series: z.array(perfSeriesPointSchema).max(600).optional(),
   /** 本次压测使用的数据行数（v1.13，数据驱动压测）。 */
   datasetRows: z.number().int().nonnegative().optional(),
+  /** 达到单次请求上限而提前结束（v1.17.x）：前端据此提示报告不完整。 */
+  capped: z.boolean().optional(),
+  /** 单次请求上限值，capped 为 true 时给出。 */
+  capLimit: z.number().int().positive().optional(),
 })
 export type PerfResult = z.infer<typeof perfResultSchema>
 

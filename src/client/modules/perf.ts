@@ -22,6 +22,9 @@ export interface PerfResultData {
   errors: Record<string, number>
   series?: Array<{ sec: number; total: number; success: number; failed: number; avgMs: number }>
   datasetRows?: number
+  /** 达到单次请求上限而提前结束。 */
+  capped?: boolean
+  capLimit?: number
 }
 
 interface RunRecord {
@@ -157,6 +160,13 @@ export function createPerfModule(kit: ClientKit) {
         h('h3', null, props.title ?? '压测报告'),
         h('span', { className: 'qa-hint' }, (props.runId ? '运行 ' + props.runId + ' · ' : '') + '执行引擎：内置 HTTP · ' + result.vus + ' 并发 · ' + result.durationSec + 's' + (result.datasetRows ? ' · 数据行 ' + result.datasetRows : '')),
       ),
+      result.capped
+        ? h(
+            'div',
+            { className: 'qa-alert-bar', role: 'status' },
+            '本次压测已达到单次 ' + (result.capLimit ?? 0).toLocaleString() + ' 请求上限，提前结束，实际时长未跑满 ' + result.durationSec + 's；如需更长压测请拆分场景或降低并发。',
+          )
+        : null,
       h(
         'div',
         { className: 'qa-grid' },
@@ -1342,7 +1352,7 @@ export function createPerfModule(kit: ClientKit) {
             footer: [h(QaButton, { key: 'cancel', onClick: () => setFormOpen(false) }, '取消'), h(QaButton, { key: 'save', variant: 'primary', disabled: busy, onClick: () => { const form = document.getElementById('qa-perf-collector-form') as HTMLFormElement | null; form?.requestSubmit() } }, '保存')],
             children: h('form', { id: 'qa-perf-collector-form', className: 'qa-form', onSubmit: (event: React.FormEvent) => { void saveCollector(event) } },
               h('label', null, '名称', h('input', { className: 'qa-input', required: true, value: formName, placeholder: '例如：本机靶场指标', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setFormName(event.target.value) })),
-              h('label', null, '地址（Prometheus 兼容 /api/v1/query_range）', h('input', { className: 'qa-input qa-mono', required: true, value: formBaseUrl, placeholder: 'http://127.0.0.1:4173/metrics', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setFormBaseUrl(event.target.value) })),
+              h('label', null, '地址（Prometheus 兼容数据源）', h('input', { className: 'qa-input qa-mono', required: true, value: formBaseUrl, placeholder: 'http://127.0.0.1:4173/metrics 或 http://127.0.0.1:9090/api/v1/query_range', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setFormBaseUrl(event.target.value) })),
               h('label', null, '说明（可选）', h('input', { className: 'qa-input', value: formDescription, placeholder: '例如：演示对照环境所在主机', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setFormDescription(event.target.value) })),
             ),
           })
