@@ -23,7 +23,7 @@
 
 修改代码后，须依次执行以下验证步骤：
 1. **静态检查与构建**：`pnpm typecheck && pnpm build`
-2. **自动化冒烟测试**：`pnpm test`（或按改动范围运行 `pnpm test:host` / `pnpm test:smoke` / `pnpm test:web`）；涉及布局或样式的改动，在宿主启动后追加 `pnpm audit:narrow`（真实宿主 9 档视口 × 全页面窄屏巡检，发现横向溢出即失败）
+2. **自动化冒烟测试**：`pnpm test`（或按改动范围运行 `pnpm test:host` / `pnpm test:smoke` / `pnpm test:web`）；涉及布局或样式的改动，在宿主启动后追加 `pnpm audit:ui`（真实宿主两套验收窗口：桌面 1600×944、移动 402×874/内容区 350px，全页面巡检，页面级横向溢出即失败）；`pnpm audit:narrow`（9 档视口 × 全页面窄屏巡检）保留为响应式辅助回归
 3. **宿主热重载启动**：释放端口占用后执行 `dsh qa-audit --port 7801 --no-open > /tmp/qa-audit/host-7801.log 2>&1`
 4. **获取带 Token 的访问地址**：`grep 'dsh web:' /tmp/qa-audit/host-7801.log | tail -1`
 5. **浏览器端到端验证**：在真实浏览器中刷新页面，完整操作本次改动链路，确认控制台无报错、样式与布局无异常后，方可进入提交阶段。

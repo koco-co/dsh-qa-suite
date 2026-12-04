@@ -5,8 +5,10 @@
  * 「文档级横向滚动」或「表格未被 .qa-table-scroll 包裹」即判失败（退出码 1）。
  *
  * 用法：
+ *   pnpm audit:ui                          # 两套验收窗口：桌面 1600×944（DSH 收起）/ 移动 350×874（子菜单收起）
  *   pnpm audit:narrow                      # 自动从 /tmp/qa-audit/host-7801.log 读取 token
  *   node scripts/narrow-audit.mjs --token <token> --base http://127.0.0.1:7801
+ *   node scripts/narrow-audit.mjs --presets desktop,mobile --shots /tmp/qa-audit/ui
  *   node scripts/narrow-audit.mjs --widths 1440,1280,1024,900,768 --shots /tmp/qa-audit/narrow/fail
  *   node scripts/narrow-audit.mjs --json /tmp/qa-audit/narrow/report.json --host-log /tmp/qa-audit/host-7801.log
  *
@@ -36,6 +38,19 @@ const WIDTHS = getArg('widths', '1440,1280,1024,960,900,860,820,768,700')
 const HEIGHT = Number.parseInt(getArg('height', '900'), 10)
 const SHOTS = getArg('shots', '')
 const JSON_OUT = getArg('json', '')
+const PRESETS = getArg('presets', '')
+  .split(',')
+  .map((v) => v.trim())
+  .filter(Boolean)
+const PRESET_SPECS = {
+  // 桌面：DSH 侧边栏收起为图标轨道，插件子菜单保持展开；内容区约 1315px。
+  desktop: { width: 1600, height: 944, subnav: 'expanded', label: '桌面 1600×944' },
+  // 移动：DSH 轨道 + 插件子菜单均收起；按内容区 350px 等价宽度执行（402 窗口减约 52px 轨道）。
+  mobile: { width: 350, height: 874, subnav: 'collapsed', label: '移动 402×874 / 内容区 350px' },
+}
+for (const name of PRESETS) {
+  if (!PRESET_SPECS[name]) fail(`未知的验收窗口预设：${name}（可选 desktop,mobile）`)
+}
 
 function resolveToken() {
   const explicit = getArg('token', process.env.QA_AUDIT_TOKEN || '')
@@ -176,7 +191,11 @@ for (let m = 0; m < moduleCount; m += 1) {
 
 const totalPages = modules.reduce((sum, m) => sum + m.pages.length, 0)
 if (!totalPages) fail('未枚举到任何子页面（.qa-subnav-item / .qa-subnav-parent-link）')
-console.log(`窄屏巡检：${moduleCount} 个模块 / ${totalPages} 个页面 × ${WIDTHS.length} 档视口`)
+if (PRESETS.length) {
+  console.log(`验收窗口巡检：${moduleCount} 个模块 / ${totalPages} 个页面 × ${PRESETS.length} 套窗口`)
+} else {
+  console.log(`窄屏巡检：${moduleCount} 个模块 / ${totalPages} 个页面 × ${WIDTHS.length} 档视口`)
+}
 
 const NAV = '.qa-subnav-parent-link, .qa-subnav-item, .qa-subnav-rail-item'
 
@@ -225,11 +244,164 @@ function overflows() {
   }
 }
 
+async function setViewport(width, height) {
+  try {
+    await page.setViewportSize({ width, height })
+  } catch {
+    await recoverPanel(`调整视口到 ${width}px 失败`)
+    await page.setViewportSize({ width, height }).catch(() => {})
+  }
+  await sleep(320)
+}
+
+async function subnavState() {
+  return page.evaluate(() => {
+    const toggle = document.querySelector('.qa-subnav-toggle')
+    if (toggle) {
+      const label = (toggle.getAttribute('aria-label') || toggle.getAttribute('title') || '').trim()
+      if (label.includes('展开')) return 'collapsed'
+      if (label.includes('收起')) return 'expanded'
+    }
+    return document.querySelector('.qa-subnav-rail') ? 'collapsed' : 'expanded'
+  })
+}
+
+async function setSubnav(desired) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const state = await subnavState()
+    if (state === desired) return true
+    const toggle = page.locator('.qa-subnav-toggle').first()
+    if ((await toggle.count()) === 0) return false
+    await toggle.click({ timeout: 4000 }).catch(() => {})
+    await sleep(480)
+  }
+  return (await subnavState()) === desired
+}
+
+/** 桌面预设要求 DSH 侧边栏收起。用内容区宽度判定（子菜单已展开时：1315 收起 / 1091 展开）。 */
+async function setDshCollapsed() {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const width = await page.evaluate(() => Math.round(document.querySelector('.qa-content')?.getBoundingClientRect().width || 0))
+    if (width >= 1250) return true
+    const toggle = page.locator('button[aria-label="收起侧边栏"]:not(.qa-subnav-toggle)').first()
+    if ((await toggle.count()) === 0) return false
+    await toggle.click({ timeout: 4000 }).catch(() => {})
+    await sleep(600)
+  }
+  return page.evaluate(() => Math.round(document.querySelector('.qa-content')?.getBoundingClientRect().width || 0)) >= 1250
+}
+
+function isBad(result) {
+  return (
+    (result.contentOverflowX || 0) > 1 ||
+    (result.docOverflowX || 0) > 1 ||
+    (result.unwrappedTables || 0) > 0 ||
+    (result.issues || []).length > 0
+  )
+}
+
+async function shot(spec, m, p) {
+  if (!SHOTS) return
+  fs.mkdirSync(SHOTS, { recursive: true })
+  const file = path.join(SHOTS, `${spec.name}-${m}-${p}.png`)
+  await page.screenshot({ path: file }).catch(() => {})
+}
+
 const failures = []
 const records = []
 let currentModule = -1
 
-for (const width of WIDTHS) {
+/**
+ * 两套验收窗口逐页巡检：先常规页面导航，再分别量桌面（DSH 收起 + 子菜单展开）
+ * 与移动（子菜单收起 + 350px 内容区等价宽度）。每页都出图，便于人工复核。
+ */
+async function runPresets() {
+  const specs = PRESETS.map((name) => ({ name, ...PRESET_SPECS[name] }))
+  process.on('unhandledRejection', (error) => {
+    console.error('未处理的 Promise 拒绝：', error)
+  })
+  process.on('uncaughtException', (error) => {
+    console.error('未捕获异常：', error)
+  })
+  await setViewport(1600, 944)
+  if (!(await setSubnav('expanded'))) console.warn('  ! 未能展开插件子菜单')
+  if (!(await setDshCollapsed())) console.warn('  ! 未能收起 DSH 侧边栏，桌面档可能仍含 280px 侧边栏')
+
+  for (let m = 0; m < modules.length; m += 1) {
+    for (let p = 0; p < modules[m].pages.length; p += 1) {
+      let done = false
+      let lastError = ''
+      console.log(`  → [${m}.${p}] ${modules[m].label} / ${modules[m].pages[p].label}`)
+      for (let attempt = 0; attempt < 2 && !done; attempt += 1) {
+        try {
+          if ((await page.locator('.qa-content').count()) === 0 && !(await recoverPanel('预设巡检前丢失面板'))) {
+            throw new Error('panel missing')
+          }
+          if (currentModule !== m) {
+            await page.locator('button.qa-topnav-item').nth(m).click({ timeout: 8000 })
+            await sleep(420)
+            currentModule = m
+          }
+          await page.locator(NAV).nth(p).click({ timeout: 6000 })
+          await sleep(260)
+
+          for (const spec of specs) {
+            if (spec.subnav === 'collapsed') {
+              if (!(await setSubnav('collapsed'))) throw new Error('无法收起插件子菜单')
+            } else {
+              if (!(await setSubnav('expanded'))) throw new Error('无法展开插件子菜单')
+              if (!(await setDshCollapsed())) throw new Error('无法收起 DSH 侧边栏')
+            }
+            await setViewport(spec.width, spec.height)
+            await sleep(280)
+            const measured = await page.evaluate(overflows)
+            if (measured && measured.error) throw new Error(measured.error)
+            const entry = {
+              preset: spec.name,
+              presetLabel: spec.label,
+              width: spec.width,
+              height: spec.height,
+              module: modules[m].label,
+              page: modules[m].pages[p].label,
+              ...measured,
+            }
+            records.push(entry)
+            await shot(spec, m, p)
+            if (isBad(entry)) failures.push(entry)
+          }
+
+          // 恢复到桌面导航形态，供下一页点击子菜单。
+          await setViewport(1600, 944)
+          if (!(await setSubnav('expanded'))) throw new Error('恢复桌面子菜单失败')
+          if (!(await setDshCollapsed())) throw new Error('恢复桌面 DSH 侧边栏失败')
+          done = true
+        } catch (error) {
+          lastError = error instanceof Error ? error.message.split('\n')[0] : String(error)
+          await setViewport(1600, 944).catch(() => {})
+          if (attempt === 0) {
+            const recovered = await recoverPanel(lastError)
+            currentModule = -1
+            if (!recovered) break
+          }
+        }
+      }
+      if (!done) {
+        failures.push({
+          preset: 'presets',
+          module: modules[m].label,
+          page: modules[m].pages[p].label,
+          error: lastError,
+          issues: [],
+        })
+      }
+    }
+  }
+}
+
+if (PRESETS.length) {
+  await runPresets()
+} else {
+  for (const width of WIDTHS) {
   try {
     await page.setViewportSize({ width, height: HEIGHT })
   } catch (error) {
@@ -293,6 +465,7 @@ for (const width of WIDTHS) {
         }
       }
     }
+  }
   }
 }
 

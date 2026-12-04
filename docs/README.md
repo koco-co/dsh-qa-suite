@@ -12,7 +12,7 @@
 | [product/scope-v1.md](product/scope-v1.md) | 产品范围、核心闭环与验收标准基线 | 基准参考 |
 | [product/roadmap.md](product/roadmap.md) | 版本演进基线与剩余推迟项 | 持续维护 |
 | [architecture/overview.md](architecture/overview.md) | 插件架构、数据流、执行引擎与 AI 集成 | 基准参考 |
-| [architecture/narrow-screen.md](architecture/narrow-screen.md) | 内容宽度档位（含实测对照）、子菜单图标栏、宽表格折叠标注清单与弹层宽度规则 | 现行（v1.18.0） |
+| [architecture/narrow-screen.md](architecture/narrow-screen.md) | 桌面/移动两套验收窗口、内容宽度档位（含实测对照）、子菜单图标栏、宽表格折叠标注清单与弹层宽度规则 | 现行（v1.18.0） |
 | [architecture/data-model.md](architecture/data-model.md) | 实体、字段、状态机与存储域映射 | 基准参考 |
 | [adr/README.md](adr/README.md) | 架构决策记录（ADR 索引与决策历史） | 持续维护 |
 | [reference/README.md](reference/README.md) | 外部参考资料索引（仅保留视频功能拆解） | 参考，不具约束力 |
