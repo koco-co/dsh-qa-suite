@@ -212,7 +212,7 @@ export const CSS_TEXT = `
 .qa-step-grid { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:8px; }
 .qa-run-summary { display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
 .qa-run-total { font-size:18px; font-weight:600; }
-/* 测试工作台：单入口 = 顶部模块菜单 + 模块标题 + 左侧子菜单 */
+/* 测试一体化平台：单入口 = 顶部模块菜单 + 模块标题 + 左侧子菜单 */
 .qa-workbench-top { flex:0 0 auto; display:flex; align-items:flex-end; gap:4px; padding:0 20px; border-bottom:1px solid var(--dsw-alias-border-l1,#eceef2); background:var(--dsw-alias-card-fill,#fbfcfd); }
 .qa-topnav { display:flex; align-items:flex-end; gap:2px; flex-wrap:wrap; min-width:0; }
 .qa-topnav-item { appearance:none; border:0; background:transparent; padding:10px 12px 9px; font-size:13px; line-height:1.2; color:var(--dsw-alias-label-secondary,#3f4756); cursor:pointer; border-bottom:2px solid transparent; }
@@ -555,7 +555,7 @@ export const CSS_TEXT = `
 }
 .qa-subnav-item-active { font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
 .qa-subnav-item-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-/* 系统设置「测试工作台」父子树状列表 */
+/* 系统设置「测试一体化平台」父子树状列表 */
 .qa-tree-wrap { width:100%; max-width:100%; min-width:0; box-sizing:border-box; overflow-x:hidden; }
 .qa-tree-wrap .qa-input { width:100%; max-width:100%; box-sizing:border-box; }
 .qa-tree-card { width:100%; box-sizing:border-box; border:.5px solid var(--dsw-alias-border-l2,#dedede); border-radius:14px; background:var(--dsw-alias-bg-layer-2,#fff); overflow:hidden; }

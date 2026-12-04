@@ -188,7 +188,7 @@ export function createAppModule(kit: ClientKit) {
               h('span', { className: 'qa-hint' }, detect.adb.available ? 'adb：' + (detect.adb.path ?? '已找到') : '未找到 adb'),
             ),
             h('p', { className: 'qa-hint', style: { padding: '0 16px' } }, detect.adb.available
-              ? (detected.length === 0 ? '已找到 adb，但没有已连接且授权调试的设备。连接设备并开启 USB 调试后可再次检查。' : '检测到 ' + detected.length + ' 台设备；点「登记为资产」可把设备写入工作台。')
+              ? (detected.length === 0 ? '已找到 adb，但没有已连接且授权调试的设备。连接设备并开启 USB 调试后可再次检查。' : '检测到 ' + detected.length + ' 台设备；点「登记为资产」可把设备写入平台。')
               : (detect.hint ?? '未检测到本机 adb，请先安装 Android SDK platform-tools。')),
             detect.error ? h('p', { className: 'qa-error', style: { padding: '0 16px' } }, detect.error) : null,
             detected.length === 0
@@ -997,7 +997,7 @@ export function createAppModule(kit: ClientKit) {
         h(StatCard, { label: '已登记设备', value: devices.data?.items.length ?? 0, hint: '安卓设备清单与连接状态' }),
         h(StatCard, { label: 'APP 脚本资产', value: scripts.data?.items.length ?? 0, hint: '已登记的移动端自动化脚本' }),
         h(StatCard, { label: '公共流程', value: flows.data?.items.length ?? 0, hint: '可复用的移动端步骤片段' }),
-        h(StatCard, { label: '关联套件', value: suites.data?.items.length ?? 0, hint: '工作台已创建的测试套件总数' }),
+        h(StatCard, { label: '关联套件', value: suites.data?.items.length ?? 0, hint: '平台已创建的测试套件总数' }),
       ),
     )
   }

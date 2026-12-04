@@ -1664,7 +1664,7 @@ expect(
 )
 const health2 = await api('/qa/api/health')
 expect(
-  health2.body.version === '1.17.0' &&
+  health2.body.version === '1.18.0' &&
     health2.body.tools.count === 35 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts >= 1 &&

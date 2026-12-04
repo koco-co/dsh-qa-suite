@@ -1,5 +1,5 @@
 /**
- * dsh-qa-suite host 入口（v1.17.0）。
+ * dsh-qa-suite host 入口（v1.18.0）。
  *
  * 职责：
  * - 打开 qa_suite 存储域（storageDomain v19，按工作区隔离 JSON per-record）；
@@ -1800,7 +1800,7 @@ export function apply(ctx: {
       send(res, 200, {
         ok: true,
         name,
-        version: '1.17.0',
+        version: '1.18.0',
         auth: 'loopback',
         storage,
         tools: { count: toolNames.length, names: toolNames, error: toolError },

@@ -1,5 +1,5 @@
 /**
- * qa-suite client：DSH Web GUI 内的「测试工作台」单入口。
+ * qa-suite client：DSH Web GUI 内的「测试一体化平台」单入口。
  *
  * 单文件产物：ModuleLoader factory 内 require('react')，不打包 React。
  * IA：左侧栏只注册一个入口；主面板顶部为模块菜单（测试管理 / 接口自动化 /
@@ -199,7 +199,7 @@ window.__ModuleLoader__.load({
       }, [])
       return { items: snap.items, activeId: snap.activeId, setActiveId: setActiveWorkspaceId }
     }
-    /** 跨面板共享的工作台菜单开关状态：DSH 系统设置「测试工作台」与主面板实时同步。 */
+    /** 跨面板共享的平台菜单开关状态：DSH 系统设置「测试一体化平台」与主面板实时同步。 */
     let sharedSettingsSnap: { data: WorkspaceSettingsData | null; flash: string | null; error: string | null } = {
       data: null,
       flash: null,
@@ -213,7 +213,7 @@ window.__ModuleLoader__.load({
       sharedSettingsSnap = { ...sharedSettingsSnap, ...next }
       notifySettingsListeners()
     }
-    /** 工作台内部导航桥：页面里的 CTA 可直接跳到其它模块/子页，避免新手在只读页找不到下一步。 */
+    /** 平台内部导航桥：页面里的 CTA 可直接跳到其它模块/子页，避免新手在只读页找不到下一步。 */
     let workbenchNavigator: ((moduleId: string, pageId: string) => void) | null = null
     function navigateWorkbench(moduleId: string, pageId: string): void {
       if (workbenchNavigator) {
@@ -777,7 +777,7 @@ window.__ModuleLoader__.load({
 
 
     /** 极简 CSV 解析：第一行为表头，每行输出一组 {{变量}}；支持引号包裹与 "" 转义。 */
-    /** 工作台内部跳转按钮：把新手从概览/只读页直接带到可操作页面。 */
+    /** 平台内部跳转按钮：把新手从概览/只读页直接带到可操作页面。 */
     function QaNavButton(props: {
       children?: React.ReactNode
       moduleId: string
@@ -1604,7 +1604,7 @@ window.__ModuleLoader__.load({
     }
 
     // ---------------------------------------------------------------------
-    // 统一工作台 IA：左侧栏只保留一个入口「测试工作台」
+    // 统一平台 IA：左侧栏只保留一个入口「测试一体化平台」
     // 主面板 = 顶部模块菜单（含设置） + 模块标题区 + 左侧子菜单（随模块切换）
     // 模块/子菜单显隐由 /qa/api/settings 持久化（testsuite↔functional、api 锁定开启）
     // ---------------------------------------------------------------------
@@ -1922,7 +1922,7 @@ window.__ModuleLoader__.load({
       strokeLinejoin: 'round',
     } as const
 
-    /** 左侧栏唯一入口图标：工作台清单。 */
+    /** 左侧栏唯一入口图标：平台清单。 */
     function WorkbenchIcon(): JSX.Element {
       return h(
         'svg',
@@ -2531,7 +2531,7 @@ window.__ModuleLoader__.load({
       'perf:plans': PerfPlansPage,
     }
 
-    /** 系统设置「测试工作台」：父子级树状折叠列表，父菜单批量控制子菜单，操作子菜单不影响父菜单。 */
+    /** 系统设置「测试一体化平台」：父子级树状折叠列表，父菜单批量控制子菜单，操作子菜单不影响父菜单。 */
     function WorkbenchSettingsPage(props: {
       t: (key: string) => string
       settings: WorkspaceSettingsData
@@ -2570,7 +2570,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-            h('span', { style: { fontSize: 15, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, '测试工作台'),
+            h('span', { style: { fontSize: 15, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, '测试一体化平台'),
             versionText ? h('span', { className: 'qa-badge qa-badge-deprecated' }, versionText) : null,
             h('span', { className: 'qa-exp-badge' }, '实验性'),
           ),
@@ -2675,7 +2675,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** DSH 系统设置「测试工作台」挂载入口：独立加载并实时与主面板同步。 */
+    /** DSH 系统设置「测试一体化平台」挂载入口：独立加载并实时与主面板同步。 */
     function SystemSettingsSection(props: { t: (key: string) => string }): JSX.Element {
       const [snap, setSnap] = useState(sharedSettingsSnap)
       const query = useLoad<{ settings: WorkspaceSettingsData }>(() => call('/qa/api/settings'), [])
@@ -2745,7 +2745,7 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /** 主面板：单一工作台入口，顶部菜单 + 左侧子菜单 + 内容区。 */
+    /** 主面板：单一平台入口，顶部菜单 + 左侧子菜单 + 内容区。 */
     function WorkbenchPanel(props: { t: (key: string) => string; initialView?: WorkbenchInitialView }): JSX.Element {
       const t = props.t
       const [settings, setSettings] = useState<WorkspaceSettingsData>(() => normalizeSettings(props.initialView?.settings))
@@ -3089,7 +3089,7 @@ window.__ModuleLoader__.load({
                           ),
                       h(PageComponent, { key: workspacePageKey }),
                     )
-                  : h(Empty, { text: '该模块下没有可见的子菜单，请在系统设置「测试工作台」中开启。' }),
+                  : h(Empty, { text: '该模块下没有可见的子菜单，请在系统设置「测试一体化平台」中开启。' }),
           ),
         ),
       )

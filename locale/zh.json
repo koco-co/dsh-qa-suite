@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "AI 测试平台",
-    "description": "DSH 内的 AI 测试工作台：需求 → 测试点 → 用例 → 接口/Web 执行 → 报告 → 缺陷。",
+    "title": "测试一体化平台",
+    "description": "一个入口串起需求、业务规则、测试点、用例，接口 / Web / APP / 性能执行与数据库核验，直到报告与缺陷闭环；AI 负责生成草稿、预执行核查与失败归因。",
     "detail": "docs/DETAIL.md"
   }
 }

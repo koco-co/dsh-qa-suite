@@ -3,7 +3,7 @@
  *
  * Loads the built `dist/client/client.js` module through a fake ModuleLoader,
  * applies it to a fake client context, then asserts the single-workbench IA:
- * exactly one sidebar entry (测试工作台) + one main panel, top module menu,
+ * exactly one sidebar entry (测试一体化平台) + one main panel, top module menu,
  * default-visible modules, complete zh/en dictionaries, and the reused pages
  * rendered with React's server renderer. This catches module-evaluation,
  * slot-registration and render-path mistakes without the authenticated DSH web GUI.
@@ -51,7 +51,7 @@ if (captured.id !== 'dsh-qa-suite') throw new Error(`unexpected module id: ${cap
 
 /** 词典：顶部菜单 + 全部子菜单（模块 id/page key 与契约固定）。 */
 const EXPECTED_ZH = {
-  navWorkbench: '测试工作台',
+  navWorkbench: '测试一体化平台',
   navTestsuite: '功能测试',
   navApi: '接口自动化',
   navWeb: 'Web 自动化',
@@ -182,7 +182,7 @@ assert(entry.meta.id === 'qa-workbench', `sidebar id mismatch: ${entry.meta.id}`
 assert(entry.meta.order === -70, `sidebar order: expected -70, got ${entry.meta.order}`)
 assert(typeof entry.meta.label === 'function', 'sidebar label must be a thunk')
 const entryLabel = entry.meta.label()
-assert(entryLabel === '测试工作台', `sidebar label: expected 测试工作台, got ${JSON.stringify(entryLabel)}`)
+assert(entryLabel === '测试一体化平台', `sidebar label: expected 测试一体化平台, got ${JSON.stringify(entryLabel)}`)
 assert(typeof entry.component === 'function', 'sidebar entry must have an icon component')
 
 // 词典：zh/en 键集合一致、zh 文案逐字符合契约、英文直译非空。
@@ -268,12 +268,12 @@ for (const expected of ['录入需求文档', '整理需求与测试点', '整�
 }
 assert(!mainHtml.includes('QA'), 'workbench render must not contain the old QA term')
 
-// 顶部菜单顺序：项目测试管理 → 接口自动化测试 → Web → APP → 性能 → 数据库 → 缺陷（设置已迁入 DSH 系统设置「测试工作台」）。
+// 顶部菜单顺序：项目测试管理 → 接口自动化测试 → Web → APP → 性能 → 数据库 → 缺陷（设置已迁入 DSH 系统设置「测试一体化平台」）。
 const TOP_ORDER = ['功能测试', '接口自动化', 'Web 自动化', 'APP 自动化', '性能测试', '数据库配置', '缺陷管理']
 const positions = TOP_ORDER.map((label) => mainHtml.indexOf(label))
 assert(positions.every((value, index) => value >= 0 && (index === 0 || value > positions[index - 1])), `top menu order mismatch: ${JSON.stringify(positions)}`)
 
-// 系统设置「测试工作台」树状开关必须在产物里。
+// 系统设置「测试一体化平台」树状开关必须在产物里。
 const clientBundle = await readFile(new URL('../dist/client/client.js', import.meta.url), 'utf8')
 const clientBundleText = clientBundle.replace(/\\u([0-9a-fA-F]{4})/g, (_all, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
 for (const expected of [

@@ -1,6 +1,6 @@
 ---
 name: qa-db-sql-assistant
-description: 查看工作台已登记的数据库连接与表结构，按自然语言编写只读 SQL 查询、验证结果并沉淀公共 SQL 模板。
+description: 查看平台已登记的数据库连接与表结构，按自然语言编写只读 SQL 查询、验证结果并沉淀公共 SQL 模板。
 whenToUse: 当用户要求用自然语言生成 SQL 查询、查看表结构与字段含义、编写数据库断言或保存公共 SQL 模板时使用。
 ---
 

@@ -1,5 +1,5 @@
 /**
- * dsh-qa-suite 工作台导航配置、状态标签映射、菜单显隐默认设置与错误跳转路由。
+ * dsh-qa-suite 平台导航配置、状态标签映射、菜单显隐默认设置与错误跳转路由。
  */
 
 export const STATUS_LABEL: Record<string, string> = {
@@ -113,7 +113,7 @@ export interface WorkbenchModuleDef {
   settings?: boolean
 }
 
-/** 工作台设置（host 侧 key：functional 表示测试管理；客户端模块 id 做映射）。 */
+/** 平台设置（host 侧 key：functional 表示测试管理；客户端模块 id 做映射）。 */
 export interface WorkspaceSettingsData {
   modules: Record<string, boolean>
   submenus: Record<string, boolean>
@@ -195,7 +195,7 @@ export const MODULES: WorkbenchModuleDef[] = [
     groups: [
       {
         eyebrow: 'WORKSPACE',
-        title: '测试工作台',
+        title: '测试概览',
         items: [
           { id: 'overview', labelKey: 'pageApiOverview', subtitle: '查看接口用例执行趋势、结果分布与环境表现', ownHead: true },
           { id: 'interface-coverage', labelKey: 'pageApiInterfaceCoverage', subtitle: '按模块查看接口覆盖率与尚未被用例覆盖的接口。' },

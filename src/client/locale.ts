@@ -4,7 +4,7 @@
 
 export const dictionaries = {
   zh: {
-    navWorkbench: '测试工作台',
+    navWorkbench: '测试一体化平台',
     navTestsuite: '功能测试',
     navApi: '接口自动化',
     navWeb: 'Web 自动化',
@@ -81,7 +81,7 @@ export const dictionaries = {
     pageDbSharedSql: '公共 SQL',
   },
   en: {
-    navWorkbench: 'Test Workbench',
+    navWorkbench: 'Integrated Test Platform',
     navTestsuite: 'Functional Testing',
     navApi: 'API Automation',
     navWeb: 'Web Automation',

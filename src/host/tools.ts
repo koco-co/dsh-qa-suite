@@ -997,7 +997,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
     },
     {
       name: 'qa_list_db_connections',
-      description: '列出工作台已登记的数据库连接（SQLite 只读连接）。',
+      description: '列出平台已登记的数据库连接（SQLite 只读连接）。',
       parameters: {
         type: 'object',
         properties: {},

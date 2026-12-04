@@ -1,6 +1,6 @@
 ---
 name: qa-requirement-design
-description: 整理需求文档与源码变更，拆解功能模块、业务规则、待澄清项与多维度测试点，并以草稿写回工作台。
+description: 整理需求文档与源码变更，拆解功能模块、业务规则、待澄清项与多维度测试点，并以草稿写回平台。
 whenToUse: 当用户要求整理需求文档、从 PRD 或源码版本分析业务规则与测试点、或评估代码提交变更影响时使用。
 ---
 
@@ -21,7 +21,7 @@ whenToUse: 当用户要求整理需求文档、从 PRD 或源码版本分析业�
    - 标注优先级：`P0`（核心阻塞）、`P1`（重要边界）、`P2/P3`（一般异常与边缘场景）。
 
 3. **规范写回草稿**
-   - 使用 `qa_create_business_rules` 和 `qa_create_test_points` 写入工作台。
+   - 使用 `qa_create_business_rules` 和 `qa_create_test_points` 写入平台。
    - **必须带上 `moduleId`（以及可用的来源文档 ID）**，确保测试点自动挂接到对应模块并纳入覆盖率与追溯矩阵。
    - 所有新增条目一律保持 `draft` 草稿态；除非用户明确要求，否则不要调用 `qa_set_status` 批量确认。
 
