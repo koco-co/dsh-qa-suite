@@ -168,6 +168,7 @@ export function createScenarioModule(kit: ClientKit) {
     RunCancelButton,
     CsvImportButton,
     GenerateCasesDrawer,
+    downloadFile,
   } = kit
 
   const rulesEditor = createRulesEditor(kit)
@@ -1320,6 +1321,7 @@ export function createScenarioModule(kit: ClientKit) {
     const [caseDetailId, setCaseDetailId] = useState<string | null>(null)
     const [caseBusy, setCaseBusy] = useState(false)
     const [caseError, setCaseError] = useState<string | null>(null)
+    const [caseSelected, setCaseSelected] = useState<string[]>([])
 
     const items = list.data?.items ?? []
     const apiMap = new Map<string, ApiItem>((interfaces.data?.items ?? []).map((item) => [item.id, item]))
@@ -1410,6 +1412,57 @@ export function createScenarioModule(kit: ClientKit) {
     }
     const caseStatusLabel = (item: Record<string, any>): string =>
       item.status === 'confirmed' ? '启用' : item.status === 'deprecated' ? '已停用' : '草稿'
+    const caseSelectedSet = new Set(caseSelected)
+    const visibleCaseIds = filteredCases.map((item) => String(item.id))
+    const allVisibleCaseSelected = visibleCaseIds.length > 0 && visibleCaseIds.every((id) => caseSelectedSet.has(id))
+    const toggleCaseSelected = (id: string): void => {
+      setCaseSelected((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
+    }
+    const toggleAllVisibleCases = (): void => {
+      setCaseSelected((prev) => {
+        if (allVisibleCaseSelected) return prev.filter((id) => !visibleCaseIds.includes(id))
+        const merged = new Set(prev)
+        for (const id of visibleCaseIds) merged.add(id)
+        return Array.from(merged)
+      })
+    }
+    const batchPatchCases = async (body: Record<string, unknown>, message: string): Promise<void> => {
+      if (caseSelected.length === 0) return
+      setCaseBusy(true)
+      setCaseError(null)
+      try {
+        await Promise.all(
+          caseSelected.map((id) => call(`/qa/api/cases/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) })),
+        )
+        setBgNotice(`${message}（${caseSelected.length} 条）`)
+        setCaseSelected([])
+        cases.reload()
+      } catch (err) {
+        setCaseError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setCaseBusy(false)
+      }
+    }
+    const exportCases = (): void => {
+      const rows = caseSelected.length > 0 ? caseItems.filter((item) => caseSelectedSet.has(String(item.id))) : filteredCases
+      const escape = (value: unknown): string => `"${String(value ?? '').replace(/"/g, '""')}"`
+      const header = ['用例编号', '用例标题', '用例类型', '来源', '优先级', '验证状态', '启用状态', '步骤数', '更新时间', '步骤']
+      const lines = rows.map((item) => [
+        item.id,
+        item.title,
+        item.kind === 'api' ? '接口用例' : item.kind === 'web' ? 'Web 用例' : '手工用例',
+        caseSourceLabel(item),
+        item.priority ?? '',
+        caseVerifyLabel(item),
+        caseStatusLabel(item),
+        String((item.steps ?? []).length),
+        nowText(item.updatedAt),
+        (item.steps ?? []).join(' | '),
+      ].map(escape).join(','))
+      const content = `\ufeff${[header.map(escape).join(','), ...lines].join('\r\n')}\r\n`
+      downloadFile(`测试用例-${new Date().toISOString().slice(0, 10)}.csv`, content, 'text/csv;charset=utf-8')
+      setBgNotice(`已导出 ${rows.length} 条用例`)
+    }
     const patchCase = async (id: string, body: Record<string, unknown>, message = '用例状态已更新'): Promise<void> => {
       setCaseBusy(true)
       setCaseError(null)
@@ -1429,6 +1482,7 @@ export function createScenarioModule(kit: ClientKit) {
       try {
         await call(`/qa/api/cases/${encodeURIComponent(item.id)}`, { method: 'DELETE' })
         if (caseDetailId === item.id) setCaseDetailId(null)
+        setCaseSelected((prev) => prev.filter((id) => id !== item.id))
         cases.reload()
       } catch (err) {
         setCaseError(err instanceof Error ? err.message : String(err))
@@ -1506,6 +1560,16 @@ export function createScenarioModule(kit: ClientKit) {
             'aria-label': '搜索测试用例',
           }),
         ),
+        h(
+          'div',
+          { className: 'qa-row', style: { gap: 8, flexWrap: 'wrap', marginBottom: 8, alignItems: 'center' } },
+          h('button', { className: 'qa-btn', type: 'button', onClick: toggleAllVisibleCases, disabled: filteredCases.length === 0 }, allVisibleCaseSelected ? '取消全选当前' : '全选当前'),
+          h('span', { className: 'qa-hint' }, `已选 ${caseSelected.length} 条`),
+          h('button', { className: 'qa-btn', type: 'button', disabled: caseBusy || caseSelected.length === 0, onClick: () => { void batchPatchCases({ status: 'confirmed' }, '已批量确认') } }, '批量确认'),
+          h('button', { className: 'qa-btn', type: 'button', disabled: caseBusy || caseSelected.length === 0, onClick: () => { void batchPatchCases({ review: 'passed' }, '已批量评审通过') } }, '批量评审通过'),
+          h('button', { className: 'qa-btn', type: 'button', disabled: caseBusy || filteredCases.length === 0, onClick: exportCases }, caseSelected.length > 0 ? `导出选中 ${caseSelected.length} 条` : '导出当前筛选'),
+          caseSelected.length > 0 ? h('button', { className: 'qa-btn', type: 'button', disabled: caseBusy, onClick: () => setCaseSelected([]) }, '清空选择') : null,
+        ),
         cases.loading && caseItems.length === 0
           ? h(Empty, { text: '加载中…' })
           : caseItems.length === 0
@@ -1521,7 +1585,16 @@ export function createScenarioModule(kit: ClientKit) {
                     h(
                       'table',
                       { className: 'qa-table' },
-                      h('thead', null, h('tr', null, ['用例名称', '用例类型', '来源', '步骤数', '验证状态', '启用状态', '更新时间', '操作'].map((label) => h('th', { key: label }, label)))),
+                      h(
+                        'thead',
+                        null,
+                        h(
+                          'tr',
+                          null,
+                          h('th', { style: { width: 36 } }, h('input', { type: 'checkbox', checked: allVisibleCaseSelected, onChange: toggleAllVisibleCases, 'aria-label': '全选当前筛选用例' })),
+                          ['用例名称', '用例类型', '来源', '步骤数', '验证状态', '启用状态', '更新时间', '操作'].map((label) => h('th', { key: label }, label)),
+                        ),
+                      ),
                       h(
                         'tbody',
                         null,
@@ -1529,6 +1602,7 @@ export function createScenarioModule(kit: ClientKit) {
                           h(
                             'tr',
                             { key: item.id },
+                            h('td', null, h('input', { type: 'checkbox', checked: caseSelectedSet.has(String(item.id)), onChange: () => toggleCaseSelected(String(item.id)), 'aria-label': `选择用例 ${item.id}` })),
                             h(
                               'td',
                               { className: 'qa-col-title' },
