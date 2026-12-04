@@ -1137,6 +1137,21 @@ export const testCasePatch = z.object({
   review: CASE_REVIEW.optional(),
 })
 
+/** 批量操作撤销：按前端快照精确回写 status / review / updatedAt（#90）。 */
+export const testCaseRestore = z.object({
+  items: z
+    .array(
+      z.object({
+        id: z.string().regex(/^CASE-\d{3,}$/),
+        status: CASE_STATUS,
+        review: CASE_REVIEW,
+        updatedAt: z.string().min(1).max(64).optional(),
+      }),
+    )
+    .min(1)
+    .max(200),
+})
+
 export const functionModuleCreate = z.object({
   name: z.string().trim().min(1).max(120),
   description: z.string().max(4000).optional(),

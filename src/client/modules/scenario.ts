@@ -1323,6 +1323,13 @@ export function createScenarioModule(kit: ClientKit) {
     const [caseBusy, setCaseBusy] = useState(false)
     const [caseError, setCaseError] = useState<string | null>(null)
     const [caseSelected, setCaseSelected] = useState<string[]>([])
+    /** 批量操作撤销快照（#90）：仅保留最近一次批量成功操作，20 秒内可用。 */
+    const [undoSnapshot, setUndoSnapshot] = useState<{
+      items: Array<{ id: string; status: string; review: string; updatedAt?: string }>
+      label: string
+    } | null>(null)
+    const [undoBusy, setUndoBusy] = useState(false)
+    const undoTimerRef = React.useRef<number | null>(null)
 
     const items = list.data?.items ?? []
     const apiMap = new Map<string, ApiItem>((interfaces.data?.items ?? []).map((item) => [item.id, item]))
@@ -1427,9 +1434,36 @@ export function createScenarioModule(kit: ClientKit) {
         return Array.from(merged)
       })
     }
+    const clearUndoTimer = (): void => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current)
+        undoTimerRef.current = null
+      }
+    }
+    const scheduleUndoExpiry = (): void => {
+      clearUndoTimer()
+      undoTimerRef.current = window.setTimeout(() => {
+        undoTimerRef.current = null
+        setUndoSnapshot(null)
+      }, 20_000)
+    }
+    React.useEffect(() => () => clearUndoTimer(), [])
     const batchPatchCases = async (body: Record<string, unknown>, message: string): Promise<void> => {
       if (caseSelected.length === 0) return
       const targets = [...caseSelected]
+      const itemById = new Map(caseItems.map((item) => [String(item.id), item]))
+      const undoItems = targets.flatMap((id) => {
+        const item = itemById.get(id)
+        if (!item || typeof item.status !== 'string' || typeof item.review !== 'string') return []
+        return [
+          {
+            id,
+            status: item.status,
+            review: item.review,
+            updatedAt: typeof item.updatedAt === 'string' && item.updatedAt ? item.updatedAt : undefined,
+          },
+        ]
+      })
       setCaseBusy(true)
       setCaseError(null)
       try {
@@ -1442,6 +1476,12 @@ export function createScenarioModule(kit: ClientKit) {
         cases.reload()
         if (succeeded > 0) {
           setBgNotice(`${message}（成功 ${succeeded} 条${failedIds.length > 0 ? `，失败 ${failedIds.length} 条` : ''}）`)
+          const succeededSet = new Set(targets.filter((_, index) => results[index]?.status === 'fulfilled'))
+          const restorable = undoItems.filter((entry) => succeededSet.has(entry.id))
+          if (restorable.length > 0) {
+            setUndoSnapshot({ items: restorable, label: message })
+            scheduleUndoExpiry()
+          }
         }
         if (failedIds.length > 0) {
           const reason = results.find((result) => result.status === 'rejected')
@@ -1450,6 +1490,30 @@ export function createScenarioModule(kit: ClientKit) {
         }
       } finally {
         setCaseBusy(false)
+      }
+    }
+    const undoBatchPatch = async (): Promise<void> => {
+      const snapshot = undoSnapshot
+      if (!snapshot) return
+      setUndoBusy(true)
+      setCaseError(null)
+      try {
+        const result = (await call('/qa/api/cases/restore', {
+          method: 'POST',
+          body: JSON.stringify({ items: snapshot.items }),
+        })) as { ok: boolean; restored: number; failures?: Array<{ id: string; reason: string }> }
+        cases.reload()
+        clearUndoTimer()
+        setUndoSnapshot(null)
+        const failures = result.failures ?? []
+        setBgNotice(`已撤销${snapshot.label}：恢复 ${result.restored} 条${failures.length > 0 ? `，失败 ${failures.length} 条` : ''}`)
+        if (failures.length > 0) {
+          setCaseError(`撤销失败 ${failures.length} 条：${failures.map((item) => `${item.id}（${item.reason}）`).join('、')}`)
+        }
+      } catch (error) {
+        setCaseError(`撤销失败：${error instanceof Error ? error.message : String(error)}`)
+      } finally {
+        setUndoBusy(false)
       }
     }
     const caseExportRows = (selectedOnly: boolean): Array<Record<string, any>> =>
@@ -1531,6 +1595,22 @@ export function createScenarioModule(kit: ClientKit) {
         setError(err instanceof Error ? err.message : String(err))
       }
     }
+
+    const bgNoticeNode =
+      bgNotice === null
+        ? null
+        : h(
+            'div',
+            { className: 'qa-run-live-notice', style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+            h('span', null, bgNotice),
+            undoSnapshot
+              ? h(
+                  'button',
+                  { type: 'button', className: 'qa-btn', disabled: undoBusy, onClick: () => { void undoBatchPatch() } },
+                  undoBusy ? '撤销中…' : '撤销',
+                )
+              : null,
+          )
 
     return h(
       'div',
@@ -1749,7 +1829,7 @@ export function createScenarioModule(kit: ClientKit) {
               h('h3', null, `后台执行（${liveRuns.length}）`),
               h('span', { className: 'qa-run-poll-note' }, liveIds.length > 0 ? '每 1.5 秒刷新状态' : '已结束'),
             ),
-            bgNotice ? h('div', { className: 'qa-run-live-notice' }, bgNotice) : null,
+            bgNoticeNode,
             h(
               'div',
               { className: 'qa-run-live' },
@@ -1775,9 +1855,7 @@ export function createScenarioModule(kit: ClientKit) {
               }),
             ),
           )
-        : bgNotice
-          ? h('div', { className: 'qa-run-live-notice' }, bgNotice)
-          : null,
+        : bgNoticeNode,
       h(
         'div',
         { className: 'qa-panel' },

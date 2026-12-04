@@ -94,6 +94,7 @@ import {
   registeredWorkspacesPut,
   testCaseCreate,
   testCasePatch,
+  testCaseRestore,
   testPointCreate,
   testPointPatch,
   type BusinessRule,
@@ -2240,6 +2241,7 @@ export function apply(ctx: {
           'DELETE /qa/api/dependencies/mappings/:id',
           'PATCH /qa/api/testpoints/bulk',
           'PATCH /qa/api/cases/bulk',
+          'POST /qa/api/cases/restore',
           'POST /qa/api/newman/import',
           'GET|POST /qa/api/environments',
           'PATCH /qa/api/environments/:id',
@@ -3122,6 +3124,31 @@ export function apply(ctx: {
       }
       await cases.put(id, item)
       send(res, 201, { ok: true, item })
+      return
+    }
+
+    /* 批量操作撤销（#90）：按前端快照回写 status / review / updatedAt，仅用于最近一次批量操作。 */
+    if (method === 'POST' && path === '/qa/api/cases/restore') {
+      const input = testCaseRestore.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const restored: string[] = []
+      const failures: Array<{ id: string; reason: string }> = []
+      for (const entry of input.data.items) {
+        const existing = await cases.get(entry.id)
+        if (!existing) {
+          failures.push({ id: entry.id, reason: '用例不存在' })
+          continue
+        }
+        const item: TestCase = {
+          ...existing,
+          status: entry.status,
+          review: entry.review,
+          updatedAt: entry.updatedAt ?? existing.updatedAt,
+        }
+        await cases.put(entry.id, item)
+        restored.push(entry.id)
+      }
+      send(res, 200, { ok: true, restored: restored.length, failures })
       return
     }
 
