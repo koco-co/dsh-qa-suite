@@ -254,6 +254,13 @@ for (const expected of MUST_INCLUDE) {
 }
 assert(!mainHtml.includes('qa-subnav-eyebrow'), 'subnav must not render mixed EN/ZH eyebrows')
 assert(!mainHtml.includes('<select'), 'workbench render must not contain native <select> elements')
+// 测试工作区切换器：清单尚未加载时展示引导文案，且下拉默认收起、不渲染添加弹窗；顶部标签带可收起的文字标签。
+assert(mainHtml.includes('qa-workspace-select'), 'workbench must render the workspace switcher')
+assert(mainHtml.includes('请添加工作区'), 'workspace switcher must prompt to add a workspace when no registered workspace is loaded')
+assert(!mainHtml.includes('添加测试工作区'), 'add-workspace modal must be closed by default')
+assert(!mainHtml.includes('qa-ws-stale'), 'stale workspace rows must not render while the menu is closed')
+assert(mainHtml.includes('qa-topnav-label'), 'top module tabs must wrap labels so they can collapse to icons on narrow screens')
+
 
 // 默认激活页是「快速开始」：其它模块的子页不该被同时渲染（面板常驻但只渲染 active 页）。
 const MUST_EXCLUDE = ['公共流程与状态', '设备管理', '压测场景', '数据库连接', '缺陷列表']
