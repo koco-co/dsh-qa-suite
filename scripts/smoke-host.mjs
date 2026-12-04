@@ -341,6 +341,24 @@ expect(
   `非法 base_url 应返回中文 422：${JSON.stringify(badFormatEnv.body)}`,
 )
 
+const badProtocolEnv = await api('/qa/api/environments', { method: 'POST', body: JSON.stringify({ name: '非法协议', baseUrl: 'ftp://127.0.0.1' }) })
+expect(
+  badProtocolEnv.status === 422 && String(badProtocolEnv.body.error).includes('http/https'),
+  `非 http(s) base_url 应返回中文 422：${JSON.stringify(badProtocolEnv.body)}`,
+)
+
+const outOfScopeEnv = await api('/qa/api/environments', { method: 'POST', body: JSON.stringify({ name: '外部地址', baseUrl: 'http://example.com' }) })
+expect(
+  outOfScopeEnv.status === 422 && String(outOfScopeEnv.body.error).includes('回环地址'),
+  `非回环 base_url 应返回中文 422：${JSON.stringify(outOfScopeEnv.body)}`,
+)
+
+const badPatchEnv = await api('/qa/api/environments/ENV-001', { method: 'PATCH', body: JSON.stringify({ baseUrl: 'ftp://127.0.0.1' }) })
+expect(
+  badPatchEnv.status === 422 && String(badPatchEnv.body.error).includes('http/https'),
+  `PATCH 非法 base_url 应返回中文 422：${JSON.stringify(badPatchEnv.body)}`,
+)
+
 const passed = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: 'API-001', environmentId: 'ENV-001' }) })
 expect(passed.status === 200 && passed.body.run.status === 'passed' && passed.body.run.response.status === 200, `执行应通过：${JSON.stringify(passed.body)}`)
 expect(passed.body.run.id === 'RUN-001', '运行编号应为 RUN-001')
