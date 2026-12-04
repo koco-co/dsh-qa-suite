@@ -123,7 +123,7 @@ export function createModulesSection(kit: ClientKit) {
           h('h3', null, `功能模块（${filtered.length}/${items.length}）`),
           h(
             'div',
-            { className: 'qa-row', style: { alignItems: 'center' } },
+            { className: 'qa-row qa-panel-head-actions', style: { alignItems: 'center' } },
             h('input', { className: 'qa-input qa-filter-search', value: query, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value), placeholder: '按名称搜索功能模块', 'aria-label': '搜索功能模块' }),
             h('button', { className: 'qa-btn qa-btn-primary', onClick: openCreate }, '+ 新建功能模块'),
           ),

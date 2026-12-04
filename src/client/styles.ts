@@ -711,6 +711,14 @@ export const CSS_TEXT = `
 .qa-row-actions-item:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.05)); }
 .qa-row-actions-item:disabled { color:var(--dsw-alias-label-tertiary,#91888b); cursor:not-allowed; }
 .qa-row-actions-item-danger { color:var(--dsw-alias-label-danger,#c62828); }
+
+/* #50：面板头操作区占满剩余宽度，搜索框按可用宽度伸缩，主按钮固定在右侧，避免把按钮挤到第二行 */
+.qa-panel-head > .qa-panel-head-actions { flex:1 1 auto; min-width:0; flex-wrap:nowrap; justify-content:flex-end; align-items:center; }
+.qa-panel-head > .qa-panel-head-actions > .qa-search-wrap-grow,
+.qa-panel-head > .qa-panel-head-actions > .qa-filter-search { flex:1 1 240px; min-width:140px; max-width:360px; }
+.qa-panel-head > .qa-panel-head-actions > .qa-btn { flex:0 0 auto; }
+/* 极窄内容区：面板头标题与操作分行、操作行内允许换行，不出现横向滚动 */
+.qa-content[data-qa-w="xs"] .qa-panel-head > .qa-panel-head-actions { flex-wrap:wrap; }
 /* 遗留内联表单统一成 DS 控件：label 直挂的 input/select/textarea 自动套原生样式 */
 .qa-form > label { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
 .qa-form > label > input:not(.qa-input):not([type="checkbox"]):not([type="radio"]),
