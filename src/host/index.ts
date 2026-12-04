@@ -348,7 +348,7 @@ function deriveDefectFromRun(
   const steps =
     run.kind === 'scenario'
       ? run.steps.map((step) => `N${step.index + 1} ${step.name} → ${step.status}${step.error ? `：${step.error}` : ''}`)
-      : [`1. ${run.request.method} ${run.request.url}`, `2. 响应状态 ${run.response?.status ?? '无'}，耗时 ${run.response?.ms ?? 0}ms`, run.error ? `3. 错误：${run.error}` : '3. 断言未通过']
+      : [`${run.request.method} ${run.request.url}`, `响应状态 ${run.response?.status ?? '无'}，耗时 ${run.response?.ms ?? 0}ms`, run.error ? `错误：${run.error}` : '断言未通过']
   return { title, expected, actual, steps }
 }
 
@@ -5067,7 +5067,7 @@ export function apply(ctx: {
           ...(item.description ? [`- 描述：${item.description}`] : []),
           ...(item.expected ? [`- 预期：${item.expected}`] : []),
           ...(item.actual ? [`- 实际：${item.actual}`] : []),
-          ...(item.steps.length > 0 ? ['- 复现步骤：', ...item.steps.map((step, index) => `  ${index + 1}. ${step}`)] : []),
+          ...(item.steps.length > 0 ? ['- 复现步骤：', ...item.steps.map((step, index) => `  ${index + 1}. ${step.replace(/^\s*\d+[.、)]\s+/, '')}`)] : []),
           '',
         ]),
       ]

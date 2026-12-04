@@ -14,6 +14,7 @@ import { createIconHelpers } from './icons.js'
 import { type AiSessionTask, aiTaskPrompt, DEFAULT_IMPORT_PROMPT, createPromptBuilders } from './prompts.js'
 import { STATUS_LABEL, RUN_STATUS_CLASS, statusMeta, runStatusLabel, isRunActive, RUN_STATUS_FILTERS, SOURCE_LABEL, CATEGORY_LABEL, KIND_LABEL, resolveErrorAction, DEFAULT_SETTINGS, moduleHostKey, normalizeSettings, submenuKey, submenuVisible, MODULES, type WorkbenchPageDef, type WorkbenchInitialView, type WorkbenchGroupDef, type WorkbenchModuleDef, type WorkspaceSettingsData } from './workbench-config.js'
 import { createDefectModule } from './modules/defect.js'
+import { stripStepNumber } from './step-text.js'
 import { createDbModule, type DbConnectionItem } from './modules/db.js'
 import { createScenarioModule, emptyStepDraft, stepDraftPayload, WAIT_MAX_MS, type StepDraft, type ScenarioStepRecord, type ScenarioRecord, type ScenarioRunStep, type ScenarioRunRecord, type ScenarioResultData } from './modules/scenario.js'
 import { createPerfModule, type PerfResultData } from './modules/perf.js'
@@ -1386,7 +1387,7 @@ window.__ModuleLoader__.load({
                 h('dd', { className: 'qa-mono qa-break' }, defect.actual || '—'),
               ),
               (defect.steps ?? []).length > 0
-                ? h('ol', { className: 'qa-defect-steps' }, (defect.steps ?? []).map((step, index) => h('li', { key: index }, step)))
+                ? h('ol', { className: 'qa-defect-steps' }, (defect.steps ?? []).map((step, index) => h('li', { key: index }, stripStepNumber(step))))
                 : null,
               h('div', { className: 'qa-defect-meta' }, `关联运行 ${defect.runId ?? run.id} · 更新于 ${nowText(defect.updatedAt)}`),
             )

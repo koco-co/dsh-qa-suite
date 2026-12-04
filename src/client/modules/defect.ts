@@ -3,6 +3,7 @@
  */
 import type React from 'react'
 import type { ClientKit } from '../kit.js'
+import { stripStepNumber } from '../step-text.js'
 
 export type DefectStatus = 'open' | 'in_progress' | 'resolved' | 'closed'
 
@@ -533,7 +534,7 @@ export function createDefectModule(kit: ClientKit) {
         defect.actual ? h('dd', null, defect.actual) : null,
         defect.steps.length > 0 ? h('dt', null, '步骤') : null,
         defect.steps.length > 0
-          ? h('dd', null, h('ol', { className: 'qa-defect-steps' }, defect.steps.map((step, index) => h('li', { key: index }, step))))
+          ? h('dd', null, h('ol', { className: 'qa-defect-steps' }, defect.steps.map((step, index) => h('li', { key: index }, stripStepNumber(step)))))
           : null,
       ),
       h('div', { className: 'qa-defect-meta' }, `${defect.assignee ? `指派给 ${defect.assignee} · ` : ''}创建于 ${nowText(defect.createdAt)} · 更新于 ${nowText(defect.updatedAt)}`),

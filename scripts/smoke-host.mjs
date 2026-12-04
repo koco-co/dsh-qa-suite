@@ -1719,6 +1719,17 @@ const ledger = await api('/qa/api/defects/export')
 expect(ledger.status === 200 && ledger.body.count >= 1, '缺陷台账导出失败')
 expect(ledger.body.content.includes('| BUG-001 |'), '缺陷台账缺少 BUG-001 行')
 expect(ledger.body.content.includes('## 明细'), '缺陷台账缺少明细段')
+const legacyNumberedDefect = await api('/qa/api/defects', {
+  method: 'POST',
+  body: JSON.stringify({ title: '台账步骤编号冒烟', severity: 'minor', steps: ['1. 打开接口详情', '2. 点击执行'] }),
+})
+expect(legacyNumberedDefect.status === 201, `带编号步骤缺陷创建失败：${JSON.stringify(legacyNumberedDefect.body)}`)
+const ledgerRenumbered = await api('/qa/api/defects/export')
+expect(
+  ledgerRenumbered.body.content.includes('1. 打开接口详情') &&
+    !ledgerRenumbered.body.content.includes('1. 1. 打开接口详情'),
+  `缺陷台账步骤编号重复：${ledgerRenumbered.body.content.slice(0, 400)}`,
+)
 console.log(`- v1.6: 缺陷台账导出=${ledger.body.count} 条`)
 
 // v1.7：APP 设备登记 + 脚本资产
