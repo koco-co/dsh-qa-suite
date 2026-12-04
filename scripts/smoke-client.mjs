@@ -341,6 +341,8 @@ for (const expected of [
   // 宽表格增强：统一外框 + 逐表显式折叠标注（data-qa-no-fold / data-optional-cols）契约。
   'qa-table-frame',
   'qa-table-cols-toggle',
+  // 列偏好持久化：切换按钮的状态写入 localStorage，同一张表再次打开沿用。
+  'table-cols-all',
   'data-qa-no-fold',
   'data-optional-cols',
   'data-qa-optional',

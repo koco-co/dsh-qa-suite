@@ -40,6 +40,36 @@ export const TABLE_OPTIONAL_HEADERS = ['更新时间', '最近更新', '更新�
 export const TABLE_COMPACT_HEADERS = ['状态', '优先级', '严重级', '结果', '结论']
 export const TABLE_HEURISTIC_MIN_COLUMNS = 6
 export const TABLE_FOLD_MAX_WIDTH = 640
+/** 列表「显示全部列」的偏好按表头签名持久化，同一张表再次打开时沿用上次选择。 */
+const COLUMN_PREF_PREFIX = 'dsh-qa-suite:table-cols-all:'
+
+function columnsSignature(headers: string[]): string {
+  let hash = 5381
+  for (const header of headers) {
+    for (let index = 0; index < header.length; index += 1) hash = ((hash << 5) + hash + header.charCodeAt(index)) | 0
+  }
+  return Math.abs(hash).toString(36)
+}
+
+function readColumnPref(key: string): boolean | null {
+  if (!key) return null
+  try {
+    const raw = window.localStorage.getItem(COLUMN_PREF_PREFIX + key)
+    return raw === null ? null : raw === '1'
+  } catch {
+    return null
+  }
+}
+
+function writeColumnPref(key: string, value: boolean): void {
+  if (!key) return
+  try {
+    window.localStorage.setItem(COLUMN_PREF_PREFIX + key, value ? '1' : '0')
+  } catch {
+    // 存储不可用（隐私模式等）时退化为仅当前会话生效。
+  }
+}
+
 export const normalizeColumnName = (text: string): string =>
   text.replace(/\s+/g, '').replace(/[＊*]$/, '')
 
@@ -68,6 +98,8 @@ export function createTableFrame(
     const [showAll, setShowAll] = React.useState(false)
     const [actionsColumn, setActionsColumn] = React.useState(false)
     const columnsKey = columnsKeyOf(props.columns)
+    const prefKeyRef = React.useRef('')
+    const prefTouchedRef = React.useRef(false)
 
     React.useEffect(() => {
       const node = frameRef.current
@@ -141,6 +173,11 @@ export function createTableFrame(
           if (head && head.getAttribute('data-qa-optional') !== '1') head.setAttribute('data-qa-optional', 'auto')
           for (const row of bodyRows) (row.children[index] as HTMLElement | undefined)?.setAttribute('data-qa-optional', 'auto')
         }
+        prefKeyRef.current = columnsSignature(heads.map((th) => normalizeColumnName(th.textContent || '')))
+        if (!prefTouchedRef.current) {
+          const stored = readColumnPref(prefKeyRef.current)
+          if (stored !== null) setShowAll(stored)
+        }
         setFoldable(true)
       }
 
@@ -167,7 +204,14 @@ export function createTableFrame(
           {
             type: 'button',
             className: 'qa-table-cols-toggle',
-            onClick: () => setShowAll((prev: boolean) => !prev),
+            onClick: () => {
+              prefTouchedRef.current = true
+              setShowAll((prev: boolean) => {
+                const next = !prev
+                writeColumnPref(prefKeyRef.current, next)
+                return next
+              })
+            },
             'aria-pressed': showAll,
           },
           showAll ? '精简低优先级列' : '显示全部列',
