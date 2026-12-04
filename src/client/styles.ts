@@ -561,6 +561,8 @@ export const CSS_TEXT = `
 .qa-tree-card { width:100%; box-sizing:border-box; border:.5px solid var(--dsw-alias-border-l2,#dedede); border-radius:14px; background:var(--dsw-alias-bg-layer-2,#fff); overflow:hidden; }
 .qa-topnav { flex-wrap:nowrap !important; overflow-x:auto; scrollbar-width:none; max-width:100%; }
 .qa-topnav::-webkit-scrollbar { display:none; }
+.qa-workbench-top-left { container-type:inline-size; container-name:qa-top; }
+@container qa-top (max-width: 820px) { .qa-topnav-item:not(.qa-topnav-item-active) .qa-topnav-label { display:none; } }
 .qa-topnav-item { white-space:nowrap; flex:0 0 auto; padding:0 10px !important; font-size:13.5px !important; }
 .qa-tree-parent { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 14px; border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); }
 .qa-tree-parent:last-child { border-bottom:0; }
