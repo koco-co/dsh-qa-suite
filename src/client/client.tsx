@@ -3456,6 +3456,8 @@ window.__ModuleLoader__.load({
           const width = node.clientWidth
           const tier = width < 640 ? 'xs' : width < 900 ? 'md' : 'lg'
           if (node.dataset.qaW !== tier) node.dataset.qaW = tier
+          // 供弹层（弹窗/抽屉）按内容区实测宽度取宽：窄内容区下弹层不会明显宽于所在内容，避免整块遮挡。
+          node.style.setProperty('--qa-content-w', `${width}px`)
         }
         apply()
         if (typeof ResizeObserver === 'undefined') return
@@ -3742,12 +3744,18 @@ window.__ModuleLoader__.load({
                   const text = aiTaskPrompt(task)
                   const targetWorkspaceId = workspaceSnapshot.activeId || undefined
                   if (typeof uiWorkspace?.startSession === 'function') {
-                    uiWorkspace.startSession(targetWorkspaceId, {
-                      agentPreset: 'test-mode',
-                      prompt: text,
-                      whenDraftExists: 'replace',
-                    })
-                    return 'test-mode-draft'
+                    try {
+                      // DSH 的 startSession 会在目标工作区创建并打开带预设的会话，同时预填草稿。
+                      // 若宿主版本不支持该预设或创建失败，则回退到显式 create，避免落到标准模式。
+                      await Promise.resolve(uiWorkspace.startSession(targetWorkspaceId, {
+                        agentPreset: 'test-mode',
+                        prompt: text,
+                        whenDraftExists: 'replace',
+                      }))
+                      return 'test-mode-draft'
+                    } catch (error) {
+                      console.warn('[dsh-qa-suite] startSession failed, fallback to explicit create:', error)
+                    }
                   }
                   const sessionId = await sessions.create({
                     agentPreset: 'test-mode',
