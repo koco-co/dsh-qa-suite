@@ -1963,6 +1963,7 @@ export function apply(ctx: {
           'POST /qa/api/runs/:id/cancel',
           'GET|POST /qa/api/fixtures',
           'PATCH /qa/api/fixtures/:id',
+          'DELETE /qa/api/fixtures/:id',
           'GET|POST /qa/api/suites',
           'PATCH /qa/api/suites/:id',
           'POST /qa/api/suites/:id/run',
@@ -4752,6 +4753,18 @@ export function apply(ctx: {
       const item: Fixture = { ...current, ...input.data, steps, updatedAt: nowIso() }
       await fixtures.put(id, item)
       send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'DELETE' && /^\/qa\/api\/fixtures\/[^/]+$/.test(path)) {
+      const id = decodeURIComponent(path.slice('/qa/api/fixtures/'.length))
+      if (!(await fixtures.get(id))) throw new HttpError(404, `测试夹具不存在：${id}`)
+      const referencing = (await collect(scenarios)).filter((scenario) => scenario.fixtureId === id)
+      if (referencing.length > 0) {
+        throw new HttpError(409, `测试夹具正被节点流引用：${referencing.map((scenario) => scenario.id).join('、')}，请先解除引用后再删除`)
+      }
+      await fixtures.delete?.(id)
+      send(res, 200, { ok: true, id })
       return
     }
 

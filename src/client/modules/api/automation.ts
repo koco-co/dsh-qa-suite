@@ -119,6 +119,16 @@ export function createAutomationSection(kit: ClientKit) {
         next[target] = tmp
         return next
       })
+    const removeFixture = async (item: FixtureItem): Promise<void> => {
+      const confirmed = await qaConfirm(`确定删除测试夹具「${item.name}」吗？删除后不可恢复。`, { title: '删除测试夹具' })
+      if (!confirmed) return
+      try {
+        await call(`/qa/api/fixtures/${item.id}`, { method: 'DELETE' })
+        await list.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    }
     const submit = async (event: React.FormEvent): Promise<void> => {
       event.preventDefault()
       for (let index = 0; index < steps.length; index += 1) {
@@ -169,7 +179,10 @@ export function createAutomationSection(kit: ClientKit) {
                   h('td', { className: 'qa-hint' }, `${(item.steps ?? []).length} 步`),
                   h('td', { className: 'qa-hint', style: { whiteSpace: 'pre-wrap' } }, item.before || '—'),
                   h('td', { className: 'qa-hint', style: { whiteSpace: 'pre-wrap' } }, item.after || '—'),
-                  h('td', null, h('button', { className: 'qa-btn qa-btn-sm', onClick: () => openEdit(item) }, '编辑')),
+                  h('td', null, h('div', { className: 'qa-row', style: { gap: 6 } },
+                    h('button', { className: 'qa-btn qa-btn-sm', onClick: () => openEdit(item) }, '编辑'),
+                    h('button', { className: 'qa-btn qa-btn-sm qa-btn-danger', onClick: () => { void removeFixture(item) } }, '删除'),
+                  )),
                 ),
               ),
             ),
@@ -232,9 +245,10 @@ export function createAutomationSection(kit: ClientKit) {
                                       value: step.interfaceId,
                                       onChange: (event: React.ChangeEvent<HTMLSelectElement>) => updateStep(index, { interfaceId: event.target.value }),
                                       'aria-label': `夹具第 ${index + 1} 步接口`,
+                                      searchable: true,
                                     },
                                     h('option', { value: '' }, apiItems.length > 0 ? '选择接口…' : '还没有接口'),
-                                    apiItems.map((api) => h('option', { key: api.id, value: api.id }, `${api.method} ${api.path}`)),
+                                    apiItems.map((api) => h('option', { key: api.id, value: api.id }, `${api.id} · ${api.method} ${api.path}`)),
                                   ),
                                 ),
                                 h(

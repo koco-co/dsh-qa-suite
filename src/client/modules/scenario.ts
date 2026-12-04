@@ -1139,9 +1139,10 @@ export function createScenarioModule(kit: ClientKit) {
                                             value: step.interfaceId,
                                             onChange: (event: React.ChangeEvent<HTMLSelectElement>) => updateStep(index, { interfaceId: event.target.value }),
                                             'aria-label': `第 ${index + 1} 步接口`,
+                                            searchable: true,
                                           },
                                           h('option', { value: '' }, apiItems.length > 0 ? '选择接口…' : '还没有接口'),
-                                          apiItems.map((api) => h('option', { key: api.id, value: api.id }, `${api.method} ${api.path}`)),
+                                          apiItems.map((api) => h('option', { key: api.id, value: api.id }, `${api.id} · ${api.method} ${api.path}`)),
                                         ),
                                       ),
                                       h(

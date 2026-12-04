@@ -518,6 +518,9 @@ export const CSS_TEXT = `
   display:flex; flex-direction:column; gap:2px; box-sizing:border-box;
 }
 .qa-select-menu-up { top:auto; bottom:calc(100% + 6px); }
+.qa-select-search { position:sticky; top:0; z-index:1; padding:2px 2px 6px; background:inherit; }
+.qa-select-search-input { width:100%; height:32px; box-sizing:border-box; font-size:13px; }
+.qa-select-empty { padding:10px 8px; font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); text-align:center; }
 .qa-select-option {
   width:100%; border:0; border-radius:10px; padding:8px 10px; background:transparent;
   color:var(--dsw-alias-label-primary,#161616); font:inherit; font-size:13px; line-height:1.4;

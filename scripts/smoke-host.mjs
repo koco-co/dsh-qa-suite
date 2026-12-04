@@ -1136,6 +1136,20 @@ const fixtureMissing = await api('/qa/api/scenarios', {
 })
 expect(fixtureMissing.status === 422, `不存在的夹具应 422：${JSON.stringify(fixtureMissing.body)}`)
 
+// v1.17：夹具删除（被节点流引用时保护，未引用可删除）
+const fixtureUnused = await api('/qa/api/fixtures', { method: 'POST', body: JSON.stringify({ name: '待删除夹具' }) })
+const fixtureBlocked = await api(`/qa/api/fixtures/${fixture.body.item.id}`, { method: 'DELETE' })
+expect(
+  fixtureBlocked.status === 409 && String(fixtureBlocked.body.error).includes('正被节点流引用'),
+  `被引用的夹具应 409：${JSON.stringify(fixtureBlocked.body)}`,
+)
+const fixtureDeleted = await api(`/qa/api/fixtures/${fixtureUnused.body.item.id}`, { method: 'DELETE' })
+expect(fixtureDeleted.status === 200, `删除夹具失败：${JSON.stringify(fixtureDeleted.body)}`)
+const fixtureDeletedAgain = await api(`/qa/api/fixtures/${fixtureUnused.body.item.id}`, { method: 'DELETE' })
+expect(fixtureDeletedAgain.status === 404, `重复删除夹具应 404：${JSON.stringify(fixtureDeletedAgain.body)}`)
+const fixtureListAfterDelete = await api('/qa/api/fixtures')
+expect(fixtureListAfterDelete.body.total === 1, '删除后夹具数量错误')
+
 const clarification = await api('/qa/api/clarifications', {
   method: 'POST',
   body: JSON.stringify({ moduleId: 'MOD-001', title: '密码错误次数上限？', detail: '需求未说明锁定策略' }),

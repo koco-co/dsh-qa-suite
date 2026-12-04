@@ -522,12 +522,15 @@ window.__ModuleLoader__.load({
       id?: string
       'aria-label'?: string
       title?: string
+      /** 选项较多时在弹层顶部提供搜索框；默认超过 8 项自动开启。 */
+      searchable?: boolean
       onChange?: (event: React.ChangeEvent<HTMLSelectElement>) => void
       children?: React.ReactNode
     }): JSX.Element {
       const options = extractSelectOptions(props.children)
       const [open, setOpen] = useState(false)
       const [openUp, setOpenUp] = useState(false)
+      const [query, setQuery] = useState('')
       const wrapRef = React.useRef<HTMLDivElement | null>(null)
       const currentValue = props.value !== undefined ? String(props.value) : props.defaultValue !== undefined ? String(props.defaultValue) : ''
       const selected = options.find((opt) => opt.value === currentValue) ?? options[0] ?? null
@@ -554,8 +557,14 @@ window.__ModuleLoader__.load({
           const rect = wrapRef.current.getBoundingClientRect()
           setOpenUp(window.innerHeight - rect.bottom < 220 && rect.top > 220)
         }
+        if (!open) setQuery('')
         setOpen((prev) => !prev)
       }
+
+      const showSearch = props.searchable ?? options.length > 8
+      const keyword = query.trim().toLowerCase()
+      const visibleOptions =
+        showSearch && keyword ? options.filter((opt) => (opt.label + ' ' + opt.value).toLowerCase().includes(keyword)) : options
 
       const pick = (opt: QaSelectOptionItem): void => {
         if (opt.disabled) return
@@ -595,7 +604,22 @@ window.__ModuleLoader__.load({
           ? h(
               'div',
               { className: `qa-select-menu${openUp ? ' qa-select-menu-up' : ''}`, role: 'listbox' },
-              options.map((opt, idx) => {
+              showSearch
+                ? h(
+                    'div',
+                    { className: 'qa-select-search' },
+                    h('input', {
+                      className: 'qa-input qa-select-search-input',
+                      value: query,
+                      placeholder: '搜索选项…',
+                      'aria-label': '搜索选项',
+                      onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
+                    }),
+                  )
+                : null,
+              visibleOptions.length === 0
+                ? h('div', { className: 'qa-select-empty' }, '没有匹配的选项')
+                : visibleOptions.map((opt, idx) => {
                 const isSelected = opt.value === currentValue
                 return h(
                   'button',
