@@ -686,6 +686,36 @@ const funcCasePass = await api(`/qa/api/cases/${funcCase.body.item.id}`, {
   body: JSON.stringify({ review: 'passed' }),
 })
 expect(funcCasePass.body.item.review === 'passed', '用例评审状态更新失败')
+const funcCaseLink = await api(`/qa/api/cases/${funcCase.body.item.id}`, {
+  method: 'PATCH',
+  body: JSON.stringify({
+    testPointId: tp.body.item.id,
+    title: '错误密码 5 次后锁定（已补充测试点）',
+    steps: ['输入错误密码', '断言锁定提示', '检查账号解锁时间'],
+  }),
+})
+expect(funcCaseLink.status === 200 && funcCaseLink.body.item.testPointId === tp.body.item.id, `用例关联测试点失败：${JSON.stringify(funcCaseLink.body)}`)
+expect(funcCaseLink.body.item.steps.length === 3 && funcCaseLink.body.item.title.includes('已补充测试点'), '用例编辑内容未落库')
+const funcCaseUnlink = await api(`/qa/api/cases/${funcCase.body.item.id}`, {
+  method: 'PATCH',
+  body: JSON.stringify({ testPointId: null }),
+})
+expect(funcCaseUnlink.body.item.testPointId === null, `用例解除关联测试点失败：${JSON.stringify(funcCaseUnlink.body)}`)
+const funcCaseLinkAgain = await api(`/qa/api/cases/${funcCase.body.item.id}`, {
+  method: 'PATCH',
+  body: JSON.stringify({ testPointId: tp.body.item.id }),
+})
+expect(funcCaseLinkAgain.body.item.testPointId === tp.body.item.id, '用例重新关联测试点失败')
+const tempCase = await api('/qa/api/cases', {
+  method: 'POST',
+  body: JSON.stringify({ title: '待删除的功能用例', priority: 'P3' }),
+})
+const tempCaseDel = await api(`/qa/api/cases/${tempCase.body.item.id}`, { method: 'DELETE' })
+expect(tempCaseDel.status === 200 && tempCaseDel.body.ok === true, `用例删除失败：${JSON.stringify(tempCaseDel.body)}`)
+const tempCaseDelAgain = await api(`/qa/api/cases/${tempCase.body.item.id}`, { method: 'DELETE' })
+expect(tempCaseDelAgain.status === 404, `重复删除用例应返回 404，实际 ${tempCaseDelAgain.status}`)
+const caseListAfterDelete = await api('/qa/api/cases')
+expect(caseListAfterDelete.body.items.every((item) => item.id !== tempCase.body.item.id), '已删除用例仍在列表中')
 const fmList = await api('/qa/api/function-modules')
 const fmItem = fmList.body.items.find((item) => item.id === 'MOD-001')
 expect(fmItem && fmItem.ruleCount === 1 && fmItem.caseCount === 1, `功能模块计数错误：${JSON.stringify(fmItem)}`)

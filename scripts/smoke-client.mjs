@@ -353,6 +353,11 @@ for (const expected of ['新建节点流', '还没有节点流，新建一个从
   assert(clientBundleText.includes(expected), `api-cases node flow page is missing ${JSON.stringify(expected)}`)
 }
 
+// 功能测试「测试用例」页：用例详情 / 编辑 / 删除与测试点关联入口同样不在默认激活页内。
+for (const expected of ['关联测试点（可选）', '删除测试用例', '关联测试点']) {
+  assert(clientBundleText.includes(expected), `functional cases page is missing ${JSON.stringify(expected)}`)
+}
+
 // 节点流执行结果的单步明细（执行结果里点击某一步）同样不在默认激活子页内，
 // 断言构建产物带「请求详情 / 响应详情」标签、HTTP 报文面板与历史记录未采集时的提示文案。
 for (const expected of [

@@ -1076,6 +1076,8 @@ export const defectPatch = z.object({
 
 export const testCasePatch = z.object({
   title: z.string().trim().min(1).max(200).optional(),
+  /** 关联测试点（TP-###）；传 null 表示解除关联。 */
+  testPointId: z.string().regex(/^TP-\d{3,}$/).nullable().optional(),
   kind: CASE_KIND.optional(),
   priority: CASE_PRIORITY.optional(),
   steps: z.array(z.string().max(500)).max(100).optional(),

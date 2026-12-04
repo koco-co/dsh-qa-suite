@@ -21,6 +21,8 @@ export function createModulesSection(kit: ClientKit) {
     Empty,
     Field,
     StatCard,
+    Drawer,
+    qaConfirm,
   } = kit
 
   const REVIEW_LABEL: Record<string, string> = { pending: '待评审', passed: '评审通过', rejected: '评审不通过' }
@@ -326,6 +328,18 @@ export function createModulesSection(kit: ClientKit) {
     const [stepsText, setStepsText] = useState('')
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [testPointId, setTestPointId] = useState('')
+    const [detailId, setDetailId] = useState<string | null>(null)
+    const [editId, setEditId] = useState<string | null>(null)
+    const [editTitle, setEditTitle] = useState('')
+    const [editPriority, setEditPriority] = useState('P2')
+    const [editModuleId, setEditModuleId] = useState('')
+    const [editTestPointId, setEditTestPointId] = useState('')
+    const [editSteps, setEditSteps] = useState('')
+    const [editError, setEditError] = useState<string | null>(null)
+    const [editBusy, setEditBusy] = useState(false)
+    const testpointsQuery = useLoad<{ items: Array<{ id: string; title: string }> }>(() => call('/qa/api/testpoints'), [])
+    const tpList = testpointsQuery.data?.items ?? []
     const modules = modulesQuery.data?.items ?? []
     const items = list.data?.items ?? []
     const moduleName = (id: string | null): string => {
@@ -358,10 +372,80 @@ export function createModulesSection(kit: ClientKit) {
       setError(null)
       try {
         const steps = stepsText.split('\n').map((line) => line.trim()).filter(Boolean)
-        await call('/qa/api/cases', { method: 'POST', body: JSON.stringify({ title: title.trim(), moduleId: moduleId || null, priority, steps }) })
+        await call('/qa/api/cases', { method: 'POST', body: JSON.stringify({ title: title.trim(), moduleId: moduleId || null, priority, steps, testPointId: testPointId || null }) })
         setFormOpen(false)
         setTitle('')
         setStepsText('')
+        setTestPointId('')
+        list.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setBusy(false)
+      }
+    }
+    const testPointLabel = (id: string | null | undefined): string => {
+      if (!id) return '未关联'
+      const found = tpList.find((tp) => tp.id === id)
+      return found ? `${found.id} · ${found.title}` : id
+    }
+    const detail = detailId ? items.find((item) => item.id === detailId) ?? null : null
+    const openEdit = (item: CaseItem): void => {
+      setDetailId(null)
+      setEditId(item.id)
+      setEditTitle(item.title)
+      setEditPriority(item.priority)
+      setEditModuleId(item.moduleId ?? '')
+      setEditTestPointId(item.testPointId ?? '')
+      setEditSteps(item.steps.join('\n'))
+      setEditError(null)
+    }
+    const saveEdit = async (event: React.FormEvent): Promise<void> => {
+      event.preventDefault()
+      if (!editTitle.trim()) {
+        setEditError('请填写标题')
+        return
+      }
+      const id = editId
+      if (!id) return
+      setEditBusy(true)
+      setEditError(null)
+      try {
+        await call(`/qa/api/cases/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            title: editTitle.trim(),
+            priority: editPriority,
+            steps: editSteps
+              .split('\n')
+              .map((line) => line.trim())
+              .filter(Boolean),
+            moduleId: editModuleId === '' ? null : editModuleId,
+            testPointId: editTestPointId === '' ? null : editTestPointId,
+          }),
+        })
+        setEditId(null)
+        list.reload()
+        testpointsQuery.reload()
+      } catch (err) {
+        setEditError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setEditBusy(false)
+      }
+    }
+    const removeCase = async (item: CaseItem): Promise<void> => {
+      const confirmed = await qaConfirm(`确定删除用例「${item.title}」吗？删除后不可恢复。`, {
+        title: '删除测试用例',
+        confirmLabel: '确定删除',
+        danger: true,
+      })
+      if (!confirmed) return
+      setBusy(true)
+      setError(null)
+      try {
+        await call(`/qa/api/cases/${encodeURIComponent(item.id)}`, { method: 'DELETE' })
+        if (detailId === item.id) setDetailId(null)
+        if (editId === item.id) setEditId(null)
         list.reload()
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
@@ -451,7 +535,7 @@ export function createModulesSection(kit: ClientKit) {
                       'tr',
                       { key: item.id },
                       h('td', { className: 'qa-mono' }, item.id),
-                      h('td', { className: 'qa-col-title qa-ellipsis', title: item.title }, item.title),
+                      h('td', { className: 'qa-col-title qa-ellipsis', title: item.title }, item.title, item.testPointId ? h('div', { className: 'qa-hint', title: testPointLabel(item.testPointId) }, `关联 ${item.testPointId}`) : null),
                       h('td', { className: 'qa-hint qa-nowrap' }, moduleName(item.moduleId)),
                       h('td', { className: 'qa-mono qa-nowrap' }, item.priority),
                       h('td', { className: 'qa-nowrap' }, h(Badge, { status: item.status })),
@@ -460,6 +544,9 @@ export function createModulesSection(kit: ClientKit) {
                       h(
                         'td',
                         { className: 'qa-table-actions' },
+                        h('button', { className: 'qa-btn', onClick: () => setDetailId(item.id) }, '查看'),
+                        h('button', { className: 'qa-btn', onClick: () => openEdit(item) }, '编辑'),
+                        h('button', { className: 'qa-btn qa-btn-danger', disabled: busy, onClick: () => { void removeCase(item) } }, '删除'),
                         item.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => { void patch(item.id, { status: 'confirmed' }) } }, '确认') : h('span', { className: 'qa-hint' }, '已确认'),
                         h('button', { className: 'qa-btn', disabled: item.review === 'passed', title: item.review === 'passed' ? '该用例已评审通过' : undefined, onClick: () => { void patch(item.id, { review: 'passed' }) } }, '评审通过'),
                         h('button', { className: 'qa-btn', disabled: item.review === 'rejected', title: item.review === 'rejected' ? '该用例已评审不通过' : undefined, onClick: () => { void patch(item.id, { review: 'rejected' }) } }, '评审不通过'),
@@ -493,6 +580,7 @@ export function createModulesSection(kit: ClientKit) {
                   h(QaSelect, { value: priority, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setPriority(event.target.value) }, PRIORITY_OPTIONS.map((value) => h('option', { key: value, value }, value))),
                 ),
               ),
+              h(Field, { label: '关联测试点（可选）' }, h(QaSelect, { value: testPointId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setTestPointId(event.target.value) }, h('option', { value: '' }, '未关联'), tpList.map((tp) => h('option', { key: tp.id, value: tp.id }, tp.id + ' · ' + tp.title)))),
               h(Field, { label: '步骤（每行一步）' }, h('textarea', { value: stepsText, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setStepsText(event.target.value), placeholder: '打开登录页\n输入错误密码\n点击登录\n断言提示“用户名或密码错误”' })),
               h(
                 'div',
@@ -503,6 +591,65 @@ export function createModulesSection(kit: ClientKit) {
             )
           : null,
       ),
+      detail
+        ? h(
+            Drawer,
+            { title: detail.title, subtitle: detail.id + ' · ' + detail.priority, wide: true, onClose: () => setDetailId(null) },
+            h('div', { className: 'qa-row', style: { gap: 8 } }, h(Badge, { status: detail.status }), h(ReviewBadge, { review: detail.review })),
+            h(
+              'dl',
+              { className: 'qa-defect-fields' },
+              h('dt', null, '功能模块'),
+              h('dd', null, moduleName(detail.moduleId)),
+              h('dt', null, '关联测试点'),
+              h('dd', null, testPointLabel(detail.testPointId)),
+              h('dt', null, '步骤'),
+              h('dd', null, detail.steps.length > 0 ? h('ol', { className: 'qa-defect-steps' }, detail.steps.map((step, index) => h('li', { key: index }, step))) : h('span', { className: 'qa-hint' }, '暂无步骤')),
+            ),
+            h(
+              'div',
+              { className: 'qa-form-actions' },
+              h('button', { className: 'qa-btn', onClick: () => openEdit(detail) }, '编辑'),
+              h('button', { className: 'qa-btn qa-btn-danger', disabled: busy, onClick: () => { void removeCase(detail) } }, '删除'),
+              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setDetailId(null) }, '关闭'),
+            ),
+          )
+        : null,
+      editId
+        ? h(
+            Drawer,
+            { title: '编辑用例 ' + editId, subtitle: '保存后立即写入用例记录，可补充步骤与关联测试点', wide: true, onClose: () => setEditId(null) },
+            h(
+              'form',
+              { className: 'qa-form', onSubmit: saveEdit },
+              h(Field, { label: '标题' }, h('input', { value: editTitle, maxLength: 200, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setEditTitle(event.target.value) })),
+              editError ? h('div', { className: 'qa-field-err' }, editError) : null,
+              h(
+                'div',
+                { className: 'qa-row' },
+                h(
+                  Field,
+                  { label: '优先级' },
+                  h(QaSelect, { value: editPriority, 'aria-label': '编辑用例优先级', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEditPriority(event.target.value) }, PRIORITY_OPTIONS.map((value) => h('option', { key: value, value }, value))),
+                ),
+                h(
+                  Field,
+                  { label: '功能模块' },
+                  h(QaSelect, { value: editModuleId, 'aria-label': '编辑所属模块', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEditModuleId(event.target.value) }, h('option', { value: '' }, '未指定模块'), modules.map((mod: any) => h('option', { key: mod.id, value: mod.id }, mod.id + ' ' + mod.name))),
+                ),
+              ),
+              h(Field, { label: '关联测试点' }, h(QaSelect, { value: editTestPointId, 'aria-label': '编辑关联测试点', onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEditTestPointId(event.target.value) }, h('option', { value: '' }, '未关联'), tpList.map((tp) => h('option', { key: tp.id, value: tp.id }, tp.id + ' · ' + tp.title)))),
+              h(Field, { label: '步骤（每行一步）' }, h('textarea', { value: editSteps, rows: 6, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setEditSteps(event.target.value) })),
+              h(
+                'div',
+                { className: 'qa-form-actions' },
+                h('button', { type: 'button', className: 'qa-btn qa-btn-danger', disabled: editBusy, onClick: () => { const current = items.find((item) => item.id === editId); if (current) void removeCase(current) } }, '删除用例'),
+                h('button', { type: 'button', className: 'qa-btn', onClick: () => setEditId(null) }, '取消'),
+                h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: editBusy }, editBusy ? '保存中…' : '保存修改'),
+              ),
+            ),
+          )
+        : null,
     )
   }
 

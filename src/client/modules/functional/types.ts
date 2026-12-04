@@ -108,6 +108,7 @@ export interface CaseItem {
   status: string
   steps: string[]
   moduleId: string | null
+  testPointId?: string | null
   interfaceId?: string | null
   scenarioId?: string | null
   review: string

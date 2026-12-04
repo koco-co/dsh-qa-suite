@@ -1977,7 +1977,7 @@ export function apply(ctx: {
           'GET|POST /qa/api/testpoints',
           'PATCH /qa/api/testpoints/:id',
           'GET|POST /qa/api/cases',
-          'PATCH /qa/api/cases/:id',
+          'PATCH|DELETE /qa/api/cases/:id',
           'GET|POST /qa/api/function-modules',
           'PATCH /qa/api/function-modules/:id',
           'GET|POST /qa/api/business-rules',
@@ -2756,6 +2756,15 @@ export function apply(ctx: {
       const item: TestCase = { ...existing, ...input.data, updatedAt: nowIso() }
       await cases.put(id, item)
       send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'DELETE' && idMatch('/qa/api/cases')) {
+      const id = idMatch('/qa/api/cases') as string
+      const existing = await cases.get(id)
+      if (!existing) throw new HttpError(404, `用例不存在：${id}`)
+      await cases.delete?.(id)
+      send(res, 200, { ok: true, id })
       return
     }
 
