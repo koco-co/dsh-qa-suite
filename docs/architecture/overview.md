@@ -71,9 +71,9 @@ DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
 
 ### 2.4 工作区隔离的请求契约
 - `/qa/api/*` 的每次读写都必须携带 `x-qa-workspace`（可附 URL 编码的 `x-qa-workspace-name`）；host 用 `createScopedDomain` 按该标识过滤与落库，缺失时才回退默认工作区 `PROJ-001`。
-- 页面请求由 `call()` 统一附加当前工作区头。host 内部为套件、计划、压测、场景执行发起 fetch 时，必须显式传入资产自身的 `projectId`（例如 `suite.projectId`、`plan.projectId`），不能依赖请求上下文；运行记录的 `nextEntityId` 与 `projectId` 也必须使用同一工作区。
+- 页面请求由 `call()` 统一附加当前工作区头。host 内部为套件、计划、压测、场景执行发起 fetch 时，必须显式传入资产自身的 `projectId`（例如 `suite.projectId`、`plan.projectId`），不能依赖请求上下文；运行记录写入时 `projectId` 必须使用资产业务工作区，但 `nextEntityId` 始终使用 `PROJ-001` 的全局计数器分配，不能按工作区从 0 计数（见 ADR-0059）。
 - AI 会话中的 `qa_*` 工具以 `exec.agent.session.header` 为准：优先用显式 `workspaceId`，其次用 `cwd` 经 `workspaceRegistry.resolveByPath` 反查；解析结果经 `AsyncLocalStorage` 绑定到本次工具调用并转发为请求头。无法解析时回退默认工作区，保持旧会话行为可预测。
-- 该契约由 ADR-0058 固化；新增内部 fetch 或工具时须同步检查，避免数据静默写入默认工作区。
+- 该契约由 ADR-0058 固化；实体编号的全局唯一性由 ADR-0059 固化。新增内部 fetch、工具或实体类型时须同步检查，避免数据静默写入默认工作区或产生跨工作区主键冲突。
 
 ## 3. 安全边界
 
