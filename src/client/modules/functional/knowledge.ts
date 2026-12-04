@@ -271,7 +271,7 @@ export function createKnowledgeSection(kit: ClientKit) {
       ),
       h(
         'div',
-        { style: { display: 'grid', gridTemplateColumns: '260px minmax(0, 1fr)', gap: 16, alignItems: 'start' } },
+        { className: 'qa-analysis-layout' },
         h(
           'div',
           { className: 'qa-panel' },
@@ -523,7 +523,7 @@ export function createKnowledgeSection(kit: ClientKit) {
         h(
           'div',
           { className: 'qa-row', style: { alignItems: 'flex-end', paddingBottom: 10 } },
-          h(Field, { label: '补充说明（可选）' }, h('input', { value: hint, placeholder: '例如重点关注订单与支付链路', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setHint(event.target.value), style: { width: 320 } })),
+          h(Field, { label: '补充说明（可选）' }, h('input', { value: hint, placeholder: '例如重点关注订单与支付链路', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setHint(event.target.value), style: { width: '100%', maxWidth: 320, minWidth: 0 } })),
           h('button', { className: 'qa-btn qa-btn-primary', disabled: busy, onClick: () => { void analyze() } }, busy ? '分析中…' : '分析变更影响'),
         ),
         analysis

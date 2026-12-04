@@ -2509,7 +2509,7 @@ window.__ModuleLoader__.load({
           ),
           h(
             'div',
-            { style: { padding: '18px 20px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 } },
+            { style: { padding: '18px 20px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: 14 } },
             props.sections.map((section, idx) =>
               h(
                 'div',

@@ -40,7 +40,6 @@ export const TABLE_OPTIONAL_HEADERS = ['更新时间', '最近更新', '更新�
 export const TABLE_COMPACT_HEADERS = ['状态', '优先级', '严重级', '结果', '结论']
 export const TABLE_HEURISTIC_MIN_COLUMNS = 6
 export const TABLE_FOLD_MAX_WIDTH = 640
-
 export const normalizeColumnName = (text: string): string =>
   text.replace(/\s+/g, '').replace(/[＊*]$/, '')
 
@@ -185,7 +184,11 @@ export function createTableFrame(
           { className: 'qa-table-scroll' },
           h(
             'table',
-            { className: props.className && props.className.includes('qa-table') ? props.className : `qa-table ${props.className ?? ''}`.trim() },
+            {
+              className: props.className && props.className.includes('qa-table') ? props.className : `qa-table ${props.className ?? ''}`.trim(),
+              // 外框自己已包裹滚动容器，避免 h 工厂二次包框造成嵌套。
+              'data-no-scroll-wrap': true,
+            },
             widths.some(Boolean)
               ? h('colgroup', null, widths.map((width, index) => h('col', { key: index, style: width ? { width } : undefined })))
               : null,

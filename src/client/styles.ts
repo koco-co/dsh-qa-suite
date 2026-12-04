@@ -298,7 +298,7 @@ export const CSS_TEXT = `
 .qa-deps-flow { display:flex; flex-direction:column; gap:12px; padding:14px 16px; }
 .qa-deps-flow-group { border:1px solid var(--dsw-alias-border-l1,#eef0f3); border-radius:9px; overflow:hidden; }
 .qa-deps-flow-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:9px 12px; background:var(--dsw-alias-card-fill,#fbfcfe); border-bottom:1px solid var(--dsw-alias-border-l1,#eef0f3); }
-.qa-deps-flow-name { font-size:12px; font-weight:600; }
+.qa-deps-flow-name { min-width:0; font-size:12px; font-weight:600; overflow-wrap:anywhere; }
 .qa-deps-flow-count { margin-left:auto; font-size:11px; color:var(--dsw-alias-label-tertiary,#8a94a6); }
 .qa-deps-flow-rows { display:flex; flex-direction:column; }
 .qa-deps-flow-row { display:grid; grid-template-columns:minmax(110px,1fr) 20px minmax(0,1.6fr) auto minmax(90px,1fr); align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--dsw-alias-border-l1,#f5f7fa); font-size:11px; }
@@ -1108,6 +1108,15 @@ export const CSS_TEXT = `
 .qa-filter-bar-compact .qa-filter-bar-body { display:none; width:100%; flex-wrap:wrap; gap:8px; align-items:center; }
 .qa-filter-bar-compact.qa-filter-bar-open .qa-filter-bar-body { display:flex; }
 .qa-filter-bar-compact .qa-filter-bar-body .qa-select { flex:1 1 150px; max-width:none; }
+
+/* 超窄内容区兜底：长路径/长标识不撑破容器，输入框允许收缩。 */
+.qa-content .qa-hint { min-width:0; overflow-wrap:anywhere; }
+.qa-content .qa-field { min-width:0; }
+.qa-content .qa-input { min-width:0; }
+
+/* 业务分析页两栏：左侧模块清单 260px，右侧内容自适应；窄内容区下改为单列。 */
+.qa-analysis-layout { display:grid; grid-template-columns:260px minmax(0,1fr); gap:16px; align-items:start; }
+.qa-content[data-qa-w="xs"] .qa-analysis-layout { grid-template-columns:1fr; }
 
 /* 弹层宽度：以内容区实测宽度（--qa-content-w）为基准，并按内容档位收敛内部网格。
    窄内容区下弹层贴近内容区宽度，避免整块遮挡视线；宽内容区维持紧凑弹层，不抢占阅读上下文。 */

@@ -761,7 +761,7 @@ export function createDependencySection(kit: ClientKit) {
         ),
         h(
           'div',
-          { style: { padding: '16px 18px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, alignItems: 'end' } },
+          { style: { padding: '16px 18px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(190px, 100%), 1fr))', gap: 12, alignItems: 'end' } },
           h(
             Field,
             { label: '源接口' },
