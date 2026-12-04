@@ -2777,12 +2777,14 @@ export function apply(ctx: {
           const fillParams = duplicate.params.length === 0 && item.params.length > 0
           const fillResponseFields = duplicate.responseFields.length === 0 && item.responseFields.length > 0
           const fillBody = duplicate.body.trim() === '' && (item.body ?? '').trim() !== ''
-          if (fillParams || fillResponseFields || fillBody) {
+          const fillHeaders = Object.keys(duplicate.headers).length === 0 && Object.keys(item.headers ?? {}).length > 0
+          if (fillParams || fillResponseFields || fillBody || fillHeaders) {
             const next: Interface = {
               ...duplicate,
               params: fillParams ? item.params : duplicate.params,
               responseFields: fillResponseFields ? item.responseFields : duplicate.responseFields,
               body: fillBody ? (item.body as string) : duplicate.body,
+              headers: fillHeaders ? (item.headers as Record<string, string>) : duplicate.headers,
               updatedAt: nowIso(),
             }
             await interfaces.put(next.id, next)
@@ -2802,7 +2804,7 @@ export function apply(ctx: {
           path: item.path,
           module: item.module,
           summary: item.summary,
-          headers: {},
+          headers: item.headers ?? {},
           body: item.body ?? '',
           assertions: [],
           extracts: [],

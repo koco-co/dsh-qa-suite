@@ -393,6 +393,23 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
                 module: { type: 'string' },
                 summary: { type: 'string' },
                 headers: { type: 'object', additionalProperties: { type: 'string' } },
+                body: { type: 'string', description: '请求体原文（JSON 或文本，支持 {{变量}} 替换）' },
+                params: {
+                  type: 'array',
+                  description: '请求参数（含位置、类型与必填标记）',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      name: { type: 'string' },
+                      in: { type: 'string', enum: ['path', 'query', 'header', 'body'] },
+                      type: { type: 'string', enum: ['string', 'number', 'integer', 'boolean', 'object', 'array'] },
+                      required: { type: 'boolean' },
+                    },
+                    required: ['name', 'in'],
+                    additionalProperties: false,
+                  },
+                },
+                responseFields: { type: 'array', items: { type: 'string' }, description: '响应字段名，例如 token、items[].id' },
               },
               required: ['name', 'method', 'path'],
               additionalProperties: false,
@@ -421,11 +438,53 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
               module: readOptionalString(item.module),
               summary: readOptionalString(item.summary),
               headers: asRecord(item.headers),
+              body: typeof item.body === 'string' ? item.body : undefined,
+              params: Array.isArray(item.params) ? item.params : undefined,
+              responseFields: Array.isArray(item.responseFields) ? item.responseFields : undefined,
             }),
           })
           created.push(body.item)
         }
         return { ok: true, count: created.length, items: created }
+      },
+    },
+    {
+      name: 'qa_import_interfaces',
+      description:
+        '直接解析 OpenAPI 3 或 Postman Collection 文档并登记为接口草稿（保留请求参数必填与类型、响应字段、鉴权请求头占位与请求体示例）；已存在的接口只补空字段。文件路径与文档内容二选一。',
+      parameters: {
+        type: 'object',
+        properties: {
+          filePath: { type: 'string', description: '文档绝对路径（推荐传入工作区中已落盘的文档路径）' },
+          content: { type: 'string', description: '文档原文（JSON/YAML）；与 filePath 二选一' },
+        },
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            ok: { type: 'boolean' },
+            imported: { type: 'number' },
+            enriched: { type: 'number' },
+            skippedExisting: { type: 'number' },
+            items: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          },
+          required: ['ok', 'imported'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const filePath = readOptionalString(args.filePath)
+        const content = typeof args.content === 'string' && args.content.trim() ? args.content : undefined
+        if (!filePath && !content) throw new Error('参数 filePath 与 content 至少提供一个')
+        const body = await request('/qa/api/interfaces/import', {
+          method: 'POST',
+          body: JSON.stringify(filePath ? { filePath } : { content }),
+        })
+        return { ok: true, ...body }
       },
     },
     {
@@ -1138,6 +1197,7 @@ export const QA_TOOL_NAMES = [
   'qa_set_status',
   'qa_list_interfaces',
   'qa_create_interfaces',
+  'qa_import_interfaces',
   'qa_run_interface',
   'qa_generate_cases_for_interface',
   'qa_generate_cases_for_scenario',

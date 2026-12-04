@@ -293,7 +293,7 @@ const notFound = await api('/qa/api/docs/NOPE')
 expect(notFound.status === 404, '未知文档应 404')
 
 // qa.* tools：工具注册 + 经 HTTP 调回 /qa/api 的闭环
-expect(registeredTools.size === 34, `应有 34 个 qa.* 工具，实际 ${registeredTools.size}`)
+expect(registeredTools.size === 35, `应有 35 个 qa.* 工具，实际 ${registeredTools.size}`)
 // preset-agent：只注入测试模式提示词；6 个测试技能改由 skill-filesystem 在 preset 作用域加载
 const presetMod = await import('../dist/host/preset-agent.js')
 const promptSections = []
@@ -1266,6 +1266,11 @@ const postmanCollection = {
           request: {
             method: 'POST',
             url: { raw: 'http://127.0.0.1:4173/api/third-party/login' },
+            header: [
+              { key: 'Content-Type', value: 'application/json' },
+              { key: 'Authorization', value: 'Bearer super-secret-token' },
+              { key: 'X-Request-Id', value: 'req-1' },
+            ],
             body: { mode: 'raw', raw: JSON.stringify({ username: 'demo', password: 'demo123' }) },
           },
         },
@@ -1289,7 +1294,10 @@ expect(
     postmanImport.body.items[0].method === 'POST' &&
     postmanImport.body.items[0].params.some((param) => param.name === 'username' && param.in === 'body') &&
     postmanImport.body.items[1].path === '/api/reports/{report_id}' &&
-    postmanImport.body.items[1].params.some((param) => param.name === 'report_id' && param.in === 'path'),
+    postmanImport.body.items[1].params.some((param) => param.name === 'report_id' && param.in === 'path') &&
+    postmanImport.body.items[0].headers.Authorization === 'Bearer {{QA_TOKEN}}' &&
+    postmanImport.body.items[0].headers['Content-Type'] === 'application/json' &&
+    !JSON.stringify(postmanImport.body).includes('super-secret-token'),
   `Postman 导入失败：${JSON.stringify(postmanImport.body)}`,
 )
 const postmanAgain = await api('/qa/api/interfaces/import', {
@@ -1297,6 +1305,65 @@ const postmanAgain = await api('/qa/api/interfaces/import', {
   body: JSON.stringify({ content: JSON.stringify(postmanCollection) }),
 })
 expect(postmanAgain.body.imported === 0 && postmanAgain.body.skippedExisting === 2, `Postman 重复导入应跳过：${JSON.stringify(postmanAgain.body)}`)
+
+// v1.17.0：导入保真度（参数必填/类型、顶层数组响应展开、鉴权头占位、qa_import_interfaces 工具）
+const fidelitySpec = {
+  openapi: '3.0.3',
+  info: { title: '保真度验证', version: '1.0.0' },
+  components: { securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer' } } },
+  security: [{ bearerAuth: [] }],
+  paths: {
+    '/api/fidelity-orders': {
+      post: {
+        summary: '创建订单',
+        parameters: [
+          { name: 'X-Trace-Id', in: 'header', required: true, schema: { type: 'string' } },
+          { name: 'page', in: 'query', schema: { type: 'integer' } },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['productId'],
+                properties: { productId: { type: 'integer' }, note: { type: 'string' } },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'ok',
+            content: {
+              'application/json': {
+                schema: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, amount: { type: 'number' } } } },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+}
+const fidelityImport = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: JSON.stringify(fidelitySpec) }) })
+const fidelityApi = fidelityImport.body.items && fidelityImport.body.items[0]
+expect(
+  fidelityImport.status === 200 && fidelityImport.body.imported === 1 && fidelityApi && fidelityApi.headers.Authorization === 'Bearer {{QA_TOKEN}}',
+  '导入落库未保留鉴权头：' + JSON.stringify(fidelityImport.body),
+)
+const traceParam = (fidelityApi.params || []).find((item) => item.name === 'X-Trace-Id')
+expect(traceParam && traceParam.in === 'header' && traceParam.required === true && traceParam.type === 'string', 'header 参数必填/类型未解析：' + JSON.stringify(fidelityApi.params))
+const pageParam = (fidelityApi.params || []).find((item) => item.name === 'page')
+expect(pageParam && pageParam.in === 'query' && pageParam.required === false && pageParam.type === 'integer', 'query 参数类型未解析：' + JSON.stringify(fidelityApi.params))
+const productParam = (fidelityApi.params || []).find((item) => item.name === 'productId')
+expect(productParam && productParam.required === true && productParam.type === 'integer', '请求体必填/类型未解析：' + JSON.stringify(fidelityApi.params))
+expect(fidelityApi.responseFields.includes('id') && fidelityApi.responseFields.includes('amount'), '顶层数组响应字段未展开：' + JSON.stringify(fidelityApi.responseFields))
+const toolImport = await registeredTools.get('qa_import_interfaces').execute(
+  { content: JSON.stringify({ openapi: '3.0.0', info: { title: 'tool', version: '1' }, paths: { '/api/tool-imported': { get: { summary: '工具导入' } } } }) },
+  undefined,
+)
+expect(toolImport.ok === true && toolImport.imported === 1 && toolImport.items[0].path === '/api/tool-imported', 'qa_import_interfaces 工具导入失败：' + JSON.stringify(toolImport))
 
 const presetPatch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 const preset = presetRoster.find((item) => item.id === 'test-mode')
@@ -1313,7 +1380,7 @@ expect(
 const health2 = await api('/qa/api/health')
 expect(
   health2.body.version === '1.17.0' &&
-    health2.body.tools.count === 34 &&
+    health2.body.tools.count === 35 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts === 1 &&
     health2.body.storage.tables.runs >= 2 &&

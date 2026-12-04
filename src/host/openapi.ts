@@ -2,8 +2,9 @@
  * OpenAPI 3 导入（M2 起，M4 扩展依赖图谱字段）。
  *
  * 解析 paths/methods 为接口草稿，并从 operation 中提取：
- * - `params`：path/query/header 参数与 application/json 请求体字段（含一层嵌套）；
- * - `responseFields`：2xx 响应 JSON Schema 的字段名（含一层嵌套与数组元素字段）。
+ * - `params`：path/query/header 参数（含必填标记与基础类型）与 application/json 请求体字段（含一层嵌套）；
+ * - `responseFields`：2xx 响应 JSON Schema 的字段名（含一层嵌套与数组元素字段，顶层数组会展开元素字段）；
+ * - `headers`：由 securitySchemes 推导的鉴权请求头，值统一为 {{QA_TOKEN}} / {{QA_API_KEY}} 等占位符。
  *
  * 仅处理文档内 `$ref`（#/components/...），不做远程引用；用于「依赖图谱」的
  * 参数流向推断，不参与执行。解析失败时由调用方返回 422。
@@ -16,7 +17,7 @@ export type ParamIn = 'path' | 'query' | 'header' | 'body'
 export interface ImportedParam {
   name: string
   in: ParamIn
-  /** 请求体字段的 JSON Schema 类型与必填标记（path/query/header 不填）。 */
+  /** 参数的 JSON Schema 类型与必填标记（path/query/header 从 parameter 定义读取）。 */
   type?: 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array'
   required?: boolean
 }
@@ -31,6 +32,8 @@ export interface ImportedInterface {
   responseFields: string[]
   /** 由请求体 schema 的 example/default/enum/type 推导出的 JSON 示例；无请求体时为空。 */
   body?: string
+  /** 鉴权请求头（securitySchemes 推导），值使用 {{QA_TOKEN}} 等占位符，不含真实凭据。 */
+  headers?: Record<string, string>
 }
 
 export interface ImportResult {
@@ -74,6 +77,17 @@ const SENSITIVE_KEYS = new Set([
 ])
 
 const isSensitiveKey = (key: string): boolean => SENSITIVE_KEYS.has(key.toLowerCase().replace(/[-_\s]/g, ''))
+
+/** 从 JSON Schema 读取基础类型；未知类型返回 undefined，避免把任意值写进接口定义。 */
+function schemaTypeOf(schema: Record<string, unknown>): ImportedParam['type'] {
+  const rawType = text(schema.type)
+  if (rawType === 'string' || rawType === 'number' || rawType === 'integer' || rawType === 'boolean' || rawType === 'array') {
+    return rawType
+  }
+  if (rawType === 'object' || schema.properties !== undefined) return 'object'
+  if (schema.items !== undefined) return 'array'
+  return undefined
+}
 
 /** 递归脱敏示例对象：敏感键保留结构、值置空，数组逐项处理。 */
 function sanitizeSample(value: unknown): unknown {
@@ -170,15 +184,7 @@ function collectBodyParams(
     if (out.length >= MAX_FIELDS) return
     if (out.some((param) => param.name === `${prefix}${name}`)) continue
     const child = mergeSchema(doc, rawChild)
-    const rawType = text(child.type)
-    const type =
-      rawType === 'string' || rawType === 'number' || rawType === 'integer' || rawType === 'boolean' || rawType === 'array'
-        ? rawType
-        : rawType === 'object' || child.properties !== undefined
-          ? 'object'
-          : child.items !== undefined
-            ? 'array'
-            : undefined
+    const type = schemaTypeOf(child)
     out.push({ name: `${prefix}${name}`, in: 'body', type, required: required.includes(name) })
     if (depth + 1 >= MAX_DEPTH) continue
     if (child.type === 'array' || child.items !== undefined) {
@@ -249,23 +255,36 @@ function bodyExampleOf(doc: Record<string, unknown>, op: Record<string, unknown>
   }
 }
 
-/** 请求参数：parameters（path/query/header）+ 路径占位符 + JSON 请求体字段。 */
-function collectParams(doc: Record<string, unknown>, op: Record<string, unknown>, path: string): ImportedParam[] {
+/** 请求参数：parameters（path/query/header，含必填与类型）+ 路径占位符 + 鉴权参数 + JSON 请求体字段。 */
+function collectParams(
+  doc: Record<string, unknown>,
+  op: Record<string, unknown>,
+  path: string,
+  authParams: ImportedParam[] = [],
+): ImportedParam[] {
   const params: ImportedParam[] = []
   const seen = new Set<string>()
-  const push = (name: string, where: ParamIn): void => {
+  const push = (name: string, where: ParamIn, extra: Partial<Pick<ImportedParam, 'type' | 'required'>> = {}): void => {
     const key = `${where}:${name}`
     if (!name || seen.has(key) || params.length >= MAX_FIELDS) return
     seen.add(key)
-    params.push({ name, in: where })
+    const param: ImportedParam = { name, in: where }
+    if (extra.type !== undefined) param.type = extra.type
+    if (extra.required !== undefined) param.required = extra.required
+    params.push(param)
   }
   for (const rawParam of asArray(op.parameters)) {
     const param = asRecord(resolveRef(doc, rawParam))
     const where = text(param.in)
     if (where !== 'path' && where !== 'query' && where !== 'header') continue
-    push(text(param.name), where)
+    const schema = asRecord(resolveRef(doc, param.schema))
+    push(text(param.name), where, {
+      required: param.required === true || where === 'path',
+      type: schemaTypeOf(schema),
+    })
   }
-  for (const match of path.matchAll(/\{([^}]+)\}/g)) push(match[1], 'path')
+  for (const match of path.matchAll(/\{([^}]+)\}/g)) push(match[1], 'path', { required: true })
+  for (const param of authParams) push(param.name, param.in, { required: param.required, type: param.type })
   const json = jsonContentOf(doc, op)
   if (json !== undefined) {
     const bodyParams: ImportedParam[] = []
@@ -279,6 +298,47 @@ function collectParams(doc: Record<string, unknown>, op: Record<string, unknown>
     }
   }
   return params
+}
+
+/**
+ * 由 security / securitySchemes 推导鉴权入口：
+ * - http bearer / oauth2 / openIdConnect → Authorization: Bearer {{QA_TOKEN}}；
+ * - http basic → Authorization: Basic {{QA_BASIC_AUTH}}；
+ * - apiKey（header）→ 对应请求头 {{QA_API_KEY}}；（query）→ 必填 query 参数占位。
+ * 只取第一条鉴权要求，避免把多方案混写成多个请求头。
+ */
+function securityAuth(
+  doc: Record<string, unknown>,
+  op: Record<string, unknown>,
+): { headers: Record<string, string>; params: ImportedParam[] } {
+  const requirements = Array.isArray(op.security) ? op.security : Array.isArray(doc.security) ? doc.security : []
+  const schemes = asRecord(asRecord(doc.components).securitySchemes)
+  for (const rawRequirement of requirements) {
+    const requirement = asRecord(rawRequirement)
+    const names = Object.keys(requirement)
+    if (names.length === 0) continue
+    const headers: Record<string, string> = {}
+    const params: ImportedParam[] = []
+    for (const name of names) {
+      const scheme = asRecord(resolveRef(doc, schemes[name]))
+      const type = text(scheme.type)
+      if (type === 'http') {
+        const httpScheme = text(scheme.scheme).toLowerCase()
+        if (httpScheme === 'bearer') headers.Authorization = 'Bearer {{QA_TOKEN}}'
+        else if (httpScheme === 'basic') headers.Authorization = 'Basic {{QA_BASIC_AUTH}}'
+      } else if (type === 'apiKey') {
+        const where = text(scheme.in)
+        const keyName = text(scheme.name)
+        if (!keyName) continue
+        if (where === 'header') headers[keyName] = '{{QA_API_KEY}}'
+        else if (where === 'query') params.push({ name: keyName, in: 'query', required: true, type: 'string' })
+      } else if (type === 'oauth2' || type === 'openIdConnect') {
+        headers.Authorization = 'Bearer {{QA_TOKEN}}'
+      }
+    }
+    return { headers, params }
+  }
+  return { headers: {}, params: [] }
 }
 
 /** 响应字段：优先 2xx，其次 default。 */
@@ -295,8 +355,11 @@ function collectResponseFields(doc: Record<string, unknown>, op: Record<string, 
     const json =
       content['application/json'] ?? content['application/*+json'] ?? content['*/*'] ?? Object.values(content)[0]
     if (json === undefined) continue
+    const schema = mergeSchema(doc, asRecord(json).schema)
+    // 顶层数组响应（如列表接口）展开元素字段，避免 responseFields 为空。
+    const fieldSchema = schema.type === 'array' || schema.items !== undefined ? schema.items : asRecord(json).schema
     const out: string[] = []
-    collectFields(doc, asRecord(json).schema, '', out)
+    collectFields(doc, fieldSchema, '', out)
     if (out.length > 0) return out.slice(0, MAX_FIELDS)
   }
   return []
@@ -331,15 +394,17 @@ export function parseOpenApi(content: string): ImportResult {
       if (interfaces.length >= 500) throw new Error('接口数量超过 500 上限，请拆分文档')
       const tags = Array.isArray(op.tags) ? op.tags : []
       const summary = text(op.summary) || text(op.description)
+      const auth = securityAuth(doc, op)
       interfaces.push({
         name: summary.slice(0, 120) || text(op.operationId) || `${method.toUpperCase()} ${path}`,
         method: method.toUpperCase() as ImportedInterface['method'],
         path,
         module: text(tags[0]).slice(0, 80) || '默认',
         summary: summary.slice(0, 2000),
-        params: collectParams(doc, op, path),
+        params: collectParams(doc, op, path, auth.params),
         responseFields: collectResponseFields(doc, op),
         body: bodyExampleOf(doc, op),
+        headers: auth.headers,
       })
     }
     if (Object.keys(item).filter((key) => !METHODS.includes(key as (typeof METHODS)[number])).length > 0) {

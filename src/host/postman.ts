@@ -3,7 +3,8 @@
  *
  * 仅解析请求定义（method/path/headers/body 字段），不读取 tests/pre-request 脚本；
  * 输出与 OpenAPI 导入相同的 ImportResult 形状，复用接口导入落库逻辑。
- * 数组元素/响应字段无法从 Collection 推断，params 只含 body JSON 字段与路径占位。
+ * 数组元素/响应字段无法从 Collection 推断，params 只含 body JSON 字段与路径占位；
+ * 请求头保留非敏感项，Authorization / API Key / Cookie 等敏感值替换为 {{QA_TOKEN}} 等占位符。
  */
 
 import type { ImportResult, ImportedInterface, ImportedParam } from './openapi.js'
@@ -51,6 +52,33 @@ const bodyParams = (body: Record<string, unknown>): ImportedParam[] => {
   }
 }
 
+/** 敏感请求头：值不得入库，统一替换为执行时可替换的变量占位符。 */
+const SENSITIVE_HEADER_KEYS = new Set(['authorization', 'proxy-authorization', 'cookie', 'token', 'x-auth-token', 'x-api-key', 'api-key', 'apikey'])
+
+const headerPlaceholder = (key: string, value: string): string => {
+  const lower = key.toLowerCase()
+  if (lower === 'authorization' || lower === 'proxy-authorization') {
+    return /^basic\b/i.test(value) ? 'Basic {{QA_BASIC_AUTH}}' : 'Bearer {{QA_TOKEN}}'
+  }
+  if (lower === 'cookie') return '{{QA_COOKIE}}'
+  if (lower.includes('api-key') || lower === 'apikey') return '{{QA_API_KEY}}'
+  return '{{QA_TOKEN}}'
+}
+
+/** 保留请求头：跳过停用项，敏感值替换占位符，普通值原样保留（截断超长值）。 */
+const headersOf = (request: Record<string, unknown>): Record<string, string> => {
+  const headers: Record<string, string> = {}
+  for (const rawHeader of Array.isArray(request.header) ? request.header : []) {
+    const header = asRecord(rawHeader)
+    if (header.disabled === true) continue
+    const key = typeof header.key === 'string' ? header.key.trim() : ''
+    if (!key) continue
+    const value = typeof header.value === 'string' ? header.value : ''
+    headers[key] = SENSITIVE_HEADER_KEYS.has(key.toLowerCase()) ? headerPlaceholder(key, value) : value.slice(0, 2000)
+  }
+  return headers
+}
+
 const requestUrl = (request: Record<string, unknown>): string => {
   const url = request.url
   if (typeof url === 'string') return url
@@ -87,6 +115,7 @@ const collectItems = (
       summary: summary.slice(0, 2000),
       params,
       responseFields: [],
+      headers: headersOf(request),
     })
   }
 }
