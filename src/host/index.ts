@@ -3054,7 +3054,10 @@ export function apply(ctx: {
             item.contentType !== undefined &&
             item.contentType !== 'application/json'
           const fillFormData = duplicate.formData.length === 0 && (item.formData ?? []).length > 0
-          if (fillParams || fillResponseFields || fillBody || fillHeaders || fillDocSource || fillResponseExamples || fillContentType || fillFormData) {
+          const incomingErrorCodes = item.errorCodes ?? []
+          const syncErrorCodes =
+            incomingErrorCodes.length > 0 && JSON.stringify(duplicate.errorCodes ?? []) !== JSON.stringify(incomingErrorCodes)
+          if (fillParams || fillResponseFields || fillBody || fillHeaders || fillDocSource || fillResponseExamples || fillContentType || fillFormData || syncErrorCodes) {
             const next: Interface = {
               ...duplicate,
               params: fillParams ? item.params : duplicate.params,
@@ -3067,6 +3070,7 @@ export function apply(ctx: {
                 : duplicate.responseExamples,
               contentType: fillContentType ? (item.contentType as string) : duplicate.contentType,
               formData: fillFormData ? (item.formData as Interface['formData']) : duplicate.formData,
+              errorCodes: syncErrorCodes ? incomingErrorCodes : duplicate.errorCodes,
               updatedAt: nowIso(),
             }
             await interfaces.put(next.id, next)
@@ -3106,6 +3110,19 @@ export function apply(ctx: {
         await interfaces.put(id, api)
         created.push(api)
       }
+      // 导入后清理指向已不存在接口的依赖映射，避免删除/重建接口后留下悬空引用。
+      let cleanedMappings = 0
+      const mappingTable = tableOf<DependencyMappingRecord>('dependencymaps')
+      for (const mapping of await collect(mappingTable)) {
+        const [source, target] = await Promise.all([
+          interfaces.get(mapping.sourceInterfaceId),
+          interfaces.get(mapping.targetInterfaceId),
+        ])
+        if (!source || !target) {
+          await mappingTable.delete?.(mapping.id)
+          cleanedMappings += 1
+        }
+      }
       send(res, 200, {
         ok: true,
         title: parsed.title,
@@ -3114,6 +3131,7 @@ export function apply(ctx: {
         enriched,
         skippedExisting: parsed.interfaces.length - created.length,
         skipped: parsed.skipped,
+        cleanedMappings,
         items: created,
       })
       return
@@ -5421,15 +5439,20 @@ export function apply(ctx: {
       const assignee = url.searchParams.get('assignee')?.trim() ?? ''
       const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 50) || 50, 1), 100)
       const all = await collect(defects)
-      const items = all
+      const filtered = all
         .filter((item) => !status || item.status === status)
         .filter((item) => !assignee || item.assignee === assignee)
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        .slice(0, limit)
+      const items = filtered.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit)
+      const byStatus: Record<Defect['status'], number> = { open: 0, in_progress: 0, resolved: 0, closed: 0 }
+      for (const item of filtered) byStatus[item.status] += 1
       send(res, 200, {
         ok: true,
         items,
-        counts: { total: all.length, open: all.filter((item) => item.status !== 'closed').length },
+        counts: {
+          total: filtered.length,
+          open: filtered.filter((item) => item.status !== 'closed').length,
+          byStatus,
+        },
       })
       return
     }

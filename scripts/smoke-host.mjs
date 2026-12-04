@@ -2418,6 +2418,27 @@ const scopedPlanRunId = scopedPlanRun.body.results[0].runId
 const scopedPlanStoredRun = await api(`/qa/api/runs/${scopedPlanRunId}`, { headers: wsAHeaders })
 expect(scopedPlanStoredRun.status === 200 && scopedPlanStoredRun.body.item.projectId === 'ws-a', `Web 计划运行记录未写入套件工作区：${JSON.stringify(scopedPlanStoredRun.body)}`)
 
+// 重复导入应同步已有接口的 errorCodes，并清理悬空依赖映射。
+const errorCodeSpec = (code) => JSON.stringify({
+  openapi: '3.0.0',
+  info: { title: '错误码同步', version: '1' },
+  paths: {
+    '/__smoke/error-sync': {
+      get: {
+        summary: '错误码同步',
+        responses: { '401': { description: '未授权', content: { 'application/json': { example: { code } } } } },
+      },
+    },
+  },
+})
+const errorSyncFirst = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: errorCodeSpec('SYNC_401') }) })
+const errorSyncId = errorSyncFirst.body.items?.[0]?.id
+expect(errorSyncFirst.status === 200 && errorSyncFirst.body.imported === 1, `错误码接口首次导入失败：${JSON.stringify(errorSyncFirst.body)}`)
+const errorSyncAgain = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: errorCodeSpec('SYNC_429') }) })
+expect(errorSyncAgain.status === 200 && errorSyncAgain.body.enriched === 1, `错误码接口重复导入未更新：${JSON.stringify(errorSyncAgain.body)}`)
+const errorSyncStored = await api(`/qa/api/interfaces/${errorSyncId}`)
+expect(errorSyncStored.body.item?.errorCodes?.[0]?.code === 'SYNC_429', `重复导入未同步错误码：${JSON.stringify(errorSyncStored.body.item)}`)
+
 // 接口错误码契约与删除：errorCodes 可写入/回读，删除后详情 404。
 const deletable = await api('/qa/api/interfaces', {
   method: 'POST',
