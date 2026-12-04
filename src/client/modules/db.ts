@@ -1317,6 +1317,96 @@ export function createDbModule(kit: ClientKit) {
     ms: number
   }
 
+  /* ---------------- SQL 查询：Ctrl+空格 补全（v1.19） ---------------- */
+
+  /** 补全候选：SQL 关键字或当前所选连接的数据表名。 */
+  interface SqlCompletionCandidate {
+    label: string
+    insert: string
+    kind: 'keyword' | 'table'
+  }
+
+  /** 补全弹层位置：贴近 textarea 下方；空间不足时翻到上方。 */
+  interface SqlCompletionPosition {
+    top?: number
+    bottom?: number
+    left: number
+    width: number
+    maxHeight: number
+  }
+
+  interface SqlCompletionState {
+    candidates: SqlCompletionCandidate[]
+    matches: SqlCompletionCandidate[]
+    index: number
+    /** 当前光标处「词」的替换范围（start/end 为 textarea 字符下标）。 */
+    start: number
+    end: number
+    query: string
+    position: SqlCompletionPosition
+    /** 表名仍在加载时保持弹层打开，避免首次 Ctrl+空格 只看到空结果。 */
+    loadingTables: boolean
+  }
+
+  /** 高频 SQL 关键字候选；多词关键字（LEFT JOIN / GROUP BY 等）按完整短语补全。 */
+  const SQL_COMPLETION_KEYWORDS: readonly string[] = [
+    'SELECT',
+    'FROM',
+    'WHERE',
+    'JOIN',
+    'LEFT JOIN',
+    'RIGHT JOIN',
+    'INNER JOIN',
+    'FULL JOIN',
+    'CROSS JOIN',
+    'ON',
+    'GROUP BY',
+    'ORDER BY',
+    'HAVING',
+    'LIMIT',
+    'OFFSET',
+    'AS',
+    'AND',
+    'OR',
+    'NOT',
+    'NULL',
+    'IS',
+    'IN',
+    'LIKE',
+    'BETWEEN',
+    'EXISTS',
+    'DISTINCT',
+    'ASC',
+    'DESC',
+    'COUNT',
+    'SUM',
+    'AVG',
+    'MIN',
+    'MAX',
+    'COALESCE',
+    'CAST',
+    'CASE',
+    'WHEN',
+    'THEN',
+    'ELSE',
+    'END',
+    'UNION',
+    'UNION ALL',
+    'WITH',
+    'EXPLAIN',
+    'PRAGMA',
+    'VALUES',
+    'RETURNING',
+    'OVER',
+    'PARTITION BY',
+    'ROW_NUMBER',
+    'TRUE',
+    'FALSE',
+  ]
+
+  /** 光标处「词」的字符集（SQL 标识符与关键字均按此计算前缀）。 */
+  const SQL_WORD_CHAR_RE = /[A-Za-z0-9_$]/
+
   function DbQueryPage(): JSX.Element {
     const connections = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
     const snippets = useLoad<SqlSnippetListData>(() => call('/qa/api/sqlsnippets'), [])
@@ -1339,6 +1429,278 @@ export function createDbModule(kit: ClientKit) {
     const activeConn = items.find((i) => i.id === selectedId) ?? null
     const columns = result && result.rows.length > 0 ? Object.keys(result.rows[0]) : []
     const lineCount = Math.max(6, sql.split('\n').length)
+    const textareaRef = React.useRef<HTMLTextAreaElement | null>(null)
+    const completionListRef = React.useRef<HTMLDivElement | null>(null)
+    const tableCacheRef = React.useRef<{ connectionId: string; rows: DbTableRow[] } | null>(null)
+    const tableRequestRef = React.useRef<{ connectionId: string; promise: Promise<void> } | null>(null)
+    const [selectionRange, setSelectionRange] = useState<{ start: number; end: number }>({ start: 0, end: 0 })
+    const [completion, setCompletion] = useState<SqlCompletionState | null>(null)
+    const selectionStart = Math.min(selectionRange.start, sql.length)
+    const selectionEnd = Math.min(Math.max(selectionRange.end, selectionStart), sql.length)
+    const selectedFragment = selectionEnd > selectionStart ? sql.slice(selectionStart, selectionEnd) : ''
+    const selectedCharCount = selectedFragment.trim().length
+
+    function isMacPlatform(): boolean {
+      if (typeof navigator === 'undefined') return false
+      return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '')
+    }
+
+    function sqlWordRangeAt(value: string, caret: number): { start: number; end: number } {
+      const safeCaret = Math.max(0, Math.min(caret, value.length))
+      let start = safeCaret
+      let end = safeCaret
+      while (start > 0 && SQL_WORD_CHAR_RE.test(value[start - 1] as string)) start -= 1
+      while (end < value.length && SQL_WORD_CHAR_RE.test(value[end] as string)) end += 1
+      return { start, end }
+    }
+
+    /** 表名按需加引号：PostgreSQL/SQLite 用双引号，MySQL 用反引号，并转义引号本身。 */
+    function sqlIdentifierText(identifier: string, kind: DbConnectionItem['kind']): string {
+      if (/^[A-Za-z_][A-Za-z0-9_$]*$/.test(identifier)) return identifier
+      const quote = kind === 'mysql' ? '`' : '"'
+      return `${quote}${identifier.split(quote).join(quote + quote)}${quote}`
+    }
+
+    function sqlTableInsertText(row: DbTableRow): string {
+      const kind = activeConn?.kind
+      const parts = kind === 'postgresql' && row.schema && row.schema !== 'public' ? [row.schema, row.name] : [row.name]
+      return parts.map((part) => sqlIdentifierText(part, kind)).join('.')
+    }
+
+    function buildCompletionCandidates(): SqlCompletionCandidate[] {
+      const candidates: SqlCompletionCandidate[] = SQL_COMPLETION_KEYWORDS.map((keyword) => ({ label: keyword, insert: keyword, kind: 'keyword' }))
+      const cached = tableCacheRef.current
+      if (cached && cached.connectionId === selectedId) {
+        for (const row of cached.rows) {
+          candidates.push({ label: row.name, insert: sqlTableInsertText(row), kind: 'table' })
+        }
+      }
+      return candidates
+    }
+
+    function filterCompletionCandidates(candidates: SqlCompletionCandidate[], query: string): SqlCompletionCandidate[] {
+      const normalized = query.trim().toLowerCase()
+      if (!normalized) return candidates
+      return candidates.filter((item) => item.label.toLowerCase().startsWith(normalized))
+    }
+
+    /** 按需读取当前连接的表名；失败时静默降级为仅关键字补全，不阻塞查询。 */
+    function ensureCompletionTables(connectionId: string): Promise<void> {
+      if (!connectionId) return Promise.resolve()
+      if (tableCacheRef.current?.connectionId === connectionId) return Promise.resolve()
+      const pending = tableRequestRef.current
+      if (pending && pending.connectionId === connectionId) return pending.promise
+      let promise: Promise<void>
+      promise = call(`/qa/api/db/connections/${connectionId}/tables`)
+        .then((data: { tables?: DbTableRow[] } | null) => {
+          tableCacheRef.current = { connectionId, rows: Array.isArray(data?.tables) ? data.tables : [] }
+          setCompletion((prev) => {
+            if (!prev) return prev
+            const candidates = buildCompletionCandidates()
+            const matches = filterCompletionCandidates(candidates, prev.query)
+            if (matches.length === 0) return null
+            return { ...prev, candidates, matches, loadingTables: false, index: Math.min(prev.index, matches.length - 1) }
+          })
+        })
+        .catch(() => {
+          /* 表名加载失败：静默降级为仅关键字补全；用户下次 Ctrl+空格 时会再试一次。 */
+          setCompletion((prev) => {
+            if (!prev) return prev
+            if (prev.matches.length === 0) return null
+            return { ...prev, loadingTables: false }
+          })
+        })
+        .finally(() => {
+          if (tableRequestRef.current?.promise === promise) tableRequestRef.current = null
+        })
+      tableRequestRef.current = { connectionId, promise }
+      return promise
+    }
+
+    function measureCompletionPosition(element: HTMLTextAreaElement): SqlCompletionPosition {
+      const rect = element.getBoundingClientRect()
+      const viewportHeight = window.innerHeight || 800
+      const viewportWidth = window.innerWidth || 1200
+      const gap = 6
+      const width = Math.max(240, Math.min(rect.width - 24, 460))
+      const left = Math.max(8, Math.min(rect.left + 12, viewportWidth - width - 8))
+      const spaceBelow = viewportHeight - rect.bottom - gap - 12
+      const spaceAbove = rect.top - gap - 12
+      if (spaceBelow >= 140 || spaceBelow >= spaceAbove) {
+        return { top: rect.bottom + gap, left, width, maxHeight: Math.max(120, Math.min(260, spaceBelow)) }
+      }
+      return { bottom: viewportHeight - rect.top + gap, left, width, maxHeight: Math.max(120, Math.min(260, spaceAbove)) }
+    }
+
+    function openCompletion(element: HTMLTextAreaElement): void {
+      const value = element.value
+      const caret = element.selectionStart ?? value.length
+      const range = sqlWordRangeAt(value, caret)
+      const query = value.slice(range.start, caret)
+      void ensureCompletionTables(selectedId)
+      const candidates = buildCompletionCandidates()
+      const matches = filterCompletionCandidates(candidates, query)
+      const loadingTables = tableCacheRef.current?.connectionId !== selectedId
+      if (matches.length === 0 && !loadingTables) {
+        setCompletion(null)
+        return
+      }
+      setSelectionRange({ start: caret, end: caret })
+      setCompletion({ candidates, matches, index: 0, start: range.start, end: range.end, query, loadingTables, position: measureCompletionPosition(element) })
+    }
+
+    function syncCompletionAfterInput(value: string, caret: number): void {
+      setCompletion((prev) => {
+        if (!prev) return prev
+        const range = sqlWordRangeAt(value, caret)
+        const query = value.slice(range.start, caret)
+        if (!query) return null
+        const matches = filterCompletionCandidates(prev.candidates, query)
+        if (matches.length === 0) return prev.loadingTables ? { ...prev, start: range.start, end: range.end, query, matches } : null
+        return { ...prev, start: range.start, end: range.end, query, matches, index: 0 }
+      })
+    }
+
+    function moveCompletion(delta: number): void {
+      setCompletion((prev) => {
+        if (!prev || prev.matches.length === 0) return prev
+        return { ...prev, index: (prev.index + delta + prev.matches.length) % prev.matches.length }
+      })
+    }
+
+    function applyCompletion(candidate: SqlCompletionCandidate): void {
+      const element = textareaRef.current
+      const state = completion
+      if (!element || !state) return
+      const value = element.value
+      const start = Math.min(state.start, value.length)
+      const end = Math.min(Math.max(state.end, start), value.length)
+      const nextValue = value.slice(0, start) + candidate.insert + value.slice(end)
+      const caret = start + candidate.insert.length
+      setSql(nextValue)
+      setSqlError('')
+      setSelectionRange({ start: caret, end: caret })
+      setCompletion(null)
+      window.setTimeout(() => {
+        const node = textareaRef.current
+        if (!node) return
+        node.focus()
+        node.setSelectionRange(caret, caret)
+      }, 0)
+    }
+
+    function syncSelection(element: HTMLTextAreaElement): void {
+      const start = element.selectionStart ?? 0
+      const end = element.selectionEnd ?? 0
+      setSelectionRange((prev) => (prev.start === start && prev.end === end ? prev : { start, end }))
+    }
+
+    /** 选区非空时只执行选中片段；否则执行全文（保持既有单条只读校验与参数绑定）。 */
+    function runFromEditor(element?: HTMLTextAreaElement | null): void {
+      const node = element ?? textareaRef.current
+      const start = node ? node.selectionStart ?? 0 : selectionRange.start
+      const end = node ? node.selectionEnd ?? 0 : selectionRange.end
+      const value = node ? node.value : sql
+      const from = Math.min(start, value.length)
+      const to = Math.min(Math.max(end, from), value.length)
+      const fragment = value.slice(from, to).trim()
+      if (!fragment) {
+        void run()
+        return
+      }
+      const fragmentLines = fragment.split('\n').length
+      void run({ sql: fragment, notice: `已执行选中片段（${fragmentLines} 行，${fragment.length} 个字符）` })
+    }
+
+    function handleSqlChange(event: React.ChangeEvent<HTMLTextAreaElement>): void {
+      const value = event.target.value
+      const caret = event.target.selectionStart ?? value.length
+      setSql(value)
+      setSqlError('')
+      syncSelection(event.target)
+      syncCompletionAfterInput(value, caret)
+    }
+
+    function handleSqlKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>): void {
+      const element = event.currentTarget
+      const isSpaceKey = event.code === 'Space' || event.key === ' '
+      // macOS 上 Cmd+空格 常被系统 Spotlight 占用，通常收不到事件；这里仅在确实收到时作为 Ctrl+空格 的补充，
+      // 不注册任何全局监听，也不拦截系统级快捷键。
+      const triggerByCtrl = isSpaceKey && event.ctrlKey && !event.metaKey && !event.altKey
+      const triggerByCmd = isSpaceKey && event.metaKey && !event.ctrlKey && !event.altKey && isMacPlatform()
+      if (triggerByCtrl || triggerByCmd) {
+        event.preventDefault()
+        openCompletion(element)
+        return
+      }
+      if (completion) {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault()
+          moveCompletion(1)
+          return
+        }
+        if (event.key === 'ArrowUp') {
+          event.preventDefault()
+          moveCompletion(-1)
+          return
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          setCompletion(null)
+          return
+        }
+        const plainConfirm = !event.metaKey && !event.ctrlKey && !event.altKey && (event.key === 'Enter' || event.key === 'Tab')
+        if (plainConfirm) {
+          const candidate = completion.matches[completion.index] ?? completion.matches[0]
+          if (candidate) {
+            event.preventDefault()
+            applyCompletion(candidate)
+          }
+          return
+        }
+      }
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault()
+        runFromEditor(element)
+      }
+    }
+
+    useEffect(() => {
+      if (!completion) return
+      const closeOnScroll = (event: Event): void => {
+        if (event.target === textareaRef.current) return
+        const list = completionListRef.current
+        if (list && event.target instanceof Node && list.contains(event.target)) return
+        setCompletion(null)
+      }
+      const closeOnResize = (): void => setCompletion(null)
+      window.addEventListener('scroll', closeOnScroll, true)
+      window.addEventListener('resize', closeOnResize)
+      return () => {
+        window.removeEventListener('scroll', closeOnScroll, true)
+        window.removeEventListener('resize', closeOnResize)
+      }
+    }, [completion !== null])
+
+    useEffect(() => {
+      if (!completion) return
+      const list = completionListRef.current
+      if (!list) return
+      const active = list.querySelector(`[data-completion-index="${completion.index}"]`)
+      if (active instanceof HTMLElement) active.scrollIntoView({ block: 'nearest' })
+    }, [completion?.index, completion !== null])
+
+    useEffect(() => {
+      setCompletion(null)
+    }, [selectedId])
+
+    /* 光标移出当前补全词（或选区变为非折叠）时收起弹层，避免把旧词范围替换错位。 */
+    useEffect(() => {
+      if (!completion) return
+      const collapsed = selectionRange.start === selectionRange.end
+      const caret = selectionRange.start
+      if (!collapsed || caret < completion.start || caret > completion.end) setCompletion(null)
+    }, [selectionRange, completion])
 
     function parseBindParams(text: string): { named: Record<string, unknown> | null; positional: unknown[] } {
       const trimmed = text.trim()
@@ -1354,14 +1716,14 @@ export function createDbModule(kit: ClientKit) {
       throw new Error('绑定参数必须是 JSON 数组或对象')
     }
 
-    async function run(overrides?: { connectionId?: string; sql?: string; paramsText?: string }): Promise<void> {
+    async function run(overrides?: { connectionId?: string; sql?: string; paramsText?: string; notice?: string }): Promise<void> {
       const runConnectionId = overrides?.connectionId ?? selectedId
       const runSql = (overrides?.sql ?? sql).trim()
       const runParamsText = overrides?.paramsText ?? paramsText
       setSqlError('')
       setParamError('')
       setError(null)
-      setNotice(null)
+      setNotice(overrides?.notice ?? null)
       if (!runSql) {
         setSqlError('请输入要执行的只读 SQL 语句')
         return
@@ -1395,6 +1757,8 @@ export function createDbModule(kit: ClientKit) {
       if (!snippet) return
       setSql(snippet.sql)
       setSqlError('')
+      setCompletion(null)
+      setSelectionRange({ start: 0, end: 0 })
       if (snippet.connectionId && items.some((item) => item.id === snippet.connectionId)) setConnectionId(snippet.connectionId)
       setParamsText(sqlParamNames(snippet.sql).length > 0 ? '{}' : '[]')
       setResult(null)
@@ -1433,6 +1797,8 @@ export function createDbModule(kit: ClientKit) {
       if (!nextSql) return
       const nextConnectionId = payload?.connectionId && items.some((item) => item.id === payload.connectionId) ? payload.connectionId : ''
       setSql(nextSql)
+      setCompletion(null)
+      setSelectionRange({ start: 0, end: 0 })
       if (nextConnectionId) setConnectionId(nextConnectionId)
       setParamsText(sqlParamNames(nextSql).length > 0 ? '{}' : '[]')
       setError(null)
@@ -1469,7 +1835,12 @@ export function createDbModule(kit: ClientKit) {
           h(
             'div',
             { className: 'qa-row', style: { alignItems: 'center' } },
-            h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { void run() } }, busy ? '运行中…' : '运行查询'),
+            h(QaButton, {
+              variant: 'primary',
+              disabled: busy,
+              title: selectedCharCount > 0 ? '仅执行选中的 SQL 片段' : '执行编辑区全部 SQL',
+              onClick: () => { void runFromEditor() },
+            }, busy ? '运行中…' : '运行查询'),
             h(
               QaButton,
               {
@@ -1526,13 +1897,103 @@ export function createDbModule(kit: ClientKit) {
             { className: `qa-sql-editor-wrap${sqlError ? ' qa-input-err' : ''}` },
             h('div', { className: 'qa-sql-gutter', 'aria-hidden': 'true' }, Array.from({ length: lineCount }, (_, i) => String(i + 1)).join('\n')),
             h('textarea', {
+              ref: textareaRef,
               className: 'qa-sql-textarea',
               value: sql,
-              onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => { setSql(event.target.value); setSqlError('') },
+              onChange: handleSqlChange,
+              onKeyDown: handleSqlKeyDown,
+              onSelect: (event: React.SyntheticEvent<HTMLTextAreaElement>) => syncSelection(event.currentTarget),
+              onClick: (event: React.MouseEvent<HTMLTextAreaElement>) => syncSelection(event.currentTarget),
+              onKeyUp: (event: React.KeyboardEvent<HTMLTextAreaElement>) => syncSelection(event.currentTarget),
+              onBlur: () => setCompletion(null),
               placeholder: 'SELECT * FROM payment ORDER BY id DESC LIMIT 20',
+              'aria-autocomplete': 'list',
+              'aria-expanded': completion ? 'true' : 'false',
+              'aria-controls': completion ? 'qa-sql-completion' : undefined,
             }),
           ),
-          sqlError ? h('div', { className: 'qa-field-err' }, sqlError) : null,
+          completion
+            ? h(
+                'div',
+                {
+                  id: 'qa-sql-completion',
+                  ref: completionListRef,
+                  className: 'qa-sql-completion',
+                  role: 'listbox',
+                  'aria-label': 'SQL 补全候选',
+                  style: {
+                    position: 'fixed',
+                    left: `${completion.position.left}px`,
+                    top: completion.position.top !== undefined ? `${completion.position.top}px` : undefined,
+                    bottom: completion.position.bottom !== undefined ? `${completion.position.bottom}px` : undefined,
+                    width: `${completion.position.width}px`,
+                    maxHeight: `${completion.position.maxHeight}px`,
+                    overflowY: 'auto',
+                    zIndex: 900,
+                    padding: 4,
+                    borderRadius: 12,
+                    border: '1px solid var(--dsw-alias-border-l3, #d9d9d9)',
+                    background: 'var(--dsw-alias-bg-layer-2, #ffffff)',
+                    boxShadow: 'var(--dsw-alias-elevation-prominent, 0 10px 28px rgba(15, 23, 42, 0.18))',
+                  },
+                },
+                completion.loadingTables && completion.matches.length === 0
+                  ? h('div', { style: { padding: '8px 10px', fontSize: 12, opacity: 0.6 } }, '正在加载当前连接的表名…')
+                  : null,
+                completion.matches.map((item, index) =>
+                  h(
+                    'button',
+                    {
+                      key: `${item.kind}:${item.label}:${index}`,
+                      type: 'button',
+                      role: 'option',
+                      'aria-selected': index === completion.index ? 'true' : 'false',
+                      'data-completion-index': index,
+                      tabIndex: -1,
+                      /* 保持 textarea 焦点：按下时阻止默认聚焦，采用后由 applyCompletion 统一回焦。 */
+                      onMouseDown: (event: React.MouseEvent<HTMLButtonElement>) => event.preventDefault(),
+                      onMouseEnter: () => setCompletion((prev) => (prev && prev.index !== index ? { ...prev, index } : prev)),
+                      onClick: () => applyCompletion(item),
+                      style: {
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        width: '100%',
+                        padding: '6px 8px',
+                        border: 'none',
+                        borderRadius: 8,
+                        background: index === completion.index ? 'var(--dsw-alias-interactive-bg-primary-10, rgba(24, 144, 255, 0.12))' : 'transparent',
+                        color: 'inherit',
+                        font: 'inherit',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                      },
+                    },
+                    h(
+                      'span',
+                      { style: { fontFamily: 'var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)', fontSize: 12.5, whiteSpace: 'pre' } },
+                      item.label,
+                    ),
+                    h('span', { style: { flexShrink: 0, fontSize: 11, opacity: 0.62 } }, item.kind === 'table' ? '表' : '关键字'),
+                  ),
+                ),
+                h(
+                  'div',
+                  { role: 'presentation', style: { marginTop: 2, padding: '6px 8px 2px', borderTop: '1px solid var(--dsw-alias-border-l2, rgba(15, 23, 42, 0.08))', fontSize: 11, opacity: 0.55 } },
+                  '↑↓ 选择 · Enter/Tab 采用 · Esc 关闭',
+                ),
+              )
+            : null,
+          sqlError
+            ? h('div', { className: 'qa-field-err' }, sqlError)
+            : h(
+                'div',
+                { className: 'qa-hint' },
+                selectedCharCount > 0
+                  ? `已选中 ${selectedCharCount} 个字符：点击「运行查询」或按 Cmd/Ctrl+Enter 仅执行选中片段。`
+                  : 'Ctrl+空格 显示补全（↑/↓ 选择，Enter/Tab 采用，Esc 关闭）；选中文字后可只执行选中片段。',
+              ),
         ),
         h(
           'div',
