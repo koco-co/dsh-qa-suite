@@ -412,11 +412,20 @@ window.__ModuleLoader__.load({
       return { data, error, loading, reload }
     }
 
-    const nowText = (iso: string | undefined): string => {
-      if (!iso) return '-'
-      const date = new Date(iso)
-      return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
+    const pad2 = (value: number): string => String(value).padStart(2, '0')
+    /**
+     * 全站统一日期格式：日期 `YYYY/MM/DD`，日期时间 `YYYY/MM/DD HH:mm`（补零、不含秒）。
+     * 兼容后端返回的 `YYYY-MM-DD` 纯日期与 ISO 时间串；非法值原样返回。
+     */
+    const formatDate = (value: string | undefined, options?: { withTime?: boolean }): string => {
+      if (!value) return '-'
+      const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value)
+      const date = new Date(dateOnly ? `${value}T00:00:00` : value)
+      if (Number.isNaN(date.getTime())) return value
+      const text = `${date.getFullYear()}/${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}`
+      return options?.withTime && !dateOnly ? `${text} ${pad2(date.getHours())}:${pad2(date.getMinutes())}` : text
     }
+    const nowText = (iso: string | undefined): string => formatDate(iso, { withTime: true })
 
     function Badge({ status }: { status: string }): JSX.Element {
       const meta = statusMeta(status)
@@ -1892,6 +1901,7 @@ window.__ModuleLoader__.load({
       qaConfirm,
       downloadFile,
       nowText,
+      formatDate,
       formatMs: (ms) => (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? (ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`) : '—'),
       StatCard: (p: any) => h(StatCard, p),
       QaButton,
@@ -2258,6 +2268,7 @@ window.__ModuleLoader__.load({
       qaConfirm,
       downloadFile,
       nowText,
+      formatDate,
       formatMs,
       isRunActive,
       Badge,
@@ -2445,6 +2456,7 @@ window.__ModuleLoader__.load({
       qaConfirm,
       downloadFile,
       nowText,
+      formatDate,
       formatMs,
       methodClass,
       jsonText,
@@ -2510,6 +2522,7 @@ window.__ModuleLoader__.load({
       qaConfirm,
       downloadFile,
       nowText,
+      formatDate,
       formatMs,
       Badge,
       StatCard,
@@ -2721,6 +2734,7 @@ window.__ModuleLoader__.load({
       qaConfirm,
       downloadFile,
       nowText,
+      formatDate,
       formatMs,
       QaButton,
       QaSelect,
@@ -2760,6 +2774,7 @@ window.__ModuleLoader__.load({
       qaConfirm,
       downloadFile,
       nowText,
+      formatDate,
       formatMs,
       Badge,
       QaButton,
@@ -2810,6 +2825,7 @@ window.__ModuleLoader__.load({
       qaConfirm,
       downloadFile,
       nowText,
+      formatDate,
       formatMs,
       Badge,
       QaButton,
@@ -2852,6 +2868,7 @@ window.__ModuleLoader__.load({
       qaConfirm,
       downloadFile,
       nowText,
+      formatDate,
       formatMs,
       runStatusLabel,
       statusMeta,
@@ -2966,6 +2983,7 @@ window.__ModuleLoader__.load({
       qaConfirm,
       downloadFile,
       nowText,
+      formatDate,
       formatMs,
       shortRepoPath,
       runStatusLabel,

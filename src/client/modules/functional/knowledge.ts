@@ -18,6 +18,7 @@ export function createKnowledgeSection(kit: ClientKit) {
     useEffect,
     startTestModeAiTask,
     nowText,
+    formatDate,
     shortRepoPath,
     statusMeta,
     Badge,
@@ -510,7 +511,7 @@ export function createKnowledgeSection(kit: ClientKit) {
                     'table',
                     { className: 'qa-table' },
                     h('thead', null, h('tr', null, h('th', null, '提交'), h('th', null, '日期'), h('th', null, '作者'), h('th', null, '说明'))),
-                    h('tbody', null, commits.slice(0, 10).map((commit) => h('tr', { key: commit.hash }, h('td', { className: 'qa-mono' }, commit.hash), h('td', null, commit.date), h('td', null, commit.author), h('td', { className: 'qa-ellipsis', title: commit.subject }, commit.subject)))),
+                    h('tbody', null, commits.slice(0, 10).map((commit) => h('tr', { key: commit.hash }, h('td', { className: 'qa-mono' }, commit.hash), h('td', null, formatDate(commit.date)), h('td', null, commit.author), h('td', { className: 'qa-ellipsis', title: commit.subject }, commit.subject)))),
                   )
                 : null,
             )

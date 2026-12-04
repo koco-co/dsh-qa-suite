@@ -48,6 +48,7 @@ export function createDbModule(kit: ClientKit) {
     startTestModeAiTask,
     qaConfirm,
     nowText,
+    formatDate,
     QaButton,
     QaSelect,
     QaModal,
@@ -244,7 +245,7 @@ export function createDbModule(kit: ClientKit) {
         h(StatCard, { label: '含绑定参数', value: counts.withParams, hint: 'SQL 内含 {{变量}}' }),
         h(StatCard, {
           label: '最近更新',
-          value: latest ? new Date(latest).toLocaleDateString() : '—',
+          value: latest ? formatDate(latest) : '—',
           hint: latest ? nowText(latest) : '还没有模板',
         }),
       ),
