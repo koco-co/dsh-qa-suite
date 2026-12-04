@@ -12,6 +12,10 @@
  *
  * 前置：真实宿主已启动（`dsh qa-audit --port 7801 --no-open`），且本机可用 Chrome。
  * 说明：脚本只做只读巡检，不写入宿主数据；页面枚举按顶部模块与子菜单顺序动态获取。
+ * 韧性：并行开发时客户端 bundle 可能在巡检中途被重新构建（页面换新 rev 并重载），
+ *       脚本检测到面板丢失或导航失联会自动重建页面上下文并重试当前页面；
+ *       资源加载类控制台噪声（404 / ERR_INCOMPLETE_CHUNKED_ENCODING 等）单独统计，
+ *       只有脚本异常与页面 JS 报错才计入失败，避免并行构建造成的假失败。
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -46,9 +50,13 @@ function resolveToken() {
   return ''
 }
 
-const token = resolveToken()
-const target = new URL(BASE)
-if (token) target.searchParams.set('token', token)
+let currentToken = resolveToken()
+const explicitToken = Boolean(getArg('token', process.env.QA_AUDIT_TOKEN || ''))
+function buildTarget() {
+  const url = new URL(BASE)
+  if (currentToken) url.searchParams.set('token', currentToken)
+  return url.toString()
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -64,6 +72,20 @@ page.on('console', (msg) => {
   if (msg.type() === 'error') consoleErrors.push(msg.text())
 })
 page.on('pageerror', (err) => consoleErrors.push(`pageerror: ${err.message}`))
+
+// 并行会话重新构建客户端时，插件 bundle 的 rev 会变化，运行中的页面会在下次请求时换新 bundle。
+let bundleRev = ''
+let rebuilds = 0
+let revChanges = 0
+page.on('request', (request) => {
+  const hit = request.url().match(/client\.js[^?]*[?&]rev=([0-9a-f]+)/)
+  if (!hit) return
+  if (bundleRev && bundleRev !== hit[1]) {
+    revChanges += 1
+    if (revChanges <= 3) console.log(`  ! 检测到客户端 bundle 变更 ${bundleRev} → ${hit[1]}`)
+  }
+  bundleRev = hit[1]
+})
 
 const hasPanel = async () => (await page.locator('.qa-content').count()) > 0
 
@@ -87,15 +109,46 @@ async function enterPlatform() {
   return hasPanel()
 }
 
-await page.goto(target.toString(), { waitUntil: 'domcontentloaded' })
-await sleep(4000)
-let entered = false
-for (let attempt = 0; attempt < 4 && !entered; attempt += 1) {
-  entered = await enterPlatform()
-  if (!entered) await sleep(800)
+const FREEZE = '*,*::before,*::after{animation:none!important;transition:none!important}'
+
+async function boot() {
+  await page.goto(buildTarget(), { waitUntil: 'domcontentloaded' }).catch(() => {})
+  await sleep(4000)
+  let entered = false
+  for (let attempt = 0; attempt < 4 && !entered; attempt += 1) {
+    entered = await enterPlatform()
+    if (!entered) await sleep(800)
+  }
+  if (entered) await page.addStyleTag({ content: FREEZE }).catch(() => {})
+  return entered
 }
-if (!entered) fail('未能进入「测试一体化平台」面板：请确认宿主已启动且 token 正确')
-await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important;transition:none!important}' })
+
+/** 面板上下文失效（bundle 重建 / 客户端重载 / 宿主重启）时重建：原地重进 → 整页刷新重进。 */
+async function recoverPanel(reason) {
+  rebuilds += 1
+  console.warn(`  ! 页面上下文失效（${reason}），正在重建…`)
+  if (!explicitToken) {
+    const fresh = resolveToken()
+    if (fresh && fresh !== currentToken) {
+      currentToken = fresh
+      console.log('  ! 宿主 token 已刷新（宿主可能已重启），按新地址重新导航')
+      await page.goto(buildTarget(), { waitUntil: 'domcontentloaded' }).catch(() => {})
+      await sleep(3500)
+    }
+  }
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (await hasPanel()) return true
+    if (attempt > 0) await page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {})
+    await sleep(2500)
+    if (await enterPlatform()) {
+      await page.addStyleTag({ content: FREEZE }).catch(() => {})
+      return true
+    }
+  }
+  return hasPanel()
+}
+
+if (!(await boot())) fail('未能进入「测试一体化平台」面板：请确认宿主已启动且 token 正确')
 
 /** 顶部模块按钮数量与各模块下的子菜单条目（在 1600 宽下枚举，保证标签与顺序稳定）。 */
 const moduleCount = await page.locator('button.qa-topnav-item').count()
@@ -177,20 +230,48 @@ const records = []
 let currentModule = -1
 
 for (const width of WIDTHS) {
-  await page.setViewportSize({ width, height: HEIGHT })
+  try {
+    await page.setViewportSize({ width, height: HEIGHT })
+  } catch (error) {
+    await recoverPanel(`调整视口到 ${width}px 失败`)
+    await page.setViewportSize({ width, height: HEIGHT }).catch(() => {})
+  }
   await sleep(500)
-  if (await page.locator('.qa-content').count() === 0) fail(`@${width} 丢失面板（宿主可能已重启，token 失效）`)
+  if ((await page.locator('.qa-content').count()) === 0) await recoverPanel(`@${width} 丢失面板`)
   currentModule = -1
   for (let m = 0; m < modules.length; m += 1) {
-    if (currentModule !== m) {
-      await page.locator('button.qa-topnav-item').nth(m).click()
-      await sleep(420)
-      currentModule = m
-    }
     for (let p = 0; p < modules[m].pages.length; p += 1) {
-      await page.locator(NAV).nth(p).click({ timeout: 6000 }).catch(() => {})
-      await sleep(240)
-      const result = await page.evaluate(overflows)
+      let result = null
+      let lastError = ''
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          if ((await page.locator('.qa-content').count()) === 0 && !(await recoverPanel('导航前丢失面板'))) {
+            throw new Error('panel missing')
+          }
+          if (currentModule !== m) {
+            await page.locator('button.qa-topnav-item').nth(m).click({ timeout: 8000 })
+            await sleep(420)
+            currentModule = m
+          }
+          await page.locator(NAV).nth(p).click({ timeout: 6000 })
+          await sleep(240)
+          const measured = await page.evaluate(overflows)
+          if (measured && measured.error) throw new Error(measured.error)
+          result = measured
+          break
+        } catch (error) {
+          lastError = error instanceof Error ? error.message.split('\n')[0] : String(error)
+          if (attempt === 0) {
+            const recovered = await recoverPanel(lastError)
+            currentModule = -1
+            if (!recovered) break
+          }
+        }
+      }
+      if (!result) {
+        failures.push({ width, module: modules[m].label, page: modules[m].pages[p].label, error: lastError, issues: [] })
+        continue
+      }
       const entry = {
         width,
         module: modules[m].label,
@@ -220,14 +301,21 @@ if (JSON_OUT) {
   fs.writeFileSync(JSON_OUT, JSON.stringify({ generatedAt: new Date().toISOString(), records, failures, consoleErrors }, null, 2))
 }
 
-const badConsole = consoleErrors.filter((text) => !/favicon|ResizeObserver loop/i.test(text))
-console.log(`\n巡检页面 ${records.length} 次，失败 ${failures.length} 次`)
+const ENV_NOISE = /favicon|ResizeObserver loop|Failed to load resource|net::ERR_|ERR_INCOMPLETE_CHUNKED_ENCODING/i
+const badConsole = consoleErrors.filter((text) => !ENV_NOISE.test(text))
+const resourceNoise = consoleErrors.length - badConsole.length
+console.log(`\n巡检页面 ${records.length} 次，失败 ${failures.length} 次${rebuilds ? `，上下文重建 ${rebuilds} 次` : ''}`)
 for (const f of failures.slice(0, 20)) {
+  if (f.error) {
+    console.log(`  ✗ @${f.width} ${f.module}/${f.page} 导航/测量失败：${f.error}`)
+    continue
+  }
   console.log(`  ✗ @${f.width} ${f.module}/${f.page} content=${f.contentWidth} ovf=${f.contentOverflowX} unwrapped=${f.unwrappedTables}`)
   for (const issue of f.issues) console.log(`      ${issue.selector} +${issue.overflow}px ${issue.text ? `(${issue.text})` : ''}`)
 }
+if (resourceNoise) console.log(`\n环境噪声（资源加载失败，不计入失败）：${resourceNoise} 条`)
 if (badConsole.length) {
-  console.log(`\n控制台错误 ${badConsole.length} 条：`)
+  console.log(`\n脚本/页面错误 ${badConsole.length} 条：`)
   for (const message of badConsole.slice(0, 5)) console.log(`  - ${message}`)
 }
 

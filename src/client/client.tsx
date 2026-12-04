@@ -543,8 +543,10 @@ window.__ModuleLoader__.load({
     // 1. 表格属性 data-qa-no-fold：整表不折叠（列都有决策价值时用）；
     // 2. 表格属性 data-optional-cols="更新时间,备注"：显式指定可折叠列，覆盖关键词启发式；
     // 3. 表头 th 上 data-qa-optional="1"：单列显式声明（运行时自动标记统一用 "auto" 区分，不写回源码）；
-    // 4. 以上都没有时按 TABLE_OPTIONAL_HEADERS 关键词启发式兜底。
+    // 4. 以上都没有时，仅对列数 ≥ TABLE_HEURISTIC_MIN_COLUMNS 的宽表按关键词兜底；
+    //    窄表不自动折叠，避免把关键列藏起来——新增大表应优先显式标注。
     const TABLE_OPTIONAL_HEADERS = ['更新时间', '最近更新', '更新于', '创建时间', '备注']
+    const TABLE_HEURISTIC_MIN_COLUMNS = 6
     const TABLE_FOLD_MAX_WIDTH = 640
     const normalizeColumnName = (text: string): string => text.replace(/\s+/g, '').replace(/[＊*]$/, '')
     function QaTableFrame(props: { noFold?: boolean; optionalCols?: string; children?: React.ReactNode }): JSX.Element {
@@ -585,7 +587,7 @@ window.__ModuleLoader__.load({
             const matched =
               explicit.length > 0
                 ? explicit.some((key) => text === key || text.includes(key))
-                : TABLE_OPTIONAL_HEADERS.some((key) => text.includes(key))
+                : heads.length >= TABLE_HEURISTIC_MIN_COLUMNS && TABLE_OPTIONAL_HEADERS.some((key) => text.includes(key))
             if (matched) indexes.push(index)
           })
           if (indexes.length === 0) {

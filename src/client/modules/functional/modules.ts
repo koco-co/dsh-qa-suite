@@ -520,7 +520,8 @@ export function createModulesSection(kit: ClientKit) {
             ? h(Empty, { text: '没有匹配的用例，试试调整筛选条件。' })
             : h(
                 'table',
-                { className: 'qa-table qa-table-fixed' },
+                // 用例库：窄屏优先保留编号/标题/模块/优先级/状态，收起评审结论与步骤数。
+                { className: 'qa-table qa-table-fixed', 'data-optional-cols': '评审结论,步骤数' },
                 h(
                   'colgroup',
                   null,

@@ -494,7 +494,8 @@ export function createInterfacesSection(kit: ClientKit) {
             ? h(Empty, { text: '没有匹配的接口，试试调整搜索或筛选条件。' })
             : h(
                 'table',
-                { className: 'qa-table' },
+                // 接口管理主列表：窄屏优先保留名称/方法/模块/用例数，收起「更新时间」。
+                { className: 'qa-table', 'data-optional-cols': '更新时间' },
                 h(
                   'thead',
                   null,
