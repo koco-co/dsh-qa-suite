@@ -440,61 +440,63 @@ export function createDefectModule(kit: ClientKit) {
           h('h3', null, '全部缺陷'),
           h(
             'div',
-            { className: 'qa-row', style: { gap: 8 } },
-            h('input', {
-              className: 'qa-input',
-              value: query,
-              placeholder: '搜索缺陷编号或标题…',
-              'aria-label': '搜索缺陷',
-              onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
-              style: { width: 220 },
-            }),
-            h('input', {
-              className: 'qa-input',
-              value: assigneeFilter,
-              placeholder: '按指派人筛选…',
-              list: 'qa-defect-assignees',
-              'aria-label': '按指派人筛选',
-              onChange: (event: React.ChangeEvent<HTMLInputElement>) => setAssigneeFilter(event.target.value),
-              style: { width: 160 },
-            }),
-            h(
-              QaSelect,
-              {
-                className: 'qa-select',
-                value: statusFilter,
-                'aria-label': '状态筛选',
-                onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setStatusFilter(event.target.value),
-              },
-              h('option', { value: '' }, '全部状态'),
-              (Object.keys(DEFECT_STATUS_LABEL) as DefectStatus[]).map((status) =>
-                h('option', { key: status, value: status }, DEFECT_STATUS_LABEL[status]),
-              ),
-            ),
-            h(
-              QaSelect,
-              {
-                className: 'qa-select',
-                value: severityFilter,
-                'aria-label': '严重级筛选',
-                onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setSeverityFilter(event.target.value),
-              },
-              h('option', { value: '' }, '全部严重级'),
-              Object.keys(DEFECT_SEVERITY_LABEL).map((value) =>
-                h('option', { key: value, value }, DEFECT_SEVERITY_LABEL[value]),
-              ),
-            ),
-            h(QaSeg, {
-              value: view,
-              items: [
-                { value: 'list' as const, label: '列表视图' },
-                { value: 'board' as const, label: '看板视图' },
-              ],
-              onChange: (next: string) => setView(next === 'board' ? 'board' : 'list'),
-            }),
+            { className: 'qa-toolbar-actions' },
             h('button', { className: 'qa-btn', onClick: exportLedger, disabled: busy || counts.total === 0 }, busy ? '导出中…' : '导出台账（Markdown）'),
             h('button', { className: `qa-btn${creating ? '' : ' qa-btn-primary'}`, onClick: () => setCreating((value) => !value) }, creating ? '收起表单' : '新建缺陷'),
           ),
+        ),
+        h(
+          'div',
+          { className: 'qa-panel-filters' },
+          h('input', {
+            className: 'qa-input',
+            value: query,
+            placeholder: '搜索缺陷编号或标题…',
+            'aria-label': '搜索缺陷',
+            onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
+            style: { width: 220 },
+          }),
+          h('input', {
+            className: 'qa-input',
+            value: assigneeFilter,
+            placeholder: '按指派人筛选…',
+            list: 'qa-defect-assignees',
+            'aria-label': '按指派人筛选',
+            onChange: (event: React.ChangeEvent<HTMLInputElement>) => setAssigneeFilter(event.target.value),
+            style: { width: 160 },
+          }),
+          h(
+            QaSelect,
+            {
+              className: 'qa-select',
+              value: statusFilter,
+              'aria-label': '状态筛选',
+              onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setStatusFilter(event.target.value),
+            },
+            h('option', { value: '' }, '全部状态'),
+            (Object.keys(DEFECT_STATUS_LABEL) as DefectStatus[]).map((status) =>
+              h('option', { key: status, value: status }, DEFECT_STATUS_LABEL[status]),
+            ),
+          ),
+          h(
+            QaSelect,
+            {
+              className: 'qa-select',
+              value: severityFilter,
+              'aria-label': '严重级筛选',
+              onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setSeverityFilter(event.target.value),
+            },
+            h('option', { value: '' }, '全部严重级'),
+            Object.keys(DEFECT_SEVERITY_LABEL).map((value) => h('option', { key: value, value }, DEFECT_SEVERITY_LABEL[value])),
+          ),
+          h(QaSeg, {
+            value: view,
+            items: [
+              { value: 'list' as const, label: '列表视图' },
+              { value: 'board' as const, label: '看板视图' },
+            ],
+            onChange: (next: string) => setView(next === 'board' ? 'board' : 'list'),
+          }),
         ),
         creating
           ? h(

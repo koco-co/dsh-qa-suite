@@ -721,6 +721,8 @@ export const CSS_TEXT = `
 .qa-panel-head > .qa-panel-head-actions > .qa-search-wrap-grow,
 .qa-panel-head > .qa-panel-head-actions > .qa-filter-search { flex:1 1 240px; min-width:140px; max-width:360px; }
 .qa-panel-head > .qa-panel-head-actions > .qa-btn { flex:0 0 auto; }
+/* #76：缺陷列表筛选条独立成行，面板头只保留标题与「导出/新建」，主操作不再被挤到第二行左侧 */
+.qa-panel-filters { display:flex; align-items:center; flex-wrap:wrap; gap:8px; row-gap:8px; padding:12px 16px; border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); }
 /* 极窄内容区：面板头标题与操作分行、操作行内允许换行，不出现横向滚动 */
 .qa-content[data-qa-w="xs"] .qa-panel-head > .qa-panel-head-actions { flex-wrap:wrap; }
 /* #51：待澄清工具条内搜索框/状态下拉/主按钮保持同一水平基线，主按钮不悬在两行之间 */
