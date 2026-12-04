@@ -277,7 +277,7 @@ export function createModulesSection(kit: ClientKit) {
                       h('td', { className: 'qa-hint' }, moduleName(item.moduleId)),
                       h('td', null, item.title, item.content ? h('div', { className: 'qa-hint' }, item.content.slice(0, 80)) : null),
                       h('td', null, h(Badge, { status: item.status })),
-                      h('td', { className: 'qa-hint' }, nowText(item.updatedAt)),
+                      h('td', { className: 'qa-hint qa-nowrap' }, nowText(item.updatedAt)),
                       h('td', { className: 'qa-table-actions' }, item.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => { void confirmItem(item.id) } }, '确认') : h('span', { className: 'qa-hint' }, '已确认')),
                     ),
                   ),
