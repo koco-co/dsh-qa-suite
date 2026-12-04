@@ -264,9 +264,12 @@ export function createPerfModule(kit: ClientKit) {
     const [datasetId, setDatasetId] = useState('')
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
     const [runningId, setRunningId] = useState<string | null>(null)
     const [detailId, setDetailId] = useState<string | null>(null)
     const [result, setResult] = useState<{ scenarioId: string; runId: string; data: PerfResultData } | null>(null)
+    /** 清除单个字段的行内错误（用户修改该字段时调用）。 */
+    const clearFieldError = (key: string): void => setFieldErrors((prev) => (prev[key] ? { ...prev, [key]: '' } : prev))
     const items = list.data?.items ?? []
     const datasetItems = datasets.data?.items ?? []
     const opened = detailId ? items.find((item) => item.id === detailId) ?? null : null
@@ -282,6 +285,7 @@ export function createPerfModule(kit: ClientKit) {
       setDescription('')
       setDatasetId('')
       setError(null)
+      setFieldErrors({})
       setShowForm(true)
     }
 
@@ -294,6 +298,7 @@ export function createPerfModule(kit: ClientKit) {
       setDescription(scenario.description)
       setDatasetId(scenario.datasetId ?? '')
       setError(null)
+      setFieldErrors({})
       setShowForm(true)
     }
 
@@ -301,10 +306,22 @@ export function createPerfModule(kit: ClientKit) {
 
     const submit = async (event: React.FormEvent): Promise<void> => {
       event.preventDefault()
+      const nextErrors: Record<string, string> = {}
+      if (name.trim() === '') nextErrors.name = '请填写场景名称'
+      if (url.trim() === '') nextErrors.url = '请填写目标 URL'
+      const vusNumber = Number(vus)
+      const durationNumber = Number(durationSec)
+      if (!Number.isInteger(vusNumber) || vusNumber < 1 || vusNumber > 50) nextErrors.vus = '并发需为 1-50 的整数'
+      if (!Number.isInteger(durationNumber) || durationNumber < 1 || durationNumber > 120) nextErrors.durationSec = '时长需为 1-120 的整数'
+      if (Object.keys(nextErrors).length > 0) {
+        setFieldErrors(nextErrors)
+        return
+      }
+      setFieldErrors({})
       setBusy(true)
       setError(null)
       try {
-        const body = JSON.stringify({ name, url, vus: Number(vus), durationSec: Number(durationSec), description, datasetId: datasetId === '' ? null : datasetId })
+        const body = JSON.stringify({ name, url, vus: vusNumber, durationSec: durationNumber, description, datasetId: datasetId === '' ? null : datasetId })
         if (editingId) await call('/qa/api/perf/scenarios/' + editingId, { method: 'PATCH', body })
         else await call('/qa/api/perf/scenarios', { method: 'POST', body })
         setShowForm(false)
@@ -407,16 +424,52 @@ export function createPerfModule(kit: ClientKit) {
               h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { const form = document.getElementById('qa-perf-form'); if (form instanceof HTMLFormElement) form.requestSubmit() } }, busy ? '保存中…' : '保存场景'),
             ),
           },
-          h('form', { id: 'qa-perf-form', className: 'qa-form', onSubmit: submit },
-            h('label', null, '场景名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：健康检查基线压测', required: true })),
-            h('label', null, '目标 URL（可用 {{变量}}）', h('input', { value: url, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setUrl(event.target.value), placeholder: 'http://127.0.0.1:4173/api/search?q={{keyword}}', required: true })),
+          h('form', { id: 'qa-perf-form', className: 'qa-form', noValidate: true, onSubmit: submit },
+            h('label', null, '场景名称',
+              h('input', {
+                value: name,
+                className: fieldErrors.name ? 'qa-input-err' : undefined,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setName(event.target.value); clearFieldError('name') },
+                placeholder: '例如：健康检查基线压测',
+              }),
+              fieldErrors.name ? h('div', { className: 'qa-field-err' }, fieldErrors.name) : null,
+            ),
+            h('label', null, '目标 URL（可用 {{变量}}）',
+              h('input', {
+                value: url,
+                className: fieldErrors.url ? 'qa-input-err' : undefined,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setUrl(event.target.value); clearFieldError('url') },
+                placeholder: 'http://127.0.0.1:4173/api/search?q={{keyword}}',
+              }),
+              fieldErrors.url ? h('div', { className: 'qa-field-err' }, fieldErrors.url) : null,
+            ),
             h('label', null, '压测数据集（可选）', h(QaSelect, { value: datasetId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setDatasetId(event.target.value) },
               h('option', { value: '' }, '不使用数据集（单 URL 固定压测）'),
               datasetItems.map((dataset) => h('option', { key: dataset.id, value: dataset.id }, dataset.id + ' · ' + dataset.name + '（' + dataset.rows.length + ' 行）')),
             )),
             h('div', { className: 'qa-row', style: { gap: 12 } },
-              h('label', { style: { flex: '1 1 0' } }, '并发', h('input', { type: 'number', min: 1, max: 50, value: vus, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setVus(event.target.value) })),
-              h('label', { style: { flex: '1 1 0' } }, '时长（秒）', h('input', { type: 'number', min: 1, max: 120, value: durationSec, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDurationSec(event.target.value) })),
+              h('label', { style: { flex: '1 1 0' } }, '并发',
+                h('input', {
+                  type: 'number',
+                  min: 1,
+                  max: 50,
+                  value: vus,
+                  className: fieldErrors.vus ? 'qa-input-err' : undefined,
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setVus(event.target.value); clearFieldError('vus') },
+                }),
+                fieldErrors.vus ? h('div', { className: 'qa-field-err' }, fieldErrors.vus) : null,
+              ),
+              h('label', { style: { flex: '1 1 0' } }, '时长（秒）',
+                h('input', {
+                  type: 'number',
+                  min: 1,
+                  max: 120,
+                  value: durationSec,
+                  className: fieldErrors.durationSec ? 'qa-input-err' : undefined,
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setDurationSec(event.target.value); clearFieldError('durationSec') },
+                }),
+                fieldErrors.durationSec ? h('div', { className: 'qa-field-err' }, fieldErrors.durationSec) : null,
+              ),
             ),
             h('label', null, '说明', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '可选' })),
           ),
@@ -462,9 +515,12 @@ export function createPerfModule(kit: ClientKit) {
     const [description, setDescription] = useState('')
     const [rowsText, setRowsText] = useState('[{"username": "demo", "password": "demo123"}]')
     const [formError, setFormError] = useState<string | null>(null)
+    const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [detailId, setDetailId] = useState<string | null>(null)
+    /** 清除单个字段的行内错误（用户修改该字段时调用）。 */
+    const clearFieldError = (key: string): void => setFieldErrors((prev) => (prev[key] ? { ...prev, [key]: '' } : prev))
     const items = list.data?.items ?? []
     const scenarioItems = scenarios.data?.items ?? []
     const opened = detailId ? items.find((item) => item.id === detailId) ?? null : null
@@ -478,6 +534,7 @@ export function createPerfModule(kit: ClientKit) {
       setDescription('')
       setRowsText('[{"username": "demo", "password": "demo123"}]')
       setFormError(null)
+      setFieldErrors({})
       setShowForm(true)
     }
 
@@ -487,15 +544,28 @@ export function createPerfModule(kit: ClientKit) {
       setDescription(dataset.description)
       setRowsText(JSON.stringify(dataset.rows, null, 2))
       setFormError(null)
+      setFieldErrors({})
       setShowForm(true)
     }
 
     const submit = async (event: React.FormEvent): Promise<void> => {
       event.preventDefault()
+      const nextErrors: Record<string, string> = {}
+      if (name.trim() === '') nextErrors.name = '请填写数据集名称'
+      let rows: Array<Record<string, string>> = []
+      try {
+        rows = parsePerfRows(rowsText)
+      } catch (cause) {
+        nextErrors.rows = cause instanceof Error ? cause.message : String(cause)
+      }
+      if (Object.keys(nextErrors).length > 0) {
+        setFieldErrors(nextErrors)
+        return
+      }
+      setFieldErrors({})
       setBusy(true)
       setFormError(null)
       try {
-        const rows = parsePerfRows(rowsText)
         const body = JSON.stringify({ name, description, rows })
         if (editingId) await call('/qa/api/perf/datasets/' + editingId, { method: 'PATCH', body })
         else await call('/qa/api/perf/datasets', { method: 'POST', body })
@@ -578,14 +648,32 @@ export function createPerfModule(kit: ClientKit) {
               h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { const form = document.getElementById('qa-perf-dataset-form'); if (form instanceof HTMLFormElement) form.requestSubmit() } }, busy ? '保存中…' : '保存数据集'),
             ),
           },
-          h('form', { id: 'qa-perf-dataset-form', className: 'qa-form', onSubmit: submit },
-            h('label', null, '数据集名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：搜索关键词样本', required: true })),
+          h('form', { id: 'qa-perf-dataset-form', className: 'qa-form', noValidate: true, onSubmit: submit },
+            h('label', null, '数据集名称',
+              h('input', {
+                value: name,
+                className: fieldErrors.name ? 'qa-input-err' : undefined,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setName(event.target.value); clearFieldError('name') },
+                placeholder: '例如：搜索关键词样本',
+              }),
+              fieldErrors.name ? h('div', { className: 'qa-field-err' }, fieldErrors.name) : null,
+            ),
             h('label', null, '说明', h('input', { value: description, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value), placeholder: '可选' })),
             h('div', { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
               h('span', { className: 'qa-hint' }, '数据行（JSON 数组，每行一个对象）'),
-              h(CsvImportButton, { onRows: (rows: Array<Record<string, string>>) => setRowsText(JSON.stringify(rows, null, 2)), onError: setFormError }),
+              h(CsvImportButton, {
+                onRows: (rows: Array<Record<string, string>>) => { setRowsText(JSON.stringify(rows, null, 2)); clearFieldError('rows') },
+                onError: setFormError,
+              }),
             ),
-            h('textarea', { value: rowsText, rows: 10, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setRowsText(event.target.value), placeholder: '[{"keyword": "手机"}, {"keyword": "耳机"}]' }),
+            h('textarea', {
+              value: rowsText,
+              rows: 10,
+              className: fieldErrors.rows ? 'qa-input-err' : undefined,
+              onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => { setRowsText(event.target.value); clearFieldError('rows') },
+              placeholder: '[{"keyword": "手机"}, {"keyword": "耳机"}]',
+            }),
+            fieldErrors.rows ? h('div', { className: 'qa-field-err' }, fieldErrors.rows) : null,
             h('div', { className: 'qa-hint' }, 'CSV 第一行是表头，导入后可继续手工编辑 JSON；最多 500 行。'),
             formError ? h('p', { className: 'qa-error' }, formError) : null,
           ),
@@ -624,10 +712,13 @@ export function createPerfModule(kit: ClientKit) {
     const [cron, setCron] = useState('0 9 * * 1-5')
     const [enabled, setEnabled] = useState(true)
     const [formError, setFormError] = useState<string | null>(null)
+    const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [message, setMessage] = useState<string | null>(null)
     const [report, setReport] = useState<{ planName: string; runId: string; data: PerfResultData } | null>(null)
+    /** 清除单个字段的行内错误（用户修改该字段时调用）。 */
+    const clearFieldError = (key: string): void => setFieldErrors((prev) => (prev[key] ? { ...prev, [key]: '' } : prev))
     const items = list.data?.items ?? []
     const scenarioItems = scenarios.data?.items ?? []
     const scenarioName = (id: string): string => scenarioItems.find((item) => item.id === id)?.name ?? id
@@ -642,6 +733,7 @@ export function createPerfModule(kit: ClientKit) {
       setCron('0 9 * * 1-5')
       setEnabled(true)
       setFormError(null)
+      setFieldErrors({})
       setShowForm(true)
     }
 
@@ -652,12 +744,21 @@ export function createPerfModule(kit: ClientKit) {
       setCron(plan.cron)
       setEnabled(plan.enabled)
       setFormError(null)
+      setFieldErrors({})
       setShowForm(true)
     }
 
     const submit = async (event: React.FormEvent): Promise<void> => {
       event.preventDefault()
-      if (!scenarioId) { setFormError('请选择压测场景'); return }
+      const nextErrors: Record<string, string> = {}
+      if (name.trim() === '') nextErrors.name = '请填写计划名称'
+      if (scenarioId === '') nextErrors.scenarioId = '请选择压测场景'
+      if (cron.trim() === '') nextErrors.cron = '请填写执行时间（5 段 cron）'
+      if (Object.keys(nextErrors).length > 0) {
+        setFieldErrors(nextErrors)
+        return
+      }
+      setFieldErrors({})
       setBusy(true)
       setFormError(null)
       try {
@@ -774,13 +875,36 @@ export function createPerfModule(kit: ClientKit) {
               h(QaButton, { variant: 'primary', disabled: busy, onClick: () => { const form = document.getElementById('qa-perf-plan-form'); if (form instanceof HTMLFormElement) form.requestSubmit() } }, busy ? '保存中…' : '保存计划'),
             ),
           },
-          h('form', { id: 'qa-perf-plan-form', className: 'qa-form', onSubmit: submit },
-            h('label', null, '计划名称', h('input', { value: name, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value), placeholder: '例如：每日基线压测', required: true })),
-            h('label', null, '压测场景', h(QaSelect, { value: scenarioId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setScenarioId(event.target.value) },
-              h('option', { value: '' }, '选择压测场景'),
-              scenarioItems.map((scenario) => h('option', { key: scenario.id, value: scenario.id }, scenario.id + ' · ' + scenario.name)),
-            )),
-            h('label', null, '执行时间（5 段 cron）', h('input', { value: cron, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setCron(event.target.value), placeholder: '0 9 * * 1-5', required: true })),
+          h('form', { id: 'qa-perf-plan-form', className: 'qa-form', noValidate: true, onSubmit: submit },
+            h('label', null, '计划名称',
+              h('input', {
+                value: name,
+                className: fieldErrors.name ? 'qa-input-err' : undefined,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setName(event.target.value); clearFieldError('name') },
+                placeholder: '例如：每日基线压测',
+              }),
+              fieldErrors.name ? h('div', { className: 'qa-field-err' }, fieldErrors.name) : null,
+            ),
+            h('label', null, '压测场景',
+              h(QaSelect, {
+                value: scenarioId,
+                className: fieldErrors.scenarioId ? 'qa-input-err' : undefined,
+                onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { setScenarioId(event.target.value); clearFieldError('scenarioId') },
+              },
+                h('option', { value: '' }, '选择压测场景'),
+                scenarioItems.map((scenario) => h('option', { key: scenario.id, value: scenario.id }, scenario.id + ' · ' + scenario.name)),
+              ),
+              fieldErrors.scenarioId ? h('div', { className: 'qa-field-err' }, fieldErrors.scenarioId) : null,
+            ),
+            h('label', null, '执行时间（5 段 cron）',
+              h('input', {
+                value: cron,
+                className: fieldErrors.cron ? 'qa-input-err' : undefined,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setCron(event.target.value); clearFieldError('cron') },
+                placeholder: '0 9 * * 1-5',
+              }),
+              fieldErrors.cron ? h('div', { className: 'qa-field-err' }, fieldErrors.cron) : null,
+            ),
             h('label', { style: { flexDirection: 'row', alignItems: 'center', gap: 8 } }, h('input', { type: 'checkbox', checked: enabled, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setEnabled(event.target.checked) }), '启用计划（插件存活期间按 cron 自动执行）'),
             formError ? h('p', { className: 'qa-error' }, formError) : null,
           ),
@@ -1096,9 +1220,12 @@ export function createPerfModule(kit: ClientKit) {
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [message, setMessage] = useState<string | null>(null)
+    const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
     const [panelName, setPanelName] = useState('')
     const selected = collectors.find((item) => item.id === selectedId) ?? collectors[0] ?? null
     const panelCount = collectors.reduce((sum, item) => sum + item.panels.length, 0)
+    /** 清除单个字段的行内错误（用户修改该字段时调用）。 */
+    const clearFieldError = (key: string): void => setFieldErrors((prev) => (prev[key] ? { ...prev, [key]: '' } : prev))
 
     const refresh = (): void => { list.reload() }
 
@@ -1107,6 +1234,7 @@ export function createPerfModule(kit: ClientKit) {
       setFormName('')
       setFormBaseUrl('http://127.0.0.1:4173/metrics')
       setFormDescription('')
+      setFieldErrors({})
       setFormOpen(true)
     }
 
@@ -1115,11 +1243,20 @@ export function createPerfModule(kit: ClientKit) {
       setFormName(item.name)
       setFormBaseUrl(item.baseUrl)
       setFormDescription(item.description)
+      setFieldErrors({})
       setFormOpen(true)
     }
 
     const saveCollector = async (event: React.FormEvent): Promise<void> => {
       event.preventDefault()
+      const nextErrors: Record<string, string> = {}
+      if (formName.trim() === '') nextErrors.name = '请填写采集器名称'
+      if (formBaseUrl.trim() === '') nextErrors.baseUrl = '请填写采集器地址'
+      if (Object.keys(nextErrors).length > 0) {
+        setFieldErrors(nextErrors)
+        return
+      }
+      setFieldErrors({})
       setBusy(true)
       setError(null)
       setMessage(null)
@@ -1156,9 +1293,10 @@ export function createPerfModule(kit: ClientKit) {
     const runQuery = async (target: PerfCollectorItem, nextExpr?: string): Promise<void> => {
       const queryExpr = (nextExpr ?? expr).trim()
       if (!queryExpr) {
-        setError('请填写 PromQL 表达式。')
+        setFieldErrors((prev) => ({ ...prev, expr: '请填写 PromQL 表达式' }))
         return
       }
+      clearFieldError('expr')
       setBusy(true)
       setError(null)
       setMessage(null)
@@ -1308,7 +1446,16 @@ export function createPerfModule(kit: ClientKit) {
                 h(Field, { label: '步长' }, h(QaSelect, { className: 'qa-select', value: String(stepSeconds), onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setStepSeconds(Number(event.target.value)) },
                   h('option', { value: '30' }, '30 秒'), h('option', { value: '60' }, '60 秒'), h('option', { value: '300' }, '5 分钟'))),
               ),
-              h(Field, { label: 'PromQL 表达式' }, h('textarea', { className: 'qa-textarea qa-mono', rows: 3, value: expr, placeholder: '例如：rate(node_network_receive_bytes_total[5m])', onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setExpr(event.target.value) })),
+              h(Field, { label: 'PromQL 表达式' },
+                h('textarea', {
+                  className: fieldErrors.expr ? 'qa-textarea qa-mono qa-input-err' : 'qa-textarea qa-mono',
+                  rows: 3,
+                  value: expr,
+                  placeholder: '例如：rate(node_network_receive_bytes_total[5m])',
+                  onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => { setExpr(event.target.value); clearFieldError('expr') },
+                }),
+                fieldErrors.expr ? h('div', { className: 'qa-field-err' }, fieldErrors.expr) : null,
+              ),
               h('div', { className: 'qa-row' },
                 h(QaButton, { variant: 'primary', onClick: () => { if (selected) void runQuery(selected) }, disabled: busy }, busy ? '查询中…' : '运行查询'),
                 h('input', { className: 'qa-input', placeholder: '面板名称（默认取表达式）', value: panelName, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setPanelName(event.target.value), style: { maxWidth: 260 } }),
@@ -1350,9 +1497,25 @@ export function createPerfModule(kit: ClientKit) {
             description: '支持 Prometheus 兼容 HTTP 数据源；只允许本机或白名单地址，查询由宿主代理。',
             onClose: () => setFormOpen(false),
             footer: [h(QaButton, { key: 'cancel', onClick: () => setFormOpen(false) }, '取消'), h(QaButton, { key: 'save', variant: 'primary', disabled: busy, onClick: () => { const form = document.getElementById('qa-perf-collector-form') as HTMLFormElement | null; form?.requestSubmit() } }, '保存')],
-            children: h('form', { id: 'qa-perf-collector-form', className: 'qa-form', onSubmit: (event: React.FormEvent) => { void saveCollector(event) } },
-              h('label', null, '名称', h('input', { className: 'qa-input', required: true, value: formName, placeholder: '例如：本机靶场指标', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setFormName(event.target.value) })),
-              h('label', null, '地址（Prometheus 兼容数据源）', h('input', { className: 'qa-input qa-mono', required: true, value: formBaseUrl, placeholder: 'http://127.0.0.1:4173/metrics 或 http://127.0.0.1:9090/api/v1/query_range', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setFormBaseUrl(event.target.value) })),
+            children: h('form', { id: 'qa-perf-collector-form', className: 'qa-form', noValidate: true, onSubmit: (event: React.FormEvent) => { void saveCollector(event) } },
+              h('label', null, '名称',
+                h('input', {
+                  className: fieldErrors.name ? 'qa-input qa-input-err' : 'qa-input',
+                  value: formName,
+                  placeholder: '例如：本机靶场指标',
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setFormName(event.target.value); clearFieldError('name') },
+                }),
+                fieldErrors.name ? h('div', { className: 'qa-field-err' }, fieldErrors.name) : null,
+              ),
+              h('label', null, '地址（Prometheus 兼容数据源）',
+                h('input', {
+                  className: fieldErrors.baseUrl ? 'qa-input qa-mono qa-input-err' : 'qa-input qa-mono',
+                  value: formBaseUrl,
+                  placeholder: 'http://127.0.0.1:4173/metrics 或 http://127.0.0.1:9090/api/v1/query_range',
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setFormBaseUrl(event.target.value); clearFieldError('baseUrl') },
+                }),
+                fieldErrors.baseUrl ? h('div', { className: 'qa-field-err' }, fieldErrors.baseUrl) : null,
+              ),
               h('label', null, '说明（可选）', h('input', { className: 'qa-input', value: formDescription, placeholder: '例如：演示对照环境所在主机', onChange: (event: React.ChangeEvent<HTMLInputElement>) => setFormDescription(event.target.value) })),
             ),
           })
