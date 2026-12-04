@@ -276,12 +276,16 @@ export function createAutomationSection(kit: ClientKit) {
   function SuitesPage(): JSX.Element {
     const list = useLoad<{ items: SuiteItem[] }>(() => call('/qa/api/suites'), [])
     const scenarios = useLoad<{ items: ScenarioRecord[] }>(() => call('/qa/api/scenarios'), [])
+    const webScripts = useLoad<{ items: Array<{ id: string; name: string }> }>(() => call('/qa/api/webscripts'), [])
+    const appScripts = useLoad<{ items: Array<{ id: string; name: string }> }>(() => call('/qa/api/appscripts'), [])
     const environments = useLoad<{ items: Array<{ id: string; name: string; baseUrl: string }> }>(() => call('/qa/api/environments'), [])
     const [open, setOpen] = useState(false)
     const [editing, setEditing] = useState<SuiteItem | null>(null)
     const [name, setName] = useState('')
     const [description, setDescription] = useState('')
     const [picked, setPicked] = useState<string[]>([])
+    const [pickedWeb, setPickedWeb] = useState<string[]>([])
+    const [pickedApp, setPickedApp] = useState<string[]>([])
     const [runId, setRunId] = useState<string | null>(null)
     const [envId, setEnvId] = useState('')
     const [result, setResult] = useState<string | null>(null)
@@ -289,20 +293,42 @@ export function createAutomationSection(kit: ClientKit) {
     const [busy, setBusy] = useState(false)
     const items = list.data?.items ?? []
     const scenarioItems = scenarios.data?.items ?? []
+    const webScriptItems = webScripts.data?.items ?? []
+    const appScriptItems = appScripts.data?.items ?? []
     const envItems = environments.data?.items ?? []
+    const kindOf = (item: SuiteItem): 'scenario' | 'web' | 'app' => (item.kind === 'web' ? 'web' : item.kind === 'app' ? 'app' : 'scenario')
+    const kindLabel = (kind: 'scenario' | 'web' | 'app'): string => (kind === 'web' ? 'Web 套件' : kind === 'app' ? 'APP 套件' : '节点流套件')
+    const unitLabel = (kind: 'scenario' | 'web' | 'app'): string => (kind === 'web' ? '个 Web 用例' : kind === 'app' ? '个 APP 用例' : '个节点流')
+    const drawerKindLabel = (): string => (editing ? kindLabel(kindOf(editing)) : kindLabel('scenario'))
+    const contentOf = (item: SuiteItem): string => {
+      const kind = kindOf(item)
+      const ids = kind === 'web' ? item.webScriptIds : kind === 'app' ? item.appScriptIds : item.scenarioIds
+      if (!ids || ids.length === 0) return '—'
+      return ids
+        .map((id) => {
+          const found = kind === 'web' ? webScriptItems.find((entry) => entry.id === id) : kind === 'app' ? appScriptItems.find((entry) => entry.id === id) : scenarioItems.find((entry) => entry.id === id)
+          return found && found.name ? id + ' · ' + found.name : id
+        })
+        .join('、')
+    }
     const openCreate = (): void => {
       setEditing(null)
       setName('')
       setDescription('')
       setPicked([])
+      setPickedWeb([])
+      setPickedApp([])
       setError(null)
       setOpen(true)
     }
     const openEdit = (item: SuiteItem): void => {
+      const kind = kindOf(item)
       setEditing(item)
       setName(item.name)
       setDescription(item.description)
-      setPicked([...item.scenarioIds])
+      setPicked(kind === 'scenario' ? [...item.scenarioIds] : [])
+      setPickedWeb(kind === 'web' ? [...item.webScriptIds] : [])
+      setPickedApp(kind === 'app' ? [...item.appScriptIds] : [])
       setError(null)
       setOpen(true)
     }
@@ -311,7 +337,9 @@ export function createAutomationSection(kit: ClientKit) {
       setBusy(true)
       setError(null)
       try {
-        const body = JSON.stringify({ name: name.trim(), description, scenarioIds: picked })
+        const kind = editing ? kindOf(editing) : 'scenario'
+        const ids = kind === 'web' ? { webScriptIds: pickedWeb } : kind === 'app' ? { appScriptIds: pickedApp } : { scenarioIds: picked }
+        const body = JSON.stringify({ name: name.trim(), description, kind, ...ids })
         if (editing) await call(`/qa/api/suites/${editing.id}`, { method: 'PATCH', body })
         else await call('/qa/api/suites', { method: 'POST', body })
         setOpen(false)
@@ -323,6 +351,11 @@ export function createAutomationSection(kit: ClientKit) {
       }
     }
     const runSuite = async (item: SuiteItem): Promise<void> => {
+      const kind = kindOf(item)
+      if (kind === 'app') {
+        setError('APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）；当前可在 APP 自动化模块维护套件与回归清单。')
+        return
+      }
       const environmentId = envId || envItems[0]?.id || ''
       if (!environmentId) {
         setError('先在「测试环境」创建一个环境再执行套件')
@@ -337,7 +370,7 @@ export function createAutomationSection(kit: ClientKit) {
           body: JSON.stringify({ environmentId }),
         })
         setRunId(null)
-        setResult(`已执行 ${res.results.length} 个节点流：${res.results.map((entry) => `${entry.runId}(${entry.status})`).join('、')}`)
+        setResult(`已执行 ${res.results.length} ${unitLabel(kind)}：${res.results.map((entry) => `${entry.runId}(${entry.status})`).join('、')}`)
         await list.reload()
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
@@ -369,7 +402,7 @@ export function createAutomationSection(kit: ClientKit) {
         : h(
             'table',
             { className: 'qa-table' },
-            h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '节点流'), h('th', null, '操作'))),
+            h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '名称'), h('th', null, '类型'), h('th', null, '内容'), h('th', null, '操作'))),
             h(
               'tbody',
               null,
@@ -379,11 +412,12 @@ export function createAutomationSection(kit: ClientKit) {
                   { key: item.id },
                   h('td', { className: 'qa-mono' }, item.id),
                   h('td', null, item.name, h('div', { className: 'qa-hint' }, item.description)),
-                  h('td', { className: 'qa-hint' }, item.scenarioIds.length > 0 ? item.scenarioIds.join('、') : '—'),
+                  h('td', null, h('span', { className: 'qa-pill qa-pill-gray' }, kindLabel(kindOf(item)))),
+                  h('td', { className: 'qa-hint' }, contentOf(item)),
                   h(
                     'td',
                     null,
-                    h('button', { className: 'qa-btn qa-btn-sm', onClick: () => runSuite(item), disabled: busy }, busy ? '执行中…' : '执行'),
+                    h('button', { className: 'qa-btn qa-btn-sm', onClick: () => runSuite(item), disabled: busy || kindOf(item) === 'app', title: kindOf(item) === 'app' ? 'APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）' : undefined }, busy ? '执行中…' : '执行'),
                     ' ',
                     h('button', { className: 'qa-btn qa-btn-sm', onClick: () => openEdit(item) }, '编辑'),
                   ),
@@ -402,11 +436,39 @@ export function createAutomationSection(kit: ClientKit) {
               h(Field, { label: '说明' }, h('textarea', { value: description, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value), rows: 2, className: 'qa-input' })),
               h(
                 Field,
-                { label: '节点流（按勾选顺序执行）' },
+                { label: drawerKindLabel() + '（按勾选顺序执行）' },
                 h(
                   'div',
                   { className: 'qa-check-list' },
-                  ...scenarioItems.map((scenario) =>
+                  ...(drawerKindLabel() === 'Web 套件'
+                    ? webScriptItems.map((script) =>
+                        h(
+                          'label',
+                          { key: script.id, className: 'qa-check-item' },
+                          h('input', {
+                            type: 'checkbox',
+                            checked: pickedWeb.includes(script.id),
+                            onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+                              setPickedWeb((prev) => (e.target.checked ? [...prev, script.id] : prev.filter((id) => id !== script.id))),
+                          }),
+                          ' ' + script.id + ' · ' + script.name,
+                        ),
+                      )
+                    : drawerKindLabel() === 'APP 套件'
+                    ? appScriptItems.map((script) =>
+                        h(
+                          'label',
+                          { key: script.id, className: 'qa-check-item' },
+                          h('input', {
+                            type: 'checkbox',
+                            checked: pickedApp.includes(script.id),
+                            onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+                              setPickedApp((prev) => (e.target.checked ? [...prev, script.id] : prev.filter((id) => id !== script.id))),
+                          }),
+                          ' ' + script.id + ' · ' + script.name,
+                        ),
+                      )
+                    : scenarioItems.map((scenario) =>
                     h(
                       'label',
                       { key: scenario.id, className: 'qa-check-item' },
@@ -418,8 +480,14 @@ export function createAutomationSection(kit: ClientKit) {
                       }),
                       ` ${scenario.id} · ${scenario.name}`,
                     ),
-                  ),
-                  scenarioItems.length === 0 ? h('span', { className: 'qa-hint' }, '还没有节点流，请先在「测试用例」创建。') : null,
+                  )),
+                  drawerKindLabel() === 'Web 套件' && webScriptItems.length === 0
+                    ? h('span', { className: 'qa-hint' }, '还没有 Web 自动化用例，请先在「Web 自动化」创建。')
+                    : drawerKindLabel() === 'APP 套件' && appScriptItems.length === 0
+                    ? h('span', { className: 'qa-hint' }, '还没有 APP 自动化用例，请先在「APP 自动化」创建。')
+                    : drawerKindLabel() === '节点流套件' && scenarioItems.length === 0
+                    ? h('span', { className: 'qa-hint' }, '还没有节点流，请先在「测试用例」创建。')
+                    : null,
                 ),
               ),
               h('div', { className: 'qa-form-actions' }, h('button', { className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存')),
@@ -479,7 +547,7 @@ export function createAutomationSection(kit: ClientKit) {
           body: JSON.stringify({ environmentId }),
         })
         const suite = suiteItems.find((entry) => entry.id === item.suiteId)
-        const unit = suite?.kind === 'web' ? '个 Web 用例' : '个节点流'
+        const unit = suite?.kind === 'web' ? '个 Web 用例' : suite?.kind === 'app' ? '个 APP 用例' : '个节点流'
         const env = envItems.find((entry) => entry.id === environmentId)
         const envLabel = env ? `${env.id} · ${env.name}` : environmentId
         setMessage(`已执行 ${res.results.length} ${unit}（环境 ${envLabel}）：${res.results.map((entry) => `${entry.runId}(${entry.status})`).join('、')}`)
@@ -566,7 +634,7 @@ export function createAutomationSection(kit: ClientKit) {
               h(Field, { label: '测试套件' }, h(QaSelect, { value: suiteId, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setSuiteId(e.target.value), className: 'qa-select' },
                 h('option', { value: '' }, '选择测试套件'),
                 ...suiteItems.map((suite) =>
-                  h('option', { key: suite.id, value: suite.id }, `${suite.id} · ${suite.name}（${suite.kind === 'web' ? 'Web 套件' : '节点流套件'}）`),
+                  h('option', { key: suite.id, value: suite.id }, `${suite.id} · ${suite.name}（${suite.kind === 'web' ? 'Web 套件' : suite.kind === 'app' ? 'APP 套件' : '节点流套件'}）`),
                 ),
               )),
               h(Field, { label: '执行环境（定时执行必选）' }, h(QaSelect, { value: scheduleEnv, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setScheduleEnv(e.target.value), className: 'qa-select' },
