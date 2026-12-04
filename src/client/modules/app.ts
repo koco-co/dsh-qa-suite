@@ -959,7 +959,7 @@ export function createAppModule(kit: ClientKit) {
           : h(
               'table',
               { className: 'qa-table' },
-              h('thead', null, h('tr', null, h('th', null, '批次'), h('th', null, '名称'), h('th', null, '脚本数'), h('th', null, '在线设备'), h('th', null, '状态'), h('th', null, '操作'))),
+              h('thead', null, h('tr', null, h('th', null, '批次'), h('th', null, '名称'), h('th', null, '脚本数'), h('th', null, '在线设备'), h('th', null, '状态', h(QaInfoTip, { text: '真机执行接入 Appium 后回传批次状态（待执行 / 执行中 / 通过 / 失败 / 已取消）；当前尚未接入执行，状态列显示 —，不以「实验性」徽标冒充业务状态。' })), h('th', null, '操作'))),
               h(
                 'tbody',
                 null,
@@ -971,7 +971,7 @@ export function createAppModule(kit: ClientKit) {
                     h('td', { className: 'qa-ellipsis', title: item.suite.name }, item.suite.name),
                     h('td', { className: 'qa-mono' }, item.missing > 0 ? `${item.total}（缺失 ${item.missing}）` : String(item.total)),
                     h('td', { className: 'qa-mono' }, String(onlineDevices)),
-                    h('td', null, h('span', { className: 'qa-exp-badge', title: '真机批量回归处于实验阶段' }, '实验性')),
+                    h('td', { className: 'qa-hint' }, '—'),
                     h('td', null, h('div', { className: 'qa-table-actions' }, h(QaNavButton, { size: 'sm', moduleId: 'app', pageId: 'serial-suites' }, '查看套件'))),
                   ),
                 ),
@@ -1025,7 +1025,7 @@ export function createAppModule(kit: ClientKit) {
           : h(
               'table',
               { className: 'qa-table' },
-              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '脚本'), h('th', null, '平台'), h('th', null, '所属套件'), h('th', null, '执行状态'))),
+              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '脚本'), h('th', null, '平台'), h('th', null, '所属套件'), h('th', null, '执行状态', h(QaInfoTip, { text: '状态回传待接入：真机执行接入 Appium 后，这里显示每次运行的通过 / 失败状态；当前显示 —，不再以「实验性」徽标占位。' })))),
               h('tbody', null, scriptItems.map((script) => {
                 const inSuites = suiteItems.filter((suite) => suite.appScriptIds.includes(script.id)).map((suite) => suite.id)
                 return h(
@@ -1035,7 +1035,7 @@ export function createAppModule(kit: ClientKit) {
                   h('td', { className: 'qa-ellipsis', title: script.name }, script.name),
                   h('td', null, script.platform === 'ios' ? 'iOS' : 'Android'),
                   h('td', { className: 'qa-hint' }, inSuites.join('、') || '—'),
-                  h('td', null, h('span', { className: 'qa-exp-badge', title: '真机执行处于实验阶段' }, '实验性')),
+                  h('td', { className: 'qa-hint' }, '—'),
                 )
               })),
             ),

@@ -113,6 +113,15 @@ export function createTableFrame(
         .map(normalizeColumnName)
         .filter(Boolean)
 
+      // 表头可能内嵌 i 气泡（QaInfoTip），其浮层文案不应计入列名与卡片标签，
+      // 否则 xs 卡片模式下的 data-qa-label 会被整段说明撑宽（#69 移动端溢出）。
+      const headTextOf = (th: Element | null | undefined): string => {
+        if (!th) return ''
+        const clone = th.cloneNode(true) as HTMLElement
+        clone.querySelectorAll('.qa-info-tip').forEach((el) => el.remove())
+        return (clone.textContent || '').trim()
+      }
+
       const compactFlagOf = (label: string, index: number): boolean => {
         if (columns && columns[index]) {
           const declared = columns[index].compact
@@ -128,9 +137,9 @@ export function createTableFrame(
         const bodyRows = Array.from(table.querySelectorAll('tbody tr')) as HTMLElement[]
         // 结构标记与宽度无关：末列操作列吸附、语义列按内容收缩。
         const lastHead = heads[heads.length - 1]
-        setActionsColumn(Boolean(lastHead && /操作/.test(normalizeColumnName(lastHead.textContent || ''))))
+        setActionsColumn(Boolean(lastHead && /操作/.test(normalizeColumnName(headTextOf(lastHead)))))
         heads.forEach((th, index) => {
-          const label = normalizeColumnName(th.textContent || '')
+          const label = normalizeColumnName(headTextOf(th))
           const compact = compactFlagOf(label, index)
           if (compact) th.setAttribute('data-qa-col-compact', '1')
           else th.removeAttribute('data-qa-col-compact')
@@ -143,7 +152,7 @@ export function createTableFrame(
         })
         // xs 档（外框 < 640px）宽表降级为卡片列表：所有列转为纵向字段行，
         // 操作列不再被横向滚动裁切，触控按钮在 CSS 中放大到 44px（#92）。
-        const hasActionsCell = Boolean(lastHead && /操作/.test(normalizeColumnName(lastHead.textContent || '')))
+        const hasActionsCell = Boolean(lastHead && /操作/.test(normalizeColumnName(headTextOf(lastHead))))
         const cardMode =
           node.clientWidth > 0 &&
           node.clientWidth < TABLE_FOLD_MAX_WIDTH &&
@@ -154,7 +163,7 @@ export function createTableFrame(
           Array.from(row.children).forEach((cell: Element, index: number) => {
             const element = cell as HTMLElement
             const head = heads[index]
-            const rawLabel = (head?.textContent || '').trim()
+            const rawLabel = headTextOf(head)
             const label = normalizeColumnName(rawLabel)
             const isCheck = !label && Boolean(element.querySelector('input[type="checkbox"], input[type="radio"]'))
             const kind = index === heads.length - 1 && hasActionsCell ? 'actions' : isCheck ? 'check' : 'field'
