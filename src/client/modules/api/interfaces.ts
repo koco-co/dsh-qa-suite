@@ -17,6 +17,25 @@ import {
   type RulesErrors,
 } from '../../rules-editor.js'
 
+/** 手工登记与编辑接口时可选用的 HTTP 方法（与 shared/entities.ts 的 HTTP_METHOD 对齐）。 */
+const HTTP_METHOD_OPTIONS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const
+
+/** 「更多」动作菜单项的内联样式：宿主未提供菜单组件，按需在此维护。 */
+const MENU_ITEM_STYLE: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  width: '100%',
+  padding: '7px 10px',
+  border: 0,
+  borderRadius: 8,
+  background: 'transparent',
+  color: 'var(--dsw-alias-label-primary,#161616)',
+  font: 'inherit',
+  fontSize: 12.5,
+  textAlign: 'left',
+  cursor: 'pointer',
+}
+
 type BodyFieldParam = { name: string; in: string; type?: string; required?: boolean }
 
 /** 顶层请求体字段（嵌套字段以 . 或 [] 标记，暂不做逐层校验）。 */
@@ -68,6 +87,7 @@ export function createInterfacesSection(kit: ClientKit) {
     useLoad,
     usePageAction,
     navigateWorkbench,
+    qaConfirm,
     startTestModeAiTask,
     nowText,
     methodClass,
@@ -95,6 +115,11 @@ export function createInterfacesSection(kit: ClientKit) {
     const list = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
     const [showImport, setShowImport] = useState(false)
     usePageAction('api:import', () => setShowImport(true))
+    /** 手工登记接口抽屉；编辑接口复用同一抽屉组件。 */
+    const [createOpen, setCreateOpen] = useState(false)
+    const [editingItem, setEditingItem] = useState<ApiItem | null>(null)
+    /** 详情抽屉的刷新令牌：编辑保存后让详情重新拉取接口定义。 */
+    const [detailVersion, setDetailVersion] = useState(0)
     const [content, setContent] = useState('')
     const [busy, setBusy] = useState(false)
     const [message, setMessage] = useState<string | null>(null)
@@ -420,6 +445,7 @@ export function createInterfacesSection(kit: ClientKit) {
                 : h('option', { value: '' }, '未配置运行环境'),
             ),
             h('button', { className: 'qa-btn', onClick: () => list.reload() }, '刷新接口'),
+            h('button', { className: 'qa-btn', onClick: () => setCreateOpen(true) }, '+ 新建接口'),
             h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setShowImport(true) }, '导入接口'),
           ),
         ),
@@ -454,7 +480,16 @@ export function createInterfacesSection(kit: ClientKit) {
           hasFilter ? h('button', { className: 'qa-btn', onClick: resetFilters }, '清空筛选') : null,
         ),
         items.length === 0
-          ? h(Empty, { text: '还没有接口', hint: '粘贴 OpenAPI 3 或 Postman Collection 导入，或手动登记后调试。', action: h(QaButton, { variant: 'primary', onClick: () => setShowImport(true) }, '导入接口') })
+          ? h(Empty, {
+              text: '还没有接口',
+              hint: '粘贴 OpenAPI 3 或 Postman Collection 导入，或手动登记后调试。',
+              action: h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'center', gap: 8 } },
+                h(QaButton, { variant: 'primary', onClick: () => setCreateOpen(true) }, '+ 新建接口'),
+                h(QaButton, { onClick: () => setShowImport(true) }, '导入接口'),
+              ),
+            })
           : filtered.length === 0
             ? h(Empty, { text: '没有匹配的接口，试试调整搜索或筛选条件。' })
             : h(
@@ -649,7 +684,35 @@ export function createInterfacesSection(kit: ClientKit) {
             )
           : null,
       ),
-      detailId ? h(InterfaceDrawer, { apiId: detailId, onClose: () => setDetailId(null), onChanged: () => list.reload() }) : null,
+      detailId
+        ? h(InterfaceDrawer, {
+            apiId: detailId,
+            refreshKey: detailVersion,
+            onClose: () => setDetailId(null),
+            onChanged: () => list.reload(),
+            onEdit: (target: ApiItem) => setEditingItem(target),
+            onDeleted: (target: ApiItem) => {
+              setMessage(`接口 ${target.id} 已删除`)
+              list.reload()
+            },
+          })
+        : null,
+      createOpen || editingItem
+        ? h(InterfaceEditorDrawer, {
+            mode: editingItem ? 'edit' : 'create',
+            item: editingItem,
+            modules,
+            onClose: () => {
+              setCreateOpen(false)
+              setEditingItem(null)
+            },
+            onSaved: (text: string) => {
+              setMessage(text)
+              list.reload()
+              setDetailVersion((version) => version + 1)
+            },
+          })
+        : null,
       batchProgress && !batchProgress.hidden
         ? h(
             QaModal,
@@ -887,9 +950,247 @@ export function createInterfacesSection(kit: ClientKit) {
     )
   }
 
+  /**
+   * 手工登记 / 编辑接口抽屉：新建调用 POST /qa/api/interfaces（宿主固定 source=manual、status=draft），
+   * 编辑调用 PATCH /qa/api/interfaces/:id；校验一律使用行内 .qa-input-err / .qa-field-err。
+   */
+  function InterfaceEditorDrawer(props: {
+    mode: 'create' | 'edit'
+    item?: ApiItem | null
+    modules: string[]
+    onClose: () => void
+    onSaved: (message: string) => void
+  }): JSX.Element {
+    /** edit 模式下带出接口定义；create 模式全部为空。 */
+    const source = props.mode === 'edit' ? props.item ?? null : null
+    const [name, setName] = useState(source?.name ?? '')
+    const [method, setMethod] = useState(source?.method ?? 'GET')
+    const [path, setPath] = useState(source?.path ?? '')
+    const [module, setModule] = useState(source?.module ?? '')
+    const [summary, setSummary] = useState(source?.summary ?? '')
+    const [contentType] = useState(source?.contentType ?? 'application/json')
+    const [headersText, setHeadersText] = useState(() => {
+      const headers = source?.headers ?? {}
+      return Object.keys(headers).length > 0 ? JSON.stringify(headers, null, 2) : ''
+    })
+    const [body, setBody] = useState(source?.body ?? '')
+    const [saving, setSaving] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+    const [fieldErrors, setFieldErrors] = useState<{ name?: string; method?: string; path?: string; headers?: string }>({})
+    const moduleOptionsId = 'qa-interface-module-options'
+
+    /** 解析请求头文本：空文本表示不设置请求头，返回字符串即校验错误。 */
+    const parseHeaders = (): Record<string, string> | string => {
+      const trimmed = headersText.trim()
+      if (!trimmed) return {}
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(trimmed)
+      } catch (err) {
+        return `请求头不是合法 JSON：${err instanceof Error ? err.message : String(err)}`
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '请求头必须是 JSON 对象，例如 {"Authorization":"Bearer token"}'
+      const headers: Record<string, string> = {}
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof value !== 'string') return `请求头的 ${key} 必须是字符串`
+        headers[key] = value
+      }
+      return headers
+    }
+
+    const validate = (): boolean => {
+      const next: typeof fieldErrors = {}
+      if (!name.trim()) next.name = '请填写接口名称'
+      if (!method) next.method = '请选择请求方法'
+      if (!path.trim()) next.path = '请填写接口路径'
+      else if (!path.trim().startsWith('/')) next.path = '接口路径必须以 / 开头，例如 /api/products'
+      const headers = parseHeaders()
+      if (typeof headers === 'string') next.headers = headers
+      setFieldErrors(next)
+      return Object.keys(next).length === 0
+    }
+
+    const save = async (): Promise<void> => {
+      setError(null)
+      if (!validate()) return
+      const headers = parseHeaders()
+      if (typeof headers === 'string') return
+      setSaving(true)
+      try {
+        const payload = {
+          name: name.trim(),
+          method,
+          path: path.trim(),
+          module: module.trim(),
+          summary: summary.trim(),
+          headers,
+          body,
+          contentType,
+        }
+        if (source) {
+          await call(`/qa/api/interfaces/${encodeURIComponent(source.id)}`, { method: 'PATCH', body: JSON.stringify(payload) })
+          props.onSaved(`接口 ${source.id} 已保存`)
+        } else {
+          // 宿主路由会固定写入 source='manual' 与 status='draft'，无需前端传来源。
+          await call('/qa/api/interfaces', { method: 'POST', body: JSON.stringify(payload) })
+          props.onSaved('接口已登记（来源：手工），可继续调试或生成用例')
+        }
+        props.onClose()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setSaving(false)
+      }
+    }
+
+    return h(
+      Drawer,
+      {
+        title: source ? '编辑接口' : '新建接口',
+        subtitle: source ? `${source.id} · 手工维护接口定义` : '手动登记接口定义；保存后可调试、生成用例',
+        wide: true,
+        onClose: props.onClose,
+      },
+      h(ErrorBanner, { error }),
+      h(
+        'div',
+        { className: 'qa-stack', style: { gap: 14 } },
+        h(
+          'div',
+          { className: 'qa-field' },
+          h('label', null, '接口名称 *'),
+          h('input', {
+            className: `qa-input${fieldErrors.name ? ' qa-input-err' : ''}`,
+            value: name,
+            onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+              setName(event.target.value)
+              if (fieldErrors.name) setFieldErrors((prev) => ({ ...prev, name: undefined }))
+            },
+            placeholder: '例如：查询商品列表',
+            'aria-label': '接口名称',
+          }),
+          fieldErrors.name ? h('div', { className: 'qa-field-err' }, fieldErrors.name) : null,
+        ),
+        h(
+          'div',
+          { className: 'qa-row', style: { alignItems: 'flex-start', gap: 12 } },
+          h(
+            'div',
+            { className: 'qa-field', style: { flex: '0 0 132px' } },
+            h('label', null, '请求方法 *'),
+            h(
+              QaSelect,
+              {
+                className: 'qa-select',
+                value: method,
+                onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
+                  setMethod(event.target.value)
+                  if (fieldErrors.method) setFieldErrors((prev) => ({ ...prev, method: undefined }))
+                },
+                'aria-label': '请求方法',
+              },
+              HTTP_METHOD_OPTIONS.map((entry) => h('option', { key: entry, value: entry }, entry)),
+            ),
+            fieldErrors.method ? h('div', { className: 'qa-field-err' }, fieldErrors.method) : null,
+          ),
+          h(
+            'div',
+            { className: 'qa-field', style: { flex: '1 1 auto', minWidth: 0 } },
+            h('label', null, '接口路径 *'),
+            h('input', {
+              className: `qa-input qa-mono${fieldErrors.path ? ' qa-input-err' : ''}`,
+              value: path,
+              onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                setPath(event.target.value)
+                if (fieldErrors.path) setFieldErrors((prev) => ({ ...prev, path: undefined }))
+              },
+              placeholder: '/api/products',
+              'aria-label': '接口路径',
+            }),
+            fieldErrors.path
+              ? h('div', { className: 'qa-field-err' }, fieldErrors.path)
+              : h('div', { className: 'qa-hint' }, '路径以 / 开头，执行时拼接到运行环境 baseUrl 之后。'),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'qa-field' },
+          h('label', null, '所属模块'),
+          h('input', {
+            className: 'qa-input',
+            value: module,
+            list: moduleOptionsId,
+            onChange: (event: React.ChangeEvent<HTMLInputElement>) => setModule(event.target.value),
+            placeholder: '例如：商品 / 用户（可输入，也可从已有模块中选择）',
+            'aria-label': '所属模块',
+          }),
+          h('datalist', { id: moduleOptionsId }, props.modules.map((entry) => h('option', { key: entry, value: entry }))),
+          h('div', { className: 'qa-hint' }, '可从已有模块中选择，也可直接输入新模块名；留空时归入「默认」模块。'),
+        ),
+        h(
+          'div',
+          { className: 'qa-field' },
+          h('label', null, '接口说明'),
+          h('textarea', {
+            className: 'qa-input qa-textarea',
+            style: { minHeight: 72 },
+            value: summary,
+            onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSummary(event.target.value),
+            placeholder: '简要说明接口用途、业务约束或前置条件',
+          }),
+        ),
+        h(
+          'div',
+          { className: 'qa-field' },
+          h('label', null, '请求头（JSON 对象，可选）'),
+          h('textarea', {
+            className: `qa-input qa-textarea qa-mono${fieldErrors.headers ? ' qa-input-err' : ''}`,
+            style: { minHeight: 86 },
+            value: headersText,
+            onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+              setHeadersText(event.target.value)
+              if (fieldErrors.headers) setFieldErrors((prev) => ({ ...prev, headers: undefined }))
+            },
+            placeholder: '{\n  "Authorization": "Bearer {{token}}"\n}',
+          }),
+          fieldErrors.headers
+            ? h('div', { className: 'qa-field-err' }, fieldErrors.headers)
+            : h('div', { className: 'qa-hint' }, '支持 {{变量}}，执行时按运行环境变量替换；留空表示不设置请求头。'),
+        ),
+        h(
+          'div',
+          { className: 'qa-field' },
+          h('label', null, '请求体（原文，可选）'),
+          h('textarea', {
+            className: 'qa-input qa-textarea qa-mono',
+            style: { minHeight: 120 },
+            value: body,
+            onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setBody(event.target.value),
+            placeholder: '{"product_id":"P-1001","quantity":1}',
+          }),
+          h('div', { className: 'qa-hint' }, '按原文保存与发送；JSON 建议保留合法结构，保存后可在「调试」标签继续调整。'),
+        ),
+        h(
+          'div',
+          { className: 'qa-row', style: { justifyContent: 'flex-end', gap: 8, marginTop: 4 } },
+          h(QaButton, { onClick: props.onClose }, '取消'),
+          h(QaButton, { variant: 'primary', disabled: saving, onClick: () => { void save() } }, saving ? '保存中…' : source ? '保存修改' : '登记接口'),
+        ),
+      ),
+    )
+  }
+
   /** 接口详情抽屉：只读信息 + 草稿确认 + 调试执行。 */
-  function InterfaceDrawer(props: { apiId: string; onClose: () => void; onChanged: () => void }): JSX.Element {
-    const detail = useLoad<{ item: ApiItem }>(() => call(`/qa/api/interfaces/${props.apiId}`), [props.apiId])
+  function InterfaceDrawer(props: {
+    apiId: string
+    /** 外部编辑保存后递增，用于让详情重新拉取接口定义。 */
+    refreshKey?: number
+    onClose: () => void
+    onChanged: () => void
+    onEdit?: (item: ApiItem) => void
+    onDeleted?: (item: ApiItem) => void
+  }): JSX.Element {
+    const detail = useLoad<{ item: ApiItem }>(() => call(`/qa/api/interfaces/${props.apiId}`), [props.apiId, props.refreshKey ?? 0])
     const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
     const [environmentId, setEnvironmentId] = useState('')
     const [running, setRunning] = useState(false)
@@ -905,6 +1206,9 @@ export function createInterfacesSection(kit: ClientKit) {
     const [tab, setTab] = useState<'doc' | 'debug' | 'cases'>('doc')
     const cases = useLoad<{ items: Array<{ id: string; title: string; priority: string; status: string; updatedAt: string; interfaceId?: string | null }> }>(() => call('/qa/api/cases'), [props.apiId])
     const linkedCases = (cases.data?.items ?? []).filter((entry) => entry.interfaceId === props.apiId)
+    /** 引用本接口的节点流，供「按场景生成用例」选择场景。 */
+    const scenarios = useLoad<{ items: Array<{ id: string; name: string; steps?: Array<{ interfaceId?: string | null }> }> }>(() => call('/qa/api/scenarios'), [])
+    const relatedScenarios = (scenarios.data?.items ?? []).filter((entry) => (entry.steps ?? []).some((step) => step.interfaceId === props.apiId))
     /** 调试请求覆盖项：请求头 / 请求体 / 变量以文本编辑，执行时覆盖接口定义。 */
     const [headersText, setHeadersText] = useState('{}')
     const [bodyText, setBodyText] = useState('')
@@ -921,6 +1225,23 @@ export function createInterfacesSection(kit: ClientKit) {
     const [headersError, setHeadersError] = useState<string | null>(null)
     const [headersMessage, setHeadersMessage] = useState<string | null>(null)
     const [headersSaving, setHeadersSaving] = useState(false)
+    /** 详情页动作区：生成用例、按场景生成、更多菜单与删除确认。 */
+    const [generateInterfaceOpen, setGenerateInterfaceOpen] = useState(false)
+    const [generateScenario, setGenerateScenario] = useState<{ id: string; name: string } | null>(null)
+    const [scenarioPickerOpen, setScenarioPickerOpen] = useState(false)
+    const [moreOpen, setMoreOpen] = useState(false)
+    const [actionMessage, setActionMessage] = useState<string | null>(null)
+    const moreRef = React.useRef<HTMLDivElement | null>(null)
+    useEffect(() => {
+      if (!moreOpen) return undefined
+      const onMouseDown = (event: MouseEvent): void => {
+        const node = moreRef.current
+        if (node && event.target instanceof Node && node.contains(event.target)) return
+        setMoreOpen(false)
+      }
+      document.addEventListener('mousedown', onMouseDown)
+      return () => document.removeEventListener('mousedown', onMouseDown)
+    }, [moreOpen])
     useEffect(() => {
       const current = detail.data?.item
       if (!current) return
@@ -1144,6 +1465,51 @@ export function createInterfacesSection(kit: ClientKit) {
       }
     }
 
+    /** 复制接口路径到剪贴板，供联调或粘贴到其他工具。 */
+    const copyPath = async (): Promise<void> => {
+      if (!item) return
+      setMoreOpen(false)
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(item.path)
+        } else {
+          const helper = document.createElement('textarea')
+          helper.value = item.path
+          helper.style.position = 'fixed'
+          helper.style.opacity = '0'
+          document.body.appendChild(helper)
+          helper.select()
+          const copied = document.execCommand('copy')
+          helper.remove()
+          if (!copied) throw new Error('浏览器未授权剪贴板写入')
+        }
+        setActionMessage('已复制接口路径')
+        setActionError(null)
+      } catch (err) {
+        setActionMessage(null)
+        setActionError(`复制失败：${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+
+    /** 按场景生成用例：仅有一个关联节点流时直接打开生成弹窗，多个时先让用户选择。 */
+    const openScenarioGenerate = (): void => {
+      setMoreOpen(false)
+      setActionError(null)
+      if (scenarios.loading) {
+        setActionError('正在加载节点流，请稍后再试。')
+        return
+      }
+      if (relatedScenarios.length === 0) {
+        setActionError('该接口还没有被任何节点流引用；先在「业务流程」页把接口编排为节点流，再按场景生成用例。')
+        return
+      }
+      if (relatedScenarios.length === 1) {
+        setGenerateScenario({ id: relatedScenarios[0].id, name: relatedScenarios[0].name })
+      } else {
+        setScenarioPickerOpen(true)
+      }
+    }
+
     const confirmButton = isDraft
       ? h('button', { className: 'qa-btn qa-btn-primary', disabled: confirming, onClick: confirmItem }, confirming ? '确认中…' : '确认')
       : null
@@ -1154,12 +1520,19 @@ export function createInterfacesSection(kit: ClientKit) {
     const requestParams = (item?.params ?? []).filter((param) => param.in !== 'body')
     const responseExamples = item?.responseExamples ?? []
     const responseFields = item?.responseFields ?? []
+    /** 接口错误码尚未进入 shared 契约，兼容宿主或后续导入文档补充的 errorCodes 字段。 */
+    type ErrorCodeEntry = { code?: string | number; status?: string | number; description?: string; message?: string; reason?: string }
+    const errorCodes = ((item as (ApiItem & { errorCodes?: ErrorCodeEntry[] }) | null)?.errorCodes ?? []).slice(0, 20)
 
     return h(
+      React.Fragment,
+      null,
+      h(
       Drawer,
       {
         title: item ? `${item.id} 接口详情` : '接口详情',
         subtitle: item ? `${item.method} ${item.path}` : props.apiId,
+        wide: true,
         headerExtra: h(React.Fragment, null, item ? h(Badge, { status: item.status }) : null, confirmButton),
         onClose: props.onClose,
       },
@@ -1168,6 +1541,95 @@ export function createInterfacesSection(kit: ClientKit) {
         ? h(
             React.Fragment,
             null,
+            h(
+              'div',
+              { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+              h(
+                'nav',
+                {
+                  'aria-label': '面包屑',
+                  style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--dsw-alias-label-secondary,#70696b)', flexWrap: 'wrap' },
+                },
+                h(
+                  'button',
+                  { type: 'button', style: { border: 0, background: 'transparent', padding: 0, color: 'inherit', font: 'inherit', cursor: 'pointer' }, onClick: props.onClose },
+                  '接口管理',
+                ),
+                h('span', { 'aria-hidden': 'true' }, '/'),
+                h('span', null, item.module || '默认'),
+                h('span', { 'aria-hidden': 'true' }, '/'),
+                h('span', { className: 'qa-mono', style: { color: 'var(--dsw-alias-label-primary,#161616)' } }, `${item.method} ${item.path}`),
+              ),
+              h(QaButton, { size: 'sm', onClick: props.onClose }, '← 返回接口列表'),
+            ),
+            h(
+              'div',
+              { className: 'qa-panel', style: { padding: '12px 14px', marginTop: 4 } },
+              h(
+                'div',
+                { className: 'qa-row', style: { alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+                h('span', { className: `qa-method qa-method-${methodClass(item.method)}` }, item.method),
+                h('span', { className: 'qa-mono', style: { fontSize: 14, fontWeight: 600, wordBreak: 'break-all' } }, item.path),
+                h('span', { style: { fontSize: 14, fontWeight: 600 } }, item.name),
+              ),
+              h(
+                'div',
+                { className: 'qa-row', style: { alignItems: 'center', gap: 12, marginTop: 6, flexWrap: 'wrap' } },
+                h('span', { className: 'qa-hint', style: { margin: 0 } }, `所属模块：${item.module || '默认'}`),
+                h('span', { className: 'qa-hint', style: { margin: 0 } }, `来源：${item.source ? SOURCE_LABEL[item.source] ?? item.source : '—'}`),
+                h('span', { className: 'qa-hint', style: { margin: 0 } }, `更新时间：${nowText(item.updatedAt)}`),
+                h(Badge, { status: item.status }),
+              ),
+              h(
+                'div',
+                { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 10, flexWrap: 'wrap' } },
+                h(
+                  'div',
+                  { className: 'qa-row', style: { gap: 8, flexWrap: 'wrap' } },
+                  h(QaButton, { variant: 'primary', onClick: () => setGenerateInterfaceOpen(true) }, '生成用例'),
+                  h(QaButton, { onClick: openScenarioGenerate }, '按场景生成用例'),
+                  props.onEdit ? h(QaButton, { onClick: () => props.onEdit?.(item) }, '编辑接口') : null,
+                  h(
+                    'div',
+                    { ref: moreRef, style: { position: 'relative' } },
+                    h(QaButton, { onClick: () => setMoreOpen((open) => !open), title: '更多操作' }, '更多 ▾'),
+                    moreOpen
+                      ? h(
+                          'div',
+                          {
+                            role: 'menu',
+                            style: {
+                              position: 'absolute',
+                              top: 'calc(100% + 4px)',
+                              left: 0,
+                              zIndex: 30,
+                              minWidth: 168,
+                              padding: 4,
+                              borderRadius: 10,
+                              background: 'var(--dsw-alias-bg-overlay,#fff)',
+                              border: '.5px solid var(--dsw-alias-border-l1,#e9e9e9)',
+                              boxShadow: '0 8px 24px rgba(0,0,0,.12)',
+                            },
+                          },
+                          h('button', { type: 'button', role: 'menuitem', style: MENU_ITEM_STYLE, onClick: () => { void copyPath() } }, '复制接口路径'),
+                        )
+                      : null,
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'qa-row', style: { alignItems: 'center', gap: 8 } },
+                  h('span', { className: 'qa-hint', style: { margin: 0 } }, '运行环境'),
+                  h(
+                    QaSelect,
+                    { className: 'qa-select', value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value), 'aria-label': '运行环境' },
+                    h('option', { value: '' }, '不使用环境'),
+                    (envs.data?.items ?? []).map((env) => h('option', { key: env.id, value: env.id }, `${env.id} ${env.name}`)),
+                  ),
+                ),
+              ),
+              actionMessage ? h('div', { className: 'qa-hint', style: { marginTop: 8 } }, actionMessage) : null,
+            ),
             h(
               'div',
               { className: 'qa-tabs', role: 'tablist', 'aria-label': '接口详情视图' },
@@ -1325,6 +1787,27 @@ export function createInterfacesSection(kit: ClientKit) {
                       ),
                     )
                   : h('div', { className: 'qa-hint' }, '文档未提供 2xx 响应示例；可切到「调试」查看真实响应。'),
+                h('div', { className: 'qa-hint', style: { marginTop: 10 } }, '错误码'),
+                errorCodes.length > 0
+                  ? h(
+                      'ul',
+                      { style: { margin: '4px 0 0 18px', padding: 0 } },
+                      errorCodes.map((entry, index) =>
+                        h(
+                          'li',
+                          { key: `${entry.code ?? entry.status ?? index}` },
+                          h('span', { className: 'qa-mono' }, String(entry.code ?? entry.status ?? '—')),
+                          entry.description || entry.message || entry.reason ? `：${entry.description ?? entry.message ?? entry.reason}` : '',
+                        ),
+                      ),
+                    )
+                  : h(
+                      'div',
+                      { className: 'qa-hint' },
+                      item.source === 'manual'
+                        ? '手工登记的接口暂未提供错误码定义；可在「调试」中执行异常用例后查看真实状态码。'
+                        : '接口文档未解析到错误码定义；可参考响应示例与「调试」返回的状态码。',
+                    ),
                 h('div', { className: 'qa-hint', style: { marginTop: 10 } }, `当前配置：断言 ${assertions.length} 条，变量提取 ${extracts.length} 条。`),
                 h('div', { className: 'qa-hint' }, '断言与变量提取在上方「请求定义」中配置并保存；运行详情会展示每条断言的预期值与实际值，以及本次提取到的变量。'),
               ),
@@ -1337,19 +1820,15 @@ export function createInterfacesSection(kit: ClientKit) {
                 { title: '调试' },
               h(
                 'div',
-                { className: 'qa-row', style: { alignItems: 'flex-end' } },
+                { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
                 h(
-                  Field,
-                  { label: '环境' },
-                  h(
-                    QaSelect,
-                    { className: 'qa-select', value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value), 'aria-label': '调试环境' },
-                    h('option', { value: '' }, '不使用环境'),
-                    (envs.data?.items ?? []).map((env) => h('option', { key: env.id, value: env.id }, `${env.id} ${env.name}`)),
-                  ),
+                  'span',
+                  { className: 'qa-hint', style: { margin: 0 } },
+                  `运行环境：${environmentId ? (envs.data?.items ?? []).find((env) => env.id === environmentId)?.name ?? environmentId : '未选择（使用接口相对路径）'}`,
                 ),
                 h('button', { className: 'qa-btn qa-btn-primary', disabled: running || Boolean(bodyError), onClick: execute }, running ? '执行中…' : '执行'),
               ),
+              h('div', { className: 'qa-hint' }, '运行环境在详情顶部统一选择；切换后调试与数据驱动执行都会使用该环境。'),
               h('div', { className: 'qa-hint' }, '接口 path 拼到环境 baseUrl 后，变量以 {{name}} 替换；路径参数 {name} 可用同名变量填充；执行结果写入运行记录。'),
               h(
                 Field,
@@ -1506,12 +1985,36 @@ export function createInterfacesSection(kit: ClientKit) {
               h(
                 DrawerSection,
                 { title: `关联用例（${linkedCases.length}）` },
+                h(
+                  'div',
+                  { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' } },
+                  h('span', { className: 'qa-hint', style: { margin: 0 } }, '用例由 AI 生成或手工新建后与本接口关联，可在「测试用例」页统一维护。'),
+                  h(
+                    'div',
+                    { className: 'qa-row', style: { gap: 8 } },
+                    h(QaButton, { size: 'sm', variant: 'primary', onClick: () => setGenerateInterfaceOpen(true) }, '生成用例'),
+                    h(
+                      QaButton,
+                      {
+                        size: 'sm',
+                        onClick: () => {
+                          props.onClose()
+                          navigateWorkbench('testsuite', 'cases')
+                        },
+                      },
+                      '在测试用例页查看',
+                    ),
+                  ),
+                ),
                 linkedCases.length === 0
-                  ? h(Empty, { text: '还没有关联用例，回接口列表点「生成用例」，或在「测试用例」页手工新建后关联本接口。' })
+                  ? h(Empty, {
+                      text: '还没有关联用例，回接口列表点「生成用例」，或在「测试用例」页手工新建后关联本接口。',
+                      action: h(QaButton, { size: 'sm', variant: 'primary', onClick: () => setGenerateInterfaceOpen(true) }, '生成用例'),
+                    })
                   : h(
                       'table',
                       { className: 'qa-table' },
-                      h('thead', null, h('tr', null, h('th', null, '用例编号'), h('th', null, '标题'), h('th', null, '优先级'), h('th', null, '状态'))),
+                      h('thead', null, h('tr', null, h('th', null, '用例编号'), h('th', null, '标题'), h('th', null, '优先级'), h('th', null, '状态'), h('th', null, '操作'))),
                       h(
                         'tbody',
                         null,
@@ -1523,6 +2026,22 @@ export function createInterfacesSection(kit: ClientKit) {
                             h('td', null, entry.title),
                             h('td', { className: 'qa-mono' }, entry.priority),
                             h('td', null, h(Badge, { status: entry.status })),
+                            h(
+                              'td',
+                              null,
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'qa-btn qa-btn-sm',
+                                  onClick: () => {
+                                    props.onClose()
+                                    navigateWorkbench('testsuite', 'cases')
+                                  },
+                                },
+                                '查看',
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -1531,6 +2050,65 @@ export function createInterfacesSection(kit: ClientKit) {
             ),
           )
         : h(Empty, { text: detail.loading ? '加载中…' : '加载不到接口详情。' }),
+      ),
+      generateInterfaceOpen && item
+        ? h(GenerateCasesDrawer, {
+            target: 'interface',
+            targetId: item.id,
+            targetName: item.name,
+            onClose: () => {
+              setGenerateInterfaceOpen(false)
+              detail.reload()
+              props.onChanged()
+            },
+          })
+        : null,
+      generateScenario
+        ? h(GenerateCasesDrawer, {
+            target: 'scenario',
+            targetId: generateScenario.id,
+            targetName: generateScenario.name,
+            onClose: () => setGenerateScenario(null),
+          })
+        : null,
+      scenarioPickerOpen
+        ? h(
+            QaModal,
+            {
+              title: '选择生成用例的节点流',
+              description: `${item ? `${item.method} ${item.path}` : props.apiId} 被以下节点流引用，选择后进入生成用例流程。`,
+              onClose: () => setScenarioPickerOpen(false),
+              footer: h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h(QaButton, { onClick: () => setScenarioPickerOpen(false) }, '取消'),
+              ),
+            },
+            relatedScenarios.length === 0
+              ? h(Empty, { text: '没有引用本接口的节点流。' })
+              : h(
+                  'div',
+                  { className: 'qa-stack', style: { gap: 8 } },
+                  relatedScenarios.map((entry) =>
+                    h(
+                      'button',
+                      {
+                        key: entry.id,
+                        type: 'button',
+                        className: 'qa-card',
+                        style: { textAlign: 'left', cursor: 'pointer', padding: '10px 12px' },
+                        onClick: () => {
+                          setScenarioPickerOpen(false)
+                          setGenerateScenario({ id: entry.id, name: entry.name })
+                        },
+                      },
+                      h('div', { style: { fontWeight: 600 } }, entry.name),
+                      h('div', { className: 'qa-hint' }, entry.id),
+                    ),
+                  ),
+                ),
+          )
+        : null,
     )
   }
 
@@ -1538,6 +2116,8 @@ export function createInterfacesSection(kit: ClientKit) {
   function GenerateCasesDrawer(props: { target: 'interface' | 'scenario'; targetId: string; targetName: string; onClose: () => void }): JSX.Element {
     const [envId, setEnvId] = useState('')
     const [dbId, setDbId] = useState('')
+    /** 「AI 自动分析测试范围」开关：默认开启，关闭后跳过范围分析与覆盖核对。 */
+    const [analyzeScope, setAnalyzeScope] = useState(true)
     const [aiBusy, setAiBusy] = useState(false)
     const [aiError, setAiError] = useState<string | null>(null)
     const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
@@ -1558,9 +2138,21 @@ export function createInterfacesSection(kit: ClientKit) {
         const extraCtx = [
           selectedEnv ? `- 预执行环境：${selectedEnv.id} ${selectedEnv.name}（${selectedEnv.baseUrl}）` : '- 预执行环境：未指定（仅生成用例草稿，不发起接口请求）',
           selectedDb ? `- 项目数据库：${selectedDb.id} ${selectedDb.name}（可结合表结构补充数据库断言）` : '- 项目数据库：仅接口测试',
+          analyzeScope ? '- 测试范围分析：开启（先核对文档与已有覆盖，整理范围后再生成）' : '- 测试范围分析：跳过（不执行范围分析与覆盖率核对，直接生成）',
         ].join('\n')
+        /** 后端与宿主工具均未提供 analyzeScope 参数，这里通过 AI 任务指令把开关语义传下去。 */
+        const scopeInstruction = analyzeScope
+          ? [
+              '',
+              '4. **测试范围分析**（已开启）：先核对接口文档、请求参数与已有关联用例，整理本次测试范围（正常 / 边界 / 异常 / 安全），再按该范围生成用例草稿；结果汇总需注明本次覆盖范围与未覆盖点。',
+            ].join('\n')
+          : [
+              '',
+              '4. **测试范围分析**（已跳过）：不要执行接口分析、范围整理与覆盖率核对，直接依据当前接口 / 节点流定义生成用例草稿；结果汇总需注明本次未执行测试范围分析。',
+            ].join('\n')
         await startTestModeAiTask({
           ...baseTask,
+          instruction: `${baseTask.instruction}${scopeInstruction}`,
           context: `${baseTask.context}\n${extraCtx}`,
         })
         props.onClose()
@@ -1592,16 +2184,34 @@ export function createInterfacesSection(kit: ClientKit) {
         h(
           'div',
           { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary,#70696b)', paddingBottom: 8, borderBottom: '.5px solid var(--dsw-alias-border-l1,#e9e9e9)' } },
-          '接口分析 → 自动整理测试范围 → 用例生成 → 预执行验证',
+          analyzeScope ? '接口分析 → 自动整理测试范围 → 用例生成 → 预执行验证' : '用例生成 → 预执行验证（已跳过接口分析与范围整理）',
         ),
         h(
           'div',
           { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-          h('strong', { style: { fontSize: 13.5, color: 'var(--dsw-alias-label-primary,#161616)' } }, 'AI 自动分析测试范围'),
+          h(
+            'div',
+            { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
+            h('strong', { style: { fontSize: 13.5, color: 'var(--dsw-alias-label-primary,#161616)' } }, 'AI 自动分析测试范围'),
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'switch',
+                'aria-checked': analyzeScope,
+                'aria-label': 'AI 自动分析测试范围',
+                className: `qa-switch${analyzeScope ? ' qa-switch-on' : ''}`,
+                onClick: () => setAnalyzeScope((enabled) => !enabled),
+              },
+              h('span', { className: 'qa-switch-thumb' }),
+            ),
+          ),
           h(
             'div',
             { className: 'qa-hint', style: { margin: 0 } },
-            'AI 核对接口文档与已有覆盖，生成正常 / 边界 / 异常 / 安全用例草稿并支持按所选环境预执行；已排除场景继续跳过，不阻塞主链路。',
+            analyzeScope
+              ? '开启后，AI 先核对接口文档与已有覆盖并整理测试范围（正常 / 边界 / 异常 / 安全），再生成用例草稿并支持按所选环境预执行。'
+              : '已关闭范围分析：AI 跳过接口分析与覆盖核对，直接依据当前定义生成用例草稿，结果汇总会注明未执行测试范围分析。',
           ),
         ),
         h(
