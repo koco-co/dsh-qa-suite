@@ -146,8 +146,8 @@ export const CSS_TEXT = `
 .qa-defect-status-resolved { background:#ecfdf5; color:#047857; border-color:#b7ebd4; }
 .qa-defect-status-closed { background:#f3f4f6; color:var(--dsw-alias-label-secondary,#6b7280); border-color:var(--dsw-alias-border-l2,#e5e7eb); }
 .qa-defect-title { margin:0; font-size:12px; line-height:1.6; color:var(--dsw-alias-label-primary,#1f2328); }
-.qa-defect-fields { display:grid; grid-template-columns:48px minmax(0,1fr); gap:5px 10px; margin:0; font-size:12px; align-items:start; }
-.qa-defect-fields dt { color:var(--dsw-alias-label-secondary,#6b7280); }
+.qa-defect-fields { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:5px 10px; margin:0; font-size:12px; align-items:start; }
+.qa-defect-fields dt { color:var(--dsw-alias-label-secondary,#6b7280); white-space:nowrap; }
 .qa-defect-fields dd { margin:0; word-break:break-word; }
 .qa-defect-steps { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:3px; font-size:11px; line-height:1.6; color:var(--dsw-alias-label-secondary,#4b5563); }
 .qa-defect-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
@@ -1286,5 +1286,13 @@ export const CSS_TEXT = `
 .qa-mobile-nav-option-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .qa-mobile-nav-option .qa-exp-badge { flex:0 0 auto; }
 .qa-mobile-nav-check { flex:0 0 auto; color:var(--dsw-alias-state-business-primary,#d97757); }
+
+/* #94：极窄屏（≤360px）详情抽屉字段改为单列堆叠，标签在上、值在下，避免 5 字标签折行 */
+@media (max-width: 360px) {
+  .qa-defect-fields { grid-template-columns:minmax(0,1fr); gap:2px 0; }
+  .qa-defect-fields dt { margin-top:8px; }
+  .qa-defect-fields dt:first-child { margin-top:0; }
+  .qa-defect-fields dd { margin:0 0 6px; }
+}
 `
 
