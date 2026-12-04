@@ -2244,7 +2244,7 @@ export function createInterfacesSection(kit: ClientKit) {
             QaSelect,
             { value: envId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvId(event.target.value), 'aria-label': '预执行环境' },
             h('option', { value: '' }, envItems.length > 0 ? '未选择环境（仅生成草稿）' : '未配置环境'),
-            envItems.map((item) => h('option', { key: item.id, value: item.id }, `${item.name}（${item.baseUrl}）`)),
+            envItems.map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name} · ${item.baseUrl}`)),
           ),
         ),
         h(
@@ -2255,7 +2255,7 @@ export function createInterfacesSection(kit: ClientKit) {
             QaSelect,
             { value: dbId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setDbId(event.target.value), 'aria-label': '项目数据库' },
             h('option', { value: '' }, '仅接口测试'),
-            dbItems.map((item) => h('option', { key: item.id, value: item.id }, `${item.name}（${item.kind ?? 'sqlite'}）`)),
+            dbItems.map((item) => h('option', { key: item.id, value: item.id }, `${item.id} · ${item.name}（${item.kind ?? 'sqlite'}）`)),
           ),
         ),
         h(
