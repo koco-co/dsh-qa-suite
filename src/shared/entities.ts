@@ -811,6 +811,16 @@ export const interfaceImport = z.object({
 
 /** 数据库连接（数据库测试模块）：v1 仅本机 SQLite 文件，只读访问。 */
 export const DB_CONNECTION_KIND = z.enum(['sqlite', 'mysql', 'postgresql'])
+
+/** 数据库字段映射约定：表.字段 → 业务字段名/说明，随连接保存。 */
+export const dbFieldMappingSchema = z.object({
+  table: z.string().trim().min(1).max(200),
+  column: z.string().trim().min(1).max(200),
+  businessName: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).default(''),
+  updatedAt: z.string().default(''),
+})
+
 export const dbConnectionSchema = z.object({
   id: z.string().regex(/^DB-\d{3,}$/),
   projectId: z.string().default('default'),
@@ -824,6 +834,7 @@ export const dbConnectionSchema = z.object({
   database: z.string().max(120).default(''),
   passwordCredentialKey: z.string().max(160).default(''),
   note: z.string().max(500).default(''),
+  fieldMappings: z.array(dbFieldMappingSchema).default([]),
   meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
 })
 export const dbConnectionCreate = z.object({
@@ -849,6 +860,7 @@ export const dbConnectionPatch = z.object({
   password: z.string().max(500).optional(),
   database: z.string().max(120).optional(),
   note: z.string().max(500).optional(),
+  fieldMappings: z.array(dbFieldMappingSchema).max(500).optional(),
 })
 export const dbQueryRequest = z.object({
   connectionId: z.string().regex(/^DB-\d{3,}$/),
@@ -1256,6 +1268,7 @@ export type DataDrivenRequest = z.infer<typeof dataDrivenRequest>
 export type WebFlow = z.infer<typeof webFlowSchema>
 
 
+export type DbFieldMapping = z.infer<typeof dbFieldMappingSchema>
 export type DbConnection = z.infer<typeof dbConnectionSchema>
 export type SqlSnippet = z.infer<typeof sqlSnippetSchema>
 export type DbConnectionCreate = z.infer<typeof dbConnectionCreate>

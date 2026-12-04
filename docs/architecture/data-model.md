@@ -46,7 +46,7 @@
 | | `perfdatasets` | `PDATA-` | 压测参数化数据集（JSON / CSV） |
 | | `perfplans` | `PPLAN-` | 压测定时计划 |
 | | `perfcollectors` | `PCOLL-` | Prometheus 兼容监控采集器与 PromQL 面板 |
-| **数据库配置** | `dbconnections` | `DB-` | PostgreSQL / MySQL / SQLite 只读连接配置 |
+| **数据库配置** | `dbconnections` | `DB-` | PostgreSQL / MySQL / SQLite 只读连接配置；内嵌字段映射约定（表.字段 → 业务字段名/说明） |
 | | `sqlsnippets` | `SQL-` | 可复用只读 SQL 模板（含命名参数） |
 | **缺陷管理** | `defects` | `BUG-` | 缺陷记录、严重级、指派、关联运行与状态流转 |
 

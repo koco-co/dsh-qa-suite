@@ -3657,6 +3657,7 @@ export function apply(ctx: {
           database: (input.data.database ?? '').trim(),
           passwordCredentialKey,
           note: input.data.note ?? '',
+          fieldMappings: [],
           meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
         }
         await tableOf<DbConnection>('dbconnections').put(id, connection)
@@ -3695,6 +3696,7 @@ export function apply(ctx: {
               database: input.data.database !== undefined ? input.data.database.trim() : (connection.database ?? ''),
               passwordCredentialKey,
               note: input.data.note !== undefined ? input.data.note : connection.note,
+              fieldMappings: input.data.fieldMappings !== undefined ? input.data.fieldMappings : (connection.fieldMappings ?? []),
               meta: { ...connection.meta, updatedAt: nowIso() },
             }
             await tableOf<DbConnection>('dbconnections').put(connection.id, updated)

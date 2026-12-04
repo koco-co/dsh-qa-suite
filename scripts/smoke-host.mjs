@@ -1652,6 +1652,21 @@ const dbRenameEmpty = await api('/qa/api/db/connections/DB-001', { method: 'PATC
 expect(dbRenameEmpty.status === 422, `数据库连接空别名应 422，实际 ${dbRenameEmpty.status}`)
 const dbListRenamed = await api('/qa/api/db/connections')
 expect(dbListRenamed.body.items[0].name === '冒烟数据库（改名）', '数据库连接改名后列表未更新')
+const dbMapped = await api('/qa/api/db/connections/DB-001', {
+  method: 'PATCH',
+  body: JSON.stringify({ fieldMappings: [{ table: 'users', column: 'name', businessName: '用户名', description: '冒烟字段映射', updatedAt: '2026-01-01T00:00:00.000Z' }] }),
+})
+expect(
+  dbMapped.status === 200 && dbMapped.body.item.fieldMappings?.length === 1 && dbMapped.body.item.fieldMappings[0].businessName === '用户名',
+  `数据库字段映射保存失败：${JSON.stringify(dbMapped.body).slice(0, 200)}`,
+)
+const dbMappingEmpty = await api('/qa/api/db/connections/DB-001', {
+  method: 'PATCH',
+  body: JSON.stringify({ fieldMappings: [{ table: 'users', column: 'name', businessName: '' }] }),
+})
+expect(dbMappingEmpty.status === 422, `空业务字段名应 422，实际 ${dbMappingEmpty.status}`)
+const dbListMapped = await api('/qa/api/db/connections')
+expect(dbListMapped.body.items[0].fieldMappings?.length === 1, '数据库字段映射未随连接列表返回')
 const dbTables = await api('/qa/api/db/connections/DB-001/tables')
 expect(
   dbTables.status === 200 && dbTables.body.tables.some((t) => t.name === 'users') && dbTables.body.tables.some((t) => t.name === 'orders'),
