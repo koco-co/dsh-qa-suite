@@ -80,6 +80,7 @@ export function createEnvironmentsSection(kit: ClientKit) {
     const createEnv = async (): Promise<void> => {
       const errs: Record<string, string> = {}
       if (!newName.trim()) errs.name = '请填写环境名称（例如：线上测试环境）'
+      else if (items.some((item) => item.name.trim() === newName.trim())) errs.name = '已存在同名测试环境，请使用其他名称'
       const baseUrlCheck = checkTargetUrl(newBaseUrl)
       if (!baseUrlCheck.ok) errs.baseUrl = baseUrlCheck.message
       setCreateErrors(errs)
@@ -109,6 +110,7 @@ export function createEnvironmentsSection(kit: ClientKit) {
       if (!activeEnv) return
       const errs: Record<string, string> = {}
       if (!draftName.trim()) errs.name = '环境名称不能为空'
+      else if (items.some((item) => item.id !== activeEnv.id && item.name.trim() === draftName.trim())) errs.name = '已存在同名测试环境，请使用其他名称'
       const baseUrlCheck = checkTargetUrl(draftBaseUrl)
       if (!baseUrlCheck.ok) errs.baseUrl = baseUrlCheck.message
       for (let i = 0; i < draftVars.length; i += 1) {
@@ -143,9 +145,16 @@ export function createEnvironmentsSection(kit: ClientKit) {
       setError(null)
       try {
         const nonSecretVars = activeEnv.variables.filter((v) => !v.secret).map((v) => ({ key: v.key, value: v.value, secret: false }))
+        const baseName = `${activeEnv.name} 副本`
+        let cloneName = baseName
+        let suffix = 2
+        while (items.some((item) => item.name.trim() === cloneName)) {
+          cloneName = `${baseName} ${suffix}`
+          suffix += 1
+        }
         const data = await call('/qa/api/environments', {
           method: 'POST',
-          body: JSON.stringify({ name: `${activeEnv.name} 副本`, baseUrl: activeEnv.baseUrl, variables: nonSecretVars }),
+          body: JSON.stringify({ name: cloneName, baseUrl: activeEnv.baseUrl, variables: nonSecretVars }),
         })
         setNotice(`已复制环境（密钥变量需单独配置）`)
         list.reload()

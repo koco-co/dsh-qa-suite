@@ -3091,6 +3091,10 @@ export function apply(ctx: {
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       const baseUrlCheck = checkTargetUrl(input.data.baseUrl)
       if (!baseUrlCheck.ok) throw new HttpError(422, baseUrlCheck.message)
+      const trimmedName = input.data.name.trim()
+      if ((await collect(environments)).some((env) => env.name.trim() === trimmedName)) {
+        throw new HttpError(422, `已存在同名测试环境：${trimmedName}`)
+      }
       const at = nowIso()
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'env')
       const variables: Environment['variables'] = []
@@ -3128,6 +3132,12 @@ export function apply(ctx: {
       if (input.data.baseUrl !== undefined) {
         const baseUrlCheck = checkTargetUrl(input.data.baseUrl)
         if (!baseUrlCheck.ok) throw new HttpError(422, baseUrlCheck.message)
+      }
+      if (input.data.name !== undefined) {
+        const trimmedName = input.data.name.trim()
+        if ((await collect(environments)).some((env) => env.id !== id && env.name.trim() === trimmedName)) {
+          throw new HttpError(422, `已存在同名测试环境：${trimmedName}`)
+        }
       }
       const item: Environment = { ...existing, ...input.data, updatedAt: nowIso() }
       if (input.data.variables) {

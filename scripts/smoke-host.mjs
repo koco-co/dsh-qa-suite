@@ -966,6 +966,11 @@ const maskedVar = maskedList.body.items
 expect(maskedVar.value === '' && maskedVar.masked && maskedVar.masked.includes('••'), `密钥变量应掩码：${JSON.stringify(maskedVar)}`)
 expect(credentials.get('QA_SUITE_ENV_002_SECRETTOKEN') === 'sekret-123', '密钥未写入 DSH 凭证')
 
+const duplicateEnv = await api('/qa/api/environments', { method: 'POST', body: JSON.stringify({ name: '密钥环境', baseUrl: 'http://127.0.0.1:4173' }) })
+expect(duplicateEnv.status === 422 && String(duplicateEnv.body.error).includes('同名'), `重名环境应 422：${JSON.stringify(duplicateEnv.body)}`)
+const duplicateRenameEnv = await api('/qa/api/environments/ENV-002', { method: 'PATCH', body: JSON.stringify({ name: '本地冒烟' }) })
+expect(duplicateRenameEnv.status === 422 && String(duplicateRenameEnv.body.error).includes('同名'), `重命名冲突应 422：${JSON.stringify(duplicateRenameEnv.body)}`)
+
 const secretRun = await api('/qa/api/execute', {
   method: 'POST',
   body: JSON.stringify({
