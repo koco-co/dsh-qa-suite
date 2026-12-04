@@ -17,6 +17,7 @@ export function createDependencySection(kit: ClientKit) {
     QaInfoTip,
     Empty,
     Field,
+    qaConfirm,
   } = kit
 
   /* ---------------- 接口依赖图谱：从响应字段到请求参数 ---------------- */
@@ -585,6 +586,8 @@ export function createDependencySection(kit: ClientKit) {
       }
     }
     const deleteMapping = async (id: string): Promise<void> => {
+      const confirmed = await qaConfirm('确定删除该条手工映射吗？删除后需重新登记源字段与目标参数。', { title: '删除手工映射' })
+      if (!confirmed) return
       try {
         await call(`/qa/api/dependencies/${'mappings'}/${id}`, { method: 'DELETE' })
         graph.reload()
