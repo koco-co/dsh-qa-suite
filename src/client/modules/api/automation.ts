@@ -473,9 +473,9 @@ export function createAutomationSection(kit: ClientKit) {
       }
     }
     const runPlan = async (item: PlanItem): Promise<void> => {
-      const environmentId = runEnv || envItems[0]?.id || ''
+      const environmentId = runEnv || item.environmentId || ''
       if (!environmentId) {
-        setError('先在「测试环境」创建一个环境再执行计划')
+        setError('该计划未绑定执行环境：请先在工具栏选择执行环境，或重新创建计划时绑定环境')
         return
       }
       setBusy(true)
@@ -488,7 +488,9 @@ export function createAutomationSection(kit: ClientKit) {
         })
         const suite = suiteItems.find((entry) => entry.id === item.suiteId)
         const unit = suite?.kind === 'web' ? '个 Web 用例' : '个节点流'
-        setMessage(`已执行 ${res.results.length} ${unit}：${res.results.map((entry) => `${entry.runId}(${entry.status})`).join('、')}`)
+        const env = envItems.find((entry) => entry.id === environmentId)
+        const envLabel = env ? `${env.id} · ${env.name}` : environmentId
+        setMessage(`已执行 ${res.results.length} ${unit}（环境 ${envLabel}）：${res.results.map((entry) => `${entry.runId}(${entry.status})`).join('、')}`)
         await list.reload()
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
@@ -515,7 +517,7 @@ export function createAutomationSection(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-toolbar' },
-        h('div', { className: 'qa-toolbar-info' }, h('strong', null, `执行计划（${items.length}）`), h('span', { className: 'qa-hint' }, '绑定节点流套件或 Web 套件与执行环境后按 cron 定时执行（插件存活期间生效），也可立即执行')),
+        h('div', { className: 'qa-toolbar-info' }, h('strong', null, `执行计划（${items.length}）`), h('span', { className: 'qa-hint' }, '绑定节点流套件或 Web 套件与执行环境后按 cron 定时执行（插件存活期间生效），也可立即执行；工具栏选择的环境优先于计划绑定环境')),
         h(
           'div',
           { className: 'qa-toolbar-actions' },
