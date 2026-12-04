@@ -25,6 +25,22 @@ export interface DefectRecord {
   updatedAt: string
 }
 
+/** 缺陷状态中文文案：缺陷列表、看板、运行详情与回归清单共用同一映射。 */
+export const DEFECT_STATUS_LABEL: Record<DefectStatus, string> = {
+  open: '待处理',
+  in_progress: '处理中',
+  resolved: '已解决',
+  closed: '已关闭',
+}
+
+/** 缺陷严重级中文文案：列表、看板与回归清单共用同一映射。 */
+export const DEFECT_SEVERITY_LABEL: Record<string, string> = {
+  blocker: '阻断',
+  critical: '严重',
+  normal: '一般',
+  minor: '轻微',
+}
+
 export function createDefectModule(kit: ClientKit) {
   const {
     h,
@@ -45,13 +61,6 @@ export function createDefectModule(kit: ClientKit) {
     Field,
     RunDrawer,
   } = kit
-
-  const DEFECT_STATUS_LABEL: Record<DefectStatus, string> = {
-    open: '待处理',
-    in_progress: '处理中',
-    resolved: '已解决',
-    closed: '已关闭',
-  }
 
   const DEFECT_STATUS_CLASS: Record<DefectStatus, string> = {
     open: 'qa-defect-status-open',
@@ -85,13 +94,6 @@ export function createDefectModule(kit: ClientKit) {
       { className: `qa-defect-status ${DEFECT_STATUS_CLASS[status] ?? 'qa-defect-status-open'}` },
       DEFECT_STATUS_LABEL[status] ?? status,
     )
-  }
-
-  const DEFECT_SEVERITY_LABEL: Record<string, string> = {
-    blocker: '阻断',
-    critical: '严重',
-    normal: '一般',
-    minor: '轻微',
   }
 
   const DEFECT_SEVERITY_CLASS: Record<string, string> = {

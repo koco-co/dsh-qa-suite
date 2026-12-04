@@ -4,6 +4,7 @@
 import type React from 'react'
 import type { ClientKit } from '../../kit.js'
 import { CATEGORY_LABEL, STATUS_LABEL } from '../../workbench-config.js'
+import { DEFECT_SEVERITY_LABEL, DEFECT_STATUS_LABEL } from '../defect.js'
 import type { DefectRecord } from '../defect.js'
 import type { OverviewData, DocItem, CaseItem, ClarificationItem, SourceOverviewItem, ExperienceItem, RunRecord } from './types.js'
 
@@ -538,7 +539,7 @@ export function createKnowledgeSection(kit: ClientKit) {
     const entries: RegressionListEntry[] = []
     defectItems.forEach((defect) => {
       if (defect.status === 'closed') return
-      entries.push({ key: 'defect:' + defect.id, kind: '缺陷', objectId: defect.id, title: defect.title, moduleId: '', reason: '未关闭（' + STATUS_LABEL[defect.status] + '）：' + defect.severity + (defect.runId ? ' · 关联运行 ' + defect.runId : '') })
+      entries.push({ key: 'defect:' + defect.id, kind: '缺陷', objectId: defect.id, title: defect.title, moduleId: '', reason: '未关闭（' + DEFECT_STATUS_LABEL[defect.status] + '）：' + (DEFECT_SEVERITY_LABEL[defect.severity] ?? defect.severity) + (defect.runId ? ' · 关联运行 ' + defect.runId : '') })
     })
     runItems.forEach((run) => {
       if (run.status !== 'failed' && run.status !== 'error') return
