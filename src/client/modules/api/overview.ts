@@ -317,7 +317,14 @@ export function createOverviewSection(kit: ClientKit) {
                     h(
                       'tr',
                       { key: stat.envId },
-                      h('td', null, h('span', null, stat.name), h('span', { className: 'qa-hint', style: { marginLeft: 6 } }, stat.envId)),
+                      h(
+                        'td',
+                        null,
+                        h('span', null, stat.name),
+                        stat.envId && stat.envId !== stat.name && stat.name.indexOf(stat.envId) < 0
+                          ? h('span', { className: 'qa-hint', style: { marginLeft: 6 } }, stat.envId)
+                          : null,
+                      ),
                       h('td', { className: 'qa-mono' }, stat.total),
                       h('td', { className: 'qa-mono' }, stat.passRate),
                       h('td', { className: 'qa-mono' }, stat.avgMs + 'ms'),
