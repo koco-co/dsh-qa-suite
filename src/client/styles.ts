@@ -971,12 +971,13 @@ export const CSS_TEXT = `
 .qa-modal-wide { width:min(620px, calc(100vw - 48px)); }
 .qa-modal-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:10px; }
 .qa-modal-body { overflow:auto; min-height:0; }
-.qa-modal-close {
-  width:28px; height:28px; border-radius:8px; border:0; background:transparent; cursor:pointer; flex:0 0 auto;
-  display:inline-flex; align-items:center; justify-content:center; color:var(--dsw-alias-label-secondary,#70696b);
+.qa-dialog-close {
+  width:32px; height:32px; border-radius:8px; border:0; background:transparent; cursor:pointer; flex:0 0 auto;
+  display:inline-grid; place-items:center; color:var(--dsw-alias-label-secondary,#70696b);
   transition:background .12s ease, color .12s ease;
 }
-.qa-modal-close:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.07)); color:var(--dsw-alias-label-primary,#161616); }
+.qa-dialog-close:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.07)); color:var(--dsw-alias-label-primary,#161616); }
+.qa-dialog-close:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary,#d97757); outline-offset:1px; }
 
 /* 数据库配置（复刻视频 19:35 布局） */
 .qa-db-kind-group { display:flex; gap:8px; flex-wrap:wrap; }

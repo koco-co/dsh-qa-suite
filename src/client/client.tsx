@@ -904,7 +904,57 @@ window.__ModuleLoader__.load({
     }
 
     /** 组件层：模态框（禁用遮罩点击与 ESC 误关，必须通过内部操作按钮关闭）。 */
+    /** 弹层层级栈：Esc 只关闭最上层弹层（抽屉内再开模态框时不会连关两层）。 */
+    const dialogStack: symbol[] = []
+
+    /** 弹层关闭：Esc 关闭并卸载时把焦点还给触发元素（抽屉与模态框共用）。 */
+    function useDialogDismiss(onClose: () => void): void {
+      const closeRef = React.useRef(onClose)
+      closeRef.current = onClose
+      const idRef = React.useRef(Symbol('qa-dialog'))
+      React.useEffect(() => {
+        const id = idRef.current
+        const previous = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
+        dialogStack.push(id)
+        const onKey = (event: KeyboardEvent): void => {
+          if (event.key !== 'Escape') return
+          // 下拉选择器弹层优先消费 Esc（其自身监听会收起弹层）。
+          if (document.querySelector('.qa-select-menu')) return
+          if (dialogStack[dialogStack.length - 1] !== id) return
+          event.stopPropagation()
+          closeRef.current()
+        }
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('keydown', onKey)
+          const index = dialogStack.indexOf(id)
+          if (index >= 0) dialogStack.splice(index, 1)
+          if (previous && typeof previous.focus === 'function') previous.focus()
+        }
+      }, [])
+    }
+
+    /** 统一的右上角关闭按钮：32×32 图标按钮，抽屉与模态框共用。 */
+    function DialogClose(props: { onClick: () => void }): JSX.Element {
+      return h(
+        'button',
+        {
+          type: 'button',
+          className: 'qa-dialog-close',
+          onClick: props.onClick,
+          'aria-label': '关闭',
+          title: '关闭',
+        },
+        h(
+          'svg',
+          { width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+          h('path', { d: 'M4 4l8 8M12 4l-8 8', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' }),
+        ),
+      )
+    }
+
     function QaModal(props: { title: string; description?: string; onClose: () => void; footer?: React.ReactNode; children?: React.ReactNode; wide?: boolean }): JSX.Element {
+      useDialogDismiss(props.onClose)
       return h(
         'div',
         { className: 'qa-modal-mask' },
@@ -926,21 +976,7 @@ window.__ModuleLoader__.load({
               h('h3', { className: 'qa-modal-title' }, props.title),
               props.description ? h('p', { className: 'qa-modal-desc' }, props.description) : null,
             ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'qa-modal-close',
-                onClick: props.onClose,
-                'aria-label': '关闭弹窗',
-                title: '关闭',
-              },
-              h(
-                'svg',
-                { width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
-                h('path', { d: 'M4 4l8 8M12 4l-8 8', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' }),
-              ),
-            ),
+            h(DialogClose, { onClick: props.onClose }),
           ),
           h('div', { className: 'qa-modal-body' }, props.children),
           props.footer ? h('div', { className: 'qa-modal-foot' }, props.footer) : null,
@@ -1706,6 +1742,7 @@ window.__ModuleLoader__.load({
       onClose: () => void
       children?: React.ReactNode
     }): JSX.Element {
+      useDialogDismiss(props.onClose)
       return h(
         'div',
         { className: 'qa-drawer-mask' },
@@ -1727,12 +1764,7 @@ window.__ModuleLoader__.load({
               h('h3', { className: 'qa-drawer-title' }, props.title),
               props.subtitle ? h('div', { className: 'qa-hint' }, props.subtitle) : null,
             ),
-            h(
-              'div',
-              { className: 'qa-drawer-actions' },
-              props.headerExtra ?? null,
-              h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: props.onClose, 'aria-label': '关闭' }, '关闭'),
-            ),
+            h('div', { className: 'qa-drawer-actions' }, props.headerExtra ?? null, h(DialogClose, { onClick: props.onClose })),
           ),
           h('div', { className: 'qa-drawer-body' }, props.children),
         ),
