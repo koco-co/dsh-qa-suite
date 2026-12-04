@@ -786,21 +786,99 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 右上角工作区切换器：仅展示已登记的测试工作区，底部可从 DSH 工作区中手动添加，条目可移除（不删数据）。 */
-    function WorkspaceSwitcher(props: { workspaces: ReturnType<typeof useHostWorkspaces> }): JSX.Element {
-      const { items, allItems, staleIds, activeId, setActiveId, addWorkspaces, removeWorkspace } = props.workspaces
-      const [open, setOpen] = useState(false)
-      const [adding, setAdding] = useState(false)
+    /** 添加测试工作区弹窗：从 DSH 尚未登记的工作区中多选加入（设置页与右上角切换器共用）。 */
+    function AddWorkspaceModal(props: { workspaces: ReturnType<typeof useHostWorkspaces>; onClose: () => void }): JSX.Element {
+      const { items, allItems, addWorkspaces } = props.workspaces
       const [picked, setPicked] = useState<string[]>([])
       const [query, setQuery] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState<string | null>(null)
-      const wrapRef = React.useRef<HTMLDivElement | null>(null)
-      const active = items.find((item) => item.workspaceId === activeId)
       const candidates = allItems.filter((item) => !items.some((it) => it.workspaceId === item.workspaceId))
       const keyword = query.trim().toLowerCase()
       const shown = keyword ? candidates.filter((item) => (item.title + ' ' + (item.path ?? '')).toLowerCase().includes(keyword)) : candidates
+      const closeAdd = (): void => {
+        if (busy) return
+        props.onClose()
+      }
+      const confirmAdd = async (): Promise<void> => {
+        if (picked.length === 0) {
+          setError('请至少选择一个工作区')
+          return
+        }
+        setBusy(true)
+        try {
+          await addWorkspaces(picked)
+          props.onClose()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+          setBusy(false)
+        }
+      }
+      return h(
+              QaModal,
+              {
+                title: '添加测试工作区',
+                description: '从 DSH 已创建的工作区中选择作为测试项目的目录，各工作区的测试数据相互隔离。',
+                onClose: closeAdd,
+                footer: [
+                  h('button', { key: 'cancel', type: 'button', className: 'qa-btn', disabled: busy, onClick: closeAdd }, '取消'),
+                  h(
+                    'button',
+                    { key: 'ok', type: 'button', className: 'qa-btn qa-btn-primary', disabled: busy, onClick: () => { void confirmAdd() } },
+                    picked.length > 0 ? `添加（${picked.length}）` : '添加',
+                  ),
+                ],
+              },
+              candidates.length === 0
+                ? h('div', { className: 'qa-select-empty' }, 'DSH 中的工作区均已添加，如需新增请先在 DSH 中创建工作区。')
+                : h(
+                    'div',
+                    { className: 'qa-ws-picker' },
+                    h('input', {
+                      className: 'qa-input',
+                      value: query,
+                      placeholder: '搜索工作区名称或路径…',
+                      'aria-label': '搜索工作区',
+                      onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
+                    }),
+                    h(
+                      'div',
+                      { className: 'qa-ws-picker-list' },
+                      shown.length === 0
+                        ? h('div', { className: 'qa-select-empty' }, '没有匹配的工作区')
+                        : shown.map((item) =>
+                            h(
+                              'label',
+                              { key: item.workspaceId, className: 'qa-ws-picker-item' },
+                              h('input', {
+                                type: 'checkbox',
+                                checked: picked.includes(item.workspaceId),
+                                onChange: () => {
+                                  setError(null)
+                                  setPicked((prev) => (prev.includes(item.workspaceId) ? prev.filter((id) => id !== item.workspaceId) : [...prev, item.workspaceId]))
+                                },
+                              }),
+                              h(
+                                'span',
+                                { className: 'qa-ws-picker-text' },
+                                h('span', { className: 'qa-ws-picker-title' }, item.title),
+                                item.path ? h('span', { className: 'qa-ws-picker-path' }, item.path) : null,
+                              ),
+                            ),
+                          ),
+                    ),
+                    error ? h('div', { className: 'qa-field-err', role: 'alert' }, error) : null,
+                  ),
+            )
+    }
 
+    /** 右上角工作区切换器：仅展示已登记的测试工作区，底部可从 DSH 工作区中手动添加，条目可移除（不删数据）。 */
+    function WorkspaceSwitcher(props: { workspaces: ReturnType<typeof useHostWorkspaces> }): JSX.Element {
+      const { items, staleIds, activeId, setActiveId, removeWorkspace } = props.workspaces
+      const [open, setOpen] = useState(false)
+      const [adding, setAdding] = useState(false)
+      const wrapRef = React.useRef<HTMLDivElement | null>(null)
+      const active = items.find((item) => item.workspaceId === activeId)
       useEffect(() => {
         if (!open) return
         const onDocClick = (event: MouseEvent): void => {
@@ -819,29 +897,7 @@ window.__ModuleLoader__.load({
 
       const openAdd = (): void => {
         setOpen(false)
-        setPicked([])
-        setQuery('')
-        setError(null)
         setAdding(true)
-      }
-      const closeAdd = (): void => {
-        if (busy) return
-        setAdding(false)
-      }
-      const confirmAdd = async (): Promise<void> => {
-        if (picked.length === 0) {
-          setError('请至少选择一个工作区')
-          return
-        }
-        setBusy(true)
-        try {
-          await addWorkspaces(picked)
-          setAdding(false)
-        } catch (err) {
-          setError(err instanceof Error ? err.message : String(err))
-        } finally {
-          setBusy(false)
-        }
       }
       const remove = async (item: WorkspaceOption): Promise<void> => {
         const ok = await qaConfirm(`将「${item.title}」移出测试工作区列表？不会删除该工作区已有的测试数据，之后可重新添加。`, {
@@ -993,62 +1049,90 @@ window.__ModuleLoader__.load({
               )
             : null,
         ),
-        adding
+        adding ? h(AddWorkspaceModal, { workspaces: props.workspaces, onClose: () => setAdding(false) }) : null,
+      )
+    }
+
+    /** 系统设置里的「测试工作区」登记管理：列表、添加、移除与失效清理，与右上角切换器共用同一份清单。 */
+    function WorkspaceRegistrySection(): JSX.Element {
+      const workspaces = useHostWorkspaces()
+      const { items, staleIds, activeId, removeWorkspace } = workspaces
+      const [adding, setAdding] = useState(false)
+      const [error, setError] = useState<string | null>(null)
+      const [pending, setPending] = useState<{ id: string; title: string; stale: boolean } | null>(null)
+      const [busy, setBusy] = useState(false)
+      const total = items.length + staleIds.length
+      const doRemove = async (): Promise<void> => {
+        if (!pending) return
+        setBusy(true)
+        try {
+          setError(null)
+          await removeWorkspace(pending.id)
+          setPending(null)
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+          setPending(null)
+        } finally {
+          setBusy(false)
+        }
+      }
+      const rows = [
+        ...items.map((item) => ({ id: item.workspaceId, title: item.title, path: item.path, stale: false })),
+        ...staleIds.map((id) => ({ id, title: id, path: undefined as string | undefined, stale: true })),
+      ]
+      return h(
+        'div',
+        { className: 'qa-tree-card qa-ws-registry' },
+        h(
+          'div',
+          { className: 'qa-ws-registry-head' },
+          h(
+            'div',
+            null,
+            h('div', { className: 'qa-ws-registry-title' }, '测试工作区'),
+            h('div', { className: 'qa-hint' }, '仅登记在此的 DSH 工作区会出现在主面板右上角的下拉框中，各工作区的测试数据相互隔离。'),
+          ),
+          h(QaButton, { size: 'sm', onClick: () => setAdding(true) }, '添加工作区'),
+        ),
+        error ? h('div', { className: 'qa-field-err', role: 'alert' }, error) : null,
+        rows.length === 0
+          ? h('div', { className: 'qa-select-empty' }, '尚未登记测试工作区')
+          : rows.map((row) =>
+              h(
+                'div',
+                { key: row.id, className: `qa-ws-registry-row${row.stale ? ' qa-ws-registry-row-stale' : ''}` },
+                h(
+                  'span',
+                  { className: 'qa-ws-picker-text' },
+                  h('span', { className: 'qa-ws-picker-title' }, row.title),
+                  row.path ? h('span', { className: 'qa-ws-picker-path' }, row.path) : null,
+                ),
+                row.id === activeId ? h('span', { className: 'qa-core-pill' }, '当前使用') : null,
+                row.stale ? h('span', { className: 'qa-ws-stale-tag', style: { marginRight: 0 } }, '已失效') : null,
+                row.id !== activeId && total > 1
+                  ? h(QaButton, { size: 'sm', onClick: () => setPending({ id: row.id, title: row.title, stale: row.stale }) }, row.stale ? '清理' : '移除')
+                  : null,
+              ),
+            ),
+        adding ? h(AddWorkspaceModal, { workspaces, onClose: () => setAdding(false) }) : null,
+        pending
           ? h(
               QaModal,
               {
-                title: '添加测试工作区',
-                description: '从 DSH 已创建的工作区中选择作为测试项目的目录，各工作区的测试数据相互隔离。',
-                onClose: closeAdd,
+                title: pending.stale ? '清理失效工作区' : '移除测试工作区',
+                onClose: () => setPending(null),
                 footer: [
-                  h('button', { key: 'cancel', type: 'button', className: 'qa-btn', disabled: busy, onClick: closeAdd }, '取消'),
-                  h(
-                    'button',
-                    { key: 'ok', type: 'button', className: 'qa-btn qa-btn-primary', disabled: busy, onClick: () => { void confirmAdd() } },
-                    picked.length > 0 ? `添加（${picked.length}）` : '添加',
-                  ),
+                  h('button', { key: 'cancel', type: 'button', className: 'qa-btn', disabled: busy, onClick: () => setPending(null) }, '取消'),
+                  h('button', { key: 'ok', type: 'button', className: 'qa-btn qa-btn-danger', disabled: busy, onClick: () => { void doRemove() } }, pending.stale ? '确定清理' : '确定移除'),
                 ],
               },
-              candidates.length === 0
-                ? h('div', { className: 'qa-select-empty' }, 'DSH 中的工作区均已添加，如需新增请先在 DSH 中创建工作区。')
-                : h(
-                    'div',
-                    { className: 'qa-ws-picker' },
-                    h('input', {
-                      className: 'qa-input',
-                      value: query,
-                      placeholder: '搜索工作区名称或路径…',
-                      'aria-label': '搜索工作区',
-                      onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
-                    }),
-                    h(
-                      'div',
-                      { className: 'qa-ws-picker-list' },
-                      shown.length === 0
-                        ? h('div', { className: 'qa-select-empty' }, '没有匹配的工作区')
-                        : shown.map((item) =>
-                            h(
-                              'label',
-                              { key: item.workspaceId, className: 'qa-ws-picker-item' },
-                              h('input', {
-                                type: 'checkbox',
-                                checked: picked.includes(item.workspaceId),
-                                onChange: () => {
-                                  setError(null)
-                                  setPicked((prev) => (prev.includes(item.workspaceId) ? prev.filter((id) => id !== item.workspaceId) : [...prev, item.workspaceId]))
-                                },
-                              }),
-                              h(
-                                'span',
-                                { className: 'qa-ws-picker-text' },
-                                h('span', { className: 'qa-ws-picker-title' }, item.title),
-                                item.path ? h('span', { className: 'qa-ws-picker-path' }, item.path) : null,
-                              ),
-                            ),
-                          ),
-                    ),
-                    error ? h('div', { className: 'qa-field-err', role: 'alert' }, error) : null,
-                  ),
+              h(
+                'p',
+                { style: { margin: 0, fontSize: 13, lineHeight: 1.7 } },
+                pending.stale
+                  ? `该工作区（${pending.title}）在 DSH 中已不存在，确定从测试工作区列表中清理？`
+                  : `将「${pending.title}」移出测试工作区列表？不会删除该工作区已有的测试数据，之后可重新添加。`,
+              ),
             )
           : null,
       )
@@ -2917,6 +3001,7 @@ window.__ModuleLoader__.load({
           props.flash ? h('span', { className: 'qa-success', style: { padding: '2px 8px', fontSize: 12 } }, props.flash) : null,
         ),
         h('p', { className: 'qa-hint', style: { margin: 0 } }, '管理顶部模块与左侧子菜单的显示开关。开启或关闭父模块会批量同步其下全部子菜单；单独调整子菜单不影响父模块状态。'),
+        h(WorkspaceRegistrySection),
         h('input', {
           className: 'qa-input',
           placeholder: '搜索模块或子菜单名称（如：接口、报告、缺陷）',

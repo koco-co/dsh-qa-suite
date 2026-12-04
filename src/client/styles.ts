@@ -614,6 +614,12 @@ export const CSS_TEXT = `
 .qa-ws-remove:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.08)); color:var(--dsw-alias-state-error-primary,#ec1313); }
 .qa-ws-stale { cursor:default; opacity:.6; }
 .qa-ws-stale-tag { flex:0 0 auto; margin-right:24px; font-size:11px; color:var(--dsw-alias-state-error-primary,#ec1313); }
+.qa-ws-registry { padding:14px 16px; display:flex; flex-direction:column; gap:10px; }
+.qa-ws-registry-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.qa-ws-registry-title { font-size:14px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
+.qa-ws-registry-row { display:flex; align-items:center; gap:10px; padding:8px 4px; border-top:.5px solid var(--dsw-alias-border-l2,#dedede); }
+.qa-ws-registry-row > .qa-ws-picker-text { flex:1; }
+.qa-ws-registry-row-stale { opacity:.7; }
 .qa-ws-divider { height:.5px; margin:4px 2px; background:var(--dsw-alias-border-l2,#dedede); }
 .qa-ws-add { justify-content:flex-start; color:var(--dsw-alias-state-business-primary,#d97757); }
 .qa-ws-picker { display:flex; flex-direction:column; gap:10px; }
