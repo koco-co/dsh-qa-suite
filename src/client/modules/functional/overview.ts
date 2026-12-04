@@ -29,6 +29,90 @@ export function createOverviewSection(kit: ClientKit) {
     buildFailureTriageAiTask,
   } = kit
 
+  /** 近 N 天运行趋势折线图：Y 轴刻度、水平网格线、逐点 Tooltip 与峰值标注。 */
+  function TrendLineChart(props: { days: Array<{ date: string; passed: number; failed: number }> }): JSX.Element {
+    const days = props.days
+    const width = 560
+    const height = 176
+    const padL = 34
+    const padR = 14
+    const padT = 16
+    const padB = 26
+    const plotW = width - padL - padR
+    const plotH = height - padT - padB
+    const rawMax = Math.max(1, ...days.map((day) => Math.max(day.passed, day.failed)))
+    const magnitude = Math.pow(10, Math.floor(Math.log10(rawMax)))
+    const ratio = rawMax / magnitude
+    const step = ratio <= 2 ? magnitude / 2 : ratio <= 5 ? magnitude : magnitude * 2
+    const yMax = Math.max(step, Math.ceil(rawMax / step) * step)
+    const xAt = (index: number): number => padL + (days.length <= 1 ? plotW / 2 : (index * plotW) / (days.length - 1))
+    const yAt = (value: number): number => padT + plotH - (value / yMax) * plotH
+    const tickValues = [0, yMax / 2, yMax]
+    const pointsOf = (pick: (day: { passed: number; failed: number }) => number): string => days.map((day, index) => `${xAt(index)},${yAt(pick(day))}`).join(' ')
+    const peakIndex = days.reduce((best, day, index) => (day.passed + day.failed > days[best].passed + days[best].failed ? index : best), 0)
+    const peak = days[peakIndex]
+    const totalPassed = days.reduce((sum, day) => sum + day.passed, 0)
+    const totalFailed = days.reduce((sum, day) => sum + day.failed, 0)
+    const peakText = `峰值 ${peak.date.slice(5)}：通过 ${peak.passed} · 失败 ${peak.failed}`
+    return h(
+      'div',
+      { className: 'qa-trend-chart' },
+      h(
+        'div',
+        { className: 'qa-legend' },
+        h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-pass' }), `通过 ${totalPassed}`),
+        h('span', { className: 'qa-legend-item' }, h('span', { className: 'qa-legend-dot qa-legend-dot-fail' }), `失败 ${totalFailed}`),
+      ),
+      h(
+        'svg',
+        {
+          viewBox: `0 0 ${width} ${height}`,
+          role: 'img',
+          'aria-label': `近 ${days.length} 天运行趋势：通过 ${totalPassed} 次，失败 ${totalFailed} 次，${peakText}`,
+          style: { width: '100%', height: 'auto', display: 'block' },
+        },
+        tickValues.map((tick) =>
+          h(
+            'g',
+            { key: `tick-${tick}` },
+            h('line', {
+              x1: padL,
+              y1: yAt(tick),
+              x2: width - padR,
+              y2: yAt(tick),
+              stroke: 'var(--dsw-alias-border-l1,#eef0f3)',
+              strokeWidth: 1,
+              strokeDasharray: tick === 0 ? undefined : '3 4',
+            }),
+            h('text', { x: padL - 8, y: yAt(tick) + 3.5, textAnchor: 'end', fontSize: 10.5, fill: 'var(--dsw-alias-label-tertiary,#8a94a6)' }, String(Math.round(tick))),
+          ),
+        ),
+        h('line', {
+          x1: xAt(peakIndex),
+          y1: yAt(peak.passed + peak.failed),
+          x2: xAt(peakIndex),
+          y2: padT + plotH,
+          stroke: 'var(--dsw-alias-border-l3,#cfcfcf)',
+          strokeDasharray: '2 3',
+          strokeWidth: 1,
+        }),
+        h('polyline', { points: pointsOf((day) => day.passed), fill: 'none', stroke: 'var(--dsw-alias-state-success-primary,#1f9d63)', strokeWidth: 1.8, strokeLinejoin: 'round', strokeLinecap: 'round' }),
+        h('polyline', { points: pointsOf((day) => day.failed), fill: 'none', stroke: 'var(--dsw-alias-state-error-primary,#d64545)', strokeWidth: 1.8, strokeLinejoin: 'round', strokeLinecap: 'round' }),
+        days.map((day, index) =>
+          h(
+            'g',
+            { key: day.date },
+            h('title', null, `${day.date}：通过 ${day.passed} 次，失败 ${day.failed} 次`),
+            h('circle', { cx: xAt(index), cy: yAt(day.passed), r: 2.8, fill: 'var(--dsw-alias-state-success-primary,#1f9d63)' }),
+            h('circle', { cx: xAt(index), cy: yAt(day.failed), r: 2.8, fill: 'var(--dsw-alias-state-error-primary,#d64545)' }),
+            h('text', { x: xAt(index), y: height - 8, textAnchor: 'middle', fontSize: 10.5, fill: 'var(--dsw-alias-label-tertiary,#8a94a6)' }, day.date.slice(5)),
+          ),
+        ),
+        h('text', { x: padL, y: padT - 2, fontSize: 10.5, fill: 'var(--dsw-alias-label-tertiary,#8a94a6)' }, peakText),
+      ),
+    )
+  }
+
   function OverviewTab(): JSX.Element {
     const overview = useLoad<OverviewData>(() => call('/qa/api/overview'), [])
     const docs = useLoad<{ items: DocItem[] }>(() => call('/qa/api/docs'), [])
@@ -288,27 +372,9 @@ export function createOverviewSection(kit: ClientKit) {
           h('div', { className: 'qa-panel-head' }, h('h3', null, '近 7 天运行趋势'), h('span', { className: 'qa-hint' }, '按天统计通过 / 失败')),
           (() => {
             const trend = overview.data?.runsTrend ?? []
-            if (trend.length === 0) return h(Empty, { text: '还没有运行记录。' })
-            const max = Math.max(1, ...trend.map((day: any) => day.passed + day.failed))
-            return h(
-              'div',
-              { className: 'qa-trend' },
-              trend.map((day: any) => {
-                const passH = Math.round((day.passed / max) * 72)
-                const failH = Math.round((day.failed / max) * 72)
-                return h(
-                  'div',
-                  { key: day.date, className: 'qa-trend-col', title: day.date + '：通过 ' + day.passed + ' / 失败 ' + day.failed },
-                  h(
-                    'div',
-                    { className: 'qa-trend-bars' },
-                    h('div', { className: 'qa-trend-bar qa-trend-pass', style: { height: String(Math.max(passH, day.passed > 0 ? 3 : 0)) + 'px' } }),
-                    h('div', { className: 'qa-trend-bar qa-trend-fail', style: { height: String(Math.max(failH, day.failed > 0 ? 3 : 0)) + 'px' } }),
-                  ),
-                  h('div', { className: 'qa-trend-label' }, day.date.slice(5)),
-                )
-              }),
-            )
+            const totals = trend.reduce((sum: number, day: any) => sum + day.passed + day.failed, 0)
+            if (trend.length === 0 || totals === 0) return h(Empty, { text: '近 7 天暂无运行记录，执行用例或接口回放后这里会出现趋势。' })
+            return h(TrendLineChart, { days: trend })
           })(),
         ),
         h(

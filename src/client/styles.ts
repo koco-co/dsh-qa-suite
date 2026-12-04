@@ -25,13 +25,7 @@ export const CSS_TEXT = `
 .qa-progress-label { display:flex; justify-content:space-between; gap:12px; font-size:12px; color:var(--dsw-alias-label-secondary,#4b5563); }
 .qa-progress { height:8px; background:var(--dsw-alias-border-l1,#eef2f7); border-radius:999px; overflow:hidden; }
 .qa-progress-fill { height:100%; background:var(--dsw-alias-state-business-primary,#247bbf); border-radius:999px; }
-.qa-trend { display:flex; align-items:flex-end; gap:8px; height:96px; padding-top:6px; }
-.qa-trend-col { flex:1; display:flex; flex-direction:column; align-items:center; gap:4px; }
-.qa-trend-bars { display:flex; align-items:flex-end; gap:2px; height:72px; }
-.qa-trend-bar { width:8px; border-radius:2px 2px 0 0; }
-.qa-trend-pass { background:var(--dsw-alias-state-success-primary,#1f9d63); }
-.qa-trend-fail { background:var(--dsw-alias-state-error-primary,#d64545); }
-.qa-trend-label { font-size:11px; color:var(--dsw-alias-label-tertiary,#8a94a6); white-space:nowrap; }
+.qa-trend-chart { display:flex; flex-direction:column; gap:8px; padding:10px 14px 4px; }
 .qa-sev-list { display:flex; flex-direction:column; gap:8px; }
 .qa-sev-row { display:flex; align-items:center; gap:8px; }
 .qa-sev-name { width:44px; font-size:12px; color:var(--dsw-alias-label-secondary,#5a6472); }
