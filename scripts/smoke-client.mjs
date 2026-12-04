@@ -338,6 +338,12 @@ for (const expected of [
   'qa-info-tip',
   'qa-alert-actionable',
   'qa-table-scroll',
+  // 宽表格增强：统一外框 + 逐表显式折叠标注（data-qa-no-fold / data-optional-cols）契约。
+  'qa-table-frame',
+  'qa-table-cols-toggle',
+  'data-qa-no-fold',
+  'data-optional-cols',
+  'data-qa-optional',
   '新建场景',
   '服务器数据采集',
   'AI 会话',
@@ -772,6 +778,15 @@ for (const expected of ['排队中', '执行中', '通过', '失败', '错误', 
   assert(clientBundleText.includes(expected), `api:reports bundle is missing status option ${JSON.stringify(expected)}`)
 }
 assert(!apiReportsHtml.includes('这个页面还没有实现'), 'api:reports must render the real RunsTab')
+
+// 宽表格契约：qa-table 统一包进 qa-table-frame > qa-table-scroll；折叠按钮只由运行时测量产生，SSR 不渲染。
+const tableHtml = renderInitialView({ moduleId: 'testsuite', pageId: 'requirement-coverage' })
+const renderedTableCount = (tableHtml.match(/<table/g) || []).length
+const renderedFrameCount = (tableHtml.match(/class="qa-table-frame/g) || []).length
+assert(renderedTableCount > 0, 'requirement-coverage should render at least one table')
+assert(renderedFrameCount === renderedTableCount, `every qa-table must be wrapped by qa-table-frame (frames=${renderedFrameCount}, tables=${renderedTableCount})`)
+assert(tableHtml.includes('class="qa-table-scroll"'), 'tables must stay inside qa-table-scroll')
+assert(!tableHtml.includes('qa-table-cols-toggle'), 'table fold toggle must not render before layout measurement')
 
 // 「缺陷管理 → 缺陷列表」（defect:defects）SSR：指标、筛选、列表区、空态必须直接可见。
 const defectHtml = renderInitialView({ moduleId: 'defect', pageId: 'defects', settings: { modules: { defect: true }, submenus: {} } })

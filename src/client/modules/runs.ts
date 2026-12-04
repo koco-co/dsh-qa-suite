@@ -205,7 +205,8 @@ export function createRunsSection(kit: ClientKit) {
         items.length > 0
           ? h(
               'table',
-              { className: 'qa-table' },
+              // 运行记录显式声明：窄屏下先收起「开始时间」，编号/接口/结果/状态码保持可见。
+              { className: 'qa-table', 'data-optional-cols': '开始时间' },
               h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '接口'), h('th', null, '结果'), h('th', null, '状态码'), h('th', null, '耗时'), h('th', null, '开始时间'), h('th', null, '操作'))),
               h(
                 'tbody',

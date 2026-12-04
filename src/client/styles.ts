@@ -1093,14 +1093,22 @@ export const CSS_TEXT = `
 .qa-table-frame-foldable .qa-table-cols-toggle { display:inline-flex; }
 .qa-table-frame-foldable:not(.qa-table-cols-all) .qa-table [data-qa-optional] { display:none; }
 
-/* 弹窗/抽屉：宽度按视口收敛，窄屏撑满可用宽度（置于末尾，覆盖此前同名宽度声明） */
-.qa-drawer { width:min(480px, calc(100vw - 24px)); }
-.qa-drawer-wide { width:min(680px, calc(100vw - 24px)); }
-.qa-drawer-flow { width:min(600px, calc(100vw - 24px)); }
+/* 弹层宽度：以内容区实测宽度（--qa-content-w）为基准，并按内容档位收敛内部网格。
+   窄内容区下弹层贴近内容区宽度，避免整块遮挡视线；宽内容区维持紧凑弹层，不抢占阅读上下文。 */
+.qa-drawer { width:clamp(420px, var(--qa-content-w, 480px), 560px); }
+.qa-drawer-wide { width:clamp(560px, var(--qa-content-w, 680px), 760px); }
+.qa-drawer-flow { width:clamp(520px, var(--qa-content-w, 600px), 700px); }
 .qa-modal-mask { padding:min(24px, 4vw); }
-.qa-modal { width:min(560px, 100%); max-height:calc(100vh - 32px); }
+.qa-modal { width:min(560px, calc(100vw - 24px), var(--qa-content-w, 560px)); max-height:calc(100vh - 32px); }
+.qa-content[data-qa-w="xs"] .qa-modal .qa-grid,
+.qa-content[data-qa-w="xs"] .qa-drawer .qa-grid,
+.qa-content[data-qa-w="xs"] .qa-modal .qa-db-form-grid,
+.qa-content[data-qa-w="xs"] .qa-drawer .qa-db-form-grid,
+.qa-content[data-qa-w="xs"] .qa-modal .qa-dash-grid,
+.qa-content[data-qa-w="xs"] .qa-drawer .qa-dash-grid { grid-template-columns:1fr; }
 @media (max-width: 720px) {
   .qa-drawer, .qa-drawer-wide, .qa-drawer-flow { width:100vw; }
+  .qa-modal { width:100%; }
   .qa-drawer-body, .qa-drawer-head { padding-left:18px; padding-right:18px; }
   .qa-modal-mask { padding:12px; }
   .qa-modal { max-height:calc(100vh - 24px); }

@@ -103,7 +103,8 @@ export function createTestpointsSection(kit: ClientKit) {
         items.length > 0
           ? h(
               'table',
-              { className: 'qa-table' },
+              // 测试点表列较少：显式声明「分类」为可折叠列，窄屏下优先让编号/标题/状态保持完整。
+              { className: 'qa-table', 'data-optional-cols': '分类' },
               h('thead', null, h('tr', null, h('th', null, ''), h('th', null, '编号'), h('th', null, '标题'), h('th', null, '所属模块'), h('th', null, '分类'), h('th', null, '优先级'), h('th', null, '状态'), h('th', null, '操作'))),
               h(
                 'tbody',

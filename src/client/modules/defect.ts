@@ -528,7 +528,8 @@ export function createDefectModule(kit: ClientKit) {
             ? h(Empty, { text: statusFilter || severityFilter || query ? '没有符合筛选条件的缺陷。' : '暂无缺陷：可在失败的运行详情里「一键创建缺陷」。' })
             : h(
                 'table',
-                { className: 'qa-table' },
+                // 缺陷列表的每一列都参与分派与复验判断，窄屏下不折叠任何列，只保留首列吸附与横向滚动。
+                { className: 'qa-table', 'data-qa-no-fold': true },
                 h(
                   'thead',
                   null,
