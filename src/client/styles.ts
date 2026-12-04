@@ -866,6 +866,17 @@ export const CSS_TEXT = `
 .qa-input-err { border-color:var(--dsw-alias-state-error-primary,#dc2626) !important; background:color-mix(in srgb, #dc2626 3%, var(--dsw-alias-bg-layer-1,#fff)) !important; }
 .qa-field-err { font-size:12px; color:var(--dsw-alias-state-error-primary,#dc2626); margin-top:3px; line-height:1.4; }
 .qa-field-warn { font-size:12px; color:#b45309; margin-top:3px; line-height:1.4; }
+/* 断言与变量提取编辑器：接口详情与节点流步骤复用 */
+.qa-rules-editor { display:flex; flex-direction:column; gap:8px; }
+.qa-rules-head { display:flex; flex-direction:column; gap:3px; }
+.qa-rules-subhead { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.qa-rule-list { display:flex; flex-direction:column; gap:8px; }
+.qa-rule-item { border:.5px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:10px; padding:10px 12px; background:var(--dsw-alias-bg-layer-1,#fff); }
+.qa-rule-grid { display:grid; grid-template-columns:140px minmax(130px,1.25fr) minmax(110px,1fr) minmax(110px,1fr) auto; gap:8px; align-items:end; }
+.qa-rule-grid-extract { grid-template-columns:minmax(120px,160px) 140px minmax(180px,1fr) auto; }
+.qa-rule-item .qa-field label { font-size:12px; }
+@media (max-width: 900px) { .qa-rule-grid, .qa-rule-grid-extract { grid-template-columns:1fr 1fr; } }
+
 
 /* 弹窗与抽屉交互规范：标准右侧全高滑入抽屉 + 头部关闭按钮 */
 @keyframes qaDrawerIn { from { transform:translateX(28px); opacity:.65; } to { transform:translateX(0); opacity:1; } }

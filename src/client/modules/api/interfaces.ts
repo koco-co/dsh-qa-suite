@@ -7,6 +7,15 @@ import type { ApiItem, EnvItem, RunRecord, RunItem } from './types.js'
 import { DEFAULT_IMPORT_PROMPT } from '../../prompts.js'
 import { SOURCE_LABEL } from '../../workbench-config.js'
 import type { DbConnectionItem } from '../db.js'
+import {
+  assertionDraftsOf,
+  createRulesEditor,
+  extractDraftsOf,
+  validateRules,
+  type AssertionDraft,
+  type ExtractDraft,
+  type RulesErrors,
+} from '../../rules-editor.js'
 
 type BodyFieldParam = { name: string; in: string; type?: string; required?: boolean }
 
@@ -79,6 +88,8 @@ export function createInterfacesSection(kit: ClientKit) {
     buildInterfaceAiTask,
     buildScenarioAiTask,
   } = kit
+
+  const rulesEditor = createRulesEditor(kit)
 
   function InterfacesTab(): JSX.Element {
     const list = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
@@ -901,6 +912,15 @@ export function createInterfacesSection(kit: ClientKit) {
     const [requestError, setRequestError] = useState<string | null>(null)
     const [bodyError, setBodyError] = useState<string | null>(null)
     const [savingBody, setSavingBody] = useState(false)
+    /** 文档标签的断言与变量提取编辑草稿，保存后写入接口定义。 */
+    const [assertionDrafts, setAssertionDrafts] = useState<AssertionDraft[]>([])
+    const [extractDrafts, setExtractDrafts] = useState<ExtractDraft[]>([])
+    const [rulesErrors, setRulesErrors] = useState<RulesErrors | null>(null)
+    const [rulesMessage, setRulesMessage] = useState<string | null>(null)
+    const [rulesSaving, setRulesSaving] = useState(false)
+    const [headersError, setHeadersError] = useState<string | null>(null)
+    const [headersMessage, setHeadersMessage] = useState<string | null>(null)
+    const [headersSaving, setHeadersSaving] = useState(false)
     useEffect(() => {
       const current = detail.data?.item
       if (!current) return
@@ -921,6 +941,12 @@ export function createInterfacesSection(kit: ClientKit) {
       setVariablesText('{}')
       setRequestError(null)
       setBodyError(null)
+      setAssertionDrafts(assertionDraftsOf(current.assertions))
+      setExtractDrafts(extractDraftsOf(current.extracts))
+      setRulesErrors(null)
+      setRulesMessage(null)
+      setHeadersError(null)
+      setHeadersMessage(null)
     }, [detail.data?.item?.id])
 
     /** 仅当文本看起来是 JSON（以 { 或 [ 开头）时才校验，普通文本请求体保持原样发送。 */
@@ -1066,6 +1092,58 @@ export function createInterfacesSection(kit: ClientKit) {
       }
     }
 
+    /** 校验并保存断言与变量提取：写入接口定义，调试、批量执行与节点流执行共用。 */
+    const saveRules = async (): Promise<void> => {
+      const validation = validateRules({ assertions: assertionDrafts, extracts: extractDrafts })
+      setRulesErrors(validation.errors)
+      setRulesMessage(null)
+      if (!validation.ok) return
+      setRulesSaving(true)
+      setActionError(null)
+      try {
+        await call(`/qa/api/interfaces/${props.apiId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ assertions: validation.values.assertions, extracts: validation.values.extracts }),
+        })
+        setRulesMessage('断言与变量提取已保存')
+        detail.reload()
+        props.onChanged()
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setRulesSaving(false)
+      }
+    }
+
+    /** 把文档标签的请求头文本保存为接口定义，供批量运行与节点流执行复用。 */
+    const saveHeaders = async (): Promise<void> => {
+      setHeadersError(null)
+      setHeadersMessage(null)
+      let headers: Record<string, string> | undefined
+      try {
+        headers = parseOverrideObject(headersText, '请求头')
+      } catch (err) {
+        setHeadersError(err instanceof Error ? err.message : String(err))
+        return
+      }
+      if (!headers) {
+        setHeadersError('请求头不能为空；如需清空请填写 {}。')
+        return
+      }
+      setHeadersSaving(true)
+      setActionError(null)
+      try {
+        await call(`/qa/api/interfaces/${props.apiId}`, { method: 'PATCH', body: JSON.stringify({ headers }) })
+        setHeadersMessage('请求头已保存')
+        detail.reload()
+        props.onChanged()
+      } catch (err) {
+        setHeadersError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setHeadersSaving(false)
+      }
+    }
+
     const confirmButton = isDraft
       ? h('button', { className: 'qa-btn qa-btn-primary', disabled: confirming, onClick: confirmItem }, confirming ? '确认中…' : '确认')
       : null
@@ -1116,38 +1194,55 @@ export function createInterfacesSection(kit: ClientKit) {
             h(
               DrawerSection,
               { title: '请求定义' },
-              h('div', { className: 'qa-hint' }, '请求头'),
-              h('pre', { className: 'qa-code' }, JSON.stringify(item.headers ?? {}, null, 2)),
-              h('div', { className: 'qa-hint' }, '请求体'),
+              h(
+                Field,
+                { label: '请求头（JSON 对象）' },
+                h('textarea', {
+                  value: headersText,
+                  rows: 3,
+                  className: headersError ? 'qa-input-err' : undefined,
+                  onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+                    setHeadersText(event.target.value)
+                    setHeadersError(null)
+                    setHeadersMessage(null)
+                  },
+                  placeholder: '{"Authorization":"Bearer {{token}}"}',
+                }),
+                headersError ? h('div', { className: 'qa-field-err' }, headersError) : null,
+                h(
+                  'div',
+                  { className: 'qa-row', style: { gap: 8, marginTop: 6, alignItems: 'center' } },
+                  h('button', { type: 'button', className: 'qa-btn qa-btn-sm', disabled: headersSaving, onClick: () => { void saveHeaders() } }, headersSaving ? '保存中…' : '保存请求头'),
+                  h('span', { className: 'qa-hint' }, '支持 {{变量}}，如 Authorization: Bearer {{token}}。'),
+                  headersMessage ? h('span', { className: 'qa-success' }, headersMessage) : null,
+                ),
+              ),
+              h('div', { className: 'qa-hint', style: { marginTop: 6 } }, '请求体'),
               item.body && item.body.trim()
                 ? h('pre', { className: 'qa-code' }, item.body)
                 : h('div', { className: 'qa-hint' }, '该接口未配置请求体；可在「调试」标签编辑后保存为接口请求体，节点流执行时会自动发送。'),
-              h('div', { className: 'qa-hint' }, `断言（${assertions.length}）`),
-              assertions.length > 0
-                ? h(
-                    'div',
-                    null,
-                    assertions.map((assertion, index) =>
-                      h(
-                        'div',
-                        { key: index, className: 'qa-assert-row' },
-                        h('span', { className: 'qa-mono' }, assertion.type),
-                        assertion.path ? h('span', { className: 'qa-mono' }, assertion.path) : null,
-                        assertion.expected !== undefined ? h('span', { className: 'qa-hint' }, `expected ${jsonText(assertion.expected)}`) : null,
-                        assertion.message ? h('span', { className: 'qa-hint' }, assertion.message) : null,
-                      ),
-                    ),
-                  )
-                : h('div', { className: 'qa-hint' }, '该接口暂无断言。'),
-              h('div', { className: 'qa-hint' }, `变量提取（${extracts.length}）`),
-              extracts.length > 0
-                ? h(
-                    'div',
-                    null,
-                    extracts.map((rule, index) => h('div', { key: index, className: 'qa-assert-row' }, h('span', { className: 'qa-mono' }, `${rule.name} ← ${rule.from} ${rule.expr}`))),
-                  )
-                : h('div', { className: 'qa-hint' }, '暂未配置变量提取。'),
+              h(
+                'div',
+                { style: { marginTop: 14 } },
+                rulesEditor.renderRules({
+                  drafts: { assertions: assertionDrafts, extracts: extractDrafts },
+                  errors: rulesErrors,
+                  onChange: (next) => {
+                    setAssertionDrafts(next.assertions)
+                    setExtractDrafts(next.extracts)
+                    setRulesErrors(null)
+                    setRulesMessage(null)
+                  },
+                }),
               ),
+              h(
+                'div',
+                { className: 'qa-row', style: { marginTop: 10, alignItems: 'center' } },
+                h('button', { type: 'button', className: 'qa-btn qa-btn-primary', disabled: rulesSaving, onClick: () => { void saveRules() } }, rulesSaving ? '保存中…' : '保存断言与提取'),
+                rulesMessage ? h('span', { className: 'qa-success' }, rulesMessage) : null,
+              ),
+              h('div', { className: 'qa-hint', style: { marginTop: 6 } }, '保存后对接口调试、批量执行与节点流执行生效；节点流步骤未单独配置时沿用此处的断言与提取规则。'),
+            ),
             ),
             h(
               'div',
@@ -1157,7 +1252,7 @@ export function createInterfacesSection(kit: ClientKit) {
                 { title: '响应说明' },
                 h('div', { className: 'qa-hint' }, '接口响应示例与异常码来自 OpenAPI 文档的 responses 定义；执行后的真实响应请切到「调试」查看，异常码可对照运行记录。'),
                 h('div', { className: 'qa-hint' }, `当前配置：断言 ${assertions.length} 条，变量提取 ${extracts.length} 条。`),
-                h('div', { className: 'qa-hint' }, '需要补充断言或提取规则时，先确认接口为已确认状态，再在执行链路中查看断言结果。'),
+                h('div', { className: 'qa-hint' }, '断言与变量提取在上方「请求定义」中配置并保存；运行详情会展示每条断言的预期值与实际值，以及本次提取到的变量。'),
               ),
             ),
             h(

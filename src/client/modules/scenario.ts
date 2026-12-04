@@ -4,6 +4,16 @@
 import type React from 'react'
 import type { ClientKit } from '../kit.js'
 import { isRunActive, runStatusLabel } from '../workbench-config.js'
+import {
+  assertionDraftsOf,
+  createRulesEditor,
+  extractDraftsOf,
+  rulesDirty,
+  validateRules,
+  type AssertionDraft,
+  type ExtractDraft,
+  type RulesErrors,
+} from '../rules-editor.js'
 
 type RunAssertion = any
 type RunRecord = any
@@ -20,17 +30,40 @@ export interface StepDraft {
   waitMs: string
   /** 步骤级请求体覆盖；留空时沿用接口定义。 */
   body: string
+  /** 步骤级断言；为空时沿用接口定义。 */
+  assertions: AssertionDraft[]
+  /** 步骤级变量提取；为空时沿用接口定义。 */
+  extracts: ExtractDraft[]
 }
 
 export const WAIT_MAX_MS = 10_000
 
-export const emptyStepDraft = (): StepDraft => ({ kind: 'request', interfaceId: '', name: '', waitMs: '0', body: '' })
+export const emptyStepDraft = (): StepDraft => ({ kind: 'request', interfaceId: '', name: '', waitMs: '0', body: '', assertions: [], extracts: [] })
 
 const clampWaitMs = (text: string): number => {
   const value = Number(text)
   if (!Number.isFinite(value)) return 0
   return Math.max(0, Math.min(WAIT_MAX_MS, Math.round(value)))
 }
+
+/** 步骤记录转编辑草稿：兼容接口快照中的断言与变量提取。 */
+export const stepDraftOf = (step: {
+  kind?: string | null
+  interfaceId?: string | null
+  name?: string | null
+  waitMs?: number | null
+  body?: string | null
+  assertions?: unknown
+  extracts?: unknown
+}): StepDraft => ({
+  kind: step.kind === 'wait' ? 'wait' : 'request',
+  interfaceId: step.interfaceId ?? '',
+  name: step.name ?? '',
+  waitMs: String(step.waitMs ?? 0),
+  body: step.body ?? '',
+  assertions: assertionDraftsOf(step.assertions),
+  extracts: extractDraftsOf(step.extracts),
+})
 
 export const stepDraftPayload = (step: StepDraft): Record<string, unknown> => {
   const payload: Record<string, unknown> = { kind: step.kind }
@@ -43,6 +76,9 @@ export const stepDraftPayload = (step: StepDraft): Record<string, unknown> => {
     payload.interfaceId = step.interfaceId || null
     payload.waitMs = 0
     payload.body = step.body.trim() ? step.body : null
+    const validated = validateRules({ assertions: step.assertions ?? [], extracts: step.extracts ?? [] })
+    payload.assertions = validated.values.assertions
+    payload.extracts = validated.values.extracts
   }
   return payload
 }
@@ -106,15 +142,6 @@ export interface ScenarioResultData {
   steps: ScenarioRunStep[]
 }
 
-export interface StepDraft {
-  kind: 'request' | 'wait'
-  interfaceId: string
-  name: string
-  waitMs: string
-  /** 步骤级请求体覆盖；留空时沿用接口定义。 */
-  body: string
-}
-
 export function createScenarioModule(kit: ClientKit) {
   const {
     React,
@@ -142,6 +169,8 @@ export function createScenarioModule(kit: ClientKit) {
     CsvImportButton,
     GenerateCasesDrawer,
   } = kit
+
+  const rulesEditor = createRulesEditor(kit)
 
   const STEP_KIND_LABEL: Record<string, string> = { request: '调用接口', wait: '等待' }
   /** 与 host 的 scenarioStepInput 上限一致（steps.max(30)）。 */
@@ -731,6 +760,7 @@ export function createScenarioModule(kit: ClientKit) {
     const [error, setError] = useState<string | null>(null)
     const [message, setMessage] = useState<string | null>(null)
     const [outcome, setOutcome] = useState<ScenarioRunRecord | null>(null)
+    const [stepErrors, setStepErrors] = useState<Record<number, RulesErrors>>({})
 
     useEffect(() => {
       const item = detail.data?.item
@@ -740,22 +770,29 @@ export function createScenarioModule(kit: ClientKit) {
       setName(item.name)
       setDescription(item.description ?? '')
       setFixtureId(item.fixtureId ?? '')
-      setSteps(
-        item.steps.map((step) => ({
-          kind: step.kind,
-          interfaceId: step.interfaceId ?? '',
-          name: step.name,
-          waitMs: String(step.waitMs ?? 0),
-          body: step.body ?? '',
-        })),
-      )
+      setSteps(item.steps.map(stepDraftOf))
     }, [detail.data, initialized])
 
-    const updateStep = (index: number, patch: Partial<StepDraft>): void =>
+    const clearStepErrors = (): void => setStepErrors({})
+    const updateStep = (index: number, patch: Partial<StepDraft>): void => {
       setSteps((prev) => prev.map((step, at) => (at === index ? { ...step, ...patch } : step)))
-    const addStep = (): void => setSteps((prev) => (prev.length >= MAX_SCENARIO_STEPS ? prev : [...prev, emptyStepDraft()]))
-    const removeStep = (index: number): void => setSteps((prev) => prev.filter((_, at) => at !== index))
-    const moveStep = (index: number, offset: number): void =>
+      setStepErrors((prev) => {
+        if (!prev[index]) return prev
+        const next = { ...prev }
+        delete next[index]
+        return next
+      })
+    }
+    const addStep = (): void => {
+      clearStepErrors()
+      setSteps((prev) => (prev.length >= MAX_SCENARIO_STEPS ? prev : [...prev, emptyStepDraft()]))
+    }
+    const removeStep = (index: number): void => {
+      clearStepErrors()
+      setSteps((prev) => prev.filter((_, at) => at !== index))
+    }
+    const moveStep = (index: number, offset: number): void => {
+      clearStepErrors()
       setSteps((prev) => {
         const target = index + offset
         if (target < 0 || target >= prev.length) return prev
@@ -765,6 +802,7 @@ export function createScenarioModule(kit: ClientKit) {
         next[target] = tmp
         return next
       })
+    }
 
     const savedSteps = current?.steps ?? []
     const dirty = current
@@ -776,7 +814,10 @@ export function createScenarioModule(kit: ClientKit) {
           const saved = savedSteps[index]
           if (!saved) return true
           if (saved.kind !== step.kind) return true
-          if (step.kind === 'request') return (saved.interfaceId ?? '') !== step.interfaceId || (saved.body ?? '') !== step.body
+          if (step.kind === 'request') {
+            if ((saved.interfaceId ?? '') !== step.interfaceId || (saved.body ?? '') !== step.body) return true
+            return rulesDirty({ assertions: step.assertions ?? [], extracts: step.extracts ?? [] }, saved)
+          }
           return (saved.waitMs ?? 0) !== clampWaitMs(step.waitMs)
         })
       : false
@@ -784,11 +825,17 @@ export function createScenarioModule(kit: ClientKit) {
     const [nameError, setNameError] = useState('')
     const [editorTab, setEditorTab] = useState<'flow' | 'config' | 'runs'>(props.scenarioId ? 'flow' : 'config')
     const duplicateStep = (index: number): void => {
+      clearStepErrors()
       setSteps((prev) => {
         if (prev.length >= MAX_SCENARIO_STEPS) return prev
         const target = prev[index]
         if (!target) return prev
-        const copy: StepDraft = { ...target, name: target.name ? `${target.name}（副本）` : '' }
+        const copy: StepDraft = {
+          ...target,
+          name: target.name ? `${target.name}（副本）` : '',
+          assertions: (target.assertions ?? []).map((item) => ({ ...item })),
+          extracts: (target.extracts ?? []).map((item) => ({ ...item })),
+        }
         const next = prev.slice()
         next.splice(index + 1, 0, copy)
         return next
@@ -811,6 +858,23 @@ export function createScenarioModule(kit: ClientKit) {
           return
         }
       }
+      const nextStepErrors: Record<number, RulesErrors> = {}
+      let firstBadStep = -1
+      for (let index = 0; index < steps.length; index += 1) {
+        const step = steps[index]
+        if (step.kind !== 'request') continue
+        const validated = validateRules({ assertions: step.assertions ?? [], extracts: step.extracts ?? [] })
+        if (validated.ok) continue
+        nextStepErrors[index] = validated.errors
+        if (firstBadStep < 0) firstBadStep = index
+      }
+      if (firstBadStep >= 0) {
+        setStepErrors(nextStepErrors)
+        setEditorTab('flow')
+        setError(`第 ${firstBadStep + 1} 步的断言或变量提取配置有误，请按行内提示修正。`)
+        return
+      }
+      setStepErrors({})
       if (!current && props.scenarioId) {
         setError('节点流还在加载，请稍候再保存。')
         return
@@ -1145,6 +1209,40 @@ export function createScenarioModule(kit: ClientKit) {
                                             ? '载入后可在本步骤单独修改，不影响接口定义。'
                                             : '接口定义暂无请求体，可直接填写本步骤覆盖。',
                                         ),
+                                      ),
+                                    )
+                                  : null,
+                                step.kind === 'request'
+                                  ? h(
+                                      'div',
+                                      { style: { marginTop: 10 } },
+                                      rulesEditor.renderRules({
+                                        drafts: { assertions: step.assertions ?? [], extracts: step.extracts ?? [] },
+                                        errors: stepErrors[index] ?? null,
+                                        title: '本步骤断言与变量提取',
+                                        hint: boundApi
+                                          ? '留空时沿用接口定义中的断言与变量提取；配置后仅对本步骤生效。'
+                                          : '选择接口后，可用「同步接口断言」把接口定义复制到本步骤。',
+                                        onChange: (next) => updateStep(index, { assertions: next.assertions, extracts: next.extracts }),
+                                      }),
+                                      h(
+                                        'div',
+                                        { className: 'qa-row', style: { gap: 8, marginTop: 6, alignItems: 'center' } },
+                                        h(
+                                          'button',
+                                          {
+                                            type: 'button',
+                                            className: 'qa-btn qa-btn-sm',
+                                            disabled: !boundApi,
+                                            onClick: () =>
+                                              updateStep(index, {
+                                                assertions: assertionDraftsOf(boundApi?.assertions),
+                                                extracts: extractDraftsOf(boundApi?.extracts),
+                                              }),
+                                          },
+                                          '同步接口断言',
+                                        ),
+                                        h('span', { className: 'qa-hint' }, '覆盖本步骤当前配置，保存后对本步骤生效。'),
                                       ),
                                     )
                                   : null,

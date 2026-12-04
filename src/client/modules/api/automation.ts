@@ -4,7 +4,7 @@
 import type React from 'react'
 import type { ClientKit } from '../../kit.js'
 import type { ApiItem, SuiteItem, FixtureItem, PlanItem } from './types.js'
-import { emptyStepDraft, stepDraftPayload, WAIT_MAX_MS, type StepDraft, type ScenarioRecord } from '../scenario.js'
+import { emptyStepDraft, stepDraftOf, stepDraftPayload, WAIT_MAX_MS, type StepDraft, type ScenarioRecord } from '../scenario.js'
 
 export function createAutomationSection(kit: ClientKit) {
   const {
@@ -99,15 +99,7 @@ export function createAutomationSection(kit: ClientKit) {
       setDescription(item.description)
       setBefore(item.before)
       setAfter(item.after)
-      setSteps(
-        (item.steps ?? []).map((step) => ({
-          kind: step.kind === 'wait' ? 'wait' : 'request',
-          interfaceId: step.interfaceId ?? '',
-          name: step.name ?? '',
-          waitMs: String(step.waitMs ?? 0),
-          body: step.body ?? '',
-        })),
-      )
+      setSteps((item.steps ?? []).map((step) => stepDraftOf(step)))
       setError(null)
       setOpen(true)
     }
