@@ -342,6 +342,12 @@ presetMod.apply({
 })
 expect(promptSections.length === 1, `preset-agent 应注册 1 段 systemPrompt，实际 ${promptSections.length}`)
 expect(promptSections[0]?.name === 'test-mode-rules' && String(promptSections[0]?.text).includes('测试工程师'), 'preset-agent 测试模式提示词异常')
+expect(
+  ['工作区文件约定', 'artifacts/RUN-xxx/', 'notes/YYYYMMDD-<topic>.md', 'AGENTS.md'].every((token) =>
+    String(promptSections[0]?.text).includes(token),
+  ),
+  'preset-agent 缺少工作区文件落地规范',
+)
 const listed = await registeredTools.get('qa_list_documents').execute({ limit: 10 }, undefined)
 expect(Array.isArray(listed.items) && listed.items.length === 1, 'qa_list_documents 应返回 1 篇文档')
 const read = await registeredTools.get('qa_read_document').execute({ docId: doc.body.item.id }, undefined)

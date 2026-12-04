@@ -67,6 +67,7 @@ DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
   - `qa-perf-analysis`（压测设计与结果分析）
   - `qa-failure-triage`（运行失败排查与缺陷分析）
 - 前端通过 `uiWorkspace.startSession(workspaceId, { agentPreset: 'test-mode', prompt })` 预填草稿（不自动发送，由用户确认后发送）；导入本地接口文档通过 `POST /qa/api/uploads` 落盘并只向对话传递文件路径。
+- `src/host/preset-agent.ts` 通过 `systemPrompt` 注入测试模式工作流约束（技能索引、归属/草稿/安全原则）与工作区文件落地规范：结构化资产写入存储域，文件仅在 `spec/`、`fixtures/`、`artifacts/`、`notes/`、`scripts/` 中按需落盘，工作区 `AGENTS.md` 优先。
 
 ## 3. 安全边界
 

@@ -19,6 +19,7 @@
 - **测试模式预设（`cordis.patch.yml` + `src/host/preset-agent.ts`）**：
   - 随 bundle 声明 `test-mode`（「测试模式」）预设，安装即自动出现在「设置 → Agent 预设 → 自定义」，工具链对齐内置标准模式，并自动加载 `skills/` 下 6 项测试模式专属技能：
     `qa-requirement-design`、`qa-api-case-orchestration`、`qa-web-automation`、`qa-db-sql-assistant`、`qa-perf-analysis`、`qa-failure-triage`。
+  - `src/host/preset-agent.ts` 注入的工作流提示词同时约定工作区文件落地规范：结构化测试资产仍通过 `qa_*` 工具写入 `qa_suite` 存储域；仅在需要持久化原始证据、报告、笔记、测试数据或辅助脚本时，按 `spec/`（只读输入）、`fixtures/`（测试数据）、`artifacts/`（证据与报告）、`notes/`（计划与发现）、`scripts/`（辅助脚本）落盘；目录按需创建、不覆盖已有文件、敏感信息脱敏，工作区已有 `AGENTS.md` 约定时以其为准。
 
 ## 快速使用
 
