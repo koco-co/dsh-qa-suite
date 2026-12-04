@@ -650,7 +650,7 @@ export function createDependencySection(kit: ClientKit) {
         'div',
         null,
         h('h2', { className: 'qa-content-title' }, '接口依赖图谱', h('span', { className: 'qa-exp-badge' }, '实验性')),
-        h('p', { className: 'qa-content-sub' }, '从响应字段到请求参数，查看每一条数据传递关系'),
+        h('p', { className: 'qa-content-sub' }, h('span', { className: 'qa-content-sub-text' }, '从响应字段到请求参数，查看每一条数据传递关系')),
       ),
       h(
         'button',

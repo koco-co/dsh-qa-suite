@@ -1417,7 +1417,6 @@ window.__ModuleLoader__.load({
     function PageHead(props: { title: string; subtitle?: string; tooltip?: string; actions?: React.ReactNode }): JSX.Element {
       const rawSub = props.subtitle ?? ''
       const tipText = props.tooltip ?? (rawSub.length > 26 ? rawSub : '')
-      const displaySub = rawSub.length > 26 && !props.tooltip ? `${rawSub.slice(0, 22).replace(/[，。；：、]+$/, '')}` : rawSub
       return h(
         'div',
         { className: 'qa-content-head qa-page-head' },
@@ -1425,8 +1424,13 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'qa-page-head-text' },
           h('h1', { className: 'qa-major-heading' }, props.title, h('span', { className: 'qa-exp-badge' }, '实验性')),
-          displaySub
-            ? h('p', { className: 'qa-content-sub' }, displaySub, tipText ? h(QaInfoTip, { text: tipText }) : null)
+          rawSub
+            ? h(
+                'p',
+                { className: 'qa-content-sub' },
+                h('span', { className: 'qa-content-sub-text' }, rawSub),
+                tipText ? h(QaInfoTip, { text: tipText }) : null,
+              )
             : null,
         ),
         props.actions ? h('div', { className: 'qa-page-actions' }, props.actions) : null,
@@ -3495,7 +3499,6 @@ window.__ModuleLoader__.load({
           ? t(currentPage.subtitleKey)
           : currentPage.subtitle ?? ''
         : ''
-      const shortSubtitle = pageSubtitleText.length > 26 ? `${pageSubtitleText.slice(0, 24).replace(/[，。；：、]+$/, '')}…` : pageSubtitleText
       const workspacePageKey = `${hostWorkspaces.activeId || 'default'}:${module.id}:${currentPage?.id ?? 'none'}`
 
       // 子菜单自动图标栏：模块宽度不足时收起文字导航，把横向空间让给内容区。
@@ -3815,7 +3818,12 @@ window.__ModuleLoader__.load({
                       'div',
                       null,
                       h('h1', { className: 'qa-content-title' }, t('navSettings')),
-                      h('p', { className: 'qa-content-sub' }, '管理顶部模块与左侧子菜单显示', h(QaInfoTip, { text: '修改立即保存，关闭的菜单不会出现在主面板。' })),
+                      h(
+                        'p',
+                        { className: 'qa-content-sub' },
+                        h('span', { className: 'qa-content-sub-text' }, '管理顶部模块与左侧子菜单显示'),
+                        h(QaInfoTip, { text: '修改立即保存，关闭的菜单不会出现在主面板。' }),
+                      ),
                     ),
                   ),
                   h(WorkbenchSettingsPage, {
@@ -3846,7 +3854,7 @@ window.__ModuleLoader__.load({
                                 ? h(
                                     'p',
                                     { className: 'qa-content-sub' },
-                                    shortSubtitle,
+                                    h('span', { className: 'qa-content-sub-text' }, pageSubtitleText),
                                     pageSubtitleText.length > 26 ? h(QaInfoTip, { text: pageSubtitleText }) : null,
                                   )
                                 : null,

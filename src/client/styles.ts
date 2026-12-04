@@ -392,6 +392,9 @@ export const CSS_TEXT = `
 .qa-content { max-width:1280px; margin:0 auto; width:100%; padding:22px 28px 76px; box-sizing:border-box; }
 .qa-content-title { font-size:20px; font-weight:500; line-height:1.3; color:var(--dsw-alias-label-primary,#161616); }
 .qa-content-sub { margin-top:6px; color:var(--dsw-alias-label-secondary,#70696b); font-size:13px; line-height:1.65; }
+.qa-content-sub { display:flex; align-items:flex-start; gap:4px; max-width:min(100%, 960px); }
+.qa-content-sub-text { flex:1 1 auto; min-width:0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; text-overflow:ellipsis; }
+.qa-content-sub .qa-info-tip { flex:0 0 auto; margin-left:0; margin-top:2px; }
 .qa-module-head { padding:22px 28px 10px; max-width:1280px; margin:0 auto; width:100%; box-sizing:border-box; }
 .qa-module { font-size:14px; line-height:22px; }
 .qa-module-title { font-size:20px; font-weight:500; line-height:1.3; letter-spacing:0; color:var(--dsw-alias-label-primary,#161616); }
