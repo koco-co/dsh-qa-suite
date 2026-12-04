@@ -24,6 +24,7 @@ export function createModulesSection(kit: ClientKit) {
     Drawer,
     qaConfirm,
     QaTableFrame,
+    QaRowActions,
     QaFilterBar,
   } = kit
 
@@ -554,12 +555,20 @@ export function createModulesSection(kit: ClientKit) {
                       h(
                         'td',
                         { className: 'qa-table-actions' },
-                        h('button', { className: 'qa-btn', onClick: () => setDetailId(item.id) }, '查看'),
-                        h('button', { className: 'qa-btn', onClick: () => openEdit(item) }, '编辑'),
-                        h('button', { className: 'qa-btn qa-btn-danger', disabled: busy, onClick: () => { void removeCase(item) } }, '删除'),
-                        item.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => { void patch(item.id, { status: 'confirmed' }) } }, '确认') : h('span', { className: 'qa-hint' }, '已确认'),
-                        h('button', { className: 'qa-btn', disabled: item.review === 'passed', title: item.review === 'passed' ? '该用例已评审通过' : undefined, onClick: () => { void patch(item.id, { review: 'passed' }) } }, '评审通过'),
-                        h('button', { className: 'qa-btn', disabled: item.review === 'rejected', title: item.review === 'rejected' ? '该用例已评审不通过' : undefined, onClick: () => { void patch(item.id, { review: 'rejected' }) } }, '评审不通过'),
+                        h(QaRowActions, {
+                          direct: [
+                            { label: '查看', onClick: () => setDetailId(item.id) },
+                            { label: '编辑', onClick: () => openEdit(item) },
+                          ],
+                          overflow: [
+                            item.status === 'draft'
+                              ? { label: '确认', disabled: busy, onClick: () => { void patch(item.id, { status: 'confirmed' }) } }
+                              : null,
+                            { label: '评审通过', disabled: busy || item.review === 'passed', title: item.review === 'passed' ? '该用例已评审通过' : undefined, onClick: () => { void patch(item.id, { review: 'passed' }) } },
+                            { label: '评审不通过', disabled: busy || item.review === 'rejected', title: item.review === 'rejected' ? '该用例已评审不通过' : undefined, onClick: () => { void patch(item.id, { review: 'rejected' }) } },
+                            { label: '删除', danger: true, disabled: busy, onClick: () => { void removeCase(item) } },
+                          ],
+                        }),
                       ),
                     ),
                   ),

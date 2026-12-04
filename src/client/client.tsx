@@ -560,6 +560,109 @@ window.__ModuleLoader__.load({
       return h('button', { type: props.type ?? 'button', className: cls, disabled: props.disabled, title: props.title, onClick: props.onClick }, icon, props.children)
     }
 
+    /** 表格行操作项：超过一定数量时折叠进「更多」菜单，避免操作列把行高撑高。 */
+    interface QaRowAction {
+      label: React.ReactNode
+      onClick: () => void
+      disabled?: boolean
+      title?: string
+      danger?: boolean
+    }
+    /** 行操作按钮组：direct 直接展示，overflow 收入「更多」菜单；菜单支持点击外部与 Esc 关闭。 */
+    function QaRowActions(props: { direct?: Array<QaRowAction | null | undefined>; overflow?: Array<QaRowAction | null | undefined> }): JSX.Element {
+      const [open, setOpen] = React.useState(false)
+      const [placement, setPlacement] = React.useState<'down' | 'up'>('down')
+      const rootRef = React.useRef<HTMLDivElement | null>(null)
+      const moreRef = React.useRef<HTMLDivElement | null>(null)
+      React.useEffect(() => {
+        if (!open) return undefined
+        const onOutside = (event: MouseEvent | TouchEvent): void => {
+          const root = rootRef.current
+          if (root && event.target instanceof Node && !root.contains(event.target)) setOpen(false)
+        }
+        const onKey = (event: KeyboardEvent): void => {
+          if (event.key === 'Escape') setOpen(false)
+        }
+        document.addEventListener('mousedown', onOutside)
+        document.addEventListener('touchstart', onOutside)
+        document.addEventListener('keydown', onKey)
+        // 菜单打开时抬高所在单元格的层级，避免被相邻行的吸附操作列遮挡。
+        const host = rootRef.current?.closest('td, li') as HTMLElement | null
+        host?.classList.add('qa-row-actions-host-open')
+        return () => {
+          document.removeEventListener('mousedown', onOutside)
+          document.removeEventListener('touchstart', onOutside)
+          document.removeEventListener('keydown', onKey)
+          host?.classList.remove('qa-row-actions-host-open')
+        }
+      }, [open])
+      // 靠近滚动容器底部时向上展开，避免菜单被裁切。
+      React.useLayoutEffect(() => {
+        if (!open) {
+          setPlacement('down')
+          return
+        }
+        const wrap = moreRef.current
+        const menu = wrap?.querySelector('.qa-row-actions-menu') as HTMLElement | null
+        if (!wrap || !menu) return
+        const rect = wrap.getBoundingClientRect()
+        const scroller = wrap.closest('.qa-table-scroll') as HTMLElement | null
+        const boundary = (scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight) - 8
+        if (rect.bottom + 6 + menu.offsetHeight > boundary && rect.top - 8 - menu.offsetHeight > 8) setPlacement('up')
+      }, [open])
+      const direct = (props.direct ?? []).filter((action): action is QaRowAction => Boolean(action))
+      const overflow = (props.overflow ?? []).filter((action): action is QaRowAction => Boolean(action))
+      return h(
+        'div',
+        { className: 'qa-row-actions', ref: rootRef },
+        direct.map((action, index) =>
+          h('button', { key: `direct-${index}`, type: 'button', className: action.danger ? 'qa-btn qa-btn-danger' : 'qa-btn', disabled: action.disabled, title: action.title, onClick: action.onClick }, action.label),
+        ),
+        overflow.length > 0
+          ? h(
+              'div',
+              { className: 'qa-row-actions-more', ref: moreRef },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: open ? 'qa-btn qa-row-actions-more-btn qa-row-actions-more-btn-open' : 'qa-btn qa-row-actions-more-btn',
+                  'aria-haspopup': 'menu',
+                  'aria-expanded': open,
+                  title: '更多操作',
+                  onClick: () => setOpen((value) => !value),
+                },
+                '更多 ▾',
+              ),
+              open
+                ? h(
+                    'div',
+                    { role: 'menu', className: placement === 'up' ? 'qa-row-actions-menu qa-row-actions-menu-up' : 'qa-row-actions-menu' },
+                    overflow.map((action, index) =>
+                      h(
+                        'button',
+                        {
+                          key: `more-${index}`,
+                          type: 'button',
+                          role: 'menuitem',
+                          className: action.danger ? 'qa-row-actions-item qa-row-actions-item-danger' : 'qa-row-actions-item',
+                          disabled: action.disabled,
+                          title: action.title,
+                          onClick: () => {
+                            setOpen(false)
+                            action.onClick()
+                          },
+                        },
+                        action.label,
+                      ),
+                    ),
+                  )
+                : null,
+            )
+          : null,
+      )
+    }
+
     /** 组件层：DSH 原生弹窗风格下拉选择器（支持直接传入 <option> 子节点，完全替代原生 <select>）。 */
     interface QaSelectOptionItem {
       value: string
@@ -2419,6 +2522,7 @@ window.__ModuleLoader__.load({
       RunCancelButton,
       CsvImportButton,
       GenerateCasesDrawer,
+      QaRowActions,
     })
 
     const ICON_PROPS = {
@@ -2626,6 +2730,7 @@ window.__ModuleLoader__.load({
       Field,
       StatCard,
       buildDbSqlAiTask,
+      QaRowActions,
     })
 
     const {
@@ -2885,6 +2990,7 @@ window.__ModuleLoader__.load({
       buildRequirementOrganizeTask,
       buildFailureTriageAiTask,
       buildSourceAiTask,
+      QaRowActions,
     })
 
     function DbQuickstartPage(): JSX.Element {

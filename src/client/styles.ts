@@ -687,6 +687,27 @@ export const CSS_TEXT = `
 .qa-panel-head { flex-wrap:wrap; row-gap:8px; }
 .qa-panel-head h3 { white-space:nowrap; }
 .qa-table-actions { flex-wrap:wrap; row-gap:6px; }
+.qa-table td.qa-table-actions { flex-wrap:nowrap; row-gap:6px; }
+/* 行操作按钮组：直接操作与「更多」菜单保持单行，菜单浮层向右对齐，避免把行高撑大。 */
+.qa-row-actions { display:inline-flex; align-items:center; gap:6px; max-width:100%; }
+.qa-row-actions-more { position:relative; display:inline-flex; }
+.qa-row-actions-more-btn-open { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.06)); }
+.qa-table tbody > tr > td.qa-row-actions-host-open { z-index:6 !important; }
+.qa-row-actions-menu {
+  position:absolute; top:calc(100% + 4px); right:0; z-index:30; min-width:172px;
+  padding:4px; border-radius:10px; border:.5px solid var(--dsw-alias-border-l1,#e9e9e9);
+  background:var(--dsw-alias-bg-overlay,#fff); box-shadow:0 8px 24px rgba(0,0,0,.12);
+  display:flex; flex-direction:column; gap:2px;
+}
+.qa-row-actions-item {
+  display:flex; align-items:center; width:100%; min-height:30px; padding:5px 9px;
+  border:0; border-radius:8px; background:transparent; color:var(--dsw-alias-label-primary,#161616);
+  font:inherit; font-size:12.5px; text-align:left; white-space:nowrap; cursor:pointer;
+}
+.qa-row-actions-menu-up { top:auto; bottom:calc(100% + 4px); }
+.qa-row-actions-item:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.05)); }
+.qa-row-actions-item:disabled { color:var(--dsw-alias-label-tertiary,#91888b); cursor:not-allowed; }
+.qa-row-actions-item-danger { color:var(--dsw-alias-label-danger,#c62828); }
 /* 遗留内联表单统一成 DS 控件：label 直挂的 input/select/textarea 自动套原生样式 */
 .qa-form > label { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
 .qa-form > label > input:not(.qa-input):not([type="checkbox"]):not([type="radio"]),
@@ -1183,6 +1204,8 @@ export const CSS_TEXT = `
   flex:1 1 100%; display:flex !important; flex-wrap:wrap; align-items:center; gap:8px;
   margin-top:6px; padding-top:10px !important; border-top:.5px dashed var(--dsw-alias-border-l2,#dedede) !important;
 }
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="actions"] .qa-row-actions { width:100%; flex-wrap:wrap; gap:8px; }
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="actions"] .qa-row-actions-menu { min-width:200px; }
 .qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="actions"] .qa-btn,
 .qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="actions"] button,
 .qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="actions"] a[role="button"],

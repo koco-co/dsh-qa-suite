@@ -168,6 +168,7 @@ export function createScenarioModule(kit: ClientKit) {
     RunCancelButton,
     CsvImportButton,
     GenerateCasesDrawer,
+    QaRowActions,
     downloadFile,
   } = kit
 
@@ -1649,15 +1650,21 @@ export function createScenarioModule(kit: ClientKit) {
                             h('td', { className: 'qa-hint qa-nowrap' }, nowText(item.updatedAt)),
                             h(
                               'td',
-                              { className: 'qa-table-actions', style: { flexWrap: 'wrap' } },
-                              h('button', { className: 'qa-btn', onClick: () => setCaseDetailId(item.id) }, '查看'),
-                              item.status === 'draft'
-                                ? h('button', { className: 'qa-btn', disabled: caseBusy, onClick: () => { void patchCase(item.id, { status: 'confirmed' }) } }, '确认')
-                                : item.status === 'confirmed'
-                                  ? h('button', { className: 'qa-btn', disabled: caseBusy, onClick: () => { void patchCase(item.id, { status: 'deprecated' }, '用例已停用') } }, '停用')
-                                  : null,
-                              item.review !== 'passed' ? h('button', { className: 'qa-btn', disabled: caseBusy, onClick: () => { void patchCase(item.id, { review: 'passed' }, '评审已通过') } }, '评审通过') : null,
-                              h('button', { className: 'qa-btn qa-btn-danger', disabled: caseBusy, onClick: () => { void removeCase(item) } }, '删除'),
+                              { className: 'qa-table-actions' },
+                              h(QaRowActions, {
+                                direct: [
+                                  { label: '查看', onClick: () => setCaseDetailId(item.id) },
+                                  item.status === 'draft'
+                                    ? { label: '确认', disabled: caseBusy, onClick: () => { void patchCase(item.id, { status: 'confirmed' }) } }
+                                    : item.status === 'confirmed'
+                                      ? { label: '停用', disabled: caseBusy, onClick: () => { void patchCase(item.id, { status: 'deprecated' }, '用例已停用') } }
+                                      : null,
+                                ],
+                                overflow: [
+                                  item.review !== 'passed' ? { label: '评审通过', disabled: caseBusy, onClick: () => { void patchCase(item.id, { review: 'passed' }, '评审已通过') } } : null,
+                                  { label: '删除', danger: true, disabled: caseBusy, onClick: () => { void removeCase(item) } },
+                                ],
+                              }),
                             ),
                           ),
                         ),
@@ -1884,11 +1891,19 @@ export function createScenarioModule(kit: ClientKit) {
                         h('td', null, h(Badge, { status: scenario.status })),
                         h(
                           'td',
-                          { className: 'qa-table-actions', style: { flexWrap: 'wrap' } },
-                          h('button', { className: 'qa-btn', onClick: () => setEditor({ mode: 'edit', id: scenario.id }) }, '打开编排'),
-                          h('button', { className: 'qa-btn', onClick: () => setExecuteTarget(scenario) }, '执行'),
-                          latest ? h('button', { className: 'qa-btn', onClick: () => setResultTarget(scenario) }, '查看结果') : null,
-                          scenario.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => { void confirmScenario(scenario) } }, '确认') : null,
+                          { className: 'qa-table-actions' },
+                          h(QaRowActions, {
+                            direct: [
+                              { label: '打开编排', onClick: () => setEditor({ mode: 'edit', id: scenario.id }) },
+                              { label: '执行', onClick: () => setExecuteTarget(scenario) },
+                            ],
+                            overflow: [
+                              latest ? { label: '查看结果', onClick: () => setResultTarget(scenario) } : null,
+                              scenario.status === 'draft'
+                                ? { label: '确认', onClick: () => { void confirmScenario(scenario) } }
+                                : null,
+                            ],
+                          }),
                         ),
                       )
                     }),

@@ -53,6 +53,7 @@ export function createDbModule(kit: ClientKit) {
     QaModal,
     QaInfoTip,
     QaNavButton,
+    QaRowActions,
     PageHead,
     ErrorBanner,
     Drawer,
@@ -678,14 +679,14 @@ export function createDbModule(kit: ClientKit) {
                       h('td', null, item.note || '—'),
                       h(
                         'td',
-                        null,
-                        h(
-                          'div',
-                          { className: 'qa-table-actions' },
-                          h(QaButton, { size: 'sm', onClick: () => requestPageAction('db', 'schema', 'db:open-schema', { connectionId: item.id }) }, '表结构'),
-                          h(QaButton, { size: 'sm', onClick: () => openEdit(item) }, '编辑'),
-                          h(QaButton, { size: 'sm', variant: 'danger', onClick: () => { void remove(item) } }, '删除'),
-                        ),
+                        { className: 'qa-table-actions' },
+                        h(QaRowActions, {
+                          direct: [
+                            { label: '表结构', onClick: () => requestPageAction('db', 'schema', 'db:open-schema', { connectionId: item.id }) },
+                            { label: '编辑', onClick: () => openEdit(item) },
+                          ],
+                          overflow: [{ label: '删除', danger: true, onClick: () => { void remove(item) } }],
+                        }),
                       ),
                     ),
                   ),
