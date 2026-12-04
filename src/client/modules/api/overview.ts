@@ -297,7 +297,7 @@ export function createOverviewSection(kit: ClientKit) {
         ),
         h(
           'div',
-          { className: 'qa-panel' },
+          { className: 'qa-panel', style: { gridColumn: '1 / -1' } },
           h(
             'div',
             { className: 'qa-panel-head' },
