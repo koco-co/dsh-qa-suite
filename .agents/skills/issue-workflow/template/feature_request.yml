@@ -1,0 +1,73 @@
+name: 需求 / 优化建议
+description: 提出新功能需求、交互改进或技术优化
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请清晰描述需求背景、期望目标与验收标准，便于评估与实现。
+  - type: input
+    id: module
+    attributes:
+      label: 所属模块 / 范围
+      description: 例如：功能测试、数据库配置、全局交互等
+      placeholder: 例如：功能测试 -> 测试计划
+    validations:
+      required: true
+  - type: dropdown
+    id: split_role
+    attributes:
+      label: 拆分角色
+      description: 大需求须先拆分为可独立验收的子单；父单只保留总体设计与子单清单。
+      options:
+        - 独立单（无需拆分）
+        - 父单（包含多个子单）
+        - 子单（从父单拆出）
+    validations:
+      required: true
+  - type: input
+    id: parent_issue
+    attributes:
+      label: 父需求 / 来源 Issue
+      description: 子单填写父单编号；独立单可填「无」。
+      placeholder: 例如：#96
+    validations:
+      required: false
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景与痛点
+      description: 为什么要做这个改动？当前存在什么不便或缺失？
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: 期望目标与方案
+      description: 希望达成什么效果？如有具体交互或技术方案建议请一并说明。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 满足哪些条件可视为完成？
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+    validations:
+      required: false
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: 关联与依赖
+      description: 必须列出所有受影响的上下游 Issue 与模块；确无依赖写「无」。
+      placeholder: |
+        - 父需求 / 来源：#96
+        - 前置依赖（Depends on）：#98（需求文档规范化完成后才能解析）
+        - 后续被依赖（Blocks）：#99（本单接口被迭代模式复用）
+        - 相关但不阻塞（Related）：#101
+        - 受影响的上下游模块：功能测试 -> 项目文档 / 测试点
+    validations:
+      required: true

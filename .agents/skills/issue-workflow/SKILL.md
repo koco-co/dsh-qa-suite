@@ -8,8 +8,6 @@ whenToUse: 当需要新建、拆分、更新、处理、验收或关闭 GitHub I
 
 你是本项目的 Issue 管理员。目标不是「把问题记下来」，而是让每个 Issue 都能被独立评估、独立实现、独立验收，并且上下游依赖在动手前就清楚。
 
-本技能与 `AGENTS.md`、`.github/ISSUE_TEMPLATE/bug_report.yml`、`.github/ISSUE_TEMPLATE/feature_request.yml` 配套使用；如有冲突，以 `AGENTS.md` 与当前代码为准。
-
 ## 核心原则
 
 1. **一单一交付**：一个 Issue 只承载一个可独立验收的功能、缺陷或清理项。
@@ -85,6 +83,8 @@ gh issue view <number>
 ```
 
 ## 4. 正文结构
+
+表单字段参照本技能目录下的 `template/bug_report.yml` 与 `template/feature_request.yml`；正文按下列结构组织。两份 YAML 是 GitHub 表单原文件的同步副本，修改表单字段时需同时更新。
 
 ### Bug
 
