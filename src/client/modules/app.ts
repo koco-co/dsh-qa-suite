@@ -1341,9 +1341,9 @@ export function createAppModule(kit: ClientKit) {
         actions: h(
           'div',
           { className: 'qa-table-actions' },
-          h(QaButton, { onClick: () => list.reload() }, '刷新设备'),
+          h(QaButton, { variant: 'primary', onClick: () => list.reload() }, '刷新设备'),
           h(QaButton, { onClick: () => { void runDetect() }, disabled: busy }, busy ? '检测中…' : '检测 adb 环境'),
-          h(QaNavButton, { moduleId: 'app', pageId: 'devices', variant: 'primary' }, '返回设备管理'),
+          h(QaNavButton, { moduleId: 'app', pageId: 'devices' }, '← 返回设备管理'),
         ),
       }),
       list.loading
