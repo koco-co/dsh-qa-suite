@@ -327,7 +327,7 @@ export const MODULES: WorkbenchModuleDef[] = [
       {
         eyebrow: 'EXECUTE',
         title: '执行与分析',
-        items: [{ id: 'records', labelKey: 'pagePerfRecords', subtitle: '压测记录与报告：TPS、P95/P99、SLA 判定与逐秒吞吐。' }],
+        items: [{ id: 'records', labelKey: 'pagePerfRecords', subtitle: '压测记录与报告：TPS、P95/P99、SLA 判定与逐秒吞吐。', ownHead: true }],
       },
     ],
   },

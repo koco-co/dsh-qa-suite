@@ -942,12 +942,11 @@ export function createPerfModule(kit: ClientKit) {
       'div',
       { className: 'qa-stack' },
       h(ErrorBanner, { error: list.error }),
-      h(
-        'div',
-        { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
-        h('div', { className: 'qa-hint' }, '每条执行记录都带完整压测报告（SLA 判定、分位延迟、逐秒吞吐）；数据来自内置 HTTP 引擎。'),
-        h(QaButton, { onClick: refresh, disabled: refreshing }, refreshing ? '刷新中…' : '刷新'),
-      ),
+      h(PageHead, {
+        title: '压测记录',
+        subtitle: '每条执行记录都带完整压测报告（SLA 判定、分位延迟、逐秒吞吐），数据来自内置 HTTP 引擎。',
+        actions: h(QaButton, { size: 'sm', onClick: refresh, disabled: refreshing }, refreshing ? '刷新中…' : '刷新'),
+      }),
       h(
         'div',
         { className: 'qa-panel' },
