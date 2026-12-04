@@ -2951,11 +2951,6 @@ window.__ModuleLoader__.load({
               ),
             ),
           ),
-          h(
-            'p',
-            { className: 'qa-platform-tagline' },
-            t('platformTagline'),
-          ),
         ),
         h(
           'div',
