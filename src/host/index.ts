@@ -1501,8 +1501,9 @@ export function apply(ctx: {
   const runSuiteWebScriptsShared = async (
     webScriptIds: string[],
     environmentId: string,
-    variables?: Record<string, string>,
-    timeoutMs?: number,
+    variables: Record<string, string> | undefined,
+    timeoutMs: number | undefined,
+    workspaceId: string,
   ): Promise<Array<{ scriptId: string; runId: string; status: string }>> => {
     if (!environmentId) throw new HttpError(400, '执行 Web 套件需要提供环境 environmentId')
     const base = origin()
@@ -1511,7 +1512,12 @@ export function apply(ctx: {
     for (const scriptId of webScriptIds) {
       const response = await fetch(`${base}/qa/api/webscripts/${encodeURIComponent(scriptId)}/execute`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-qa-token': token },
+        headers: {
+          'content-type': 'application/json',
+          'x-qa-token': token,
+          // 套件批量执行同样按套件所属工作区透传，避免内部请求落回默认工作区导致 404。
+          ...(workspaceId ? { 'x-qa-workspace': workspaceId } : {}),
+        },
         body: JSON.stringify({ environmentId, variables, timeoutMs }),
       })
       const data = (await response.json().catch(() => ({}))) as { error?: string; run?: Run }
@@ -1591,7 +1597,7 @@ export function apply(ctx: {
         if (suite.kind === 'web') {
           if (suite.webScriptIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有 Web 用例')
           if (!plan.environmentId) throw new HttpError(422, 'Web 套件计划需要绑定测试环境')
-          const webResults = await runSuiteWebScriptsShared(suite.webScriptIds, plan.environmentId)
+          const webResults = await runSuiteWebScriptsShared(suite.webScriptIds, plan.environmentId, undefined, undefined, suite.projectId)
           lastRunId = webResults.at(-1)?.runId ?? null
         } else {
           if (suite.scenarioIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有节点流')
@@ -4991,7 +4997,7 @@ export function apply(ctx: {
       const timeoutMs = typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined
       if (suite.kind === 'web') {
         if (suite.webScriptIds.length === 0) throw new HttpError(422, '该测试套件还没有 Web 用例')
-        const results = await runSuiteWebScriptsShared(suite.webScriptIds, body.environmentId, variables, timeoutMs)
+        const results = await runSuiteWebScriptsShared(suite.webScriptIds, body.environmentId, variables, timeoutMs, suite.projectId)
         send(res, 200, { ok: true, suite, results })
         return
       }
@@ -5124,6 +5130,7 @@ export function apply(ctx: {
           environmentId,
           undefined,
           typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined,
+          suite.projectId,
         )
       } else {
         if (suite.scenarioIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有节点流')
