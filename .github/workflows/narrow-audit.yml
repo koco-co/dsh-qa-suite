@@ -1,0 +1,85 @@
+name: Narrow Screen Audit
+
+# 窄屏布局巡检：真实 DSH 宿主 + 9 档视口 × 全页面，发现横向溢出即失败。
+#
+# 该工作流需要一台已安装 DSH 并登记为 self-hosted runner（标签 dsh-qa）的机器，
+# 因为在 GitHub 托管 runner 上无法启动 `dsh qa-audit` 宿主。
+# - 手动触发：Actions → Narrow Screen Audit → Run workflow（可自定义视口宽度）。
+# - 拉取请求：仅当仓库变量 QA_NARROW_AUDIT 设为 true 时执行，避免未配置 runner 的仓库红叉。
+# - 日常本地自检：pnpm audit:narrow:fast（1440/1024/900 三档，约 1 分钟）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      widths:
+        description: '视口宽度（逗号分隔）'
+        required: false
+        default: '1440,1024,900'
+  pull_request:
+    paths:
+      - 'src/client/**'
+      - 'src/client/styles.ts'
+      - 'scripts/narrow-audit.mjs'
+      - '.github/workflows/narrow-audit.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: narrow-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: 窄屏巡检
+    if: github.event_name == 'workflow_dispatch' || vars.QA_NARROW_AUDIT == 'true'
+    runs-on: [self-hosted, dsh-qa]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm build
+
+      - name: Start DSH host
+        run: |
+          mkdir -p /tmp/qa-audit
+          nohup dsh qa-audit --port 7801 --no-open > /tmp/qa-audit/host-7801.log 2>&1 &
+          echo $! > /tmp/qa-audit/host.pid
+          for _ in $(seq 1 90); do
+            grep -q 'dsh web:' /tmp/qa-audit/host-7801.log && break
+            sleep 1
+          done
+          grep 'dsh web:' /tmp/qa-audit/host-7801.log | tail -1
+
+      - name: Audit narrow layouts
+        env:
+          WIDTHS: ${{ github.event.inputs.widths || '1440,1024,900' }}
+        run: |
+          node scripts/narrow-audit.mjs \
+            --widths "$WIDTHS" \
+            --shots /tmp/qa-audit/narrow/ci-shots \
+            --json /tmp/qa-audit/narrow/ci-report.json
+
+      - name: Upload audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: narrow-audit-report
+          path: |
+            /tmp/qa-audit/narrow/ci-report.json
+            /tmp/qa-audit/narrow/ci-shots
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Stop DSH host
+        if: always()
+        run: kill "$(cat /tmp/qa-audit/host.pid)" 2>/dev/null || true

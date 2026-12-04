@@ -91,4 +91,12 @@ pnpm audit:narrow   # 默认连接 http://127.0.0.1:7801
 
 脚本 `scripts/narrow-audit.mjs` 会遍历 9 档视口（1440/1280/1024/960/900/860/820/768/700）× 全部模块页面，检查可见元素右侧溢出、内容区横向溢出、文档级横向溢出、表格未包裹等问题，任一命中即以非零码退出。可选参数：`--base`、`--token`、`--host-log`、`--widths`、`--shots`、`--json`。
 
+### 在 CI 中执行
+
+`.github/workflows/narrow-audit.yml` 已接入窄屏巡检：需要一台安装 DSH 并登记为 self-hosted runner（标签 `dsh-qa`）的机器，工作流会自动 `pnpm build`、启动 `dsh qa-audit --port 7801`、按视口跑完全部页面并上传报告与截图（保留 7 天）。
+
+- 手动触发：Actions → Narrow Screen Audit → Run workflow，可自定义视口宽度（默认 `1440,1024,900` 快速档）。
+- 拉取请求：默认跳过，仓库变量 `QA_NARROW_AUDIT=true` 时对改动 `src/client/**` 的 PR 强制执行，避免未配置 runner 的仓库出现红叉。
+- 本地等价命令：`pnpm audit:narrow:fast`（三档视口，约 1 分钟）。
+
 脚本具备中途韧性：并行开发时客户端 bundle 可能被重新构建（页面会在下次请求时换新 rev 并重载），检测到面板丢失、bundle rev 变化或导航失联时，会自动重建页面上下文并重试当前页面，同时把资源加载类控制台噪声（404、`ERR_INCOMPLETE_CHUNKED_ENCODING` 等）与真正的脚本/页面报错分开统计，避免并行构建造成假失败。
