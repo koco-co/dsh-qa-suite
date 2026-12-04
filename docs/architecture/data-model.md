@@ -10,8 +10,9 @@
 
 ## 2. 工作区数据隔离
 
-- 除全局表（`projects`、`settings`、`smoke`）外，其余 28 张业务表在每次 HTTP 请求中经 `createScopedDomain` 按请求头 `x-qa-workspace` / `x-qa-workspace-name` 自动过滤与注入 `projectId`。
-- 历史默认数据（`projectId: 'default'`）自动归属至主工作区 `dsh-qa-suite`；切换至其它工作区时，仅可见该工作区所属记录，无数据时返回空列表与 `0` 统计。
+- 除全局表（`projects`、`settings`、`smoke`）外，其余 28 张业务表在每次 HTTP 请求中经 `createScopedDomain` 按请求头 `x-qa-workspace` 自动过滤与注入 `projectId`。
+- 测试工作区采用**手动白名单**：顶部下拉只展示 `settings` 中 `testWorkspaces` 已登记的 DSH 工作区，未登记的目录不会加载测试数据；白名单为空时业务页显示引导空态。
+- 白名单按 `workspaceId` 严格隔离，不再按名称识别「主工作区」；历史 `PROJ-001` 数据仍保留在存储中，但不会自动归属到任何手动添加的工作区。
 - 实体自增编号（如 `DOC-001`、`API-001`、`CASE-001`）统一在全局计数器单调递增，保证跨工作区主键唯一不冲突。
 
 ## 3. 存储表清单（共 31 张表）
@@ -19,7 +20,7 @@
 | 域 / 模块 | 表名 | 编号前缀 | 说明 |
 |---|---|---|---|
 | **全局基础** | `projects` | `PROJ-` | 项目元信息与全局编号计数器 |
-| | `settings` | — | 工作台顶部模块与左侧子菜单显隐配置 |
+| | `settings` | — | 工作台模块/子菜单显隐与测试工作区白名单 |
 | | `auditlogs` | `AUD-` | 密钥轮换、备份恢复等敏感操作审计日志 |
 | | `smoke` | — | 安装与存储域自检记录 |
 | **功能测试** | `docs` | `DOC-` | 需求文档（支持 `.md`/`.txt`/`.json`/`.yaml`/`.docx`） |

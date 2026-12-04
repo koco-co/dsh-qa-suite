@@ -533,6 +533,38 @@ export const CSS_TEXT = `
 .qa-select-option-active { background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#d97757) 10%, transparent); font-weight:500; }
 .qa-select-option:disabled { opacity:.42; cursor:not-allowed; }
 .qa-select-check { flex:0 0 auto; color:var(--dsw-alias-state-business-primary,#d97757); }
+.qa-select-footer { position:sticky; bottom:0; margin:2px -2px -2px; padding:6px 2px 2px; border-top:.5px solid var(--dsw-alias-border-l1,#e9e9e9); background:inherit; }
+.qa-select-footer .qa-btn { width:100%; }
+/* 测试工作区：未配置空态与白名单配置弹窗 */
+.qa-workspace-empty { min-height:420px; display:flex; align-items:center; justify-content:center; padding:32px 24px; box-sizing:border-box; }
+.qa-workspace-empty-card {
+  width:min(520px,100%); display:flex; flex-direction:column; align-items:center; gap:10px;
+  padding:32px 28px; border:.5px solid var(--dsw-alias-border-l2,#dedede); border-radius:18px;
+  background:var(--dsw-alias-bg-layer-2,#fff); text-align:center; box-sizing:border-box;
+}
+.qa-workspace-empty-title { margin:0; font-size:17px; font-weight:600; color:var(--dsw-alias-label-primary,#161616); }
+.qa-workspace-empty-desc { margin:0; font-size:13px; line-height:1.7; color:var(--dsw-alias-label-secondary,#70696b); }
+.qa-workspace-empty-hint { margin:0; font-size:12px; line-height:1.6; color:var(--dsw-alias-label-tertiary,#91888b); }
+.qa-workspace-empty-actions { display:flex; gap:8px; margin-top:6px; }
+.qa-ws-manager { display:flex; flex-direction:column; gap:6px; }
+.qa-ws-section-title { font-size:13px; font-weight:600; color:var(--dsw-alias-label-primary,#161616); }
+.qa-ws-empty {
+  margin:0; padding:10px 12px; font-size:12.5px; line-height:1.6;
+  color:var(--dsw-alias-label-tertiary,#91888b); background:var(--dsw-alias-bg-layer-1,#fafafa); border-radius:10px;
+}
+.qa-ws-list { display:flex; flex-direction:column; gap:6px; }
+.qa-ws-row {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; padding:9px 12px;
+  border:.5px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:12px; background:var(--dsw-alias-bg-layer-2,#fff);
+}
+.qa-ws-row-main { min-width:0; display:flex; flex-direction:column; gap:2px; }
+.qa-ws-row-title { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
+.qa-ws-row-path { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; color:var(--dsw-alias-label-tertiary,#91888b); }
+.qa-ws-badge-stale {
+  display:inline-flex; align-items:center; height:18px; padding:0 7px; border-radius:999px; font-size:10.5px;
+  background:color-mix(in srgb, var(--dsw-alias-state-warn-primary,#f59e0b) 14%, transparent);
+  color:color-mix(in srgb, var(--dsw-alias-state-warn-primary,#f59e0b) 78%, var(--dsw-alias-label-primary,#161616));
+}
 /* 实验性标签：对齐 DSH 内置「插件」页样式 */
 .qa-exp-badge {
   display:inline-flex; align-items:center; height:18px; padding:0 6px; border-radius:999px;

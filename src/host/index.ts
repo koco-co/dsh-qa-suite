@@ -127,6 +127,7 @@ import {
   type TestCase,
   type TestPoint,
   type WorkspaceSettings,
+  type TestWorkspace,
   type WebScript,
   webScriptCreate,
   webScriptPatch,
@@ -644,9 +645,8 @@ const GLOBAL_UNSCOPED_TABLES = new Set(['projects', 'settings', 'smoke'])
 
 function resolveActiveProjectId(req: IncomingMessage, url: URL): string {
   const rawId = String(req.headers['x-qa-workspace'] ?? url.searchParams.get('workspaceId') ?? '').trim()
-  const rawName = decodeURIComponent(String(req.headers['x-qa-workspace-name'] ?? '').trim())
-  // 历史演示数据（projectId = default）归属到默认/主工作区（dsh-qa-suite）；其余工作区按 workspaceId 严格隔离。
-  if (!rawId || rawId === DEFAULT_PROJECT_ID || rawName === 'dsh-qa-suite') return DEFAULT_PROJECT_ID
+  // 工作区数据严格按 workspaceId 隔离；未携带时回退到默认项目（设置、SSR 冒烟等全局请求）。
+  if (!rawId || rawId === DEFAULT_PROJECT_ID) return DEFAULT_PROJECT_ID
   return rawId
 }
 
@@ -763,7 +763,7 @@ async function getWorkspaceSettings(domain: Domain): Promise<WorkspaceSettings> 
   const row = await domain.table<SettingsRow>('settings').get(WORKSPACE_SETTINGS_KEY)
   const raw = (row?.value ?? {}) as Record<string, unknown>
   const parsed = workspaceSettingsSchema.safeParse(raw)
-  const base: WorkspaceSettings = parsed.success ? parsed.data : { modules: {}, submenus: {} }
+  const base: WorkspaceSettings = parsed.success ? parsed.data : { modules: {}, submenus: {}, testWorkspaces: [], activeWorkspaceId: '' }
   const storedVersion = typeof raw.version === 'number' ? raw.version : 0
   let storedModules = base.modules
   if (row && storedVersion < SETTINGS_VERSION) {
@@ -771,17 +771,52 @@ async function getWorkspaceSettings(domain: Domain): Promise<WorkspaceSettings> 
     // 视为沿用旧默认，一次性全部打开；用户主动改过（有任一开启）则保留原设置。
     const untouched = NON_LOCKED_MODULES.every((key) => storedModules[key] !== true)
     if (untouched) storedModules = { ...storedModules, ...Object.fromEntries(NON_LOCKED_MODULES.map((key) => [key, true])) }
-    await saveWorkspaceSettings(domain, { modules: storedModules, submenus: base.submenus })
+    await saveWorkspaceSettings(domain, {
+      modules: storedModules,
+      submenus: base.submenus,
+      testWorkspaces: base.testWorkspaces,
+      activeWorkspaceId: base.activeWorkspaceId,
+    })
   }
   const modules: Record<string, boolean> = { ...DEFAULT_WORKSPACE_MODULES, ...storedModules }
   for (const locked of LOCKED_MODULES) modules[locked] = true
-  return { modules, submenus: base.submenus }
+  return {
+    modules,
+    submenus: base.submenus,
+    testWorkspaces: base.testWorkspaces,
+    activeWorkspaceId: base.activeWorkspaceId,
+  }
+}
+
+/** 规范化白名单：去空白、去重、限制上限，并保证 activeWorkspaceId 始终指向白名单成员。 */
+function normalizeTestWorkspaces(list: TestWorkspace[], desiredActive: string): { testWorkspaces: TestWorkspace[]; activeWorkspaceId: string } {
+  const seen = new Set<string>()
+  const testWorkspaces: TestWorkspace[] = []
+  for (const row of list) {
+    const workspaceId = row.workspaceId.trim()
+    if (!workspaceId || seen.has(workspaceId)) continue
+    seen.add(workspaceId)
+    const title = row.title.trim() || workspaceId
+    const path = row.path?.trim() || undefined
+    testWorkspaces.push({ workspaceId, title, path })
+    if (testWorkspaces.length >= 100) break
+  }
+  const activeWorkspaceId = testWorkspaces.some((row) => row.workspaceId === desiredActive)
+    ? desiredActive
+    : testWorkspaces[0]?.workspaceId ?? ''
+  return { testWorkspaces, activeWorkspaceId }
 }
 
 async function saveWorkspaceSettings(domain: Domain, settings: WorkspaceSettings): Promise<void> {
   await domain.table<SettingsRow>('settings').put(WORKSPACE_SETTINGS_KEY, {
     key: WORKSPACE_SETTINGS_KEY,
-    value: { modules: settings.modules, submenus: settings.submenus, version: SETTINGS_VERSION },
+    value: {
+      modules: settings.modules,
+      submenus: settings.submenus,
+      testWorkspaces: settings.testWorkspaces,
+      activeWorkspaceId: settings.activeWorkspaceId,
+      version: SETTINGS_VERSION,
+    },
   })
 }
 
@@ -2479,9 +2514,15 @@ export function apply(ctx: {
       const current = await getWorkspaceSettings(domain)
       const modules: Record<string, boolean> = { ...current.modules, ...(input.data.modules ?? {}) }
       for (const locked of LOCKED_MODULES) modules[locked] = true
+      const { testWorkspaces, activeWorkspaceId } = normalizeTestWorkspaces(
+        input.data.testWorkspaces ?? current.testWorkspaces,
+        input.data.activeWorkspaceId ?? current.activeWorkspaceId,
+      )
       const settings: WorkspaceSettings = {
         modules,
         submenus: { ...current.submenus, ...(input.data.submenus ?? {}) },
+        testWorkspaces,
+        activeWorkspaceId,
       }
       await saveWorkspaceSettings(domain, settings)
       send(res, 200, { ok: true, settings })

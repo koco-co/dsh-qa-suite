@@ -771,6 +771,43 @@ expect(
   `设置更新错误：${JSON.stringify(settingsPatch.body.settings)}`,
 )
 
+// 测试工作区白名单：默认不预置；PATCH 后按加入顺序去重生效，失联的 active 回退首项。
+expect(
+  Array.isArray(settingsDefault.body.settings.testWorkspaces) && settingsDefault.body.settings.testWorkspaces.length === 0,
+  `默认测试工作区白名单应为空：${JSON.stringify(settingsDefault.body.settings.testWorkspaces)}`,
+)
+const wsPatch = await api('/qa/api/settings', {
+  method: 'PATCH',
+  body: JSON.stringify({
+    testWorkspaces: [
+      { workspaceId: 'ws-alpha', title: 'Alpha', path: '/tmp/alpha' },
+      { workspaceId: 'ws-alpha', title: 'Alpha 重复' },
+      { workspaceId: 'ws-beta', title: 'Beta' },
+    ],
+    activeWorkspaceId: 'ws-missing',
+  }),
+})
+const wsItems = wsPatch.body.settings.testWorkspaces
+expect(
+  wsItems.length === 2 &&
+    wsItems[0].workspaceId === 'ws-alpha' &&
+    wsItems[0].title === 'Alpha' &&
+    wsItems[0].path === '/tmp/alpha' &&
+    wsItems[1].workspaceId === 'ws-beta',
+  `测试工作区白名单去重/顺序错误：${JSON.stringify(wsItems)}`,
+)
+expect(
+  wsPatch.body.settings.activeWorkspaceId === 'ws-alpha',
+  `失联的 active 应回退首项：${JSON.stringify(wsPatch.body.settings)}`,
+)
+const wsRoundTrip = await api('/qa/api/settings')
+expect(
+  wsRoundTrip.body.settings.testWorkspaces.length === 2 &&
+    wsRoundTrip.body.settings.testWorkspaces[1].workspaceId === 'ws-beta' &&
+    wsRoundTrip.body.settings.activeWorkspaceId === 'ws-alpha',
+  `测试工作区白名单未持久化：${JSON.stringify(wsRoundTrip.body.settings)}`,
+)
+
 const failRun = await api('/qa/api/execute', {
   method: 'POST',
   body: JSON.stringify({
