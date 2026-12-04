@@ -408,6 +408,7 @@ export function createPerfModule(kit: ClientKit) {
           : h(
               QaTableFrame,
               {
+                tableId: 'perf-scenarios',
                 className: 'qa-table',
                 columns: [
                   { label: '场景名称', width: '34%' },
@@ -1431,6 +1432,7 @@ export function createPerfModule(kit: ClientKit) {
             h(
               QaTableFrame,
               {
+                tableId: 'perf-collectors',
                 className: 'qa-table',
                 columns: [
                   { label: '编号', compact: true },
@@ -1503,6 +1505,7 @@ export function createPerfModule(kit: ClientKit) {
             selected.panels.length === 0
               ? h('div', { className: 'qa-hint', style: { padding: '0 16px 12px' } }, '还没有保存面板。运行查询后点「保存为面板」，性能概览会展示迷你曲线。')
               : h(QaTableFrame, {
+                  tableId: 'perf-panels',
                   className: 'qa-table',
                   columns: [
                     { label: '面板' },

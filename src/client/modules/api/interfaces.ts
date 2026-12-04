@@ -498,6 +498,7 @@ export function createInterfacesSection(kit: ClientKit) {
             : h(
                 QaTableFrame,
                 {
+                  tableId: 'api-interfaces',
                   className: 'qa-table',
                   columns: [
                     { label: '接口名称', width: '26%' },

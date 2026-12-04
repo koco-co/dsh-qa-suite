@@ -520,6 +520,7 @@ export function createQualitySection(kit: ClientKit) {
                 QaTableFrame,
                 // 追溯矩阵：来源文档为辅助信息，窄屏优先保留各环节数量与追溯状态。
                 {
+                  tableId: 'traceability-matrix',
                   className: 'qa-table',
                   columns: [
                     { label: '功能模块' },
@@ -560,6 +561,7 @@ export function createQualitySection(kit: ClientKit) {
                 QaTableFrame,
                 // 用例追溯：关联接口/节点流为辅助定位，窄屏优先保留编号、标题、模块与状态。
                 {
+                  tableId: 'traceability-cases',
                   className: 'qa-table',
                   columns: [
                     { label: '用例编号', compact: true },

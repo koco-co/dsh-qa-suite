@@ -33,6 +33,8 @@ export interface QaTableFrameProps {
   /** 声明式列定义；提供时由外框渲染 colgroup 与 thead，children 只需给 tbody。 */
   columns?: QaTableColumn[]
   className?: string
+  /** 页面内唯一标识；提供后「显示全部列」偏好按该标识保存，避免同前缀表互相覆盖。 */
+  tableId?: string
   children?: React.ReactNode
 }
 
@@ -42,8 +44,9 @@ export const TABLE_HEURISTIC_MIN_COLUMNS = 6
 export const TABLE_FOLD_MAX_WIDTH = 640
 /** 无操作列的宽表（≥ 该列数）在 xs 档同样降级为卡片列表，避免横向滚动里逐字挤压。 */
 export const TABLE_CARD_MIN_COLUMNS = 5
-/** 列表「显示全部列」的偏好按表头签名持久化，同一张表再次打开时沿用上次选择。 */
-const COLUMN_PREF_PREFIX = 'dsh-qa-suite:table-cols-all:'
+/** 列表「显示全部列」的偏好持久化前缀：带版本号，列结构或键格式变更时自动失效。 */
+export const COLUMN_PREF_PREFIX = 'dsh-qa-suite:table-cols-all:v2:'
+const LEGACY_COLUMN_PREF_PREFIX = 'dsh-qa-suite:table-cols-all:'
 
 function columnsSignature(headers: string[]): string {
   let hash = 5381
@@ -60,6 +63,21 @@ function readColumnPref(key: string): boolean | null {
     return raw === null ? null : raw === '1'
   } catch {
     return null
+  }
+}
+
+/** 清空全部表格列显示偏好（含 v1 旧键），返回清理的键数量；用于系统设置「恢复表格列默认显示」。 */
+export function resetColumnPrefs(): number {
+  try {
+    const keys: string[] = []
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index)
+      if (key && key.startsWith(LEGACY_COLUMN_PREF_PREFIX)) keys.push(key)
+    }
+    for (const key of keys) window.localStorage.removeItem(key)
+    return keys.length
+  } catch {
+    return 0
   }
 }
 
@@ -93,6 +111,7 @@ function columnsKeyOf(columns: QaTableColumn[] | undefined): string {
 export function createTableFrame(
   h: typeof import('react').createElement,
   React: typeof import('react'),
+  InfoTip?: (props: { text: string; label?: string }) => JSX.Element,
 ): (props: QaTableFrameProps) => JSX.Element {
   return function QaTableFrame(props: QaTableFrameProps): JSX.Element {
     const frameRef = React.useRef<HTMLDivElement | null>(null)
@@ -100,11 +119,20 @@ export function createTableFrame(
     const [showAll, setShowAll] = React.useState(false)
     const [actionsColumn, setActionsColumn] = React.useState(false)
     const columnsKey = columnsKeyOf(props.columns)
+    // 表格身份变化（同页切换表格 / 切换视图）时重置「用户已手动调整」标记与折叠状态，
+    // 让新表格读取自己的持久化偏好，避免上一张表的展开状态串到下一张表。
+    const identity = props.tableId ? `id:${props.tableId}` : props.columns ? `sig:${columnsKey}` : `legacy:${props.className ?? ''}:${props.optionalCols ?? ''}`
+    const identityRef = React.useRef(identity)
     const prefKeyRef = React.useRef('')
     const prefTouchedRef = React.useRef(false)
 
     React.useEffect(() => {
       const node = frameRef.current
+      if (identityRef.current !== identity) {
+        identityRef.current = identity
+        prefTouchedRef.current = false
+        setShowAll(false)
+      }
       if (!node) return undefined
       let timer = 0
 
@@ -218,7 +246,9 @@ export function createTableFrame(
           if (head && head.getAttribute('data-qa-optional') !== '1') head.setAttribute('data-qa-optional', 'auto')
           for (const row of bodyRows) (row.children[index] as HTMLElement | undefined)?.setAttribute('data-qa-optional', 'auto')
         }
-        prefKeyRef.current = columnsSignature(heads.map((th) => normalizeColumnName(th.textContent || '')))
+        prefKeyRef.current = props.tableId
+          ? `id:${props.tableId}`
+          : `sig:${columnsSignature(heads.map((th) => normalizeColumnName(th.textContent || '')))}`
         if (!prefTouchedRef.current) {
           const stored = readColumnPref(prefKeyRef.current)
           if (stored !== null) setShowAll(stored)
@@ -240,26 +270,36 @@ export function createTableFrame(
         observer.disconnect()
         resizeObserver?.disconnect()
       }
-    }, [props.noFold, props.optionalCols, columnsKey])
+    }, [props.noFold, props.optionalCols, props.tableId, columnsKey])
 
     const className = `qa-table-frame${foldable ? ' qa-table-frame-foldable' : ''}${showAll ? ' qa-table-cols-all' : ''}${actionsColumn ? ' qa-table-frame-actions' : ''}`
     const toggle = foldable
       ? h(
-          'button',
-          {
-            type: 'button',
-            className: 'qa-table-cols-toggle',
-            onClick: () => {
-              prefTouchedRef.current = true
-              setShowAll((prev: boolean) => {
-                const next = !prev
-                writeColumnPref(prefKeyRef.current, next)
-                return next
-              })
+          'span',
+          { className: 'qa-table-cols-toggle-wrap' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'qa-table-cols-toggle',
+              onClick: () => {
+                prefTouchedRef.current = true
+                setShowAll((prev: boolean) => {
+                  const next = !prev
+                  writeColumnPref(prefKeyRef.current, next)
+                  return next
+                })
+              },
+              'aria-pressed': showAll,
             },
-            'aria-pressed': showAll,
-          },
-          showAll ? '精简低优先级列' : '显示全部列',
+            showAll ? '精简低优先级列' : '显示全部列',
+          ),
+          InfoTip
+            ? h(InfoTip, {
+                text: '列显示偏好已按页面与表格分别记住，可在「系统设置 → 测试一体化平台」恢复默认列显示。',
+                label: '列显示偏好说明',
+              })
+            : null,
         )
       : null
 

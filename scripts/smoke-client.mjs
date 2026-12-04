@@ -342,7 +342,10 @@ for (const expected of [
   'qa-table-frame',
   'qa-table-cols-toggle',
   // 列偏好持久化：切换按钮的状态写入 localStorage，同一张表再次打开沿用。
-  'table-cols-all',
+  'table-cols-all:v2:',
+  '恢复表格列默认显示',
+  '列显示偏好已按页面与表格分别记住',
+  'data-qa-table-id',
   'data-qa-no-fold',
   'data-optional-cols',
   'data-qa-optional',

@@ -529,6 +529,7 @@ export function createModulesSection(kit: ClientKit) {
                 // 用例库：窄屏优先保留编号/标题/模块/优先级/状态，收起评审结论与步骤数。
                 {
                   className: 'qa-table qa-table-fixed qa-table-cols-fixed',
+                  tableId: 'functional-cases',
                   columns: [
                     { label: '用例编号', width: '9%', compact: true },
                     { label: '用例标题', width: '35%' },

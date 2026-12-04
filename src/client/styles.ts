@@ -1143,6 +1143,9 @@ export const CSS_TEXT = `
 .qa-table-scroll .qa-table tbody tr:hover td:first-child { background:color-mix(in srgb, var(--dsw-alias-label-primary,#161616) 3%, var(--dsw-alias-bg-layer-2,#fff)); }
 .qa-table-cols-toggle { display:none; align-items:center; gap:4px; margin-top:6px; padding:2px 8px; border-radius:6px; border:.5px solid var(--dsw-alias-border-l1,#e9e9e9); background:transparent; color:var(--dsw-alias-label-secondary,#70696b); font:inherit; font-size:12px; cursor:pointer; }
 .qa-table-cols-toggle:hover { color:var(--dsw-alias-label-primary,#161616); background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.05)); }
+.qa-table-cols-toggle-wrap { display:none; align-items:center; gap:4px; margin-top:6px; }
+.qa-table-frame-foldable .qa-table-cols-toggle-wrap { display:inline-flex; }
+.qa-table-cols-toggle-wrap .qa-table-cols-toggle { margin-top:0; }
 .qa-table-frame-foldable .qa-table-cols-toggle { display:inline-flex; }
 .qa-table-frame-foldable:not(.qa-table-cols-all) .qa-table [data-qa-optional] { display:none; }
 /* 语义列（状态/优先级/结果等）按内容收缩成单行，避免被长文本列挤成竖排。 */

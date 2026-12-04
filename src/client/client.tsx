@@ -11,7 +11,7 @@
 import { STYLE_ID, CSS_TEXT } from './styles.js'
 import { dictionaries } from './locale.js'
 import { createIconHelpers } from './icons.js'
-import { createTableFrame } from './table.js'
+import { createTableFrame, resetColumnPrefs } from './table.js'
 import { type AiSessionTask, aiTaskPrompt, DEFAULT_IMPORT_PROMPT, createPromptBuilders } from './prompts.js'
 import { STATUS_LABEL, RUN_STATUS_CLASS, statusMeta, runStatusLabel, isRunActive, RUN_STATUS_FILTERS, SOURCE_LABEL, CATEGORY_LABEL, KIND_LABEL, resolveErrorAction, DEFAULT_SETTINGS, moduleHostKey, normalizeSettings, submenuKey, submenuVisible, MODULES, type WorkbenchPageDef, type WorkbenchInitialView, type WorkbenchGroupDef, type WorkbenchModuleDef, type WorkspaceSettingsData } from './workbench-config.js'
 import { createDefectModule } from './modules/defect.js'
@@ -109,7 +109,8 @@ window.__ModuleLoader__.load({
         // 宽表格：整表折叠开关与显式列清单从表格属性透传给 QaTableFrame（契约见 docs/architecture/narrow-screen.md）。
         const noFold = props['data-qa-no-fold'] === true || props['data-qa-no-fold'] === ''
         const optionalCols = typeof props['data-optional-cols'] === 'string' ? props['data-optional-cols'] : ''
-        return rawH(QaTableFrame, { noFold, optionalCols }, rawH(type, props, ...children))
+        const tableId = typeof props['data-qa-table-id'] === 'string' ? props['data-qa-table-id'] : ''
+        return rawH(QaTableFrame, { noFold, optionalCols, tableId }, rawH(type, props, ...children))
       }
       if (
         type === 'input' &&
@@ -144,7 +145,7 @@ window.__ModuleLoader__.load({
       return rawH(type, props, ...children)
     }) as typeof React.createElement
     // 宽表格外框抽到 ./table.ts：声明式 columns 用法由页面直接调用，兼容写法仍由 h 工厂自动包裹。
-    const QaTableFrame = createTableFrame(h, React)
+    const QaTableFrame = createTableFrame(h, React, QaInfoTip)
 
     /** 全局自定义确认弹窗桥：替代所有浏览器原生 window.confirm，必须点击内部按钮才能关闭。 */
     interface ConfirmRequest {
@@ -3212,6 +3213,7 @@ window.__ModuleLoader__.load({
       const t = props.t
       const [query, setQuery] = useState('')
       const [expanded, setExpanded] = useState<Record<string, boolean>>(() => ({ testsuite: true, api: true }))
+      const [prefMsg, setPrefMsg] = useState('')
       const health = useLoad<{ version?: string }>(() => call('/qa/api/health'), [])
       const versionText = health.data?.version ? `v${health.data.version}` : ''
       const keyword = query.trim().toLowerCase()
@@ -3342,6 +3344,32 @@ window.__ModuleLoader__.load({
                 )
               }),
             ),
+        h(
+          'div',
+          { className: 'qa-tree-card', style: { padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 } },
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+              h('strong', { style: { fontSize: 13, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, '表格列显示偏好'),
+              h('span', { className: 'qa-hint', style: { margin: 0 } }, '列表「显示全部列」的选择按页面与表格分别记住；恢复后，下次进入列表回到默认列显示。'),
+            ),
+            h(
+              QaButton,
+              {
+                size: 'sm',
+                onClick: () => {
+                  const removed = resetColumnPrefs()
+                  setPrefMsg(removed > 0 ? `已恢复 ${removed} 张表格的默认列显示` : '当前没有保存的列显示偏好')
+                },
+              },
+              '恢复表格列默认显示',
+            ),
+          ),
+          prefMsg ? h('span', { className: 'qa-success', style: { fontSize: 12 } }, prefMsg) : null,
+        ),
       )
     }
 

@@ -51,6 +51,7 @@ export function createAutomationSection(kit: ClientKit) {
           : h(
               QaTableFrame,
               {
+                tableId: 'api-business-flows',
                 className: 'qa-table',
                 columns: [
                   { label: '编号', compact: true },
@@ -175,6 +176,7 @@ export function createAutomationSection(kit: ClientKit) {
         : h(
             QaTableFrame,
             {
+              tableId: 'api-fixtures',
               className: 'qa-table',
               columns: [
                 { label: '编号', compact: true },
@@ -435,6 +437,7 @@ export function createAutomationSection(kit: ClientKit) {
         : h(
             QaTableFrame,
             {
+              tableId: 'api-suites',
               className: 'qa-table',
               columns: [
                 { label: '编号', compact: true },
@@ -688,6 +691,7 @@ export function createAutomationSection(kit: ClientKit) {
         : h(
             QaTableFrame,
             {
+              tableId: 'api-plans',
               className: 'qa-table',
               columns: [
                 { label: '编号', compact: true },

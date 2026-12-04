@@ -213,6 +213,7 @@ export function createRunsSection(kit: ClientKit) {
               QaTableFrame,
               // 运行记录显式声明：窄屏下先收起「开始时间」，编号/接口/结果/状态码保持可见。
               {
+                tableId: 'run-records',
                 className: 'qa-table',
                 columns: [
                   { label: '编号', width: '12%', compact: true },

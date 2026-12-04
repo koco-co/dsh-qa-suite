@@ -566,6 +566,7 @@ export function createDefectModule(kit: ClientKit) {
             : h(
                 QaTableFrame,
                 {
+                  tableId: 'defect-list',
                   className: 'qa-table',
                   // 缺陷列表每一列都参与分派与复验判断，窄屏不折叠，只保留首列吸附与横向滚动。
                   noFold: true,
