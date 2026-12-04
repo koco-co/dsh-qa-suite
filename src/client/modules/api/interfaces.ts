@@ -1221,9 +1221,40 @@ export function createInterfacesSection(kit: ClientKit) {
                 ),
               ),
               h('div', { className: 'qa-hint', style: { marginTop: 6 } }, '请求体'),
+              h(
+                'dl',
+                { className: 'qa-kv', style: { marginTop: 4 } },
+                h(Kv, { label: '内容类型' }, h('span', { className: 'qa-mono' }, item.contentType ?? 'application/json')),
+              ),
+              (item.formData ?? []).length > 0
+                ? h(
+                    'div',
+                    { style: { marginTop: 6 } },
+                    h('div', { className: 'qa-hint' }, '表单字段'),
+                    h(
+                      'ul',
+                      { style: { margin: '4px 0 0 18px', padding: 0 } },
+                      (item.formData ?? []).slice(0, 30).map((field) =>
+                        h(
+                          'li',
+                          { key: field.name },
+                          h('span', { className: 'qa-mono' }, field.name),
+                          field.type === 'file' ? '（文件）' : '（文本）',
+                          field.required ? '必填' : '可选',
+                        ),
+                      ),
+                    ),
+                  )
+                : null,
               item.body && item.body.trim()
                 ? h('pre', { className: 'qa-code' }, item.body)
                 : h('div', { className: 'qa-hint' }, '该接口未配置请求体；可在「调试」标签编辑后保存为接口请求体，节点流执行时会自动发送。'),
+              (item.contentType ?? '').includes('multipart/form-data')
+                ? h('div', { className: 'qa-hint', style: { marginTop: 6 } }, '文件字段的值在调试请求体中填写本机绝对路径（单个文件不超过 5MB），例如 {"file":"/tmp/avatar.png"}；执行时按 multipart/form-data 上传，路径不会入库。')
+                : null,
+              (item.contentType ?? '').includes('x-www-form-urlencoded')
+                ? h('div', { className: 'qa-hint', style: { marginTop: 6 } }, '表单字段在调试请求体中按 JSON 对象填写，例如 {"username":"demo","password":"pass"}，执行时按 application/x-www-form-urlencoded 发送。')
+                : null,
               h(
                 'div',
                 { style: { marginTop: 14 } },
@@ -1387,6 +1418,12 @@ export function createInterfacesSection(kit: ClientKit) {
               ),
               requestError ? h('div', { className: 'qa-error' }, requestError) : null,
               h('div', { className: 'qa-hint' }, '请求体按原始文本发送（JSON 建议格式化）；请求头 / 变量为空时沿用接口定义与环境变量。'),
+              (item?.contentType ?? '').includes('multipart/form-data')
+                ? h('div', { className: 'qa-hint' }, '当前接口为 multipart/form-data：请求体填 JSON 对象，文件字段值为本机绝对路径（≤5MB），例如 {"file":"/tmp/a.png","note":"hello"}。')
+                : null,
+              (item?.contentType ?? '').includes('x-www-form-urlencoded')
+                ? h('div', { className: 'qa-hint' }, '当前接口为 x-www-form-urlencoded：请求体填 JSON 对象，执行时按表单字段发送。')
+                : null,
               h('div', { className: 'qa-hint' }, '数据驱动：每行对象的键名作为 {{变量}} 值，逐行执行同一接口，每行各记一条运行记录。'),
               h(
                 Field,

@@ -22,6 +22,12 @@ export interface ImportedParam {
   required?: boolean
 }
 
+export interface ImportedFormField {
+  name: string
+  type: 'text' | 'file'
+  required: boolean
+}
+
 export interface ImportedInterface {
   name: string
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS'
@@ -36,8 +42,12 @@ export interface ImportedInterface {
   headers?: Record<string, string>
   /** 来源文档信息（导入路由会补充实际文件名）。 */
   docSource?: { title: string; version?: string; fileName?: string }
-  /** 2xx 响应示例（已脱敏，最多 3 条）。 */
+  /** 2xx 响应示例（已脱敏，最多 3 条；非 JSON 响应以媒体类型占位）。 */
   responseExamples?: string[]
+  /** 请求内容类型（application/json / application/x-www-form-urlencoded / multipart/form-data）。 */
+  contentType?: string
+  /** multipart / urlencoded 表单字段。 */
+  formData?: ImportedFormField[]
 }
 
 export interface ImportResult {
@@ -106,11 +116,57 @@ function sanitizeSample(value: unknown): unknown {
   return out
 }
 
-/** JSON 请求体内容（application/json 优先，其次任意 content 的首项）。 */
-function jsonContentOf(doc: Record<string, unknown>, op: Record<string, unknown>): unknown {
+/** 媒体类型优先级：JSON > urlencoded > multipart > 首项。 */
+const MEDIA_PRIORITY = ['application/json', 'application/*+json', 'application/x-www-form-urlencoded', 'multipart/form-data']
+
+interface RequestContent {
+  contentType: string
+  media: Record<string, unknown>
+}
+
+/** 请求体内容：按优先级选出一种媒体类型（multipart / urlencoded 会记录 content type）。 */
+function requestContentOf(doc: Record<string, unknown>, op: Record<string, unknown>): RequestContent | null {
   const requestBody = asRecord(resolveRef(doc, op.requestBody))
   const content = asRecord(requestBody.content)
-  return content['application/json'] ?? content['application/*+json'] ?? content['*/*'] ?? Object.values(content)[0]
+  const keys = Object.keys(content)
+  if (keys.length === 0) return null
+  let picked = MEDIA_PRIORITY.map((value) => keys.find((key) => key.toLowerCase() === value)).find(Boolean)
+  if (!picked) picked = keys.find((key) => /json/i.test(key)) ?? keys.find((key) => /x-www-form-urlencoded/i.test(key)) ?? keys.find((key) => /multipart/i.test(key)) ?? keys[0]
+  if (!picked) return null
+  return { contentType: picked, media: asRecord(content[picked]) }
+}
+
+/** 顶层表单字段：format: binary（含数组元素）视为文件字段。 */
+function formFieldsOf(doc: Record<string, unknown>, media: Record<string, unknown>): ImportedFormField[] {
+  const schema = mergeSchema(doc, media.schema)
+  const required = asArray(schema.required).filter((entry): entry is string => typeof entry === 'string')
+  const out: ImportedFormField[] = []
+  for (const [name, rawChild] of Object.entries(asRecord(schema.properties))) {
+    if (out.length >= 50) break
+    const child = mergeSchema(doc, rawChild)
+    const item = mergeSchema(doc, child.items)
+    const isFile = text(child.format) === 'binary' || text(item.format) === 'binary' || child.type === 'string' && text(child.format) === 'binary'
+    out.push({ name, type: isFile ? 'file' : 'text', required: required.includes(name) })
+  }
+  return out
+}
+
+/** 表单请求体示例：文本字段给出示例值，文件字段留空串（执行时填写本机路径）。 */
+function formBodyExampleOf(doc: Record<string, unknown>, media: Record<string, unknown>): string {
+  const fields = formFieldsOf(doc, media)
+  if (fields.length === 0) return ''
+  const schema = mergeSchema(doc, media.schema)
+  const props = asRecord(schema.properties)
+  const sample: Record<string, unknown> = {}
+  for (const field of fields) {
+    if (field.type === 'file') {
+      sample[field.name] = ''
+      continue
+    }
+    const value = sampleFromSchema(doc, props[field.name])
+    sample[field.name] = value === undefined ? 'string' : value
+  }
+  return JSON.stringify(sample, null, 2).slice(0, MAX_BODY_LENGTH)
 }
 
 /** 解析文档内 $ref（#/components/...）。 */
@@ -241,7 +297,13 @@ function sampleFromSchema(doc: Record<string, unknown>, schema: unknown, depth =
 
 /** 生成请求体示例 JSON 文本；文档未给出任何可用信息时返回空串。 */
 function bodyExampleOf(doc: Record<string, unknown>, op: Record<string, unknown>): string {
-  const json = asRecord(jsonContentOf(doc, op))
+  const request = requestContentOf(doc, op)
+  if (!request) return ''
+  const lower = request.contentType.toLowerCase()
+  if (lower.includes('multipart/form-data') || lower.includes('x-www-form-urlencoded')) {
+    return formBodyExampleOf(doc, request.media)
+  }
+  const json = request.media
   let sample: unknown
   if (json.example !== undefined) {
     sample = json.example
@@ -291,10 +353,10 @@ function collectParams(
   }
   for (const match of path.matchAll(/\{([^}]+)\}/g)) push(match[1], 'path', { required: true })
   for (const param of authParams) push(param.name, param.in, { required: param.required, type: param.type })
-  const json = jsonContentOf(doc, op)
-  if (json !== undefined) {
+  const request = requestContentOf(doc, op)
+  if (request) {
     const bodyParams: ImportedParam[] = []
-    collectBodyParams(doc, asRecord(json).schema, bodyParams)
+    collectBodyParams(doc, asRecord(request.media.schema), bodyParams)
     for (const param of bodyParams) {
       if (params.length >= MAX_FIELDS) break
       const key = `body:${param.name}`
@@ -357,7 +419,15 @@ function collectResponseExamples(doc: Record<string, unknown>, op: Record<string
     const response = asRecord(resolveRef(doc, responses[code]))
     const content = asRecord(response.content)
     const json = content['application/json'] ?? content['application/*+json']
-    if (json === undefined) continue
+    if (json === undefined) {
+      const keys = Object.keys(content)
+      if (keys.length > 0) {
+        const mediaType = keys[0] || 'application/octet-stream'
+        const placeholder = `[二进制响应 ${mediaType}]`
+        if (!out.includes(placeholder)) out.push(placeholder)
+      }
+      continue
+    }
     const holder = asRecord(json)
     let sample: unknown
     if (holder.example !== undefined) {
@@ -435,6 +505,8 @@ export function parseOpenApi(content: string, meta?: { fileName?: string }): Imp
       const tags = Array.isArray(op.tags) ? op.tags : []
       const summary = text(op.summary) || text(op.description)
       const auth = securityAuth(doc, op)
+      const request = requestContentOf(doc, op)
+      const formRequest = request !== null && /multipart\/form-data|x-www-form-urlencoded/i.test(request.contentType)
       interfaces.push({
         name: summary.slice(0, 120) || text(op.operationId) || `${method.toUpperCase()} ${path}`,
         method: method.toUpperCase() as ImportedInterface['method'],
@@ -444,6 +516,8 @@ export function parseOpenApi(content: string, meta?: { fileName?: string }): Imp
         params: collectParams(doc, op, path, auth.params),
         responseFields: collectResponseFields(doc, op),
         responseExamples: collectResponseExamples(doc, op),
+        contentType: request?.contentType,
+        formData: formRequest && request ? formFieldsOf(doc, request.media) : undefined,
         body: bodyExampleOf(doc, op),
         headers: auth.headers,
         docSource: { title: text(info.title) || 'OpenAPI', version: text(info.version) || undefined, fileName: meta?.fileName || undefined },

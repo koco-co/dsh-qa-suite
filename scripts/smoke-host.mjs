@@ -247,6 +247,30 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const port = server.address().port
 const base = `http://127.0.0.1:${port}`
 originRef = base
+
+// 媒体靶场：回显请求体（校验 multipart / urlencoded）并返回 PNG，用于二进制响应与文件上传冒烟。
+const mediaServer = createServer((req, res) => {
+  const chunks = []
+  req.on('data', (chunk) => chunks.push(chunk))
+  req.on('end', () => {
+    if ((req.url ?? '').startsWith('/binary.png')) {
+      res.writeHead(200, { 'content-type': 'image/png' })
+      res.end(PNG_BYTES)
+      return
+    }
+    const raw = Buffer.concat(chunks).toString('utf8')
+    const note = raw.match(/name="note"\r\n\r\n([^\r]*)/)
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({
+      contentType: String(req.headers['content-type'] ?? ''),
+      length: raw.length,
+      hasFilename: raw.includes('filename="'),
+      note: note ? note[1] : '',
+    }))
+  })
+})
+await new Promise((resolve) => mediaServer.listen(0, '127.0.0.1', resolve))
+const mediaBase = `http://127.0.0.1:${mediaServer.address().port}`
 let token = ''
 
 const api = async (path, init = {}) => {
@@ -1526,6 +1550,100 @@ const toolImport = await registeredTools.get('qa_import_interfaces').execute(
 )
 expect(toolImport.ok === true && toolImport.imported === 1 && toolImport.items[0].path === '/api/tool-imported', 'qa_import_interfaces 工具导入失败：' + JSON.stringify(toolImport))
 
+// v1.18.0：multipart 文件上传与二进制响应（OpenAPI / Postman 保留表单字段，执行时文件取本机路径）
+const mediaSpec = {
+  openapi: '3.0.3',
+  info: { title: '媒体接口', version: '1.0.0' },
+  paths: {
+    '/api/upload': {
+      post: {
+        summary: '上传附件',
+        requestBody: {
+          content: {
+            'multipart/form-data': {
+              schema: {
+                type: 'object',
+                required: ['file'],
+                properties: { file: { type: 'string', format: 'binary' }, note: { type: 'string' } },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'ok', content: { 'image/png': {} } } },
+      },
+    },
+  },
+}
+const mediaImport = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: JSON.stringify(mediaSpec) }) })
+const uploadApi = mediaImport.body.items && mediaImport.body.items[0]
+expect(
+  mediaImport.status === 200 &&
+    mediaImport.body.imported === 1 &&
+    uploadApi.contentType === 'multipart/form-data' &&
+    (uploadApi.formData || []).some((field) => field.name === 'file' && field.type === 'file' && field.required === true) &&
+    (uploadApi.formData || []).some((field) => field.name === 'note' && field.type === 'text' && field.required === false),
+  'OpenAPI multipart 表单字段未导入：' + JSON.stringify(mediaImport.body),
+)
+expect(
+  uploadApi.body.includes('"file": ""') && uploadApi.responseExamples.some((example) => example.includes('二进制响应 image/png')),
+  'multipart 请求体示例/二进制响应占位缺失：' + JSON.stringify({ body: uploadApi.body, examples: uploadApi.responseExamples }),
+)
+const formCollection = {
+  info: { name: '表单 Collection', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
+  item: [{
+    name: '上传头像',
+    request: {
+      method: 'POST',
+      url: { raw: 'http://127.0.0.1:4173/api/avatar' },
+      body: {
+        mode: 'formdata',
+        formdata: [{ key: 'avatar', type: 'file', src: '/tmp/a.png' }, { key: 'nickname', type: 'text', value: 'demo' }],
+      },
+    },
+  }],
+}
+const formImport = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: JSON.stringify(formCollection) }) })
+const formApi = formImport.body.items && formImport.body.items[0]
+expect(
+  formImport.status === 200 &&
+    formImport.body.imported === 1 &&
+    formApi.contentType === 'multipart/form-data' &&
+    formApi.formData.some((field) => field.name === 'avatar' && field.type === 'file') &&
+    formApi.formData.some((field) => field.name === 'nickname' && field.type === 'text') &&
+    formApi.body.includes('"nickname": "demo"'),
+  'Postman formdata 未保留：' + JSON.stringify(formImport.body),
+)
+const uploadFile = join(artifactsDir, 'upload.png')
+writeFileSync(uploadFile, PNG_BYTES)
+const uploadRun = await api('/qa/api/execute', {
+  method: 'POST',
+  body: JSON.stringify({ interfaceId: uploadApi.id, url: mediaBase + '/echo', body: JSON.stringify({ file: uploadFile, note: 'hello' }) }),
+})
+expect(
+  uploadRun.status === 200 &&
+    uploadRun.body.run.status === 'passed' &&
+    uploadRun.body.result.bodyPreview.includes('"hasFilename":true') &&
+    uploadRun.body.result.bodyPreview.includes('"note":"hello"'),
+  'multipart 文件上传执行失败：' + JSON.stringify(uploadRun.body.result),
+)
+const binaryApi = await api('/qa/api/interfaces', { method: 'POST', body: JSON.stringify({ name: '下载图片', method: 'GET', path: '/binary.png' }) })
+const binaryRun = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: binaryApi.body.item.id, url: mediaBase + '/binary.png' }) })
+expect(
+  binaryRun.status === 200 &&
+    binaryRun.body.run.status === 'passed' &&
+    binaryRun.body.result.bodyPreview.includes('二进制响应 image/png') &&
+    binaryRun.body.run.artifacts.includes('response.bin'),
+  '二进制响应未保存为运行产物：' + JSON.stringify(binaryRun.body),
+)
+const binaryArtifact = await fetch(`${base}/qa/api/artifacts/${binaryRun.body.run.id}/response.bin?token=${encodeURIComponent(token)}`)
+const binaryBytes = Buffer.from(await binaryArtifact.arrayBuffer())
+expect(
+  binaryArtifact.status === 200 &&
+    String(binaryArtifact.headers.get('content-type') || '').includes('octet-stream') &&
+    binaryBytes.equals(PNG_BYTES),
+  '响应产物下载内容不一致',
+)
+
 const presetPatch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 const preset = presetRoster.find((item) => item.id === 'test-mode')
 expect(preset, '测试模式 preset roster 缺失')
@@ -2187,6 +2305,7 @@ expect(
   `删除关联缺陷后运行记录未解除关联：${JSON.stringify(runAfterDefectDelete.body.item && runAfterDefectDelete.body.item.defectId)}`,
 )
 
+mediaServer.close()
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })
 expect(disposed === false, 'effect 未执行不应触发 dispose')
@@ -2205,4 +2324,5 @@ console.log(`- m3b: webscript=${ws.body.item.id} run=${webRunId} status=${webRun
 console.log(`- m3c: 异步节点流=${asyncScenarioDone.id} 取消=${canceled.body.item.id} 异步Web=${webAsyncDone.id}`)
 console.log(`- f10: 密钥环境=${secretEnv.body.item.id} 掩码=${maskedVar.masked} 并发上限=${congestionRuns[3].body.error?.slice(0, 8)}… 脱敏=${secretRun.body.run.request.headers.token}`)
 console.log(`- v1.2: 夹具=${fixture.body.item.id} 待澄清=${clarification.body.item.id} 套件=${suite.body.item.id} 套件运行=${suiteRun.body.results[0].runId} 计划=${plan.body.item.id} 计划运行=${planRun.body.results[0].runId}`)
+console.log(`- v1.18: multipart=${uploadRun.body.run.status} 二进制产物=${binaryRun.body.run.artifacts.join(',')} 表单导入=${formApi.id}`)
 console.log(`- m2: import=${imported.body.imported} 环境=${env.body.item.id} runs=${runsList.body.items.length} 非回环被拒=${blocked.body.result.error ? 'yes' : 'no'} 5断言=${jp.body.result.assertions.length}/提取=${Object.keys(jp.body.run.extracted).join(',')}`)

@@ -410,6 +410,24 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
                   },
                 },
                 responseFields: { type: 'array', items: { type: 'string' }, description: '响应字段名，例如 token、items[].id' },
+                contentType: {
+                  type: 'string',
+                  description: '请求内容类型，默认 application/json；文件上传用 multipart/form-data，表单用 application/x-www-form-urlencoded',
+                },
+                formData: {
+                  type: 'array',
+                  description: 'multipart / urlencoded 表单字段；文件字段在执行时由请求体给出本机绝对路径',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      name: { type: 'string' },
+                      type: { type: 'string', enum: ['text', 'file'] },
+                      required: { type: 'boolean' },
+                    },
+                    required: ['name'],
+                    additionalProperties: false,
+                  },
+                },
               },
               required: ['name', 'method', 'path'],
               additionalProperties: false,
@@ -441,6 +459,8 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
               body: typeof item.body === 'string' ? item.body : undefined,
               params: Array.isArray(item.params) ? item.params : undefined,
               responseFields: Array.isArray(item.responseFields) ? item.responseFields : undefined,
+              contentType: readOptionalString(item.contentType),
+              formData: Array.isArray(item.formData) ? item.formData : undefined,
             }),
           })
           created.push(body.item)

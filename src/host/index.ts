@@ -59,6 +59,7 @@ import {
   appFlowPatch,
   type Assertion,
   type ExtractRule,
+  type FormField,
   formatId,
   functionModuleCreate,
   functionModulePatch,
@@ -150,6 +151,7 @@ import { isPostmanCollection, parsePostmanCollection } from './postman.js'
 import { executeScenario } from './scenario.js'
 import { QA_TOOL_NAMES, registerQaTools } from './tools.js'
 import {
+  artifactsRoot,
   resolveArtifact,
   runWebScript,
   type WebOutcome,
@@ -1878,6 +1880,8 @@ export function apply(ctx: {
       url?: string
       headers?: Record<string, string>
       body?: string | null
+      contentType?: string
+      formData?: FormField[]
       assertions?: Assertion[]
       extracts?: ExtractRule[]
       timeoutMs?: number
@@ -1903,12 +1907,16 @@ export function apply(ctx: {
       const method = (data.method ?? iface?.method ?? 'GET').toUpperCase()
       const assertions = data.assertions ?? iface?.assertions ?? []
       const extracts = data.extracts ?? iface?.extracts ?? []
+      const contentType = data.contentType ?? iface?.contentType ?? 'application/json'
+      const formData = data.formData ?? iface?.formData ?? []
       const startedAt = nowIso()
       const outcome = await executeApi({
         method,
         url: urlText,
         headers,
         body,
+        contentType,
+        formData,
         assertions,
         extracts,
         timeoutMs: data.timeoutMs,
@@ -1917,6 +1925,18 @@ export function apply(ctx: {
       const runId = await nextEntityId(store, DEFAULT_PROJECT_ID, 'run')
       const runStatus: Run['status'] = outcome.ok ? 'passed' : outcome.error && outcome.status === null ? 'error' : 'failed'
       const secrets = (env?.variables ?? []).filter((item) => item.secret).map((item) => item.value)
+      // 二进制响应（图片/视频/PDF 等）落盘为运行产物，供页面内联预览或下载。
+      const artifacts: string[] = []
+      if (outcome.binary) {
+        try {
+          const artifactDir = join(artifactsRoot(), 'runs', runId)
+          await mkdir(artifactDir, { recursive: true, mode: 0o700 })
+          await writeFile(join(artifactDir, 'response.bin'), outcome.binary.data, { mode: 0o600 })
+          artifacts.push('response.bin')
+        } catch {
+          // 产物落盘失败不影响运行结果，正文仍保留二进制占位说明。
+        }
+      }
       const run: Run = {
         id: runId,
         projectId: DEFAULT_PROJECT_ID,
@@ -1939,7 +1959,7 @@ export function apply(ctx: {
           Object.entries(outcome.extracted).map(([key, value]) => [key, redactText(value, secrets) ?? value]),
         ),
         steps: [],
-        artifacts: [],
+        artifacts,
         defectId: null,
         analysis: null,
         status: runStatus,
@@ -2863,7 +2883,12 @@ export function apply(ctx: {
           const fillDocSource = duplicate.docSource === null && item.docSource !== undefined
           const fillResponseExamples =
             duplicate.responseExamples.length === 0 && (item.responseExamples ?? []).length > 0
-          if (fillParams || fillResponseFields || fillBody || fillHeaders || fillDocSource || fillResponseExamples) {
+          const fillContentType =
+            (duplicate.contentType === undefined || duplicate.contentType === 'application/json') &&
+            item.contentType !== undefined &&
+            item.contentType !== 'application/json'
+          const fillFormData = duplicate.formData.length === 0 && (item.formData ?? []).length > 0
+          if (fillParams || fillResponseFields || fillBody || fillHeaders || fillDocSource || fillResponseExamples || fillContentType || fillFormData) {
             const next: Interface = {
               ...duplicate,
               params: fillParams ? item.params : duplicate.params,
@@ -2874,6 +2899,8 @@ export function apply(ctx: {
               responseExamples: fillResponseExamples
                 ? (item.responseExamples as string[])
                 : duplicate.responseExamples,
+              contentType: fillContentType ? (item.contentType as string) : duplicate.contentType,
+              formData: fillFormData ? (item.formData as Interface['formData']) : duplicate.formData,
               updatedAt: nowIso(),
             }
             await interfaces.put(next.id, next)
@@ -2901,6 +2928,8 @@ export function apply(ctx: {
           responseFields: item.responseFields,
           docSource: item.docSource ?? null,
           responseExamples: item.responseExamples ?? [],
+          contentType: item.contentType ?? 'application/json',
+          formData: item.formData ?? [],
           source: 'openapi',
           status: 'draft',
           createdAt: at,
@@ -2944,6 +2973,8 @@ export function apply(ctx: {
         responseFields: input.data.responseFields ?? [],
         docSource: input.data.docSource ?? null,
         responseExamples: input.data.responseExamples ?? [],
+        contentType: input.data.contentType ?? 'application/json',
+        formData: input.data.formData ?? [],
         source: 'manual',
         status: 'draft',
         createdAt: at,
@@ -3507,6 +3538,8 @@ export function apply(ctx: {
         url: data.url,
         headers: data.headers,
         body: data.body,
+        contentType: data.contentType,
+        formData: data.formData,
         assertions: data.assertions,
         extracts: data.extracts,
         timeoutMs: data.timeoutMs,

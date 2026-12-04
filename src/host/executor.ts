@@ -6,13 +6,19 @@
  */
 
 import Ajv from 'ajv'
-import type { Assertion, ExtractRule } from '../shared/entities.js'
+import { readFile, stat } from 'node:fs/promises'
+import { basename, extname } from 'node:path'
+import type { Assertion, ExtractRule, FormField } from '../shared/entities.js'
 
 export interface ExecRequest {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | string
   url: string
   headers?: Record<string, string>
   body?: string | null
+  /** 请求内容类型：application/json（默认）/ application/x-www-form-urlencoded / multipart/form-data。 */
+  contentType?: string
+  /** 表单字段定义（multipart / urlencoded）；文件字段的值取自请求体 JSON 中的本机绝对路径。 */
+  formData?: FormField[]
   assertions?: Assertion[]
   extracts?: ExtractRule[]
   timeoutMs?: number
@@ -31,16 +37,111 @@ export interface ExecOutcome {
   status: number | null
   ms: number
   responseHeaders: Record<string, string>
+  /** 响应内容类型（原始头，可能含 charset）。 */
+  responseContentType: string
   bodyPreview: string
   assertions: AssertionOutcome[]
   extracted: Record<string, string>
   error: string | null
+  /** 二进制响应（图片/视频/PDF 等）：字节内容供宿主保存为运行产物，文本断言只见占位说明。 */
+  binary: { contentType: string; bytes: number; data: Uint8Array } | null
 }
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
 const TIMEOUT_MS = 15_000
 const MAX_BODY_CHARS = 2_000_000
 const PREVIEW_CHARS = 20_000
+/** 单个上传文件上限（multipart 文件字段）。 */
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+/** 二进制响应保留上限；超过只记录字节数，不写入运行产物。 */
+const MAX_BINARY_KEEP = 5 * 1024 * 1024
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.pdf': 'application/pdf',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.txt': 'text/plain',
+  '.json': 'application/json',
+  '.zip': 'application/zip',
+}
+
+/** 判断响应是否应按二进制处理（避免把图片/视频当文本读坏）。 */
+function isBinaryContentType(raw: string): boolean {
+  const lower = raw.toLowerCase().split(';')[0].trim()
+  if (!lower) return false
+  if (/^text\//.test(lower)) return false
+  if (lower === 'application/json' || lower.endsWith('+json')) return false
+  if (lower === 'application/xml' || lower === 'text/xml' || lower.endsWith('+xml')) return false
+  if (lower === 'application/x-www-form-urlencoded' || lower === 'application/javascript' || lower === 'application/ld+json') return false
+  return /^(image\/|video\/|audio\/|application\/(octet-stream|pdf|zip|gzip|x-tar|x-7z-compressed|vnd\.|msword|vnd\.|protobuf))/.test(lower)
+}
+
+const hasHeader = (headers: Record<string, string>, name: string): boolean =>
+  Object.keys(headers).some((key) => key.toLowerCase() === name)
+
+const withoutHeader = (headers: Record<string, string>, name: string): Record<string, string> =>
+  Object.fromEntries(Object.entries(headers).filter(([key]) => key.toLowerCase() !== name))
+
+/** 把请求体 JSON 文本解析为对象；multipart / urlencoded 需要字段映射。 */
+function parseFormBody(body: string | null | undefined): Record<string, unknown> {
+  const trimmed = (body ?? '').trim()
+  if (!trimmed) return {}
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    throw new Error('multipart / urlencoded 请求体需要是 JSON 对象，例如 {"file":"/tmp/a.png","note":"hello"}')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('multipart / urlencoded 请求体需要是 JSON 对象')
+  }
+  return parsed as Record<string, unknown>
+}
+
+/** 组装 multipart/form-data：文件字段值是本机绝对路径，文本字段值为字符串。 */
+async function buildMultipartBody(spec: ExecRequest): Promise<FormData> {
+  const fields = spec.formData ?? []
+  const values = parseFormBody(spec.body)
+  const used = new Set<string>()
+  const form = new FormData()
+  for (const field of fields) {
+    used.add(field.name)
+    const raw = values[field.name]
+    if (field.type === 'file') {
+      const filePath = typeof raw === 'string' ? raw.trim() : ''
+      if (!filePath) {
+        if (field.required) throw new Error(`文件字段「${field.name}」需要填写本机文件路径`)
+        continue
+      }
+      const info = await stat(filePath).catch(() => null)
+      if (!info || !info.isFile()) throw new Error(`文件字段「${field.name}」的路径不是有效文件：${filePath}`)
+      if (info.size > MAX_UPLOAD_BYTES) {
+        throw new Error(`文件字段「${field.name}」超过 ${MAX_UPLOAD_BYTES / 1024 / 1024}MB 上限（${Math.ceil(info.size / 1024)}KB）`)
+      }
+      const data = await readFile(filePath)
+      form.append(field.name, new Blob([data], { type: MIME_BY_EXT[extname(filePath).toLowerCase()] ?? 'application/octet-stream' }), basename(filePath))
+      continue
+    }
+    if (raw === undefined) {
+      if (field.required) throw new Error(`表单字段「${field.name}」为必填`)
+      continue
+    }
+    form.append(field.name, typeof raw === 'string' ? raw : JSON.stringify(raw))
+  }
+  // 未在字段定义中声明的键按文本字段补发，避免遗漏可选字段。
+  for (const [name, raw] of Object.entries(values)) {
+    if (used.has(name) || raw === undefined) continue
+    form.append(name, typeof raw === 'string' ? raw : JSON.stringify(raw))
+  }
+  return form
+}
+
 
 export function assertUrlAllowed(rawUrl: string): URL {
   let url: URL
@@ -176,10 +277,12 @@ export async function executeApi(spec: ExecRequest, signal?: AbortSignal): Promi
       status: null,
       ms: 0,
       responseHeaders: {},
+      responseContentType: '',
       bodyPreview: '',
       assertions: [],
       extracted: {},
       error: error instanceof Error ? error.message : String(error),
+      binary: null,
     }
   }
 
@@ -187,14 +290,54 @@ export async function executeApi(spec: ExecRequest, signal?: AbortSignal): Promi
   const timeoutMs = Math.min(Math.max(spec.timeoutMs ?? TIMEOUT_MS, 1000), 60_000)
   let status: number | null = null
   const responseHeaders: Record<string, string> = {}
+  let responseContentType = ''
   let bodyText = ''
   let error: string | null = null
+  let binary: ExecOutcome['binary'] = null
+  let requestHeaders: Record<string, string> = { ...(spec.headers ?? {}) }
+  let requestBody: BodyInit | undefined
+  const contentType = (spec.contentType ?? '').trim().toLowerCase()
+  const sentBody = method === 'GET' || method === 'HEAD' ? null : (spec.body ?? null)
+  try {
+    if (sentBody !== null) {
+      if (contentType.startsWith('multipart/form-data')) {
+        requestBody = await buildMultipartBody(spec)
+        requestHeaders = withoutHeader(requestHeaders, 'content-type')
+      } else if (contentType.startsWith('application/x-www-form-urlencoded')) {
+        const form = new URLSearchParams()
+        for (const [name, raw] of Object.entries(parseFormBody(sentBody))) {
+          if (raw === undefined) continue
+          form.append(name, typeof raw === 'string' ? raw : JSON.stringify(raw))
+        }
+        requestBody = form
+        if (!hasHeader(requestHeaders, 'content-type')) requestHeaders['content-type'] = spec.contentType as string
+      } else {
+        requestBody = sentBody
+        if (contentType && contentType !== 'application/json' && !hasHeader(requestHeaders, 'content-type')) {
+          requestHeaders['content-type'] = spec.contentType as string
+        }
+      }
+    }
+  } catch (prepareError) {
+    return {
+      ok: false,
+      status: null,
+      ms: 0,
+      responseHeaders: {},
+      responseContentType: '',
+      bodyPreview: '',
+      assertions: [],
+      extracted: {},
+      error: prepareError instanceof Error ? prepareError.message : String(prepareError),
+      binary: null,
+    }
+  }
   try {
     const timeoutSignal = AbortSignal.timeout(timeoutMs)
     const res = await fetch(url, {
       method,
-      headers: spec.headers ?? {},
-      body: method === 'GET' || method === 'HEAD' ? undefined : (spec.body ?? undefined),
+      headers: requestHeaders,
+      body: requestBody,
       signal: signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal,
       redirect: 'follow',
     })
@@ -202,10 +345,22 @@ export async function executeApi(spec: ExecRequest, signal?: AbortSignal): Promi
     res.headers.forEach((value, key) => {
       responseHeaders[key] = value
     })
-    bodyText = await res.text()
-    if (bodyText.length > MAX_BODY_CHARS) {
-      bodyText = bodyText.slice(0, MAX_BODY_CHARS)
-      error = `响应体超过 ${MAX_BODY_CHARS} 字符，已截断`
+    responseContentType = res.headers.get('content-type') ?? ''
+    if (isBinaryContentType(responseContentType)) {
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      const type = responseContentType.split(';')[0].trim()
+      if (bytes.byteLength <= MAX_BINARY_KEEP) {
+        binary = { contentType: type, bytes: bytes.byteLength, data: bytes }
+        bodyText = `[二进制响应 ${type}，${bytes.byteLength} 字节，已保存为运行产物]`
+      } else {
+        bodyText = `[二进制响应 ${type}，${bytes.byteLength} 字节，超过 ${MAX_BINARY_KEEP / 1024 / 1024}MB 未保存]`
+      }
+    } else {
+      bodyText = await res.text()
+      if (bodyText.length > MAX_BODY_CHARS) {
+        bodyText = bodyText.slice(0, MAX_BODY_CHARS)
+        error = `响应体超过 ${MAX_BODY_CHARS} 字符，已截断`
+      }
     }
   } catch (err) {
     const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
@@ -233,9 +388,11 @@ export async function executeApi(spec: ExecRequest, signal?: AbortSignal): Promi
     status,
     ms: Math.round(ms),
     responseHeaders,
+    responseContentType,
     bodyPreview: bodyText.slice(0, PREVIEW_CHARS),
     assertions,
     extracted,
     error,
+    binary,
   }
 }

@@ -180,6 +180,17 @@ export const docSourceSchema = z.object({
   fileName: z.string().max(200).optional(),
 })
 
+/** 表单字段（multipart / urlencoded 请求体）：文件字段只记录字段名与类型，值在执行时由调试请求体提供。 */
+export const FORM_FIELD_TYPE = z.enum(['text', 'file'])
+export const formFieldSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  type: FORM_FIELD_TYPE.default('text'),
+  required: z.boolean().default(false),
+})
+
+/** 表单字段定义（运行期以本机文件路径填充文件字段）。 */
+export type FormField = z.infer<typeof formFieldSchema>
+
 export const interfaceSchema = z.object({
   id: z.string().regex(/^API-\d{3,}$/),
   projectId: z.string(),
@@ -199,8 +210,12 @@ export const interfaceSchema = z.object({
   responseFields: z.array(z.string().max(160)).max(100).default([]),
   /** 来源文档信息（OpenAPI / Postman 导入时写入，用于追溯定义出处）。 */
   docSource: docSourceSchema.nullable().default(null),
-  /** OpenAPI 2xx 响应示例（已脱敏，最多 3 条）。 */
+  /** OpenAPI 2xx 响应示例（已脱敏，最多 3 条；二进制响应以「[二进制响应 media/type]」占位）。 */
   responseExamples: z.array(z.string().max(2000)).max(5).default([]),
+  /** 请求内容类型；默认 JSON，导入 multipart / urlencoded 接口时按文档写入。 */
+  contentType: z.string().max(120).default('application/json'),
+  /** 表单字段（multipart / urlencoded）；JSON 请求体为空。 */
+  formData: z.array(formFieldSchema).max(50).default([]),
   source: INTERFACE_SOURCE,
   status: z.enum(['draft', 'confirmed']),
   ...meta,
@@ -732,6 +747,8 @@ export const interfaceCreate = z.object({
   responseFields: z.array(z.string().max(160)).max(100).optional(),
   docSource: docSourceSchema.optional(),
   responseExamples: z.array(z.string().max(2000)).max(5).optional(),
+  contentType: z.string().trim().min(1).max(120).optional(),
+  formData: z.array(formFieldSchema).max(50).optional(),
 })
 
 export const interfacePatch = z.object({
@@ -748,6 +765,8 @@ export const interfacePatch = z.object({
   responseFields: z.array(z.string().max(160)).max(100).optional(),
   docSource: docSourceSchema.nullable().optional(),
   responseExamples: z.array(z.string().max(2000)).max(5).optional(),
+  contentType: z.string().trim().min(1).max(120).optional(),
+  formData: z.array(formFieldSchema).max(50).optional(),
   status: z.enum(['draft', 'confirmed']).optional(),
 })
 
@@ -768,6 +787,10 @@ export const executeInput = z.object({
   url: z.string().url().max(2000),
   headers: z.record(z.string(), z.string()).optional(),
   body: z.string().max(200_000).nullable().optional(),
+  /** 请求内容类型覆盖；不传时沿用接口定义（默认 application/json）。 */
+  contentType: z.string().trim().min(1).max(120).optional(),
+  /** 表单字段定义覆盖；不传时沿用接口定义。 */
+  formData: z.array(formFieldSchema).max(50).optional(),
   assertions: z.array(assertionSchema).max(20).optional(),
   extracts: z.array(extractRuleSchema).max(20).optional(),
 })
@@ -781,6 +804,8 @@ export const executeRequest = z.object({
   url: z.string().url().max(2000).optional(),
   headers: z.record(z.string(), z.string()).optional(),
   body: z.string().max(200_000).nullable().optional(),
+  contentType: z.string().trim().min(1).max(120).optional(),
+  formData: z.array(formFieldSchema).max(50).optional(),
   assertions: z.array(assertionSchema).max(20).optional(),
   extracts: z.array(extractRuleSchema).max(20).optional(),
   timeoutMs: z.number().int().min(1000).max(60_000).optional(),

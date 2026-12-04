@@ -34,6 +34,10 @@ export interface ApiItem {
   responseFields?: string[]
   docSource?: { title: string; version?: string; fileName?: string } | null
   responseExamples?: string[]
+  /** 请求内容类型：application/json（默认）/ application/x-www-form-urlencoded / multipart/form-data。 */
+  contentType?: string
+  /** multipart / urlencoded 表单字段；文件字段执行时填本机绝对路径。 */
+  formData?: Array<{ name: string; type: string; required?: boolean }>
   updatedAt: string
 }
 

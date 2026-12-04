@@ -1543,9 +1543,28 @@ window.__ModuleLoader__.load({
               run.artifacts && run.artifacts.length > 0
                 ? h(
                     DrawerSection,
-                    { title: '执行证据（截图 / trace）' },
+                    { title: '执行证据（截图 / trace / 响应产物）' },
                     h('div', { className: 'qa-hint' }, `证据文件位于宿主缓存目录 ~/.cache/dsh-qa-suite/artifacts/runs/${run.id}/`),
-                    run.artifacts.map((artifact) => h('div', { key: artifact, className: 'qa-mono' }, artifact)),
+                    run.artifacts.map((artifact) =>
+                      h(
+                        'div',
+                        { key: artifact, className: 'qa-row', style: { gap: 10, alignItems: 'center' } },
+                        h('span', { className: 'qa-mono' }, artifact),
+                        h(
+                          'a',
+                          {
+                            className: 'qa-link',
+                            href: `/qa/api/artifacts/${encodeURIComponent(run.id)}/${artifact
+                              .split('/')
+                              .filter((part) => part.length > 0)
+                              .map((part) => encodeURIComponent(part))
+                              .join('/')}?token=${encodeURIComponent(cachedToken ?? '')}`,
+                            download: artifact.split('/').pop(),
+                          },
+                          '下载',
+                        ),
+                      ),
+                    ),
                   )
                 : null,
               run.perf

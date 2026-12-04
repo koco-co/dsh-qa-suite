@@ -133,6 +133,8 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
       url: stepRequest.url,
       headers: stepRequest.headers,
       body: stepRequest.body,
+      contentType: iface.contentType,
+      formData: iface.formData,
       assertions: step.assertions.length > 0 ? step.assertions : iface.assertions,
       extracts: step.extracts.length > 0 ? step.extracts : iface.extracts,
       timeoutMs: spec.timeoutMs,
