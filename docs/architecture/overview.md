@@ -69,6 +69,12 @@ DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
 - 前端通过 `uiWorkspace.startSession(workspaceId, { agentPreset: 'test-mode', prompt })` 预填草稿（不自动发送，由用户确认后发送）；导入本地接口文档通过 `POST /qa/api/uploads` 落盘并只向对话传递文件路径。
 - `src/host/preset-agent.ts` 通过 `systemPrompt` 注入测试模式工作流约束（技能索引、归属/草稿/安全原则）与工作区文件落地规范：结构化资产写入存储域，文件仅在 `spec/`、`fixtures/`、`artifacts/`、`notes/`、`scripts/` 中按需落盘，工作区 `AGENTS.md` 优先。
 
+### 2.4 工作区隔离的请求契约
+- `/qa/api/*` 的每次读写都必须携带 `x-qa-workspace`（可附 URL 编码的 `x-qa-workspace-name`）；host 用 `createScopedDomain` 按该标识过滤与落库，缺失时才回退默认工作区 `PROJ-001`。
+- 页面请求由 `call()` 统一附加当前工作区头。host 内部为套件、计划、压测、场景执行发起 fetch 时，必须显式传入资产自身的 `projectId`（例如 `suite.projectId`、`plan.projectId`），不能依赖请求上下文；运行记录的 `nextEntityId` 与 `projectId` 也必须使用同一工作区。
+- AI 会话中的 `qa_*` 工具以 `exec.agent.session.header` 为准：优先用显式 `workspaceId`，其次用 `cwd` 经 `workspaceRegistry.resolveByPath` 反查；解析结果经 `AsyncLocalStorage` 绑定到本次工具调用并转发为请求头。无法解析时回退默认工作区，保持旧会话行为可预测。
+- 该契约由 ADR-0058 固化；新增内部 fetch 或工具时须同步检查，避免数据静默写入默认工作区。
+
 ## 3. 安全边界
 
 - **本机监听与令牌鉴权**：`/qa/api/*` 仅监听 `127.0.0.1`，写操作必须携带由 `/qa/api/bootstrap` 下发的 `X-QA-Token`。
