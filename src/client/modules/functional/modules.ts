@@ -628,9 +628,8 @@ export function createModulesSection(kit: ClientKit) {
             h(
               'div',
               { className: 'qa-form-actions' },
-              h('button', { className: 'qa-btn', onClick: () => openEdit(detail) }, '编辑'),
               h('button', { className: 'qa-btn qa-btn-danger', disabled: busy, onClick: () => { void removeCase(detail) } }, '删除'),
-              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setDetailId(null) }, '关闭'),
+              h('button', { className: 'qa-btn qa-btn-primary', onClick: () => openEdit(detail) }, '编辑'),
             ),
           )
         : null,

@@ -712,12 +712,11 @@ export function createDefectModule(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-form-actions' },
-        h('button', { className: 'qa-btn', onClick: props.onEdit }, '编辑'),
+        h('button', { className: 'qa-btn qa-btn-primary', onClick: props.onEdit }, '编辑'),
         h('button', { className: 'qa-btn qa-btn-danger', disabled: props.busy, onClick: props.onDelete }, '删除'),
         ...DEFECT_ACTIONS[defect.status].map((action) =>
           h('button', { key: action.next, className: 'qa-btn', disabled: props.busy, onClick: () => props.onStatus(action.next) }, action.label),
         ),
-        h('button', { className: 'qa-btn qa-btn-primary', onClick: props.onClose }, '关闭'),
       ),
       openRun ? h(RunDrawer, { runId: openRun, onClose: () => setOpenRun(null) }) : null,
     )

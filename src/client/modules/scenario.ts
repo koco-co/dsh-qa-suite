@@ -1692,7 +1692,6 @@ export function createScenarioModule(kit: ClientKit) {
               { className: 'qa-form-actions' },
               caseDetail.status === 'draft' ? h('button', { className: 'qa-btn qa-btn-primary', disabled: caseBusy, onClick: () => { void patchCase(caseDetail.id, { status: 'confirmed' }) } }, '确认启用') : null,
               caseDetail.review !== 'passed' ? h('button', { className: 'qa-btn', disabled: caseBusy, onClick: () => { void patchCase(caseDetail.id, { review: 'passed' }, '评审已通过') } }, '评审通过') : null,
-              h('button', { className: 'qa-btn', onClick: () => setCaseDetailId(null) }, '关闭'),
             ),
           )
         : null,
