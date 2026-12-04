@@ -1,0 +1,217 @@
+/**
+ * 宽表格外框（QaTableFrame）：首列吸附、低优先级列折叠、语义列收缩与操作列吸附。
+ *
+ * 两套用法：
+ * 1. 声明式列定义（推荐）：`h(QaTableFrame, { className: 'qa-table', columns }, h('tbody', ...))`
+ *    组件负责渲染 table / colgroup / thead，列优先级在 columns 上声明，无需 data-* 属性。
+ * 2. 既有写法兼容：h 工厂仍会把 className 含 qa-table 的 table 自动包进外框，
+ *    此时用表格属性 data-qa-no-fold / data-optional-cols 或表头关键词兜底决定折叠列。
+ *
+ * 折叠规则：
+ * - 外框宽度 < TABLE_FOLD_MAX_WIDTH 才折叠，并提供「显示全部列 / 精简低优先级列」切换；
+ * - 显式声明优先；未声明时，仅对列数 ≥ TABLE_HEURISTIC_MIN_COLUMNS 的宽表按关键词兜底；
+ * - 末列表头包含「操作」时整列吸附右侧；状态/优先级一类的语义列按内容收缩为单行。
+ */
+import type React from 'react'
+
+export interface QaTableColumn {
+  label: string
+  /** 列宽（百分比或像素字符串），仅在 columns 声明式模式下渲染 colgroup 时生效。 */
+  width?: string
+  /** 窄屏可折叠的辅助列。 */
+  optional?: boolean
+  /** 语义列（状态、优先级等）按内容收缩为单行；不传时按表头关键词自动判断。 */
+  compact?: boolean
+  align?: 'left' | 'center' | 'right'
+}
+
+export interface QaTableFrameProps {
+  /** 整表不折叠：每列都参与决策时使用。 */
+  noFold?: boolean
+  /** 兼容写法：逗号分隔的可折叠列表头。 */
+  optionalCols?: string
+  /** 声明式列定义；提供时由外框渲染 colgroup 与 thead，children 只需给 tbody。 */
+  columns?: QaTableColumn[]
+  className?: string
+  children?: React.ReactNode
+}
+
+export const TABLE_OPTIONAL_HEADERS = ['更新时间', '最近更新', '更新于', '创建时间', '备注']
+export const TABLE_COMPACT_HEADERS = ['状态', '优先级', '严重级', '结果', '结论']
+export const TABLE_HEURISTIC_MIN_COLUMNS = 6
+export const TABLE_FOLD_MAX_WIDTH = 640
+
+export const normalizeColumnName = (text: string): string =>
+  text.replace(/\s+/g, '').replace(/[＊*]$/, '')
+
+/** 由声明式列定义生成 `data-optional-cols` 等价值，便于兼容写法复用。 */
+export function optionalColumnsAttr(columns: QaTableColumn[]): string {
+  return columns
+    .filter((column) => column.optional)
+    .map((column) => column.label)
+    .join(',')
+}
+
+function columnsKeyOf(columns: QaTableColumn[] | undefined): string {
+  if (!columns) return ''
+  return columns
+    .map((column) => `${column.label}:${column.optional ? 1 : 0}:${column.compact === undefined ? 'auto' : column.compact ? 1 : 0}`)
+    .join('|')
+}
+
+export function createTableFrame(
+  h: typeof import('react').createElement,
+  React: typeof import('react'),
+): (props: QaTableFrameProps) => JSX.Element {
+  return function QaTableFrame(props: QaTableFrameProps): JSX.Element {
+    const frameRef = React.useRef<HTMLDivElement | null>(null)
+    const [foldable, setFoldable] = React.useState(false)
+    const [showAll, setShowAll] = React.useState(false)
+    const [actionsColumn, setActionsColumn] = React.useState(false)
+    const columnsKey = columnsKeyOf(props.columns)
+
+    React.useEffect(() => {
+      const node = frameRef.current
+      if (!node) return undefined
+      let timer = 0
+
+      const columns = props.columns
+      const optionalLabels = (columns ? columns.filter((column) => column.optional).map((column) => column.label) : (props.optionalCols || '').split(','))
+        .map(normalizeColumnName)
+        .filter(Boolean)
+
+      const compactFlagOf = (label: string, index: number): boolean => {
+        if (columns && columns[index]) {
+          const declared = columns[index].compact
+          return declared === undefined ? TABLE_COMPACT_HEADERS.some((key) => label.includes(key)) : declared
+        }
+        return TABLE_COMPACT_HEADERS.some((key) => label.includes(key))
+      }
+
+      const scan = (): void => {
+        const table = node.querySelector('table')
+        if (!table) return
+        const heads = Array.from(table.querySelectorAll('thead th')) as HTMLElement[]
+        const bodyRows = Array.from(table.querySelectorAll('tbody tr')) as HTMLElement[]
+        // 结构标记与宽度无关：末列操作列吸附、语义列按内容收缩。
+        const lastHead = heads[heads.length - 1]
+        setActionsColumn(Boolean(lastHead && /操作/.test(normalizeColumnName(lastHead.textContent || ''))))
+        heads.forEach((th, index) => {
+          const label = normalizeColumnName(th.textContent || '')
+          const compact = compactFlagOf(label, index)
+          if (compact) th.setAttribute('data-qa-col-compact', '1')
+          else th.removeAttribute('data-qa-col-compact')
+          for (const row of bodyRows) {
+            const cell = row.children[index] as HTMLElement | undefined
+            if (!cell) continue
+            if (compact) cell.setAttribute('data-qa-col-compact', '1')
+            else cell.removeAttribute('data-qa-col-compact')
+          }
+        })
+        // 只清理运行时自动标记，保留源码中的 data-qa-optional="1" 显式声明。
+        node.querySelectorAll('[data-qa-optional="auto"]').forEach((cell: Element) => cell.removeAttribute('data-qa-optional'))
+        if (props.noFold) {
+          setShowAll(false)
+          setFoldable(false)
+          return
+        }
+        if (node.clientWidth >= TABLE_FOLD_MAX_WIDTH) {
+          setFoldable(false)
+          return
+        }
+        const indexes: number[] = []
+        heads.forEach((th, index) => {
+          if (th.getAttribute('data-qa-optional') === '1') {
+            indexes.push(index)
+            return
+          }
+          const text = normalizeColumnName(th.textContent || '')
+          if (text.length === 0) return
+          const matched =
+            optionalLabels.length > 0
+              ? optionalLabels.some((key) => text === key || text.includes(key))
+              : heads.length >= TABLE_HEURISTIC_MIN_COLUMNS && TABLE_OPTIONAL_HEADERS.some((key) => text.includes(key))
+          if (matched) indexes.push(index)
+        })
+        if (indexes.length === 0) {
+          setFoldable(false)
+          return
+        }
+        for (const index of indexes) {
+          const head = heads[index]
+          if (head && head.getAttribute('data-qa-optional') !== '1') head.setAttribute('data-qa-optional', 'auto')
+          for (const row of bodyRows) (row.children[index] as HTMLElement | undefined)?.setAttribute('data-qa-optional', 'auto')
+        }
+        setFoldable(true)
+      }
+
+      const schedule = (): void => {
+        window.clearTimeout(timer)
+        timer = window.setTimeout(scan, 80)
+      }
+      scan()
+      const observer = new MutationObserver(schedule)
+      observer.observe(node, { childList: true, subtree: true })
+      const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+      resizeObserver?.observe(node)
+      return () => {
+        window.clearTimeout(timer)
+        observer.disconnect()
+        resizeObserver?.disconnect()
+      }
+    }, [props.noFold, props.optionalCols, columnsKey])
+
+    const className = `qa-table-frame${foldable ? ' qa-table-frame-foldable' : ''}${showAll ? ' qa-table-cols-all' : ''}${actionsColumn ? ' qa-table-frame-actions' : ''}`
+    const toggle = foldable
+      ? h(
+          'button',
+          {
+            type: 'button',
+            className: 'qa-table-cols-toggle',
+            onClick: () => setShowAll((prev: boolean) => !prev),
+            'aria-pressed': showAll,
+          },
+          showAll ? '精简低优先级列' : '显示全部列',
+        )
+      : null
+
+    if (props.columns) {
+      const widths = props.columns.map((column) => column.width)
+      return h(
+        'div',
+        { className, ref: frameRef },
+        h(
+          'div',
+          { className: 'qa-table-scroll' },
+          h(
+            'table',
+            { className: props.className && props.className.includes('qa-table') ? props.className : `qa-table ${props.className ?? ''}`.trim() },
+            widths.some(Boolean)
+              ? h('colgroup', null, widths.map((width, index) => h('col', { key: index, style: width ? { width } : undefined })))
+              : null,
+            h(
+              'thead',
+              null,
+              h(
+                'tr',
+                null,
+                props.columns.map((column, index) =>
+                  h('th', { key: index, style: column.align ? { textAlign: column.align } : undefined }, column.label),
+                ),
+              ),
+            ),
+            props.children,
+          ),
+        ),
+        toggle,
+      )
+    }
+
+    return h(
+      'div',
+      { className, ref: frameRef },
+      h('div', { className: 'qa-table-scroll' }, props.children),
+      toggle,
+    )
+  }
+}

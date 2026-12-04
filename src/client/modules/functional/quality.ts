@@ -23,6 +23,7 @@ export function createQualitySection(kit: ClientKit) {
     Empty,
     Field,
     StatCard,
+    QaTableFrame,
   } = kit
 
   function ClarificationsPage(): JSX.Element {
@@ -516,10 +517,21 @@ export function createQualitySection(kit: ClientKit) {
           ? filteredRows.length === 0
             ? h(Empty, { text: '没有符合筛选条件的追溯数据。', hint: '先建功能模块与测试点，或在「功能需求」「测试点」页补齐。', action: h(QaNavButton, { moduleId: 'testsuite', pageId: 'function-modules', size: 'sm' }, '去功能需求') })
             : h(
-                'table',
+                QaTableFrame,
                 // 追溯矩阵：来源文档为辅助信息，窄屏优先保留各环节数量与追溯状态。
-                { className: 'qa-table', 'data-optional-cols': '来源文档' },
-                h('thead', null, h('tr', null, h('th', null, '功能模块'), h('th', null, '来源文档'), h('th', null, '业务规则'), h('th', null, '测试点'), h('th', null, '测试用例'), h('th', null, '测试点→用例'), h('th', null, '追溯状态'), h('th', null, '操作'))),
+                {
+                  className: 'qa-table',
+                  columns: [
+                    { label: '功能模块' },
+                    { label: '来源文档', optional: true },
+                    { label: '业务规则' },
+                    { label: '测试点' },
+                    { label: '测试用例' },
+                    { label: '测试点→用例' },
+                    { label: '追溯状态', compact: true },
+                    { label: '操作' },
+                  ],
+                },
                 h(
                   'tbody',
                   null,
@@ -545,10 +557,22 @@ export function createQualitySection(kit: ClientKit) {
           : filteredCases.length === 0
             ? h(Empty, { text: '还没有可追溯的测试用例。', hint: '在「测试用例」页新建用例并关联测试点后，这里会自动出现。', action: h(QaNavButton, { moduleId: 'testsuite', pageId: 'cases', size: 'sm' }, '去测试用例') })
             : h(
-                'table',
+                QaTableFrame,
                 // 用例追溯：关联接口/节点流为辅助定位，窄屏优先保留编号、标题、模块与状态。
-                { className: 'qa-table', 'data-optional-cols': '关联接口,关联节点流' },
-                h('thead', null, h('tr', null, h('th', null, '用例编号'), h('th', null, '用例标题'), h('th', null, '功能模块'), h('th', null, '关联测试点'), h('th', null, '关联接口'), h('th', null, '关联节点流'), h('th', null, '优先级'), h('th', null, '状态'), h('th', null, '操作'))),
+                {
+                  className: 'qa-table',
+                  columns: [
+                    { label: '用例编号', compact: true },
+                    { label: '用例标题' },
+                    { label: '功能模块' },
+                    { label: '关联测试点', compact: true },
+                    { label: '关联接口', optional: true },
+                    { label: '关联节点流', optional: true },
+                    { label: '优先级', compact: true },
+                    { label: '状态', compact: true },
+                    { label: '操作' },
+                  ],
+                },
                 h(
                   'tbody',
                   null,

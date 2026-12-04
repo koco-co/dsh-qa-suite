@@ -23,6 +23,7 @@ export function createModulesSection(kit: ClientKit) {
     StatCard,
     Drawer,
     qaConfirm,
+    QaTableFrame,
   } = kit
 
   const REVIEW_LABEL: Record<string, string> = { pending: '待评审', passed: '评审通过', rejected: '评审不通过' }
@@ -519,15 +520,21 @@ export function createModulesSection(kit: ClientKit) {
           : filtered.length === 0
             ? h(Empty, { text: '没有匹配的用例，试试调整筛选条件。' })
             : h(
-                'table',
+                QaTableFrame,
                 // 用例库：窄屏优先保留编号/标题/模块/优先级/状态，收起评审结论与步骤数。
-                { className: 'qa-table qa-table-fixed', 'data-optional-cols': '评审结论,步骤数' },
-                h(
-                  'colgroup',
-                  null,
-                  [8, 26, 12, 6, 9, 10, 5, 24].map((width) => h('col', { key: String(width), style: { width: width + '%' } })),
-                ),
-                h('thead', null, h('tr', null, ['用例编号', '用例标题', '功能模块', '优先级', '状态', '评审结论', '步骤数', '操作'].map((label) => h('th', { key: label }, label)))),
+                {
+                  className: 'qa-table qa-table-fixed',
+                  columns: [
+                    { label: '用例编号', width: '8%', compact: true },
+                    { label: '用例标题', width: '26%' },
+                    { label: '功能模块', width: '12%' },
+                    { label: '优先级', width: '6%', compact: true },
+                    { label: '状态', width: '9%', compact: true },
+                    { label: '评审结论', width: '10%', optional: true, compact: true },
+                    { label: '步骤数', width: '5%', optional: true, compact: true },
+                    { label: '操作', width: '24%' },
+                  ],
+                },
                 h(
                   'tbody',
                   null,

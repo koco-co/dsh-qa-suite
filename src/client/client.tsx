@@ -11,6 +11,7 @@
 import { STYLE_ID, CSS_TEXT } from './styles.js'
 import { dictionaries } from './locale.js'
 import { createIconHelpers } from './icons.js'
+import { createTableFrame } from './table.js'
 import { type AiSessionTask, aiTaskPrompt, DEFAULT_IMPORT_PROMPT, createPromptBuilders } from './prompts.js'
 import { STATUS_LABEL, RUN_STATUS_CLASS, statusMeta, runStatusLabel, isRunActive, RUN_STATUS_FILTERS, SOURCE_LABEL, CATEGORY_LABEL, KIND_LABEL, resolveErrorAction, DEFAULT_SETTINGS, moduleHostKey, normalizeSettings, submenuKey, submenuVisible, MODULES, type WorkbenchPageDef, type WorkbenchInitialView, type WorkbenchGroupDef, type WorkbenchModuleDef, type WorkspaceSettingsData } from './workbench-config.js'
 import { createDefectModule } from './modules/defect.js'
@@ -142,6 +143,8 @@ window.__ModuleLoader__.load({
       }
       return rawH(type, props, ...children)
     }) as typeof React.createElement
+    // 宽表格外框抽到 ./table.ts：声明式 columns 用法由页面直接调用，兼容写法仍由 h 工厂自动包裹。
+    const QaTableFrame = createTableFrame(h, React)
 
     /** 全局自定义确认弹窗桥：替代所有浏览器原生 window.confirm，必须点击内部按钮才能关闭。 */
     interface ConfirmRequest {
@@ -536,123 +539,6 @@ window.__ModuleLoader__.load({
 
     function Field(props: { label: string; children?: React.ReactNode }): JSX.Element {
       return h('div', { className: 'qa-field' }, h('label', null, props.label), props.children)
-    }
-
-    // 宽表格增强：首列吸附（CSS）；低优先级列在窄内容区可折叠，支持逐表显式标注与自动恢复。
-    // 契约（优先级从高到低）：
-    // 1. 表格属性 data-qa-no-fold：整表不折叠（列都有决策价值时用）；
-    // 2. 表格属性 data-optional-cols="更新时间,备注"：显式指定可折叠列，覆盖关键词启发式；
-    // 3. 表头 th 上 data-qa-optional="1"：单列显式声明（运行时自动标记统一用 "auto" 区分，不写回源码）；
-    // 4. 以上都没有时，仅对列数 ≥ TABLE_HEURISTIC_MIN_COLUMNS 的宽表按关键词兜底；
-    //    窄表不自动折叠，避免把关键列藏起来——新增大表应优先显式标注。
-    const TABLE_OPTIONAL_HEADERS = ['更新时间', '最近更新', '更新于', '创建时间', '备注']
-    const TABLE_HEURISTIC_MIN_COLUMNS = 6
-    const TABLE_FOLD_MAX_WIDTH = 640
-    // 语义列窄屏按内容收缩，避免被长文本列挤成竖排；操作列吸附右侧，横向滚动时始终可点。
-    const TABLE_COMPACT_HEADERS = ['状态', '优先级', '严重级', '结果', '结论']
-    const normalizeColumnName = (text: string): string => text.replace(/\s+/g, '').replace(/[＊*]$/, '')
-    function QaTableFrame(props: { noFold?: boolean; optionalCols?: string; children?: React.ReactNode }): JSX.Element {
-      const frameRef = React.useRef<HTMLDivElement | null>(null)
-      const [foldable, setFoldable] = useState(false)
-      const [showAll, setShowAll] = useState(false)
-      const [actionsColumn, setActionsColumn] = useState(false)
-      useEffect(() => {
-        const node = frameRef.current
-        if (!node) return
-        let timer = 0
-        const scan = (): void => {
-          const table = node.querySelector('table')
-          if (!table) return
-          // 结构性标记与宽度无关，先做：末列为「操作」时吸附右侧，状态类列按内容收缩。
-          const heads = Array.from(table.querySelectorAll('thead th')) as HTMLElement[]
-          const bodyRows = Array.from(table.querySelectorAll('tbody tr')) as HTMLElement[]
-          const lastHead = heads[heads.length - 1]
-          setActionsColumn(Boolean(lastHead && /操作/.test(normalizeColumnName(lastHead.textContent || ''))))
-          heads.forEach((th, index) => {
-            const compact = TABLE_COMPACT_HEADERS.some((key) => normalizeColumnName(th.textContent || '').includes(key))
-            const flag = compact ? '1' : null
-            if (flag) th.setAttribute('data-qa-col-compact', flag)
-            else th.removeAttribute('data-qa-col-compact')
-            for (const row of bodyRows) {
-              const cell = row.children[index] as HTMLElement | undefined
-              if (!cell) continue
-              if (flag) cell.setAttribute('data-qa-col-compact', flag)
-              else cell.removeAttribute('data-qa-col-compact')
-            }
-          })
-          // 只清理运行时自动标记，保留源码中的 data-qa-optional="1" 显式声明。
-          node.querySelectorAll('[data-qa-optional="auto"]').forEach((cell) => cell.removeAttribute('data-qa-optional'))
-          if (props.noFold) {
-            setShowAll(false)
-            setFoldable(false)
-            return
-          }
-          if (node.clientWidth >= TABLE_FOLD_MAX_WIDTH) {
-            setFoldable(false)
-            return
-          }
-          const explicit = (props.optionalCols || '')
-            .split(',')
-            .map(normalizeColumnName)
-            .filter(Boolean)
-          const indexes: number[] = []
-          heads.forEach((th, index) => {
-            if (th.getAttribute('data-qa-optional') === '1') {
-              indexes.push(index)
-              return
-            }
-            const text = normalizeColumnName(th.textContent || '')
-            if (text.length === 0) return
-            const matched =
-              explicit.length > 0
-                ? explicit.some((key) => text === key || text.includes(key))
-                : heads.length >= TABLE_HEURISTIC_MIN_COLUMNS && TABLE_OPTIONAL_HEADERS.some((key) => text.includes(key))
-            if (matched) indexes.push(index)
-          })
-          if (indexes.length === 0) {
-            setFoldable(false)
-            return
-          }
-          for (const index of indexes) {
-            const head = heads[index]
-            if (head && head.getAttribute('data-qa-optional') !== '1') head.setAttribute('data-qa-optional', 'auto')
-            for (const row of bodyRows) (row.children[index] as HTMLElement | undefined)?.setAttribute('data-qa-optional', 'auto')
-          }
-          setFoldable(true)
-        }
-        const schedule = (): void => {
-          window.clearTimeout(timer)
-          timer = window.setTimeout(scan, 80)
-        }
-        scan()
-        const observer = new MutationObserver(schedule)
-        observer.observe(node, { childList: true, subtree: true })
-        const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
-        resizeObserver?.observe(node)
-        return () => {
-          window.clearTimeout(timer)
-          observer.disconnect()
-          resizeObserver?.disconnect()
-        }
-      }, [props.noFold, props.optionalCols])
-      const className = `qa-table-frame${foldable ? ' qa-table-frame-foldable' : ''}${showAll ? ' qa-table-cols-all' : ''}${actionsColumn ? ' qa-table-frame-actions' : ''}`
-      return h(
-        'div',
-        { className, ref: frameRef },
-        h('div', { className: 'qa-table-scroll' }, props.children),
-        foldable
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'qa-table-cols-toggle',
-                onClick: () => setShowAll((prev) => !prev),
-                'aria-pressed': showAll,
-              },
-              showAll ? '精简低优先级列' : '显示全部列',
-            )
-          : null,
-      )
     }
 
     /** 按钮前缀图标：对齐 DSH 原生（刷新 ↻ / 新建 + / 查询 🔍 / 导入 / 导出 / AI）。 */
@@ -2931,6 +2817,7 @@ window.__ModuleLoader__.load({
       StatCard,
       ProgressRow,
       RunDrawer,
+      QaTableFrame,
       buildRequirementOrganizeTask,
       buildFailureTriageAiTask,
       buildSourceAiTask,

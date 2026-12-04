@@ -51,7 +51,32 @@
 3. 表头 `th` 上的 `data-qa-optional="1"`：单列显式声明（运行时自动标记使用 `"auto"`，不写回源码）；
 4. 以上均未声明时，仅对 **列数 ≥ 6** 的宽表按关键词兜底：`更新时间`、`最近更新`、`更新于`、`创建时间`、`备注`；窄表不自动折叠，避免隐藏关键列。
 
-当前已显式标注的表：
+### 声明式列定义（推荐）
+
+`src/client/table.ts` 提供 `QaTableFrame` 组件：把列定义交给组件渲染，列优先级直接写在 `columns` 上，无需记忆 `data-*` 属性。
+
+```ts
+h(
+  QaTableFrame,
+  {
+    className: 'qa-table qa-table-fixed',
+    columns: [
+      { label: '用例编号', width: '8%', compact: true },
+      { label: '用例标题', width: '26%' },
+      { label: '评审结论', width: '10%', optional: true, compact: true },
+      { label: '操作', width: '24%' },
+    ],
+  },
+  h('tbody', null, rows),
+)
+```
+
+- `optional`：窄屏可折叠；`compact`：按内容收缩为单行（状态、优先级、编号等）；`width`：百分比或像素列宽，组件自动生成 `colgroup`。
+- 不写 `compact` 时按表头关键词自动判断（状态 / 优先级 / 严重级 / 结果 / 结论）。
+- 既有写法（手写 `thead` + `data-optional-cols` / `data-qa-no-fold`）继续兼容，`h` 工厂会自动包上外框。
+- 已迁移：追溯矩阵（模块矩阵 / 用例追溯）、用例库；其余表格可按同一方式分批改造。
+
+当前已显式标注（兼容写法）的表：
 
 | 页面 | 标注 |
 | --- | --- |
