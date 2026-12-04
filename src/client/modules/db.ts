@@ -2014,7 +2014,7 @@ export function createDbModule(kit: ClientKit) {
           }),
           paramError
             ? h('div', { className: 'qa-field-err' }, paramError)
-            : h('div', { className: 'qa-hint' }, '每次执行一条只读查询；位置参数用 []，命名占位符 {{name}} 用 JSON 对象。'),
+            : h('div', { className: 'qa-hint' }, '只读查询，参数用 [] 或 {{name}}。', h(QaInfoTip, { text: '每次执行一条只读查询；位置参数用 []，命名占位符 {{name}} 用 JSON 对象，例如 {"status":"PAID"}。' })),
         ),
       ),
       result

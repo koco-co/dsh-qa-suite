@@ -1338,7 +1338,7 @@ export function createWebModule(kit: ClientKit) {
           h('h3', null, '公共流程与状态'),
           h('button', { type: 'button', className: 'qa-btn qa-btn-primary', onClick: startCreate }, '新建公共流程'),
         ),
-        h('p', { className: 'qa-hint' }, '登记可复用的步骤片段（登录、准备数据、清理现场等）。v1.5 仅做资产登记与复制，执行时由用例脚本直接引用步骤内容。'),
+        h('p', { className: 'qa-hint' }, '登记可复用的登录 / 准备数据 / 清理步骤。', h(QaInfoTip, { text: 'v1.5 仅做资产登记与复制，执行时由用例脚本直接引用步骤内容。' })),
         items.length === 0
           ? h(Empty, { text: '还没有公共流程。把常用的登录/准备数据步骤沉淀到这里，避免每个脚本重复编写。' })
           : h(

@@ -820,7 +820,7 @@ export function createDependencySection(kit: ClientKit) {
               ),
             ),
           ),
-          h('div', { className: 'qa-hint', style: { padding: '8px 16px 0' } }, '参数流向：以选中接口为中心展示上游产出与下游消费；全局拓扑：接口与模块的整体关系（节点多时先用左侧目录与筛选）；映射清单：手工维护的字段映射关系。'),
+          h('div', { className: 'qa-hint', style: { padding: '8px 16px 0' } }, '参数流向 / 全局拓扑 / 映射清单三个视图。', h(QaInfoTip, { text: '参数流向：以选中接口为中心展示上游产出与下游消费；全局拓扑：接口与模块的整体关系（节点多时先用左侧目录与筛选）；映射清单：手工维护的字段映射关系。' })),
           tab === 'topology'
             ? h(DependencyTopology, {
                 nodes: visibleNodes,

@@ -515,7 +515,7 @@ for (const [pageId, expectedList] of [
 }
 
 // v1.5：Web 公共流程与状态。
-for (const expected of ['新建公共流程', '公共流程与状态', '登记可复用的步骤片段']) {
+for (const expected of ['新建公共流程', '公共流程与状态', '登记可复用的登录 / 准备数据 / 清理步骤']) {
   assert(clientBundleText.includes(expected), `web flow UI is missing ${JSON.stringify(expected)}`)
 }
 const webFlowHtml = renderToStaticMarkup(
@@ -745,7 +745,7 @@ const pageCases = [
   ['testsuite', 'knowledge', ['知识库', '模块知识卡片']],
   ['testsuite', 'business-analysis', ['业务分析', 'AI 分析此版本', '功能模块']],
   ['testsuite', 'change-impact', ['变更影响', '分析变更影响', '可能受影响的模块']],
-  ['testsuite', 'regression', ['回归清单', '回归条目', '派生规则']],
+  ['testsuite', 'regression', ['回归清单', '回归条目', '按缺陷 / 失败运行 / 未覆盖点派生']],
 ]
 for (const [moduleId, pageId, expectedList] of pageCases) {
   const html = renderInitialView({ moduleId, pageId })

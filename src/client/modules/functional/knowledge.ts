@@ -30,6 +30,7 @@ export function createKnowledgeSection(kit: ClientKit) {
     Field,
     StatCard,
     buildSourceAiTask,
+    QaInfoTip,
   } = kit
 
   interface KnowledgeModuleItem {
@@ -628,7 +629,7 @@ export function createKnowledgeSection(kit: ClientKit) {
         h(
           'div',
           { className: 'qa-panel-head' },
-          h('div', null, h('h3', null, '回归清单（' + filtered.length + '）'), h('span', { className: 'qa-hint' }, '派生规则：未关闭缺陷 · 最近 14 天失败运行 · 无用例模块下已确认的测试点与业务规则；只读，不写库')),
+          h('div', null, h('h3', null, '回归清单（' + filtered.length + '）'), h('span', { className: 'qa-hint' }, '按缺陷 / 失败运行 / 未覆盖点派生，只读', h(QaInfoTip, { text: '派生规则：未关闭缺陷 · 最近 14 天失败运行 · 无用例模块下已确认的测试点与业务规则；只读，不写库。' }))),
           h(
             'div',
             { className: 'qa-row', style: { gap: 8, alignItems: 'center' } },
