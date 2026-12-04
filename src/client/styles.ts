@@ -719,6 +719,20 @@ export const CSS_TEXT = `
 .qa-panel-head > .qa-panel-head-actions > .qa-btn { flex:0 0 auto; }
 /* 极窄内容区：面板头标题与操作分行、操作行内允许换行，不出现横向滚动 */
 .qa-content[data-qa-w="xs"] .qa-panel-head > .qa-panel-head-actions { flex-wrap:wrap; }
+/* #51：待澄清工具条内搜索框/状态下拉/主按钮保持同一水平基线，主按钮不悬在两行之间 */
+.qa-toolbar-spread { flex-wrap:nowrap; }
+.qa-toolbar-spread > .qa-toolbar-info { flex:1 1 auto; min-width:0; flex-wrap:nowrap; }
+.qa-toolbar-spread > .qa-toolbar-info .qa-search-wrap-grow,
+.qa-toolbar-spread > .qa-toolbar-info > .qa-input.qa-filter-search { flex:1 1 240px; max-width:360px; min-width:140px; }
+.qa-toolbar-spread > .qa-toolbar-info > .qa-select-wrap,
+.qa-toolbar-spread > .qa-toolbar-info > .qa-select { flex:0 0 auto; }
+.qa-toolbar-spread > .qa-btn { flex:0 0 auto; }
+/* 极窄内容区：搜索与下拉同一行，主按钮单独靠右一行，不出现横向滚动 */
+.qa-content[data-qa-w="xs"] .qa-toolbar-spread { flex-wrap:wrap; }
+.qa-content[data-qa-w="xs"] .qa-toolbar-spread > .qa-toolbar-info { flex:1 1 100%; flex-wrap:wrap; gap:8px; }
+.qa-content[data-qa-w="xs"] .qa-toolbar-spread > .qa-toolbar-info .qa-search-wrap-grow,
+.qa-content[data-qa-w="xs"] .qa-toolbar-spread > .qa-toolbar-info > .qa-input.qa-filter-search { flex:1 1 90px; min-width:90px; max-width:none; }
+.qa-content[data-qa-w="xs"] .qa-toolbar-spread > .qa-btn { margin-left:auto; }
 /* 遗留内联表单统一成 DS 控件：label 直挂的 input/select/textarea 自动套原生样式 */
 .qa-form > label { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
 .qa-form > label > input:not(.qa-input):not([type="checkbox"]):not([type="radio"]),

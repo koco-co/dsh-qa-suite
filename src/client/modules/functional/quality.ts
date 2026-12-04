@@ -89,7 +89,7 @@ export function createQualitySection(kit: ClientKit) {
       ),
       h(
         'div',
-        { className: 'qa-toolbar' },
+        { className: 'qa-toolbar qa-toolbar-spread' },
         h('div', { className: 'qa-toolbar-info' },
           h('input', { className: 'qa-input qa-filter-search', value: query, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value), placeholder: '搜索事项编号或标题', 'aria-label': '搜索待澄清事项' }),
           h(QaSelect, { className: 'qa-select', value: status, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => setStatus(e.target.value) },
