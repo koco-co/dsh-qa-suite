@@ -171,113 +171,23 @@ window.__ModuleLoader__.load({
     // AI 会话联动：apply 阶段从宿主 ctx（sessions / uiWorkspace）装配；面板里的 AI 按钮
     // 调用 startTestModeAiTask 即可“新开测试模式会话 + 预填上下文提示词草稿（不自动发送）”。
     let aiSessionBridge: ((task: AiSessionTask) => Promise<string>) | null = null
-    /** 全局工作区桥：DSH 宿主工作区列表（候选）+ 手动配置的测试工作区白名单（下拉与数据分桶依据）。 */
+    /** 全局工作区切换桥：同步 DSH 宿主的工作区列表与当前选中工作区，供顶部右上角下拉框与测试模式会话联动。 */
     interface WorkspaceOption {
       workspaceId: string
       title: string
       path?: string
     }
-    /** 白名单条目：workspaceId + 最近一次标题/路径快照，宿主工作区失联时仍可展示与手动移除。 */
-    interface ConfiguredWorkspace {
-      workspaceId: string
-      title: string
-      path?: string
-    }
-    interface WorkspaceSnapshot {
-      /** DSH 宿主的全部工作区（含非测试项目），仅作为「添加工作区」弹窗的候选。 */
-      available: WorkspaceOption[]
-      /** 用户手动添加的测试工作区（按加入顺序）。 */
-      configured: ConfiguredWorkspace[]
-      /** 白名单中当前仍可用的工作区，供顶部下拉框展示。 */
-      items: WorkspaceOption[]
-      activeId: string
-      /** 宿主工作区列表是否已同步（含空列表）。 */
-      listReady: boolean
-      /** 设置（白名单）是否已从 /qa/api/settings 装载。 */
-      settingsReady: boolean
-    }
-    let workspaceSnapshot: WorkspaceSnapshot = {
-      available: [],
-      configured: [],
-      items: [],
-      activeId: '',
-      listReady: false,
-      settingsReady: false,
-    }
+    let workspaceSnapshot: { items: WorkspaceOption[]; activeId: string } = { items: [], activeId: '' }
     const workspaceListeners = new Set<() => void>()
     const notifyWorkspaceListeners = (): void => {
       for (const listener of workspaceListeners) listener()
     }
-    function normalizeConfiguredWorkspaces(value: unknown): ConfiguredWorkspace[] {
-      if (!Array.isArray(value)) return []
-      const seen = new Set<string>()
-      const out: ConfiguredWorkspace[] = []
-      for (const row of value) {
-        if (!row || typeof row !== 'object') continue
-        const item = row as Record<string, unknown>
-        const workspaceId = typeof item.workspaceId === 'string' ? item.workspaceId.trim() : ''
-        if (!workspaceId || seen.has(workspaceId)) continue
-        seen.add(workspaceId)
-        const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim() : workspaceId
-        const path = typeof item.path === 'string' && item.path.trim() ? item.path.trim() : undefined
-        out.push({ workspaceId, title, path })
-        if (out.length >= 100) break
-      }
-      return out
-    }
-    /** 白名单与宿主工作区求交：下拉框只展示当前仍存在的工作区（失联项保留在弹窗里可移除）。 */
-    function resolveWorkspaceItems(available: WorkspaceOption[], configured: ConfiguredWorkspace[]): WorkspaceOption[] {
-      const byId = new Map(available.map((item) => [item.workspaceId, item]))
-      return configured.flatMap((row) => {
-        const hit = byId.get(row.workspaceId)
-        return hit ? [{ workspaceId: hit.workspaceId, title: hit.title, path: hit.path ?? row.path }] : []
-      })
-    }
-    function pickActiveWorkspace(items: WorkspaceOption[], desired: string): string {
-      if (desired && items.some((item) => item.workspaceId === desired)) return desired
-      return items[0]?.workspaceId ?? ''
-    }
-    function publishWorkspaceSnapshot(patch: Partial<WorkspaceSnapshot>): WorkspaceSnapshot {
-      workspaceSnapshot = { ...workspaceSnapshot, ...patch }
-      notifyWorkspaceListeners()
-      return workspaceSnapshot
-    }
-    /** 用设置响应中的白名单刷新本地快照（首次装载与每次保存后统一走这里）。 */
-    function applyWorkspaceConfig(configured: unknown, activeId: unknown): void {
-      const nextConfigured = normalizeConfiguredWorkspaces(configured)
-      const items = resolveWorkspaceItems(workspaceSnapshot.available, nextConfigured)
-      const desired = typeof activeId === 'string' ? activeId : ''
-      workspaceSnapshot = {
-        ...workspaceSnapshot,
-        configured: nextConfigured,
-        items,
-        activeId: pickActiveWorkspace(items, desired),
-        settingsReady: true,
-      }
-      notifyWorkspaceListeners()
-    }
-    let pendingActiveSave = 0
-    async function persistActiveWorkspace(workspaceId: string, previous: string): Promise<void> {
-      const ticket = ++pendingActiveSave
-      try {
-        const data = await call('/qa/api/settings', { method: 'PATCH', body: JSON.stringify({ activeWorkspaceId: workspaceId }) })
-        if (ticket !== pendingActiveSave) return
-        if (data?.settings) {
-          applyWorkspaceConfig(data.settings.testWorkspaces, data.settings.activeWorkspaceId ?? workspaceId)
-        }
-      } catch (err) {
-        if (ticket !== pendingActiveSave) return
-        publishWorkspaceSnapshot({ activeId: previous })
-        console.error('[dsh-qa-suite] 保存工作区选择失败:', err)
-      }
-    }
     function setActiveWorkspaceId(workspaceId: string): void {
       if (workspaceSnapshot.activeId === workspaceId) return
-      const previous = workspaceSnapshot.activeId
-      publishWorkspaceSnapshot({ activeId: workspaceId })
-      void persistActiveWorkspace(workspaceId, previous)
+      workspaceSnapshot = { ...workspaceSnapshot, activeId: workspaceId }
+      notifyWorkspaceListeners()
     }
-    function useHostWorkspaces(): WorkspaceSnapshot & { setActiveId: (id: string) => void } {
+    function useHostWorkspaces(): { items: WorkspaceOption[]; activeId: string; setActiveId: (id: string) => void } {
       const [snap, setSnap] = useState(workspaceSnapshot)
       useEffect(() => {
         setSnap(workspaceSnapshot)
@@ -287,7 +197,7 @@ window.__ModuleLoader__.load({
           workspaceListeners.delete(onUpdate)
         }
       }, [])
-      return { ...snap, setActiveId: setActiveWorkspaceId }
+      return { items: snap.items, activeId: snap.activeId, setActiveId: setActiveWorkspaceId }
     }
     /** 跨面板共享的平台菜单开关状态：DSH 系统设置「测试一体化平台」与主面板实时同步。 */
     let sharedSettingsSnap: { data: WorkspaceSettingsData | null; flash: string | null; error: string | null } = {
@@ -373,6 +283,7 @@ window.__ModuleLoader__.load({
         cachedToken = data.token as string
       }
       const activeWsId = workspaceSnapshot.activeId || ''
+      const activeWsName = workspaceSnapshot.items.find((w) => w.workspaceId === activeWsId)?.title ?? ''
       const res = await fetch(path, {
         ...init,
         headers: {
@@ -380,6 +291,7 @@ window.__ModuleLoader__.load({
           ...(init.headers as Record<string, string> | undefined),
           'x-qa-token': cachedToken as string,
           ...(activeWsId ? { 'x-qa-workspace': activeWsId } : {}),
+          ...(activeWsName ? { 'x-qa-workspace-name': encodeURIComponent(activeWsName) } : {}),
         },
       })
       const data = await res.json().catch(() => ({}))
@@ -610,14 +522,8 @@ window.__ModuleLoader__.load({
       id?: string
       'aria-label'?: string
       title?: string
-      /** 没有选中项时的占位文案（默认「请选择」）。 */
-      placeholder?: string
-      /** 选项为空时的菜单占位文案（默认「没有匹配的选项」）。 */
-      emptyText?: string
-      /** 选项较少时在弹层顶部提供搜索框；默认超过 8 项自动开启。 */
+      /** 选项较多时在弹层顶部提供搜索框；默认超过 8 项自动开启。 */
       searchable?: boolean
-      /** 菜单底部的固定操作区（如「添加工作区」）；点击后自动收起菜单。 */
-      menuFooter?: React.ReactNode
       onChange?: (event: React.ChangeEvent<HTMLSelectElement>) => void
       children?: React.ReactNode
     }): JSX.Element {
@@ -687,7 +593,7 @@ window.__ModuleLoader__.load({
             'aria-expanded': open,
             onClick: toggle,
           },
-          h('span', { className: 'qa-select-label' }, selected ? selected.label : props.placeholder ?? '请选择'),
+          h('span', { className: 'qa-select-label' }, selected ? selected.label : '请选择'),
           h(
             'svg',
             { className: 'qa-select-chevron', width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
@@ -712,7 +618,7 @@ window.__ModuleLoader__.load({
                   )
                 : null,
               visibleOptions.length === 0
-                ? h('div', { className: 'qa-select-empty' }, props.emptyText ?? '没有匹配的选项')
+                ? h('div', { className: 'qa-select-empty' }, '没有匹配的选项')
                 : visibleOptions.map((opt, idx) => {
                 const isSelected = opt.value === currentValue
                 return h(
@@ -736,9 +642,6 @@ window.__ModuleLoader__.load({
                     : null,
                 )
               }),
-              props.menuFooter
-                ? h('div', { className: 'qa-select-footer', onClick: () => setOpen(false) }, props.menuFooter)
-                : null,
             )
           : null,
       )
@@ -807,118 +710,6 @@ window.__ModuleLoader__.load({
           ),
           h('div', { className: 'qa-modal-body' }, props.children),
           props.footer ? h('div', { className: 'qa-modal-foot' }, props.footer) : null,
-        ),
-      )
-    }
-
-    /** 弹窗：手动配置测试工作区。候选来自 DSH 已创建工作区，白名单按加入顺序保存。 */
-    function WorkspaceManagerModal(props: {
-      available: WorkspaceOption[]
-      configured: ConfiguredWorkspace[]
-      onClose: () => void
-      onSave: (next: ConfiguredWorkspace[]) => Promise<void>
-    }): JSX.Element {
-      const [draft, setDraft] = useState<ConfiguredWorkspace[]>(props.configured)
-      const [error, setError] = useState<string | null>(null)
-      const [saving, setSaving] = useState(false)
-      const availableById = new Map(props.available.map((row) => [row.workspaceId, row]))
-      const draftIds = new Set(draft.map((row) => row.workspaceId))
-      const candidates = props.available.filter((row) => !draftIds.has(row.workspaceId))
-      const add = (row: WorkspaceOption): void => {
-        setDraft((prev) =>
-          prev.some((item) => item.workspaceId === row.workspaceId)
-            ? prev
-            : [...prev, { workspaceId: row.workspaceId, title: row.title, path: row.path }],
-        )
-      }
-      const remove = (workspaceId: string): void => {
-        setDraft((prev) => prev.filter((item) => item.workspaceId !== workspaceId))
-      }
-      const submit = async (): Promise<void> => {
-        if (saving) return
-        setSaving(true)
-        setError(null)
-        try {
-          const next = draft.map((item) => {
-            const live = availableById.get(item.workspaceId)
-            return live ? { workspaceId: live.workspaceId, title: live.title, path: live.path } : item
-          })
-          await props.onSave(next)
-        } catch (err) {
-          setError(err instanceof Error ? err.message : String(err))
-          setSaving(false)
-        }
-      }
-      return h(
-        QaModal,
-        {
-          title: '配置测试工作区',
-          description: '只有加入白名单的 DSH 工作区才会出现在顶部切换器，平台数据按工作区严格隔离。',
-          wide: true,
-          onClose: props.onClose,
-          footer: h(
-            React.Fragment,
-            null,
-            h(QaButton, { onClick: props.onClose, disabled: saving }, '取消'),
-            h(QaButton, { variant: 'primary', onClick: () => void submit(), disabled: saving }, saving ? '保存中…' : `保存（${draft.length}）`),
-          ),
-        },
-        h(
-          'div',
-          { className: 'qa-ws-manager' },
-          h('div', { className: 'qa-ws-section-title' }, `已添加的测试工作区（${draft.length}）`),
-          draft.length === 0
-            ? h('p', { className: 'qa-ws-empty' }, '尚未添加测试工作区。请从下方 DSH 工作区中选择需要用于测试的目录。')
-            : h(
-                'div',
-                { className: 'qa-ws-list' },
-                draft.map((row) => {
-                  const live = availableById.get(row.workspaceId)
-                  return h(
-                    'div',
-                    { key: row.workspaceId, className: 'qa-ws-row' },
-                    h(
-                      'div',
-                      { className: 'qa-ws-row-main' },
-                      h(
-                        'div',
-                        { className: 'qa-ws-row-title' },
-                        row.title || row.workspaceId,
-                        live ? null : h('span', { className: 'qa-ws-badge-stale' }, '已不可用'),
-                      ),
-                      row.path || live?.path ? h('div', { className: 'qa-ws-row-path' }, live?.path ?? row.path) : null,
-                    ),
-                    h(QaButton, { size: 'sm', onClick: () => remove(row.workspaceId), disabled: saving }, '移除'),
-                  )
-                }),
-              ),
-          h('div', { className: 'qa-ws-section-title', style: { marginTop: 18 } }, `可添加的 DSH 工作区（${candidates.length}）`),
-          candidates.length === 0
-            ? h(
-                'p',
-                { className: 'qa-ws-empty' },
-                props.available.length === 0
-                  ? '当前 DSH 尚未创建工作区，请先在 DSH 中新建工作区后刷新页面。'
-                  : 'DSH 中已创建的工作区都已加入白名单。',
-              )
-            : h(
-                'div',
-                { className: 'qa-ws-list' },
-                candidates.map((row) =>
-                  h(
-                    'div',
-                    { key: row.workspaceId, className: 'qa-ws-row' },
-                    h(
-                      'div',
-                      { className: 'qa-ws-row-main' },
-                      h('div', { className: 'qa-ws-row-title' }, row.title || row.workspaceId),
-                      row.path ? h('div', { className: 'qa-ws-row-path' }, row.path) : null,
-                    ),
-                    h(QaButton, { size: 'sm', onClick: () => add(row), disabled: saving }, '添加'),
-                  ),
-                ),
-              ),
-          error ? h('p', { className: 'qa-error' }, error) : null,
         ),
       )
     }
@@ -2960,8 +2751,7 @@ window.__ModuleLoader__.load({
       const [settings, setSettings] = useState<WorkspaceSettingsData>(() => normalizeSettings(props.initialView?.settings))
       const [settingsFlash, setSettingsFlash] = useState<string | null>(null)
       const [settingsError, setSettingsError] = useState<string | null>(null)
-      const [workspaceManagerOpen, setWorkspaceManagerOpen] = useState(false)
-      const settingsQuery = useLoad<{ settings: WorkspaceSettingsData & { testWorkspaces?: ConfiguredWorkspace[]; activeWorkspaceId?: string } }>(() => call('/qa/api/settings'), [])
+      const settingsQuery = useLoad<{ settings: WorkspaceSettingsData }>(() => call('/qa/api/settings'), [])
       const [activeModuleId, setActiveModuleId] = useState<string>(() => props.initialView?.moduleId ?? 'testsuite')
       const [activePageByModule, setActivePageByModule] = useState<Record<string, string>>(() => {
         const initial = props.initialView
@@ -2983,7 +2773,6 @@ window.__ModuleLoader__.load({
           const normalized = normalizeSettings(settingsQuery.data.settings)
           setSettings(normalized)
           publishSharedSettings({ data: normalized })
-          applyWorkspaceConfig(settingsQuery.data.settings.testWorkspaces, settingsQuery.data.settings.activeWorkspaceId)
         }
       }, [settingsQuery.data])
       useEffect(() => {
@@ -3059,25 +2848,6 @@ window.__ModuleLoader__.load({
         void saveSettings({ submenus: { [key]: settings.submenus[key] === false } })
       }
 
-      /** 保存测试工作区白名单：新增项自动成为当前工作区，其余情况保持现有选择。 */
-      const saveWorkspaceConfig = async (next: ConfiguredWorkspace[]): Promise<void> => {
-        const previousIds = new Set(workspaceSnapshot.configured.map((row) => row.workspaceId))
-        const firstAdded = next.find((row) => !previousIds.has(row.workspaceId))?.workspaceId
-        const nextItems = resolveWorkspaceItems(workspaceSnapshot.available, next)
-        const activeWorkspaceId = pickActiveWorkspace(nextItems, firstAdded ?? workspaceSnapshot.activeId)
-        const data = await call('/qa/api/settings', {
-          method: 'PATCH',
-          body: JSON.stringify({ testWorkspaces: next, activeWorkspaceId }),
-        })
-        if (data?.settings) {
-          applyWorkspaceConfig(data.settings.testWorkspaces, data.settings.activeWorkspaceId ?? activeWorkspaceId)
-          setSettings(normalizeSettings(data.settings))
-        }
-        setWorkspaceManagerOpen(false)
-        setSettingsFlash('已保存测试工作区')
-        window.setTimeout(() => setSettingsFlash(null), 1600)
-      }
-
       const topModules = MODULES.filter((item) => !item.settings && moduleEnabled(item.id))
       const renderKey = currentPage ? submenuKey(module.id, currentPage.id) : ''
       const PageComponent = module.settings || module.blank || !currentPage ? null : PAGE_RENDERERS[renderKey] ?? PlaceholderPage
@@ -3116,23 +2886,11 @@ window.__ModuleLoader__.load({
         : ''
       const shortSubtitle = pageSubtitleText.length > 26 ? `${pageSubtitleText.slice(0, 24).replace(/[，。；：、]+$/, '')}…` : pageSubtitleText
       const workspacePageKey = `${hostWorkspaces.activeId || 'default'}:${module.id}:${currentPage?.id ?? 'none'}`
-      // SSR 冒烟没有 window.fetch，effect 不会执行；此时按「未门禁」渲染，保证静态渲染仍覆盖全部页面。
-      const browserRuntime = typeof window !== 'undefined' && typeof (window as unknown as { fetch?: unknown }).fetch === 'function'
-      const workspacesReady = hostWorkspaces.listReady && hostWorkspaces.settingsReady
-      const noTestWorkspace = hostWorkspaces.items.length === 0
 
       return h(
         'div',
         { className: 'qa-module' },
         h(QaConfirmHost),
-        workspaceManagerOpen
-          ? h(WorkspaceManagerModal, {
-              available: hostWorkspaces.available,
-              configured: hostWorkspaces.configured,
-              onClose: () => setWorkspaceManagerOpen(false),
-              onSave: saveWorkspaceConfig,
-            })
-          : null,
         h(
           'header',
           { className: 'qa-workbench-top' },
@@ -3177,22 +2935,19 @@ window.__ModuleLoader__.load({
             { className: 'qa-workbench-top-right' },
             h(
               'div',
-              { className: 'qa-workspace-select', title: '切换测试工作区' },
+              { className: 'qa-workspace-select', title: '切换当前项目工作区' },
               h(
                 QaSelect,
                 {
                   value: hostWorkspaces.activeId,
-                  'aria-label': '切换测试工作区',
-                  placeholder: hostWorkspaces.items.length > 0 ? '请选择工作区' : '尚未配置测试工作区',
-                  emptyText: '暂无可选工作区，请先添加',
-                  menuFooter: h(
-                    QaButton,
-                    { size: 'sm', onClick: () => setWorkspaceManagerOpen(true) },
-                    '添加工作区',
-                  ),
+                  'aria-label': '切换工作区',
                   onChange: (event: React.ChangeEvent<HTMLSelectElement>) => hostWorkspaces.setActiveId(event.target.value),
                 },
-                hostWorkspaces.items.map((ws) => h('option', { key: ws.workspaceId, value: ws.workspaceId }, ws.title)),
+                hostWorkspaces.items.length > 0
+                  ? hostWorkspaces.items.map((ws) =>
+                      h('option', { key: ws.workspaceId, value: ws.workspaceId }, ws.title),
+                    )
+                  : h('option', { value: '' }, '默认工作区'),
               ),
             ),
           ),
@@ -3307,56 +3062,7 @@ window.__ModuleLoader__.load({
                     flash: settingsFlash, t, settings, error: settingsError, onToggleModule: toggleModule, onToggleSubmenu: toggleSubmenu,
                   }),
                 )
-              : browserRuntime && !workspacesReady
-                ? h(
-                    'div',
-                    { className: 'qa-workspace-empty' },
-                    h(
-                      'div',
-                      { className: 'qa-workspace-empty-card' },
-                      settingsQuery.error
-                        ? h(
-                            React.Fragment,
-                            null,
-                            h('h2', { className: 'qa-workspace-empty-title' }, '测试工作区配置加载失败'),
-                            h('p', { className: 'qa-workspace-empty-desc qa-error' }, settingsQuery.error),
-                            h(
-                              'div',
-                              { className: 'qa-workspace-empty-actions' },
-                              h(QaButton, { variant: 'primary', onClick: settingsQuery.reload }, '重试'),
-                            ),
-                          )
-                        : h(QaLoading, { text: '正在加载测试工作区配置…' }),
-                    ),
-                  )
-                : browserRuntime && noTestWorkspace
-                  ? h(
-                      'div',
-                      { className: 'qa-workspace-empty' },
-                      h(
-                        'div',
-                        { className: 'qa-workspace-empty-card' },
-                        h('h2', { className: 'qa-workspace-empty-title' }, '尚未配置测试工作区'),
-                        h(
-                          'p',
-                          { className: 'qa-workspace-empty-desc' },
-                          '测试一体化平台按工作区隔离数据。请选择需要用于测试的 DSH 工作区，未加入白名单的工作区不会出现在切换器中。',
-                        ),
-                        h(
-                          'p',
-                          { className: 'qa-workspace-empty-hint' },
-                          hostWorkspaces.available.length > 0
-                            ? `当前 DSH 已创建 ${hostWorkspaces.available.length} 个工作区，可直接添加。`
-                            : '当前 DSH 尚未创建工作区，请先在 DSH 中新建工作区，再回到此处添加。',
-                        ),
-                        h(
-                          'div',
-                          { className: 'qa-workspace-empty-actions' },
-                          h(QaButton, { variant: 'primary', onClick: () => setWorkspaceManagerOpen(true) }, '添加工作区'),
-                        ),
-                      ),
-                    )
-                  : module.blank
+              : module.blank
                 ? h(DefectPage, { key: `${hostWorkspaces.activeId || 'default'}:defect` })
                 : currentPage && PageComponent
                   ? h(
@@ -3437,7 +3143,6 @@ window.__ModuleLoader__.load({
             ctxAny.inject(['workspaces'], (scope: any) => {
               const workspaces = scope.workspaces
               const syncWorkspaces = (): void => {
-                workspaceSnapshot = { ...workspaceSnapshot, listReady: true }
                 try {
                   const snap = workspaces?.list?.getSnapshot?.()
                   const rawItems = Array.isArray(snap?.items) ? snap.items : []
@@ -3446,16 +3151,14 @@ window.__ModuleLoader__.load({
                     title: String(row.title || row.name || row.path || row.workspaceId || '未命名工作区'),
                     path: typeof row.path === 'string' ? row.path : undefined,
                   })).filter((row: WorkspaceOption) => row.workspaceId.length > 0)
-                  const filtered = resolveWorkspaceItems(items, workspaceSnapshot.configured)
-                  workspaceSnapshot = {
-                    ...workspaceSnapshot,
-                    available: items,
-                    items: filtered,
-                    activeId: pickActiveWorkspace(filtered, workspaceSnapshot.activeId),
-                  }
+                  const prevActive = workspaceSnapshot.activeId
+                  const activeId = items.some((item) => item.workspaceId === prevActive)
+                    ? prevActive
+                    : items[0]?.workspaceId ?? ''
+                  workspaceSnapshot = { items, activeId }
                   notifyWorkspaceListeners()
                 } catch {
-                  notifyWorkspaceListeners()
+                  // ignore workspace snapshot errors
                 }
               }
               syncWorkspaces()

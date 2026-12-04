@@ -141,20 +141,9 @@ export const businessRuleSchema = z.object({
 export const WORKSPACE_SETTINGS_KEY = 'workspace'
 export const LOCKED_MODULES = ['functional'] as const
 
-/** 手动配置的测试工作区：workspaceId + 最近一次标题/路径快照（宿主工作区失联时仍可识别与移除）。 */
-export const testWorkspaceSchema = z.object({
-  workspaceId: z.string().trim().min(1).max(200),
-  title: z.string().trim().max(300).default(''),
-  path: z.string().trim().max(1000).optional(),
-})
-
 export const workspaceSettingsSchema = z.object({
   modules: z.record(z.string(), z.boolean()).default({}),
   submenus: z.record(z.string(), z.boolean()).default({}),
-  /** 手动添加的测试工作区白名单；空数组表示尚未配置（不自动迁移、不设默认映射）。 */
-  testWorkspaces: z.array(testWorkspaceSchema).max(100).default([]),
-  /** 上一次选中的测试工作区；不属于白名单时由前端回退到第一项。 */
-  activeWorkspaceId: z.string().max(200).default(''),
   /** 设置数据结构版本；v2 起 7 个顶部模块默认全部显示（ADR-0017 修订）。 */
   version: z.number().int().optional(),
 })
@@ -1152,8 +1141,6 @@ export const businessRulePatch = z.object({
 export const workspaceSettingsPatch = z.object({
   modules: z.record(z.string(), z.boolean()).optional(),
   submenus: z.record(z.string(), z.boolean()).optional(),
-  testWorkspaces: z.array(testWorkspaceSchema).max(100).optional(),
-  activeWorkspaceId: z.string().max(200).optional(),
 })
 
 export type Project = z.infer<typeof projectSchema>
@@ -1165,7 +1152,6 @@ export type GeneratedCaseItem = z.infer<typeof generatedCaseItem>
 export type FunctionModule = z.infer<typeof functionModuleSchema>
 export type BusinessRule = z.infer<typeof businessRuleSchema>
 export type WorkspaceSettings = z.infer<typeof workspaceSettingsSchema>
-export type TestWorkspace = z.infer<typeof testWorkspaceSchema>
 export type Assertion = z.infer<typeof assertionSchema>
 export type ExtractRule = z.infer<typeof extractRuleSchema>
 export type Interface = z.infer<typeof interfaceSchema>
