@@ -1440,6 +1440,15 @@ const dbCreated = await api('/qa/api/db/connections', {
 expect(dbCreated.status === 201 && dbCreated.body.item.id === 'DB-001', `数据库连接创建失败：${JSON.stringify(dbCreated.body).slice(0, 200)}`)
 const dbList = await api('/qa/api/db/connections')
 expect(dbList.body.items.length === 1 && dbList.body.items[0].path === sqliteFile, '数据库连接列表异常')
+const dbRenamed = await api('/qa/api/db/connections/DB-001', {
+  method: 'PATCH',
+  body: JSON.stringify({ name: '冒烟数据库（改名）' }),
+})
+expect(dbRenamed.status === 200 && dbRenamed.body.item.name === '冒烟数据库（改名）', `数据库连接改名未生效：${JSON.stringify(dbRenamed.body).slice(0, 200)}`)
+const dbRenameEmpty = await api('/qa/api/db/connections/DB-001', { method: 'PATCH', body: JSON.stringify({ name: '' }) })
+expect(dbRenameEmpty.status === 422, `数据库连接空别名应 422，实际 ${dbRenameEmpty.status}`)
+const dbListRenamed = await api('/qa/api/db/connections')
+expect(dbListRenamed.body.items[0].name === '冒烟数据库（改名）', '数据库连接改名后列表未更新')
 const dbTables = await api('/qa/api/db/connections/DB-001/tables')
 expect(
   dbTables.status === 200 && dbTables.body.tables.some((t) => t.name === 'users') && dbTables.body.tables.some((t) => t.name === 'orders'),

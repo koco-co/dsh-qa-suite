@@ -3626,6 +3626,7 @@ export function apply(ctx: {
             }
             const updated: DbConnection = {
               ...connection,
+              name: input.data.name ?? connection.name,
               kind: nextKind,
               environmentId: input.data.environmentId !== undefined ? input.data.environmentId : (connection.environmentId ?? null),
               path: nextKind === 'sqlite' ? nextPath : '',

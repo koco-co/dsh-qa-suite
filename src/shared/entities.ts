@@ -820,6 +820,7 @@ export const dbConnectionCreate = z.object({
   note: z.string().max(500).optional(),
 })
 export const dbConnectionPatch = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
   kind: DB_CONNECTION_KIND.optional(),
   environmentId: z.string().nullable().optional(),
   path: z.string().max(500).optional(),

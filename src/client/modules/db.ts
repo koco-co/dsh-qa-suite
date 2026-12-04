@@ -737,7 +737,6 @@ export function createDbModule(kit: ClientKit) {
                   h('input', {
                     className: `qa-input${fieldErrors.name ? ' qa-input-err' : ''}`,
                     value: name,
-                    disabled: modalMode === 'edit',
                     onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setName(event.target.value); setFieldErrors((p) => ({ ...p, name: '' })) },
                     placeholder: '例如 shop',
                   }),
