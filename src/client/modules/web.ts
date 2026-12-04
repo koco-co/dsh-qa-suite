@@ -389,12 +389,16 @@ export function createWebModule(kit: ClientKit) {
           h('button', { type: 'button', className: 'qa-btn', onClick: () => setSource(WEB_DEFAULT_SOURCE) }, '插入示例'),
         ),
         h('textarea', {
-          className: 'qa-web-editor',
+          className: `qa-web-editor${fieldErrors.source ? ' qa-input-err' : ''}`,
           value: source,
           spellCheck: false,
           placeholder: WEB_DEFAULT_SOURCE,
-          onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setSource(event.target.value),
+          onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+            setSource(event.target.value)
+            setFieldErrors((p) => ({ ...p, source: '' }))
+          },
         }),
+        fieldErrors.source ? h('div', { className: 'qa-field-err' }, fieldErrors.source) : null,
       ),
     )
 
