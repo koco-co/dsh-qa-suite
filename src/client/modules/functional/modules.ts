@@ -526,16 +526,16 @@ export function createModulesSection(kit: ClientKit) {
                 QaTableFrame,
                 // 用例库：窄屏优先保留编号/标题/模块/优先级/状态，收起评审结论与步骤数。
                 {
-                  className: 'qa-table qa-table-fixed',
+                  className: 'qa-table qa-table-fixed qa-table-cols-fixed',
                   columns: [
                     { label: '用例编号', width: '8%', compact: true },
-                    { label: '用例标题', width: '26%' },
+                    { label: '用例标题', width: '36%' },
                     { label: '功能模块', width: '12%' },
                     { label: '优先级', width: '6%', compact: true },
                     { label: '状态', width: '9%', compact: true },
-                    { label: '评审结论', width: '10%', optional: true, compact: true },
+                    { label: '评审结论', width: '8%', optional: true, compact: true },
                     { label: '步骤数', width: '5%', optional: true, compact: true },
-                    { label: '操作', width: '24%' },
+                    { label: '操作', width: '16%' },
                   ],
                 },
                 h(
@@ -546,8 +546,8 @@ export function createModulesSection(kit: ClientKit) {
                       'tr',
                       { key: item.id },
                       h('td', { className: 'qa-mono' }, item.id),
-                      h('td', { className: 'qa-col-title qa-ellipsis', title: item.title }, item.title, item.testPointId ? h('div', { className: 'qa-hint', title: testPointLabel(item.testPointId) }, `关联 ${item.testPointId}`) : null),
-                      h('td', { className: 'qa-hint qa-nowrap' }, moduleName(item.moduleId)),
+                      h('td', { className: 'qa-col-title' }, h('div', { className: 'qa-clamp-2', title: item.title }, item.title), item.testPointId ? h('div', { className: 'qa-hint', title: testPointLabel(item.testPointId) }, `关联 ${item.testPointId}`) : null),
+                      h('td', { className: 'qa-hint qa-ellipsis', title: moduleName(item.moduleId) }, moduleName(item.moduleId)),
                       h('td', { className: 'qa-mono qa-nowrap' }, item.priority),
                       h('td', { className: 'qa-nowrap' }, h(Badge, { status: item.status })),
                       h('td', { className: 'qa-nowrap' }, h(ReviewBadge, { review: item.review })),
