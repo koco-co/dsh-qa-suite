@@ -2006,6 +2006,24 @@ const bodyCreated = await api('/qa/api/interfaces', {
 })
 expect(bodyCreated.status === 201 && bodyCreated.body.item.body === '{"username":"demo"}', `手工创建接口未保存请求体：${JSON.stringify(bodyCreated.body)}`)
 
+// 无断言失败运行派生的缺陷应带真实状态码证据（不再写「无失败断言 / 断言未通过」）。
+const noAssertIface = await api('/qa/api/interfaces', { method: 'POST', body: JSON.stringify({ name: '无断言 404', method: 'GET', path: '/qa/api/not-found' }) })
+const noAssertRun = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: noAssertIface.body.item.id, environmentId: 'ENV-001' }) })
+expect(
+  noAssertRun.body.run.status === 'failed' && noAssertRun.body.run.assertions.length === 0,
+  `无断言失败运行构造失败：${JSON.stringify(noAssertRun.body)}`,
+)
+const derivedDefect = await api('/qa/api/defects', { method: 'POST', body: JSON.stringify({ runId: noAssertRun.body.run.id }) })
+expect(
+  derivedDefect.status === 201 &&
+    derivedDefect.body.item.expected === '接口返回 2xx 状态码' &&
+    String(derivedDefect.body.item.actual).includes('HTTP 401') &&
+    String(derivedDefect.body.item.actual).includes('error') &&
+    derivedDefect.body.item.steps.some((step) => String(step).includes('401')) &&
+    !derivedDefect.body.item.steps.some((step) => String(step).includes('断言')),
+  `无断言运行派生缺陷内容错误：${JSON.stringify(derivedDefect.body.item)}`,
+)
+
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })
 expect(disposed === false, 'effect 未执行不应触发 dispose')

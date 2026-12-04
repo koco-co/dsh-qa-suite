@@ -344,12 +344,31 @@ function deriveDefectFromRun(
     run.kind === 'scenario'
       ? `${run.id} 节点流${failedStep ? `第 ${failedStep.index + 1} 步「${failedStep.name}」` : ''}执行失败`
       : `${run.id} ${target} 执行失败`
-  const expected = first ? JSON.stringify(first.expected) : '（无失败断言）'
-  const actual = first ? JSON.stringify(first.actual) : (run.error ?? '（无响应差异）')
+  const status = run.response?.status ?? null
+  const statusOk = status !== null && status >= 200 && status < 300
+  const bodyPreview = (run.response?.bodyPreview ?? '').trim()
+  const preview = bodyPreview.length > 300 ? `${bodyPreview.slice(0, 300)}…` : bodyPreview
+  const expected = first
+    ? JSON.stringify(first.expected)
+    : statusOk
+      ? '请求正常完成'
+      : '接口返回 2xx 状态码'
+  const actual = first
+    ? JSON.stringify(first.actual)
+    : run.error
+      ? run.error
+      : statusOk
+        ? '（无响应差异）'
+        : `HTTP ${status ?? '无响应'}${preview ? ` · ${preview}` : ''}`
+  const failureStep = first
+    ? `断言「${first.type}」未通过：期望 ${JSON.stringify(first.expected)}，实际 ${JSON.stringify(first.actual)}`
+    : statusOk
+      ? '运行未通过'
+      : `响应状态 ${status ?? '无响应'} 不是 2xx${preview ? `，响应体：${preview}` : ''}`
   const steps =
     run.kind === 'scenario'
       ? run.steps.map((step) => `N${step.index + 1} ${step.name} → ${step.status}${step.error ? `：${step.error}` : ''}`)
-      : [`${run.request.method} ${run.request.url}`, `响应状态 ${run.response?.status ?? '无'}，耗时 ${run.response?.ms ?? 0}ms`, run.error ? `错误：${run.error}` : '断言未通过']
+      : [`${run.request.method} ${run.request.url}`, `响应状态 ${status ?? '无'}，耗时 ${run.response?.ms ?? 0}ms`, run.error ? `错误：${run.error}` : failureStep]
   return { title, expected, actual, steps }
 }
 
