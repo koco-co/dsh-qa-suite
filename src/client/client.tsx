@@ -239,6 +239,8 @@ window.__ModuleLoader__.load({
     function useHostWorkspaces(): {
       items: WorkspaceOption[]
       allItems: WorkspaceOption[]
+      /** 已登记但 DSH 中已不存在的工作区 ID（可手动清理）。 */
+      staleIds: string[]
       activeId: string
       setActiveId: (id: string) => void
       addWorkspaces: (ids: string[]) => Promise<void>
@@ -256,6 +258,7 @@ window.__ModuleLoader__.load({
       return {
         items: visibleWorkspaces(snap),
         allItems: snap.items,
+        staleIds: snap.items.length > 0 ? (snap.registered ?? []).filter((id) => !snap.items.some((item) => item.workspaceId === id)) : [],
         activeId: snap.activeId,
         setActiveId: setActiveWorkspaceId,
         addWorkspaces: async (ids: string[]) => {
@@ -785,7 +788,7 @@ window.__ModuleLoader__.load({
 
     /** 右上角工作区切换器：仅展示已登记的测试工作区，底部可从 DSH 工作区中手动添加，条目可移除（不删数据）。 */
     function WorkspaceSwitcher(props: { workspaces: ReturnType<typeof useHostWorkspaces> }): JSX.Element {
-      const { items, allItems, activeId, setActiveId, addWorkspaces, removeWorkspace } = props.workspaces
+      const { items, allItems, staleIds, activeId, setActiveId, addWorkspaces, removeWorkspace } = props.workspaces
       const [open, setOpen] = useState(false)
       const [adding, setAdding] = useState(false)
       const [picked, setPicked] = useState<string[]>([])
@@ -850,6 +853,19 @@ window.__ModuleLoader__.load({
           await removeWorkspace(item.workspaceId)
         } catch (err) {
           console.error('[dsh-qa-suite] remove workspace failed:', err)
+        }
+      }
+
+      const removeStale = async (id: string): Promise<void> => {
+        const ok = await qaConfirm(`该工作区（${id}）在 DSH 中已不存在，确定从测试工作区列表中清理？`, {
+          title: '清理失效工作区',
+          confirmLabel: '确定清理',
+        })
+        if (!ok) return
+        try {
+          await removeWorkspace(id)
+        } catch (err) {
+          console.error('[dsh-qa-suite] remove stale workspace failed:', err)
         }
       }
 
@@ -931,6 +947,38 @@ window.__ModuleLoader__.load({
                       : null,
                   )
                 }),
+                staleIds.map((id) =>
+                  h(
+                    'div',
+                    { key: `stale-${id}`, className: 'qa-ws-row qa-ws-row-stale' },
+                    h(
+                      'span',
+                      { className: 'qa-select-option qa-ws-stale', title: 'DSH 中已不存在该工作区' },
+                      h('span', { className: 'qa-ellipsis' }, id),
+                      h('span', { className: 'qa-ws-stale-tag' }, '已失效'),
+                    ),
+                    items.length + staleIds.length > 1
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'qa-ws-remove',
+                            title: '清理失效工作区',
+                            'aria-label': `清理失效工作区 ${id}`,
+                            onClick: () => {
+                              setOpen(false)
+                              void removeStale(id)
+                            },
+                          },
+                          h(
+                            'svg',
+                            { width: 12, height: 12, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                            h('path', { d: 'M4 4l8 8M12 4l-8 8', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }),
+                          ),
+                        )
+                      : null,
+                  ),
+                ),
                 h('div', { className: 'qa-ws-divider' }),
                 h(
                   'button',

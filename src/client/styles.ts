@@ -612,6 +612,8 @@ export const CSS_TEXT = `
 .qa-ws-remove { position:absolute; right:6px; width:22px; height:22px; border:0; border-radius:8px; background:transparent; color:var(--dsw-alias-label-tertiary,#91888b); display:none; align-items:center; justify-content:center; cursor:pointer; }
 .qa-ws-row:hover .qa-ws-remove, .qa-ws-remove:focus-visible { display:inline-flex; }
 .qa-ws-remove:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.08)); color:var(--dsw-alias-state-error-primary,#ec1313); }
+.qa-ws-stale { cursor:default; opacity:.6; }
+.qa-ws-stale-tag { flex:0 0 auto; margin-right:24px; font-size:11px; color:var(--dsw-alias-state-error-primary,#ec1313); }
 .qa-ws-divider { height:.5px; margin:4px 2px; background:var(--dsw-alias-border-l2,#dedede); }
 .qa-ws-add { justify-content:flex-start; color:var(--dsw-alias-state-business-primary,#d97757); }
 .qa-ws-picker { display:flex; flex-direction:column; gap:10px; }
