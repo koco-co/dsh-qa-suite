@@ -335,6 +335,12 @@ expect(again.body.imported === 0 && again.body.skippedExisting === 2, '重复导
 const env = await api('/qa/api/environments', { method: 'POST', body: JSON.stringify({ name: '本地冒烟', baseUrl: base }) })
 expect(env.status === 201 && env.body.item.id === 'ENV-001', '环境创建失败')
 
+const badFormatEnv = await api('/qa/api/environments', { method: 'POST', body: JSON.stringify({ name: '非法地址', baseUrl: 'notaurl' }) })
+expect(
+  badFormatEnv.status === 422 && String(badFormatEnv.body.error).includes('格式不正确'),
+  `非法 base_url 应返回中文 422：${JSON.stringify(badFormatEnv.body)}`,
+)
+
 const passed = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: 'API-001', environmentId: 'ENV-001' }) })
 expect(passed.status === 200 && passed.body.run.status === 'passed' && passed.body.run.response.status === 200, `执行应通过：${JSON.stringify(passed.body)}`)
 expect(passed.body.run.id === 'RUN-001', '运行编号应为 RUN-001')

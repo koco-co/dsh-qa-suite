@@ -129,6 +129,7 @@ import {
   webScriptCreate,
   webScriptPatch,
 } from '../shared/entities.js'
+import { checkTargetUrl } from '../shared/target-url.js'
 import { domainSpec } from './domain.js'
 import { assertUrlAllowed, executeApi } from './executor.js'
 import { stringify as toYaml } from 'yaml'
@@ -3088,6 +3089,8 @@ export function apply(ctx: {
     if (method === 'POST' && path === '/qa/api/environments') {
       const input = environmentCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const baseUrlCheck = checkTargetUrl(input.data.baseUrl)
+      if (!baseUrlCheck.ok) throw new HttpError(422, baseUrlCheck.message)
       const at = nowIso()
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'env')
       const variables: Environment['variables'] = []
@@ -3122,6 +3125,10 @@ export function apply(ctx: {
       if (!existing) throw new HttpError(404, `环境不存在：${id}`)
       const input = environmentPatch.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      if (input.data.baseUrl !== undefined) {
+        const baseUrlCheck = checkTargetUrl(input.data.baseUrl)
+        if (!baseUrlCheck.ok) throw new HttpError(422, baseUrlCheck.message)
+      }
       const item: Environment = { ...existing, ...input.data, updatedAt: nowIso() }
       if (input.data.variables) {
         if (input.data.variables.some((variable) => variable.secret) && !ctx.credentials) {

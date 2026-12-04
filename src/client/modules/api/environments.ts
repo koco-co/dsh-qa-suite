@@ -3,6 +3,7 @@
  */
 import type React from 'react'
 import type { ClientKit } from '../../kit.js'
+import { checkTargetUrl } from '../../../shared/target-url.js'
 import type { EnvItem } from './types.js'
 
 export function createEnvironmentsSection(kit: ClientKit) {
@@ -79,7 +80,8 @@ export function createEnvironmentsSection(kit: ClientKit) {
     const createEnv = async (): Promise<void> => {
       const errs: Record<string, string> = {}
       if (!newName.trim()) errs.name = '请填写环境名称（例如：线上测试环境）'
-      if (!newBaseUrl.trim()) errs.baseUrl = '请填写请求基础地址 base_url'
+      const baseUrlCheck = checkTargetUrl(newBaseUrl)
+      if (!baseUrlCheck.ok) errs.baseUrl = baseUrlCheck.message
       setCreateErrors(errs)
       if (Object.keys(errs).length > 0) return
       setBusy(true)
@@ -107,7 +109,8 @@ export function createEnvironmentsSection(kit: ClientKit) {
       if (!activeEnv) return
       const errs: Record<string, string> = {}
       if (!draftName.trim()) errs.name = '环境名称不能为空'
-      if (!draftBaseUrl.trim()) errs.baseUrl = '请填写请求基础地址 base_url'
+      const baseUrlCheck = checkTargetUrl(draftBaseUrl)
+      if (!baseUrlCheck.ok) errs.baseUrl = baseUrlCheck.message
       for (let i = 0; i < draftVars.length; i += 1) {
         const v = draftVars[i]
         if (!v.key.trim()) errs[`var_${i}`] = '变量名不能为空'

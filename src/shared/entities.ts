@@ -749,13 +749,13 @@ export const interfacePatch = z.object({
 
 export const environmentCreate = z.object({
   name: z.string().trim().min(1).max(80),
-  baseUrl: z.string().url().max(500),
+  baseUrl: z.string().trim().min(1, '请填写请求基础地址 base_url').max(500),
   variables: environmentSchema.shape.variables.optional(),
 })
 
 export const environmentPatch = z.object({
   name: z.string().trim().min(1).max(80).optional(),
-  baseUrl: z.string().url().max(500).optional(),
+  baseUrl: z.string().trim().min(1, '请填写请求基础地址 base_url').max(500).optional(),
   variables: environmentSchema.shape.variables.optional(),
 })
 
