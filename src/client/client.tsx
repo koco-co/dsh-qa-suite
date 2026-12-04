@@ -2951,6 +2951,11 @@ window.__ModuleLoader__.load({
               ),
             ),
           ),
+          h(
+            'p',
+            { className: 'qa-platform-tagline' },
+            '一个入口串起需求、测试设计、自动化执行与缺陷闭环；7 个模块共用同一份测试资产。',
+          ),
         ),
         h(
           'div',
