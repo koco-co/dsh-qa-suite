@@ -1,6 +1,6 @@
 # 文档索引
 
-> 状态：现行基准｜更新日期：2026-12-05｜适用版本：v1.18.0
+> 状态：现行基准｜更新日期：2026-12-06｜适用版本：v1.18.0
 
 本目录存放 `dsh-qa-suite` 的现行产品基准、架构文档、决策记录与参考资料。项目开发与交付标准工作流见根目录 [AGENTS.md](../AGENTS.md)。
 
@@ -10,7 +10,7 @@
 |---|---|---|
 | [DETAIL.md](DETAIL.md) | 插件包详情页（DSH 注册表 `meta.detail` 引用） | 现行（v1.17.0） |
 | [product/scope-v1.md](product/scope-v1.md) | 产品范围、核心闭环与验收标准基线 | 基准参考 |
-| [product/roadmap.md](product/roadmap.md) | 版本演进基线与剩余推迟项 | 持续维护 |
+| [product/roadmap.md](product/roadmap.md) | 版本演进基线、剩余推迟项与遗留问题登记 | 持续维护 |
 | [architecture/overview.md](architecture/overview.md) | 插件架构、数据流、执行引擎与 AI 集成 | 基准参考 |
 | [architecture/narrow-screen.md](architecture/narrow-screen.md) | 桌面/移动两套验收窗口、内容宽度档位（含实测对照）、子菜单图标栏与移动档模块/子页面选择器、宽表格折叠标注清单与弹层宽度规则 | 现行（v1.18.0） |
 | [architecture/layout-guidelines.md](architecture/layout-guidelines.md) | 布局与交互三类规范（表格列宽与溢出、工具栏与页头、弹层底部操作区）及新建页面自检清单 | 现行（v1.18.0） |
