@@ -95,6 +95,22 @@ export function createCaseSpecsSection(kit: ClientKit) {
   const MAX_FILE_BYTES = 200 * 1024
   const ALLOWED_EXTENSIONS = ['.md', '.markdown', '.csv', '.txt', '.yaml', '.yml']
 
+  /** #105：常见用例文件格式的识别与可执行导出引导（不解析二进制内容，仅按扩展名提示）。 */
+  const FORMAT_GUIDANCE: Record<string, { label: string; hint: string }> = {
+    '.xmind': {
+      label: 'XMind 思维导图',
+      hint: 'XMind 文件为压缩包格式，当前版本不直接解析。请在 XMind 中使用「文件 → 导出 → Markdown（或 CSV）」，再上传导出的文件；也可点击「在测试模式中继续完善」，在会话中引用原文件路径，由 AI 结合导出的文本提炼规范。',
+    },
+    '.xlsx': {
+      label: 'Excel 工作簿',
+      hint: '请将用例表另存为 CSV（UTF-8）后上传，或复制「用例标题 / 步骤 / 预期 / 优先级」等列粘贴为 CSV 或 Markdown 表格。当前版本不直接解析 Excel 二进制，以免产生不完整的正式数据。',
+    },
+    '.xls': {
+      label: 'Excel 工作簿',
+      hint: '请另存为 CSV（UTF-8）或 Markdown 后上传。',
+    },
+  }
+
   function CaseSpecsPage(): JSX.Element {
     const specs = useLoad<{ items: CaseSpecItem[] }>(() => call('/qa/api/case-specs'), [])
     const [files, setFiles] = useState<DraftFile[]>([])
@@ -104,6 +120,7 @@ export function createCaseSpecsSection(kit: ClientKit) {
     const [saving, setSaving] = useState(false)
     const [history, setHistory] = useState<CaseSpecItem | null>(null)
     const [usingBuiltin, setUsingBuiltin] = useState(false)
+    const [formatHint, setFormatHint] = useState<{ label: string; hint: string } | null>(null)
     const [importOpen, setImportOpen] = useState(false)
     const [importText, setImportText] = useState('')
     const [importError, setImportError] = useState<string | null>(null)
@@ -132,9 +149,17 @@ export function createCaseSpecsSection(kit: ClientKit) {
         }
         const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
         if (!ALLOWED_EXTENSIONS.includes(ext)) {
-          setError(`不支持的样例格式：${file.name}（支持 Markdown / CSV / TXT / YAML）`)
+          const guidance = FORMAT_GUIDANCE[ext]
+          if (guidance) {
+            setFormatHint(guidance)
+            setError(null)
+          } else {
+            setFormatHint(null)
+            setError(`不支持的样例格式：${file.name}（支持 Markdown / CSV / TXT / YAML；XMind/Excel 请先导出为 Markdown 或 CSV）`)
+          }
           continue
         }
+        setFormatHint(null)
         if (file.size > MAX_FILE_BYTES) {
           setError(`样例文件过大：${file.name}（单个不超过 200 KB）`)
           continue
@@ -353,6 +378,20 @@ export function createCaseSpecsSection(kit: ClientKit) {
       { className: 'qa-stack' },
       h(ErrorBanner, { error: specs.error ?? error }),
       notice ? h('div', { className: 'qa-hint', role: 'status' }, notice) : null,
+      formatHint
+        ? h(
+            'div',
+            { className: 'qa-card', style: { borderLeft: '3px solid #d69e2e', padding: '10px 14px' } },
+            h('strong', { style: { fontSize: 13 } }, `${formatHint.label}：请先导出为 Markdown 或 CSV`),
+            h('p', { className: 'qa-hint', style: { margin: '6px 0 0', whiteSpace: 'normal' } }, formatHint.hint),
+            h(
+              'div',
+              { style: { marginTop: 8 } },
+              h(QaButton, { size: 'sm', onClick: () => setFormatHint(null) }, '知道了'),
+              h(QaButton, { size: 'sm', onClick: openAiSession }, '在测试模式中继续完善'),
+            ),
+          )
+        : null,
       h(
         'div',
         { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } },
@@ -393,7 +432,7 @@ export function createCaseSpecsSection(kit: ClientKit) {
               h(QaButton, { onClick: () => { setImportOpen(true); setImportError(null) } }, '导入 AI 回复'),
               h(QaButton, { onClick: () => setFiles([]) }, '清空'),
             ),
-            h('p', { className: 'qa-hint', style: { marginBottom: 0 } }, '支持 Markdown / CSV / TXT / YAML，单文件不超过 200 KB。AI 解析在测试模式会话中完成：会话返回 JSON 草案后，用「导入 AI 回复」粘贴回来即可编辑；确认后才生效。'),
+            h('p', { className: 'qa-hint', style: { marginBottom: 0 } }, '支持 Markdown / CSV / TXT / YAML，单文件不超过 200 KB。XMind 请先导出 Markdown/CSV，Excel 请另存为 CSV 后上传（当前版本不直接解析二进制，以免生成不完整的正式数据）。AI 解析在测试模式会话中完成：会话返回 JSON 草案后，用「导入 AI 回复」粘贴回来即可编辑；确认后才生效。'),
           )
         : !current && !pendingDraft
           ? h(Empty, {
