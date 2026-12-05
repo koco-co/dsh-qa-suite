@@ -3516,6 +3516,16 @@ export function apply(ctx: {
       return
     }
 
+    if (method === 'DELETE' && (idMatch('/qa/api/business-rules') || idMatch('/qa/api/rules'))) {
+      // #124：只删规则实体，不动生成记录、运行记录与产物文件。
+      const id = (idMatch('/qa/api/business-rules') ?? idMatch('/qa/api/rules')) as string
+      const existing = await businessRules.get(id)
+      if (!existing) throw new HttpError(404, `业务规则不存在：${id}`)
+      await businessRules.delete?.(id)
+      send(res, 200, { ok: true, id })
+      return
+    }
+
     if (method === 'PATCH' && idMatch('/qa/api/business-rules')) {
       const id = idMatch('/qa/api/business-rules') as string
       const existing = await businessRules.get(id)
@@ -4459,6 +4469,25 @@ export function apply(ctx: {
       const id = idMatch('/qa/api/interfaces') as string
       const existing = await interfaces.get(id)
       if (!existing) throw new HttpError(404, `接口不存在：${id}`)
+      // #124：先查引用再删，避免用例与节点流指向不存在的接口；不做级联删除。
+      const referencingCases = (await collect(cases)).filter((item) => item.interfaceId === id)
+      if (referencingCases.length > 0) {
+        const preview = referencingCases.slice(0, 3).map((item) => item.id).join('、')
+        throw new HttpError(
+          409,
+          `该接口还有 ${referencingCases.length} 条用例引用（${preview}${referencingCases.length > 3 ? ' 等' : ''}），请先删除或改绑这些用例，再删除接口。`,
+        )
+      }
+      const referencingScenarios = (await collect(scenarios)).filter((item) =>
+        (item.steps ?? []).some((step) => step.interfaceId === id),
+      )
+      if (referencingScenarios.length > 0) {
+        const preview = referencingScenarios.slice(0, 3).map((item) => item.id).join('、')
+        throw new HttpError(
+          409,
+          `该接口还被 ${referencingScenarios.length} 个节点流引用（${preview}${referencingScenarios.length > 3 ? ' 等' : ''}），请先调整节点流步骤，再删除接口。`,
+        )
+      }
       await interfaces.delete?.(id)
       // 清理引用该接口的依赖映射，避免图谱里留下悬空节点。
       const mappings = await collect(tableOf<Record<string, any>>('dependencymaps'))

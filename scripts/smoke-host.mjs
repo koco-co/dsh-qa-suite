@@ -1894,6 +1894,48 @@ const pinnedDownload = await fetch(`${base}/qa/api/artifacts/${binaryRun.body.ru
 expect(pinnedDownload.status === 200, '固化目录下的证据下载失败')
 console.log(`- v1.20: 产物根目录=${runsConfig.body.effective.source} 工作区外=422 记录固化=${runArtifacts.body.pinned ? 'ok' : 'missing'}`)
 
+// #124 删除业务规则与接口：只删实体、引用中的接口返回 409、跨工作区拒绝。
+const tempRule = await api('/qa/api/business-rules', {
+  method: 'POST',
+  body: JSON.stringify({ moduleId: 'MOD-001', title: '待删除的业务规则', content: '仅用于校验删除链路' }),
+})
+const tempRuleDel = await api(`/qa/api/business-rules/${encodeURIComponent(tempRule.body.item.id)}`, { method: 'DELETE' })
+expect(tempRuleDel.status === 200 && tempRuleDel.body.ok === true, '删除业务规则失败：' + JSON.stringify(tempRuleDel.body))
+const tempRuleDelAgain = await api(`/qa/api/business-rules/${encodeURIComponent(tempRule.body.item.id)}`, { method: 'DELETE' })
+expect(tempRuleDelAgain.status === 404, '重复删除业务规则应返回 404')
+const aliasRule = await api('/qa/api/business-rules', {
+  method: 'POST',
+  body: JSON.stringify({ title: '别名接口删除的规则', content: '验证 /qa/api/rules 别名' }),
+})
+const aliasRuleDel = await api(`/qa/api/rules/${encodeURIComponent(aliasRule.body.item.id)}`, { method: 'DELETE' })
+expect(aliasRuleDel.status === 200, 'DELETE /qa/api/rules/<id> 别名不可用：' + JSON.stringify(aliasRuleDel.body))
+const crossRuleDel = await api(`/qa/api/business-rules/${encodeURIComponent(aliasRule.body.item.id)}`, {
+  method: 'DELETE',
+  headers: { 'x-qa-workspace': 'WS-SMOKE-OTHER' },
+})
+expect(crossRuleDel.status === 404, '跨工作区删除业务规则应被拒绝')
+const delInterface = await api('/qa/api/interfaces', {
+  method: 'POST',
+  body: JSON.stringify({ name: '待删除接口', method: 'GET', path: '/api/to-delete' }),
+})
+const delInterfaceId = delInterface.body.item.id
+const referencingCase = await api('/qa/api/cases', {
+  method: 'POST',
+  body: JSON.stringify({ title: '引用待删除接口的用例', interfaceId: delInterfaceId, priority: 'P2' }),
+})
+const blockedInterfaceDel = await api(`/qa/api/interfaces/${encodeURIComponent(delInterfaceId)}`, { method: 'DELETE' })
+expect(
+  blockedInterfaceDel.status === 409 && String(blockedInterfaceDel.body.error || '').includes('条用例引用'),
+  '被用例引用的接口未返回 409：' + JSON.stringify(blockedInterfaceDel.body),
+)
+const caseDel = await api(`/qa/api/cases/${encodeURIComponent(referencingCase.body.item.id)}`, { method: 'DELETE' })
+expect(caseDel.status === 200, '删除引用用例失败')
+const interfaceDel = await api(`/qa/api/interfaces/${encodeURIComponent(delInterfaceId)}`, { method: 'DELETE' })
+expect(interfaceDel.status === 200 && interfaceDel.body.ok === true, '删除接口失败：' + JSON.stringify(interfaceDel.body))
+const interfaceDelAgain = await api(`/qa/api/interfaces/${encodeURIComponent(delInterfaceId)}`, { method: 'DELETE' })
+expect(interfaceDelAgain.status === 404, '重复删除接口应返回 404')
+console.log('- v1.22: 删规则=ok 别名=ok 接口被引用=409 删接口=ok 跨工作区=404')
+
 const presetPatch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 const preset = presetRoster.find((item) => item.id === 'test-mode')
 expect(preset, '测试模式 preset roster 缺失')

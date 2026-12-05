@@ -225,6 +225,23 @@ export function createModulesSection(kit: ClientKit) {
         setBusy(false)
       }
     }
+    /** #124：删除业务规则。只删规则本身，生成记录与运行产物都不动。 */
+    const removeRule = async (item: BusinessRuleItem): Promise<void> => {
+      const confirmed = await qaConfirm(
+        `删除业务规则「${item.title}」？删除后这条规则会从规则集与统计里消失；已生成的测试点、用例和运行记录都不受影响。`,
+        { title: '删除业务规则', confirmLabel: '删除', danger: true },
+      )
+      if (!confirmed) return
+      setError(null)
+      setMessage(null)
+      try {
+        await call(`/qa/api/business-rules/${encodeURIComponent(item.id)}`, { method: 'DELETE' })
+        setMessage(`已删除业务规则 ${item.id}`)
+        list.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    }
     const confirmItem = async (id: string): Promise<void> => {
       setError(null)
       try {
@@ -299,7 +316,12 @@ export function createModulesSection(kit: ClientKit) {
                       h('td', null, item.title, item.content ? h('div', { className: 'qa-hint' }, item.content.slice(0, 80)) : null),
                       h('td', null, h(Badge, { status: item.status })),
                       h('td', { className: 'qa-hint qa-nowrap' }, nowText(item.updatedAt)),
-                      h('td', { className: 'qa-table-actions' }, item.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => { void confirmItem(item.id) } }, '确认') : h('span', { className: 'qa-hint' }, '已确认')),
+                      h(
+                        'td',
+                        { className: 'qa-table-actions' },
+                        item.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => { void confirmItem(item.id) } }, '确认') : h('span', { className: 'qa-hint' }, '已确认'),
+                        h('button', { className: 'qa-btn qa-btn-danger', onClick: () => { void removeRule(item) } }, '删除'),
+                      ),
                     ),
                   ),
                 ),

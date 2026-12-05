@@ -143,6 +143,8 @@ export function createInterfacesSection(kit: ClientKit) {
     const [historyItems, setHistoryItems] = useState<ImportRecordItem[] | null>(null)
     const [historyError, setHistoryError] = useState<string | null>(null)
     const [historyLoading, setHistoryLoading] = useState(false)
+    /** #124：列表行删除被引用拦下时用红色错误条展示，避免和普通提示混在一起。 */
+    const [rowError, setRowError] = useState<string | null>(null)
     const openImportHistory = async (): Promise<void> => {
       setHistoryOpen(true)
       setHistoryError(null)
@@ -156,6 +158,24 @@ export function createInterfacesSection(kit: ClientKit) {
         setHistoryLoading(false)
       }
     }
+    /** #124：列表行直接删除接口，引用检查与错误提示由宿主返回。 */
+    const removeInterfaceRow = async (item: ApiItem): Promise<void> => {
+      const confirmed = await qaConfirm(
+        `删除接口「${item.name}」？删除后请求定义与错误码一并移除，已生成的用例与节点流不会被级联删除；若仍被引用，会提示你先处理。`,
+        { title: '删除接口', confirmLabel: '删除接口', danger: true },
+      )
+      if (!confirmed) return
+      setMessage(null)
+      setRowError(null)
+      try {
+        await call(`/qa/api/interfaces/${encodeURIComponent(item.id)}`, { method: 'DELETE' })
+        setMessage(`接口 ${item.id} 已删除`)
+        list.reload()
+      } catch (err) {
+        setRowError(err instanceof Error ? err.message : String(err))
+      }
+    }
+
     /** 手工登记接口抽屉；编辑接口复用同一抽屉组件。 */
     const [createOpen, setCreateOpen] = useState(false)
     const [editingItem, setEditingItem] = useState<ApiItem | null>(null)
@@ -513,6 +533,7 @@ export function createInterfacesSection(kit: ClientKit) {
             onClose: () => setImportSummary(null),
           })
         : null,
+      rowError ? h('div', { className: 'qa-error', role: 'alert' }, rowError) : null,
       message ? h('div', { className: 'qa-hint' }, message) : null,
       h(
         'div',
@@ -644,6 +665,7 @@ export function createInterfacesSection(kit: ClientKit) {
                           h(QaButton, { size: 'sm', onClick: () => setDetailId(item.id) }, '详情'),
                           h(QaButton, { size: 'sm', onClick: () => setGenerateId(item.id) }, '生成用例'),
                           h(QaButton, { size: 'sm', disabled: runningId === item.id, onClick: () => { void runAll(item) } }, runningId === item.id ? '运行中…' : '运行全部用例'),
+                          h(QaButton, { size: 'sm', onClick: () => { void removeInterfaceRow(item) } }, '删除'),
                         ),
                       ),
                     )
@@ -1723,7 +1745,7 @@ export function createInterfacesSection(kit: ClientKit) {
     const removeInterface = async (): Promise<void> => {
       if (!item) return
       setMoreOpen(false)
-      const confirmed = await qaConfirm(`删除接口「${item.name}」？删除后其请求定义与错误码一并移除，已生成的用例与节点流不会被删除，但会失去与接口定义的关联。`, {
+      const confirmed = await qaConfirm(`删除接口「${item.name}」？删除后其请求定义与错误码一并移除，已生成的用例与节点流不会被级联删除；若仍有用例或节点流引用它，会提示你先处理。`, {
         title: '删除接口',
         confirmLabel: '删除接口',
         danger: true,
