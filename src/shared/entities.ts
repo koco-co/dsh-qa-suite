@@ -11,9 +11,9 @@ import { z } from 'zod'
 
 export const CREATED_BY = z.enum(['human', 'ai'])
 export const DOC_SOURCE = z.enum(['paste', 'file', 'openapi'])
-export const DOC_FORMAT = z.enum(['md', 'txt', 'json', 'yaml', 'docx'])
+export const DOC_FORMAT = z.enum(['md', 'txt', 'json', 'yaml', 'docx', 'pdf', 'image', 'link'])
 export const DOC_STATUS = z.enum(['draft', 'confirmed'])
-export const DOC_SOURCE_TYPE = z.enum(['file', 'paste', 'link'])
+export const DOC_SOURCE_TYPE = z.enum(['file', 'paste', 'pdf', 'image', 'link'])
 export const NORMALIZE_STATUS = z.enum(['draft', 'confirmed'])
 /** 需求文档规范化章节（内容 + 原文片段引用，禁止只存 AI 摘要）。 */
 export const DOC_NORMALIZED_KEYS = [

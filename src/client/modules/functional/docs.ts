@@ -78,8 +78,16 @@ export function createDocsSection(kit: ClientKit) {
     const [importMessage, setImportMessage] = useState<string | null>(null)
     const [pendingFile, setPendingFile] = useState<File | null>(null)
     const [pendingError, setPendingError] = useState<string | null>(null)
-    const [pending, setPending] = useState<{ name: string; format: string; size: number; chars: number; openapi: boolean; docx: boolean } | null>(null)
+    const [pending, setPending] = useState<{ name: string; format: string; size: number; chars: number; openapi: boolean; docx: boolean; pdf: boolean } | null>(null)
     const fileRef = React.useRef<HTMLInputElement | null>(null)
+    const imageRef = React.useRef<HTMLInputElement | null>(null)
+    const [imageBusy, setImageBusy] = useState(false)
+    const [linkOpen, setLinkOpen] = useState(false)
+    const [linkTitle, setLinkTitle] = useState('')
+    const [linkUrl, setLinkUrl] = useState('')
+    const [linkNote, setLinkNote] = useState('')
+    const [linkBusy, setLinkBusy] = useState(false)
+    const [sourceHint, setSourceHint] = useState<string | null>(null)
 
     const [normDoc, setNormDoc] = useState<DocItem | null>(null)
     const [normSections, setNormSections] = useState<Record<string, DocSection>>(emptyDocSections())
@@ -142,18 +150,29 @@ export function createDocsSection(kit: ClientKit) {
 
     const openNormalizeSession = async (doc: DocItem): Promise<void> => {
       try {
+        const sourceNote =
+          doc.sourceType === 'image'
+            ? '本需求来源为图片：请读取下方图片文件路径（可用文件读取能力查看图片内容），引用时在 refs 中标注图片文件名；无法识别或看不清的内容写入 openQuestions 并提示用户补充文字，不要编造。'
+            : doc.sourceType === 'link'
+              ? '本需求来源为外部链接：若当前会话无法访问该链接内容，请让用户粘贴正文或提供可访问文本，不要抓取需要登录的页面，也不要编造。'
+              : doc.sourceType === 'pdf'
+                ? '本需求来自 PDF 文本层提取：引用原文时在 refs 中标注来源 PDF 文件名。'
+                : ''
         await startTestModeAiTask({
           title: `需求文档规范化：${doc.title}`,
           skill: 'qa-requirement-design',
           instruction:
-            '请读取下方需求原文，按 10 个固定章节输出规范化草稿 JSON（background/goal/roles/scope/mainFlow/rules/exceptions/acceptance/openQuestions/sources），每个章节包含 text 与 refs（原文片段引用，必须逐字摘录）；只输出一个 JSON 代码块，不要直接写入正式资产，用户会在文档页「导入 AI 回复」后人工确认。',
+            '请读取下方需求原文，按 10 个固定章节输出规范化草稿 JSON（background/goal/roles/scope/mainFlow/rules/exceptions/acceptance/openQuestions/sources），每个章节包含 text 与 refs（原文片段引用，必须逐字摘录）；只输出一个 JSON 代码块，不要直接写入正式资产，用户会在文档页「导入 AI 回复」后人工确认。' +
+            (sourceNote ? '\n' + sourceNote : ''),
           context: [
             `文档编号：${doc.id}`,
             `标题：${doc.title}`,
             `接入方式：${doc.sourceType ?? 'file'}｜来源文件：${(doc.sourceFiles ?? []).join('、') || '—'}`,
+            doc.sourceType === 'image' ? `图片文件（可在会话中读取）：${(doc.sourceFiles ?? []).join('、') || '—'}` : '',
+            doc.sourceType === 'link' ? `外部链接：${(doc.sourceFiles ?? []).join('、') || '—'}（如无法访问请要求用户粘贴正文）` : '',
             '字段契约：background 背景与问题 / goal 目标与范围 / roles 角色与场景 / scope 功能清单 / mainFlow 主流程 / rules 业务规则 / exceptions 异常与边界 / acceptance 验收标准 / openQuestions 开放问题 / sources 来源引用',
             `需求原文（截断至 6000 字符）：\n${(doc.content ?? '').slice(0, 6000)}`,
-          ].join('\n'),
+          ].filter(Boolean).join('\n'),
         })
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
@@ -250,12 +269,90 @@ export function createDocsSection(kit: ClientKit) {
       }
     }
 
+    const pickImage = async (file: File): Promise<void> => {
+      setImportMessage(null)
+      setSourceHint(null)
+      setError(null)
+      const ext = file.name.includes('.') ? file.name.slice(file.name.lastIndexOf('.')).toLowerCase() : ''
+      if (!['.png', '.jpg', '.jpeg'].includes(ext)) {
+        setError(`图片仅支持 PNG / JPG（当前：${ext || '未知格式'}）`)
+        return
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        setError(`图片过大（${(file.size / 1024 / 1024).toFixed(1)} MB），单张上限 5 MB`)
+        return
+      }
+      setImageBusy(true)
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result ?? ''))
+          reader.onerror = () => reject(new Error('读取图片失败'))
+          reader.readAsDataURL(file)
+        })
+        const base64 = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : dataUrl
+        const uploaded = (await call('/qa/api/uploads', {
+          method: 'POST',
+          body: JSON.stringify({ fileName: file.name, content: base64, encoding: 'base64' }),
+        })) as { filePath: string; size: number }
+        const bareName = file.name.replace(/\.[^.]+$/, '').trim() || '图片需求'
+        const data = (await call('/qa/api/docs', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: `${bareName}（图片需求）`.slice(0, 200),
+            content: `图片来源需求：${file.name}（已作为需求附件登记，共 ${(uploaded.size / 1024).toFixed(1)} KB）。请在规范化会话中结合图片内容整理；引用时标注图片文件名，看不清的内容请提示补充文字，不要编造。`,
+            format: 'image',
+            sourceType: 'image',
+            sourceFiles: [uploaded.filePath],
+          }),
+        })) as { item: DocItem }
+        setImportMessage(`已登记图片来源 ${data.item.id}（图片：${file.name}）；可在行内点「规范化」并在测试模式会话中结合图片整理。`)
+        setSourceHint('图片来源已保存为需求附件；AI 解析结果会在规范化章节中标注「来自图片」，无法识别的部分会进入开放问题。')
+        docs.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setImageBusy(false)
+        if (imageRef.current) imageRef.current.value = ''
+      }
+    }
+
+    const submitLink = async (): Promise<void> => {
+      setLinkBusy(true)
+      setError(null)
+      try {
+        const url = linkUrl.trim()
+        if (!linkTitle.trim()) throw new Error('请填写链接标题')
+        if (!/^https?:\/\//i.test(url)) throw new Error('链接需以 http:// 或 https:// 开头')
+        const data = (await call('/qa/api/docs', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: linkTitle.trim(),
+            content: `外部链接需求：${url}\n访问说明：${linkNote.trim() || '（未填写）'}`,
+            format: 'link',
+            sourceType: 'link',
+            sourceFiles: [url],
+          }),
+        })) as { item: DocItem }
+        setImportMessage(`已登记外部链接 ${data.item.id}（${url}）；本工具不抓取需要登录的页面，请在规范化会话中粘贴正文或提供可访问文本。`)
+        setLinkOpen(false)
+        setLinkTitle('')
+        setLinkUrl('')
+        setLinkNote('')
+        docs.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setLinkBusy(false)
+      }
+    }
+
     const pickFile = async (file: File): Promise<void> => {
       setImportMessage(null)
       setPendingError(null)
       const ext = file.name.includes('.') ? file.name.slice(file.name.lastIndexOf('.')).toLowerCase() : ''
-      if (!['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.docx'].includes(ext)) {
-        setError(`不支持的文件格式${ext ? '：' + ext : ''}，仅支持 .md / .markdown / .txt / .json / .yaml / .yml / .docx`)
+      if (!['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.docx', '.pdf'].includes(ext)) {
+        setError(`不支持的文件格式${ext ? '：' + ext : ''}，仅支持 .md / .markdown / .txt / .json / .yaml / .yml / .docx / .pdf；图片请用「上传图片」，外部链接请用「登记链接」`)
         return
       }
       if (file.size > 6 * 1024 * 1024) {
@@ -264,7 +361,7 @@ export function createDocsSection(kit: ClientKit) {
       }
       let chars = 0
       let openapi = false
-      if (ext !== '.docx') {
+      if (ext !== '.docx' && ext !== '.pdf') {
         try {
           const text = await file.text()
           chars = text.length
@@ -282,6 +379,7 @@ export function createDocsSection(kit: ClientKit) {
         chars,
         openapi: openapi && (ext === '.json' || ext === '.yaml' || ext === '.yml'),
         docx: ext === '.docx',
+        pdf: ext === '.pdf',
       })
     }
 
@@ -388,18 +486,39 @@ export function createDocsSection(kit: ClientKit) {
             h('input', {
               ref: fileRef,
               type: 'file',
-              accept: '.md,.markdown,.txt,.json,.yaml,.yml,.docx',
+              accept: '.md,.markdown,.txt,.json,.yaml,.yml,.docx,.pdf',
               style: { display: 'none' },
               onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
                 const file = event.target.files?.[0]
                 if (file) void pickFile(file)
               },
             }),
+            h(
+              'button',
+              { className: 'qa-btn', disabled: imageBusy, onClick: () => imageRef.current?.click() },
+              imageBusy ? '上传中…' : '上传图片',
+            ),
+            h('input', {
+              ref: imageRef,
+              type: 'file',
+              accept: '.png,.jpg,.jpeg',
+              style: { display: 'none' },
+              onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                const file = event.target.files?.[0]
+                if (file) void pickImage(file)
+              },
+            }),
+            h('button', { className: 'qa-btn', onClick: () => { setLinkOpen(true); setError(null) } }, '登记链接'),
             h('button', { className: `qa-btn${openForm ? '' : ' qa-btn-primary'}`, onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建文档'),
           ),
         ),
         importMessage ? h('div', { className: 'qa-hint' }, importMessage) : null,
-        h('div', { className: 'qa-hint' }, '需求文档保留原文与规范化章节（可追溯原文片段）；「功能需求」是拆解后的模块资产，两者不重复。未确认的规范化结果不会生成正式业务规则或测试点。'),
+        sourceHint ? h('div', { className: 'qa-hint' }, sourceHint) : null,
+        h(
+          'div',
+          { className: 'qa-hint' },
+          '需求文档保留原文与规范化章节（可追溯原文片段）；「功能需求」是拆解后的模块资产，两者不重复。未确认的规范化结果不会生成正式业务规则或测试点。支持 Markdown/TXT/JSON/YAML/DOCX 与 PDF 文本层；图片与外部链接以来源附件方式登记。',
+        ),
         items.length > 0
           ? h(
               'table',
@@ -417,6 +536,13 @@ export function createDocsSection(kit: ClientKit) {
                       'td',
                       null,
                       doc.title,
+                      doc.sourceType === 'pdf'
+                        ? h('span', { className: 'qa-pill qa-pill-gray', style: { marginLeft: 6 } }, 'PDF')
+                        : doc.sourceType === 'image'
+                          ? h('span', { className: 'qa-pill qa-pill-gray', style: { marginLeft: 6 } }, '图片')
+                          : doc.sourceType === 'link'
+                            ? h('span', { className: 'qa-pill qa-pill-gray', style: { marginLeft: 6 } }, '链接')
+                            : null,
                       doc.isIteration ? h('span', { className: 'qa-pill qa-pill-amber', style: { marginLeft: 6 } }, '迭代') : null,
                       h('div', { className: 'qa-hint' }, doc.content ? `${doc.content.length} 字符` : '空内容'),
                     ),
@@ -457,6 +583,25 @@ export function createDocsSection(kit: ClientKit) {
             )
           : null,
       ),
+      linkOpen
+        ? h(
+            QaModal,
+            {
+              title: '登记外部链接需求',
+              description: '登记飞书文档、Confluence 等链接来源与访问说明；本工具不抓取需要登录的页面，正文请在规范化会话中粘贴或由 AI 读取可访问内容。',
+              onClose: () => { if (!linkBusy) setLinkOpen(false) },
+              footer: h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h('button', { type: 'button', className: 'qa-btn', disabled: linkBusy, onClick: () => setLinkOpen(false) }, '取消'),
+                h('button', { type: 'button', className: 'qa-btn qa-btn-primary', disabled: linkBusy, onClick: () => { void submitLink() } }, linkBusy ? '保存中…' : '登记链接'),
+              ),
+            },
+            h(Field, { label: '链接标题' }, h('input', { value: linkTitle, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setLinkTitle(event.target.value), placeholder: '例如：登录失败锁定策略 PRD（飞书）', required: true })),
+            h(Field, { label: '链接 URL' }, h('input', { value: linkUrl, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setLinkUrl(event.target.value), placeholder: 'https://…' })),
+            h(Field, { label: '访问说明' }, h('textarea', { rows: 4, value: linkNote, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setLinkNote(event.target.value), placeholder: '例如：需公司账号登录；关键章节：3.2 锁定阈值、4.1 解锁流程' })),
+          )
+        : null,
       pending && pendingFile
         ? h(
             QaModal,
@@ -478,9 +623,14 @@ export function createDocsSection(kit: ClientKit) {
             },
             h('div', { className: 'qa-defect-fields' },
               h('dt', null, '文件名'), h('dd', null, pending.name),
-              h('dt', null, '识别类型'), h('dd', null, pending.docx ? 'Word 文档（docx）' : pending.openapi ? `接口定义（${pending.format.toUpperCase()}，将按普通文档保存）` : pending.format.toUpperCase()),
+              h('dt', null, '识别类型'), h('dd', null, pending.pdf ? 'PDF（提取文本层）' : pending.docx ? 'Word 文档（docx）' : pending.openapi ? `接口定义（${pending.format.toUpperCase()}，将按普通文档保存）` : pending.format.toUpperCase()),
               h('dt', null, '文件大小'), h('dd', null, `${(pending.size / 1024).toFixed(1)} KB`),
-              h('dt', null, '预估字符'), h('dd', null, pending.docx ? '—（docx 由宿主解析）' : `${pending.chars} 字符`),
+              h('dt', null, '预估字符'), h('dd', null, pending.docx ? '—（docx 由宿主解析）' : pending.pdf ? '—（宿主提取 PDF 文本层）' : `${pending.chars} 字符`),
+            ),
+            h(
+              'p',
+              { className: 'qa-hint' },
+              '支持格式：Markdown / TXT / JSON / YAML / DOCX / PDF（提取文本层）。扫描件、加密 PDF 或字体未嵌入的 PDF 无法提取文字，会给出明确原因；图片请用「上传图片」登记，外部链接请用「登记链接」。',
             ),
             pending.openapi ? h('p', { className: 'qa-hint' }, '检测到接口定义内容：文档会整篇保存为需求文档；若需要导入接口清单，请改用「接口自动化 → 接口管理 → 导入接口」。') : null,
             pendingError ? h('p', { className: 'qa-field-err' }, pendingError) : null,

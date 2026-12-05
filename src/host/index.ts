@@ -174,6 +174,7 @@ import {
   pluginRoot,
 } from './web.js'
 import { extractDocxText, isDocxFileName } from './docx.js'
+import { extractPdfText, isPdfFileName, PdfError } from './pdf.js'
 import { checkSqliteFile } from './sqlite.js'
 import { describeDbTable, listDbTables, runDbQuery, testDbConnection, type DbConnectConfig } from './db.js'
 
@@ -3174,8 +3175,8 @@ export function apply(ctx: {
       const body = (await readJson(req)) as { fileName?: unknown; base64?: unknown }
       const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : ''
       const ext = fileName.includes('.') ? fileName.slice(fileName.lastIndexOf('.')).toLowerCase() : ''
-      if (!['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.docx'].includes(ext)) {
-        throw new HttpError(422, `不支持的文件格式${ext ? '：' + ext : ''}，仅支持 .md / .markdown / .txt / .json / .yaml / .yml / .docx`)
+      if (!['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.docx', '.pdf'].includes(ext)) {
+        throw new HttpError(422, `不支持的文件格式${ext ? '：' + ext : ''}，仅支持 .md / .markdown / .txt / .json / .yaml / .yml / .docx / .pdf；图片请用「上传图片」，外部链接请用「登记链接」`)
       }
       if (typeof body.base64 !== 'string' || body.base64.trim().length === 0) {
         throw new HttpError(422, '缺少文件内容（base64）')
@@ -3189,9 +3190,19 @@ export function apply(ctx: {
       }
       if (buffer.length === 0) throw new HttpError(422, '上传文件为空')
       const lower = fileName.toLowerCase()
-      let format: 'md' | 'txt' | 'json' | 'yaml' | 'docx' = 'txt'
+      let format: 'md' | 'txt' | 'json' | 'yaml' | 'docx' | 'pdf' = 'txt'
       let content = ''
-      if (lower.endsWith('.docx') || isDocxFileName(fileName)) {
+      let sourceType: 'file' | 'pdf' = 'file'
+      if (lower.endsWith('.pdf') || isPdfFileName(fileName)) {
+        format = 'pdf'
+        sourceType = 'pdf'
+        try {
+          content = extractPdfText(buffer)
+        } catch (error) {
+          if (error instanceof PdfError) throw new HttpError(422, error.message)
+          throw new HttpError(422, 'PDF 解析失败，请确认文件可正常打开后重试')
+        }
+      } else if (lower.endsWith('.docx') || isDocxFileName(fileName)) {
         format = 'docx'
         try {
           content = extractDocxText(buffer)
@@ -3200,7 +3211,7 @@ export function apply(ctx: {
         }
       } else {
         content = buffer.toString('utf8')
-        if (content.includes('\u0000')) throw new HttpError(422, '文件看起来是二进制格式，仅支持 .md/.txt/.json/.yaml/.docx')
+        if (content.includes('\u0000')) throw new HttpError(422, '文件看起来是二进制格式，仅支持 .md/.txt/.json/.yaml/.docx/.pdf；图片请用「上传图片」')
         if (lower.endsWith('.md') || lower.endsWith('.markdown')) format = 'md'
         else if (lower.endsWith('.json')) format = 'json'
         else if (lower.endsWith('.yaml') || lower.endsWith('.yml')) format = 'yaml'
@@ -3221,7 +3232,7 @@ export function apply(ctx: {
         format,
         source: 'file',
         status: 'draft',
-        sourceType: 'file',
+        sourceType,
         sourceFiles: [fileName],
         normalized: {},
         normalizeStatus: 'draft',

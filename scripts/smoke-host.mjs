@@ -2600,6 +2600,58 @@ expect(deletableDeleted.status === 200 && deletableDeleted.body.id === deletable
 const deletableGone = await api(`/qa/api/interfaces/${deletable.body.item.id}`)
 expect(deletableGone.status === 404, `接口删除后仍可读取：${deletableGone.status}`)
 
+// v1.19 #103：需求接入格式扩展（PDF 文本层 / 图片附件 / 外部链接）
+const pdfStream = 'BT /F1 12 Tf 72 720 Td (Login failure lock policy: 5 attempts then lock) Tj ET'
+const pdfBase64 = Buffer.from(
+  `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
+4 0 obj << /Length ${pdfStream.length} >>
+stream
+${pdfStream}
+endstream
+endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+trailer << /Root 1 0 R >>
+%%EOF`,
+  'latin1',
+).toString('base64')
+const pdfImported = await api('/qa/api/docs/import', { method: 'POST', body: JSON.stringify({ fileName: 'smoke-103.pdf', base64: pdfBase64 }) })
+expect(pdfImported.status === 201, `PDF 导入失败：${JSON.stringify(pdfImported.body)}`)
+expect(pdfImported.body.item.format === 'pdf' && pdfImported.body.item.sourceType === 'pdf', `PDF 元信息错误：${JSON.stringify(pdfImported.body.item)}`)
+expect(String(pdfImported.body.item.content).includes('Login failure lock policy'), `PDF 文本层提取失败：${JSON.stringify(pdfImported.body.item.content)}`)
+
+const badPdf = await api('/qa/api/docs/import', { method: 'POST', body: JSON.stringify({ fileName: 'smoke-103-bad.pdf', base64: Buffer.from('%PDF-1.4\nno text page here').toString('base64') }) })
+expect(badPdf.status === 422 && String(badPdf.body.error).includes('文本层'), `无文本层 PDF 应 422：${JSON.stringify(badPdf.body)}`)
+
+const encryptedPdf = await api('/qa/api/docs/import', { method: 'POST', body: JSON.stringify({ fileName: 'smoke-103-locked.pdf', base64: Buffer.from('%PDF-1.4\n/Encrypt 5 0 R\nstream\nBT (x) Tj ET\nendstream').toString('base64') }) })
+expect(encryptedPdf.status === 422 && String(encryptedPdf.body.error).includes('加密'), `加密 PDF 应 422：${JSON.stringify(encryptedPdf.body)}`)
+
+const pngBase64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+const uploadedImage = await api('/qa/api/uploads', { method: 'POST', body: JSON.stringify({ fileName: 'smoke-103.png', content: pngBase64, encoding: 'base64' }) })
+expect((uploadedImage.status === 200 || uploadedImage.status === 201) && typeof uploadedImage.body.filePath === 'string', `图片上传失败：${JSON.stringify(uploadedImage.body)}`)
+const imageDoc = await api('/qa/api/docs', {
+  method: 'POST',
+  body: JSON.stringify({
+    title: '图片来源需求冒烟',
+    content: '图片来源需求：smoke-103.png',
+    format: 'image',
+    sourceType: 'image',
+    sourceFiles: [uploadedImage.body.filePath],
+  }),
+})
+expect(imageDoc.status === 201 && imageDoc.body.item.sourceType === 'image' && imageDoc.body.item.sourceFiles[0] === uploadedImage.body.filePath, `图片需求登记失败：${JSON.stringify(imageDoc.body)}`)
+
+const linkDoc = await api('/qa/api/docs', {
+  method: 'POST',
+  body: JSON.stringify({ title: '外部链接需求冒烟', content: '访问说明：需公司账号登录', format: 'link', sourceType: 'link', sourceFiles: ['https://example.com/smoke-103'] }),
+})
+expect(linkDoc.status === 201 && linkDoc.body.item.sourceType === 'link' && linkDoc.body.item.sourceFiles[0] === 'https://example.com/smoke-103', `外部链接登记失败：${JSON.stringify(linkDoc.body)}`)
+
+console.log(`- #103: pdf=${pdfImported.body.item.id}（${String(pdfImported.body.item.content).length}字符） 图片=${imageDoc.body.item.id} 链接=${linkDoc.body.item.id}`)
+
 mediaServer.close()
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })
