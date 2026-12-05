@@ -415,11 +415,31 @@ expect(llmCalls[llmCalls.length - 1].system.includes('用例规范'), '用例规
 const specParseBad = await api('/qa/api/case-specs/parse', { method: 'POST', body: JSON.stringify({ files: [] }) })
 expect(specParseBad.status === 422, `空文件解析应 422，实际 ${specParseBad.status}`)
 
+// #102 生成用例应用团队用例规范：工具自动锁定已确认版本并写入用例
+const specCases = await registeredTools.get('qa_create_test_cases').execute(
+  { caseSpecId: 'CSPEC-001', cases: [{ title: '验证规范来源盖章', priority: 'P2', steps: ['打开登录页', '输入错误密码并提交'] }] },
+  undefined,
+)
+expect(
+  specCases.items.length === 1 && specCases.items[0].caseSpecId === 'CSPEC-001' && specCases.items[0].caseSpecVersion === 1,
+  `工具生成的用例未应用团队规范：${JSON.stringify(specCases.items[0])}`,
+)
+let draftSpecRejected = false
+try {
+  await registeredTools.get('qa_create_test_cases').execute({ caseSpecId: 'CSPEC-002', cases: [{ title: '验证未确认规范', steps: ['步骤'] }] }, undefined)
+} catch {
+  draftSpecRejected = true
+}
+expect(draftSpecRejected, '未确认规范不应可用于生成用例')
+const specCasesDefault = await registeredTools.get('qa_create_test_cases').execute({ cases: [{ title: '验证默认规范兜底', steps: ['步骤'] }] }, undefined)
+expect(specCasesDefault.items[0].caseSpecId === 'CSPEC-001' && specCasesDefault.items[0].caseSpecVersion === 1, '未显式指定时未使用已确认的最新规范')
+console.log(`- #102: 规范生成用例=${specCases.items[0].id} 版本=${specCases.items[0].caseSpecVersion}`)
+
 console.log(`- #100: 用例规范=${spec.body.item.id} 版本=${specV2.body.item.version} 工作区隔离=ok`)
 
 const overview = await api('/qa/api/overview')
 expect(overview.status === 200, 'overview 失败')
-expect(overview.body.counts.docs === 1 && overview.body.counts.testpoints === 1 && overview.body.counts.cases === 1, `overview 计数错误：${JSON.stringify(overview.body.counts)}`)
+expect(overview.body.counts.docs === 1 && overview.body.counts.testpoints === 1 && overview.body.counts.cases === 3, `overview 计数错误：${JSON.stringify(overview.body.counts)}`)
 expect(overview.body.recentDocs.length === 1 && overview.body.recentDocs[0].title === '演示 PRD', 'recentDocs 错误')
 
 const docSearchHit = await api('/qa/api/docs?q=' + encodeURIComponent('登录需求'))

@@ -134,7 +134,41 @@ export function createPromptBuilders(call: (path: string, init?: RequestInit) =>
   }
 
   /** 构造接口生成用例的上下文：只带关键事实，过滤空 JSON 字段。 */
+  const CASE_SPEC_FIELD_LABELS: Record<string, string> = {
+    title: '标题',
+    precondition: '前置条件',
+    steps: '操作步骤',
+    expected: '预期结果',
+    priority: '优先级',
+    tags: '标签',
+    module: '模块归属',
+    dataSetup: '数据构造',
+    cleanup: '清理步骤',
+    forbidden: '禁止模式',
+  }
+
+  /** #102：读取当前工作区已确认的最新团队用例规范，生成「团队优先、内置兜底」的字段级要求。 */
+  async function loadTeamCaseSpec(): Promise<{ id: string; version: number; title: string; lines: string[] } | null> {
+    try {
+      const data = await call('/qa/api/case-specs?status=confirmed')
+      const first = Array.isArray(data?.items) ? (data.items as Array<Record<string, any>>)[0] : null
+      if (!first) return null
+      const fields = (first.fields ?? {}) as Record<string, { required?: boolean; rule?: string; sample?: string }>
+      const lines: string[] = []
+      for (const key of Object.keys(CASE_SPEC_FIELD_LABELS)) {
+        const field = fields[key]
+        if (!field || (!field.rule && !field.sample)) continue
+        const parts = [field.rule, field.sample ? `示例：${field.sample}` : ''].filter(Boolean)
+        lines.push(`${CASE_SPEC_FIELD_LABELS[key]}：${parts.join('；')}${field.required ? '（必填）' : ''}`)
+      }
+      return { id: String(first.id), version: Number(first.version) || 0, title: String(first.title ?? ''), lines }
+    } catch {
+      return null
+    }
+  }
+
   async function buildInterfaceAiTask(interfaceId: string, name?: string): Promise<AiSessionTask> {
+    const spec = await loadTeamCaseSpec()
     const detail = await call(`/qa/api/interfaces/${encodeURIComponent(interfaceId)}`)
     const item = (detail?.item ?? {}) as Record<string, any>
     const cases = await call('/qa/api/cases')
@@ -161,13 +195,17 @@ export function createPromptBuilders(call: (path: string, init?: RequestInit) =>
         '1. **场景覆盖**：系统覆盖正常、边界、异常及安全场景，避免与已有关联用例重复。',
         `2. **草稿写入**：以草稿状态写入用例并关联至 ${idText}，不修改既有接口定义，亦不直接确认草稿。`,
         '3. **结果汇总**：完成后汇总本次新增的用例编号及核心覆盖点。',
+        spec
+          ? `4. **团队用例规范**：本次生成应用已确认规范 ${spec.id}（v${spec.version}${spec.title ? `，${spec.title}` : ''}）。字段级优先级：团队规范已覆盖的字段必须按团队要求书写，未覆盖字段回退内置规范，不做整体替换；调用 qa_create_test_cases 时传入 caseSpecId: "${spec.id}"。`
+          : '4. **团队用例规范**：当前工作区未配置已确认的团队规范，按内置规范生成。',
       ].join('\n'),
-      context: contextLines.join('\n'),
+      context: [...contextLines, spec ? `- 团队用例规范摘要（字段级）：${spec.lines.join('；')}` : '- 团队用例规范：未配置（使用内置规范）'].join('\n'),
     }
   }
 
   /** 构造节点流生成用例的上下文：只保留步骤摘要。 */
   async function buildScenarioAiTask(scenarioId: string, name?: string): Promise<AiSessionTask> {
+    const spec = await loadTeamCaseSpec()
     const detail = await call(`/qa/api/scenarios/${encodeURIComponent(scenarioId)}`)
     const item = (detail?.item ?? {}) as Record<string, any>
     const steps = Array.isArray(item.steps) ? (item.steps as Array<Record<string, any>>) : []
@@ -187,8 +225,11 @@ export function createPromptBuilders(call: (path: string, init?: RequestInit) =>
         '1. **场景覆盖**：完整覆盖主流程、失败中断及关键边界条件。',
         `2. **草稿写入**：以草稿状态写入用例并关联至 ${idText}，不修改既有节点流定义，亦不直接确认草稿。`,
         '3. **结果汇总**：完成后汇总本次新增的用例编号及验证重点。',
+        spec
+          ? `4. **团队用例规范**：本次生成应用已确认规范 ${spec.id}（v${spec.version}${spec.title ? `，${spec.title}` : ''}）。字段级优先级：团队规范已覆盖的字段必须按团队要求书写，未覆盖字段回退内置规范，不做整体替换；调用 qa_create_test_cases 时传入 caseSpecId: "${spec.id}"。`
+          : '4. **团队用例规范**：当前工作区未配置已确认的团队规范，按内置规范生成。',
       ].join('\n'),
-      context: stepLines.length > 0 ? stepLines.join('\n') : '- 当前尚未编排步骤',
+      context: [...stepLines, spec ? `- 团队用例规范摘要（字段级）：${spec.lines.join('；')}` : '- 团队用例规范：未配置（使用内置规范）'].join('\n'),
     }
   }
 

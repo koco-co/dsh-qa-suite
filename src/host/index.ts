@@ -1252,15 +1252,62 @@ export function apply(ctx: {
     return { ...data, model: `${selection.provider}/${selection.model}`, at: nowIso() }
   }
 
+  /** #102：解析本次生成要应用的团队用例规范（显式优先，其次当前工作区已确认的最新版本）。 */
+  const resolveTeamCaseSpec = async (
+    workspaceId: string,
+    requestedId?: string,
+  ): Promise<{ spec: CaseSpec; from: 'requested' | 'latest' } | null> => {
+    if (!domain) return null
+    const scoped = createScopedDomain(domain, workspaceId)
+    const specTable = scoped.table<CaseSpec>('casespecs')
+    if (requestedId) {
+      const found = await specTable.get(requestedId)
+      if (!found || found.projectId !== workspaceId) throw new HttpError(422, `用例规范 ${requestedId} 不存在`)
+      if (found.status !== 'confirmed') throw new HttpError(422, `用例规范 ${requestedId} 尚未确认，不能用于生成`)
+      return { spec: found, from: 'requested' }
+    }
+    const all = await collect(specTable)
+    const latest = all.filter((item) => item.status === 'confirmed').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+    return latest ? { spec: latest, from: 'latest' } : null
+  }
+
+  const CASE_SPEC_FIELD_LABELS_LOCAL: Record<string, string> = {
+    title: '标题',
+    precondition: '前置条件',
+    steps: '操作步骤',
+    expected: '预期结果',
+    priority: '优先级',
+    tags: '标签',
+    module: '模块归属',
+    dataSetup: '数据构造',
+    cleanup: '清理步骤',
+    forbidden: '禁止模式',
+  }
+
+  const caseSpecPromptLines = (spec: CaseSpec): string[] => {
+    const lines = [
+      `团队用例规范：${spec.id}（v${spec.version}）${spec.title}`,
+      '字段级优先级：团队规范已覆盖的字段必须按团队要求书写；团队规范未覆盖的字段回退内置规范，不做整体替换。',
+    ]
+    for (const key of CASE_SPEC_FIELD_KEYS) {
+      const field = spec.fields[key]
+      if (!field || (!field.rule && !field.sample)) continue
+      const parts = [field.rule, field.sample ? `示例：${field.sample}` : ''].filter(Boolean)
+      lines.push(`- ${CASE_SPEC_FIELD_LABELS_LOCAL[key]}：${parts.join('；')}${field.required ? '（必填）' : ''}`)
+    }
+    return lines
+  }
+
   /** 根据接口定义用当前默认模型生成测试用例草稿（只写 draft，人工确认后生效，ADR-0023）。 */
   const generateCasesForInterface = async (
     iface: Interface,
-    input: { count?: number; focus?: string },
+    input: { count?: number; focus?: string; caseSpecId?: string },
     workspaceId: string = DEFAULT_PROJECT_ID,
   ): Promise<{ created: TestCase[]; model: string; notes: string | null }> => {
     if (!ctx.llm || !ctx.agentDefaultModel) {
       throw new HttpError(503, '当前宿主未提供 llm/agentDefaultModel 服务，无法生成测试用例')
     }
+    const teamSpec = await resolveTeamCaseSpec(workspaceId, input.caseSpecId)
     if (!domain) throw new HttpError(503, '测试资产存储尚未就绪，请稍后重试')
     const scoped = createScopedDomain(domain, workspaceId)
     const caseTable = scoped.table<TestCase>('cases')
@@ -1292,6 +1339,8 @@ export function apply(ctx: {
       `4. 中文输出；不要重复覆盖同一场景；`,
       `5. 只输出 JSON：{"cases":[{"title":"...","priority":"P1","kind":"api","steps":["..."],"summary":"..."}],"notes":"可选说明"}`,
       input.focus ? `额外关注点：${input.focus}` : '',
+      teamSpec ? `` : '',
+      ...(teamSpec ? caseSpecPromptLines(teamSpec.spec) : ['团队用例规范：当前工作区未配置已确认的规范，按内置规范生成。']),
       ``,
       `接口定义：`,
       JSON.stringify(definition, null, 2),
@@ -1318,6 +1367,8 @@ export function apply(ctx: {
         moduleId: null,
         interfaceId: iface.id,
         scenarioId: null,
+        caseSpecId: teamSpec?.spec.id ?? null,
+        caseSpecVersion: teamSpec?.spec.version ?? 0,
         title: item.title,
         kind: 'api',
         priority: item.priority ?? 'P2',
@@ -1337,13 +1388,14 @@ export function apply(ctx: {
   /** 根据节点流步骤用当前默认模型生成端到端用例草稿（只写 draft，回链 scenarioId，ADR-0023）。 */
   const generateCasesForScenario = async (
     scenario: Scenario,
-    input: { count?: number; focus?: string },
+    input: { count?: number; focus?: string; caseSpecId?: string },
     workspaceId: string = DEFAULT_PROJECT_ID,
   ): Promise<{ created: TestCase[]; model: string; notes: string | null }> => {
     if (!ctx.llm || !ctx.agentDefaultModel) {
       throw new HttpError(503, '当前宿主未提供 llm/agentDefaultModel 服务，无法生成测试用例')
     }
     if (!domain) throw new HttpError(503, '测试资产存储尚未就绪，请稍后重试')
+    const teamSpec = await resolveTeamCaseSpec(workspaceId, input.caseSpecId)
     const scoped = createScopedDomain(domain, workspaceId)
     const interfaceTable = scoped.table<Interface>('interfaces')
     const caseTable = scoped.table<TestCase>('cases')
@@ -1405,6 +1457,8 @@ export function apply(ctx: {
         moduleId: null,
         interfaceId: null,
         scenarioId: scenario.id,
+        caseSpecId: teamSpec?.spec.id ?? null,
+        caseSpecVersion: teamSpec?.spec.version ?? 0,
         title: item.title,
         kind: 'api',
         priority: item.priority ?? 'P2',
@@ -3326,6 +3380,8 @@ export function apply(ctx: {
         moduleId: input.data.moduleId ?? null,
         interfaceId: input.data.interfaceId ?? null,
         scenarioId: input.data.scenarioId ?? null,
+        caseSpecId: input.data.caseSpecId ?? null,
+        caseSpecVersion: input.data.caseSpecVersion ?? 0,
         title: input.data.title,
         kind: input.data.kind ?? 'manual',
         priority: input.data.priority ?? 'P2',
@@ -3647,6 +3703,7 @@ export function apply(ctx: {
       const generated = await generateCasesForInterface(iface, {
         count: input.data.count,
         focus: input.data.focus,
+        caseSpecId: input.data.caseSpecId,
       }, activeProjectId)
       const scenarioTable = store.table<Scenario>('scenarios')
       const scenarioId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'scenario')
@@ -3969,6 +4026,7 @@ export function apply(ctx: {
       const generated = await generateCasesForScenario(scenario, {
         count: input.data.count,
         focus: input.data.focus,
+        caseSpecId: input.data.caseSpecId,
       }, activeProjectId)
       const { run, result } = await executeScenarioAndRecord(scenario, env, {
         variables: input.data.variables,

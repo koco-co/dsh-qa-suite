@@ -27,7 +27,7 @@
 | | `functionmodules` | `MOD-` | 功能模块清单 |
 | | `businessrules` | `BR-` | 按模块沉淀的业务规则 |
 | | `testpoints` | `TP-` | 从需求与规则拆解的测试点 |
-| | `cases` | `CASE-` | 功能 / 接口 / 节点流测试用例（支持回链 `interfaceId`/`scenarioId`） |
+| | `cases` | `CASE-` | 功能 / 接口 / 节点流测试用例（支持回链 `interfaceId`/`scenarioId`；生成用例记录所应用规范 `caseSpecId`/`caseSpecVersion`，无团队规范时记为内置规范，v1.19 #102） |
 | | `casespecs` | `CSPEC-` | 团队用例规范（10 个字段级规则与样例；草稿确认后固化，新版本按谱系递增且旧版本保留，v1.19 #100） |
 | | `clarifications` | `CLAR-` | 需求待澄清事项 |
 | | `experiences` | `EXP-` | 可复用的测试经验沉淀 |

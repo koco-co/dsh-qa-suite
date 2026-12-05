@@ -2145,8 +2145,11 @@ export function createInterfacesSection(kit: ClientKit) {
     const [aiError, setAiError] = useState<string | null>(null)
     const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
     const dbs = useLoad<{ items: DbConnectionItem[] }>(() => call('/qa/api/db/connections'), [])
+    /** #102：生成用例自动应用当前工作区已确认的最新团队规范。 */
+    const specs = useLoad<{ items: Array<Record<string, any>> }>(() => call('/qa/api/case-specs?status=confirmed'), [])
     const envItems = envs.data?.items ?? []
     const dbItems = dbs.data?.items ?? []
+    const teamSpec = (specs.data?.items ?? [])[0] ?? null
 
     const launchAiSession = async (): Promise<void> => {
       setAiBusy(true)
@@ -2208,6 +2211,13 @@ export function createInterfacesSection(kit: ClientKit) {
           'div',
           { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary,#70696b)', paddingBottom: 8, borderBottom: '.5px solid var(--dsw-alias-border-l1,#e9e9e9)' } },
           analyzeScope ? '接口分析 → 自动整理测试范围 → 用例生成 → 预执行验证' : '用例生成 → 预执行验证（已跳过接口分析与范围整理）',
+        ),
+        h(
+          'div',
+          { className: 'qa-hint', style: { paddingBottom: 8, borderBottom: '.5px solid var(--dsw-alias-border-l1,#e9e9e9)' } },
+          teamSpec
+            ? `团队用例规范：${String(teamSpec.id)}（v${String(teamSpec.version)}）${teamSpec.title ? ` · ${String(teamSpec.title)}` : ''}；本次生成按「团队规范优先、内置兜底」的字段级规则执行，结果将记录规范编号与版本。`
+            : '团队用例规范：当前工作区未配置已确认的规范，本次生成按内置规范执行（结果规范来源记为内置规范）。',
         ),
         h(
           'div',

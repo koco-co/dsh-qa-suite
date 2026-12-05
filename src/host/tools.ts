@@ -280,6 +280,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
           testPointId: { type: 'string', description: '关联测试点编号，例如 TP-001' },
           interfaceId: { type: 'string', description: '关联接口编号（API-001），接口用例填写；不填则用例不归属任何接口' },
           scenarioId: { type: 'string', description: '关联节点流编号（SCN-001），编排用例填写' },
+          caseSpecId: { type: 'string', description: '应用的团队用例规范编号（CSPEC-001）；不传时使用当前工作区已确认的最新版本' },
           cases: {
             type: 'array',
             description: '1–20 个用例',
@@ -312,6 +313,27 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         const testPointId = readOptionalString(args.testPointId)
         const interfaceId = readOptionalString(args.interfaceId)
         const scenarioId = readOptionalString(args.scenarioId)
+        // #102：生成用例默认应用当前工作区已确认的最新团队规范；显式指定时校验并锁定版本。
+        let caseSpecId: string | null = null
+        let caseSpecVersion = 0
+        const explicitSpecId = readOptionalString(args.caseSpecId)
+        if (explicitSpecId) {
+          const one = (await request(`/qa/api/case-specs/${encodeURIComponent(explicitSpecId)}`)) as {
+            item?: { status?: string; version?: number }
+          }
+          if (one?.item?.status !== 'confirmed') throw new Error(`用例规范 ${explicitSpecId} 尚未确认，不能用于生成`)
+          caseSpecId = explicitSpecId
+          caseSpecVersion = Number(one.item?.version) || 0
+        } else {
+          const specs = (await request('/qa/api/case-specs?status=confirmed')) as {
+            items?: Array<{ id?: unknown; version?: unknown }>
+          }
+          const latest = Array.isArray(specs?.items) ? specs.items[0] : null
+          if (latest) {
+            caseSpecId = String(latest.id)
+            caseSpecVersion = Number(latest.version) || 0
+          }
+        }
         const created: unknown[] = []
         for (const raw of cases) {
           const item = asRecord(raw)
@@ -329,6 +351,8 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
               kind: readOptionalString(item.kind),
               priority: readOptionalString(item.priority),
               steps,
+              caseSpecId,
+              caseSpecVersion,
             }),
           })
           created.push(body.item)

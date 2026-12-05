@@ -152,6 +152,10 @@ export const testCaseSchema = z.object({
   interfaceId: z.string().regex(/^API-\d{3,}$/).nullable().default(null),
   /** 来源节点流（SCN-###）：按场景生成的用例回链；单接口/手工用例为 null。 */
   scenarioId: z.string().regex(/^SCN-\d{3,}$/).nullable().default(null),
+  /** 生成用例时应用的团队用例规范（CSPEC-###）；未绑定团队规范时为 null。 */
+  caseSpecId: z.string().regex(/^CSPEC-\d{3,}$/).nullable().default(null),
+  /** 生成用例时应用的规范版本；0 表示使用内置规范。 */
+  caseSpecVersion: z.number().int().nonnegative().default(0),
   title: z.string().min(1).max(200),
   kind: CASE_KIND,
   priority: CASE_PRIORITY,
@@ -788,6 +792,8 @@ export const generateCasesRequest = z.object({
   count: z.number().int().min(1).max(10).optional(),
   /** 关注点/约束（例如「优先覆盖异常与边界」），可选。 */
   focus: z.string().trim().max(500).optional(),
+  /** 指定应用的团队用例规范（CSPEC-###）；不传时使用当前工作区已确认的最新版本。 */
+  caseSpecId: z.string().regex(/^CSPEC-\d{3,}$/).optional(),
 })
 
 export const generatedCaseItem = z.object({
@@ -821,6 +827,8 @@ export const testCaseCreate = z.object({
   moduleId: z.string().regex(/^MOD-\d{3,}$/).nullable().optional(),
   interfaceId: z.string().regex(/^API-\d{3,}$/).nullable().optional(),
   scenarioId: z.string().regex(/^SCN-\d{3,}$/).nullable().optional(),
+  caseSpecId: z.string().regex(/^CSPEC-\d{3,}$/).nullable().optional(),
+  caseSpecVersion: z.number().int().nonnegative().optional(),
 })
 
 export const interfaceCreate = z.object({

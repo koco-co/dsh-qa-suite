@@ -170,6 +170,7 @@ export function createScenarioModule(kit: ClientKit) {
     GenerateCasesDrawer,
     QaRowActions,
     downloadFile,
+    navigateWorkbench,
   } = kit
 
   const rulesEditor = createRulesEditor(kit)
@@ -1303,6 +1304,9 @@ export function createScenarioModule(kit: ClientKit) {
     const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
     const runs = useLoad<{ items: ScenarioRunRecord[] }>(() => call('/qa/api/runs?kind=scenario&limit=100'), [])
     const cases = useLoad<{ items: Array<Record<string, any>> }>(() => call('/qa/api/cases'), [])
+    /** #102：当前工作区已确认的最新团队用例规范（无则为内置规范）。 */
+    const teamSpecs = useLoad<{ items: Array<Record<string, any>> }>(() => call('/qa/api/case-specs?status=confirmed'), [])
+    const teamSpec = (teamSpecs.data?.items ?? [])[0] ?? null
     const [editor, setEditor] = useState<{ mode: 'create' } | { mode: 'edit'; id: string } | null>(null)
     const [executeTarget, setExecuteTarget] = useState<ScenarioRecord | null>(null)
     const [resultTarget, setResultTarget] = useState<ScenarioRecord | null>(null)
@@ -1627,6 +1631,18 @@ export function createScenarioModule(kit: ClientKit) {
             null,
             h('h3', null, `用例库（${filteredCases.length}${filteredCases.length !== caseItems.length ? ` / ${caseItems.length}` : ''}）`),
             h('div', { className: 'qa-hint', style: { marginTop: 2 } }, '统一查看单接口用例、场景用例与手工用例；支持搜索、来源/类型/验证状态筛选与评审。'),
+            h(
+              'div',
+              { className: 'qa-row', style: { gap: 8, alignItems: 'center', marginTop: 4 } },
+              h(
+                'span',
+                { className: 'qa-hint' },
+                teamSpec
+                  ? `当前团队用例规范：${String(teamSpec.id)}（v${String(teamSpec.version)}）${teamSpec.title ? ` · ${String(teamSpec.title)}` : ''}；生成用例按「团队规范优先、内置兜底」的字段级规则执行。`
+                  : '当前工作区尚未配置已确认的团队用例规范，生成用例按内置规范执行。',
+              ),
+              h('button', { className: 'qa-btn qa-btn-sm', type: 'button', onClick: () => navigateWorkbench('testsuite', 'case-specs') }, teamSpec ? '查看/切换规范' : '去配置规范'),
+            ),
           ),
           h(
             'div',
@@ -1764,6 +1780,7 @@ export function createScenarioModule(kit: ClientKit) {
               h(Kv, { label: '来源' }, caseSourceLabel(caseDetail)),
               h(Kv, { label: '类型' }, caseDetail.kind === 'api' ? '接口用例' : caseDetail.kind === 'web' ? 'Web 用例' : '手工用例'),
               h(Kv, { label: '优先级' }, caseDetail.priority ?? '—'),
+              h(Kv, { label: '规范来源' }, caseDetail.caseSpecId ? `${String(caseDetail.caseSpecId)}（v${Number(caseDetail.caseSpecVersion) || 0}）` : '内置规范'),
               h(Kv, { label: '更新时间' }, nowText(caseDetail.updatedAt)),
               h(Kv, { label: '步骤' }, (caseDetail.steps ?? []).length > 0 ? h('ol', { className: 'qa-defect-steps' }, (caseDetail.steps ?? []).map((step: string, index: number) => h('li', { key: index }, step))) : '暂无步骤'),
             ),
