@@ -1,20 +1,41 @@
 name: 需求 / 优化建议
 description: 提出新功能需求、交互改进或技术优化
-title: "[Feat]: "
-labels: ["enhancement"]
+type: Feature
 body:
   - type: markdown
     attributes:
       value: |
         请清晰描述需求背景、期望目标与验收标准，便于评估与实现。
-  - type: input
+        提交后系统会自动按「所属模块」「优先级」生成原生标签；Issue 类型由本表单固定为 Feature。
+  - type: dropdown
     id: module
     attributes:
-      label: 所属模块 / 范围
-      description: 例如：功能测试、数据库配置、全局交互等
-      placeholder: 例如：功能测试 -> 测试计划
+      label: 所属模块
+      description: 可多选；跨模块需求请选全受影响的模块，提交后自动生成「模块/xxx」标签。
+      multiple: true
+      options:
+        - 功能测试
+        - 接口自动化
+        - Web 自动化
+        - APP 自动化
+        - 性能测试
+        - 数据库配置
+        - 缺陷管理
+        - 工程化
+        - 全局
     validations:
       required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: 优先级
+      description: 可选；选择后自动生成 P1/P2/P3 标签，未评估可留空。
+      options:
+        - P1
+        - P2
+        - P3
+    validations:
+      required: false
   - type: dropdown
     id: split_role
     attributes:

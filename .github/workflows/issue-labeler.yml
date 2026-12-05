@@ -1,0 +1,124 @@
+name: Issue Labeler
+
+# 将 Issue 表单中的「所属模块」「优先级」同步为原生标签，保证 Types / Labels 过滤可用。
+# - 表单下拉本身无法条件化标签，只能由工作流解析正文并补标；
+# - 仅处理包含「### 所属模块」「### 优先级」小节的表单提单，旧格式或 CLI 建单不会被误改；
+# - 模块标签整体替换（避免跨模块调整后残留），优先级同理；其他标签（ai-triaged / ui 等）原样保留。
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: issue-labeler-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const MODULES = [
+              '功能测试',
+              '接口自动化',
+              'Web 自动化',
+              'APP 自动化',
+              '性能测试',
+              '数据库配置',
+              '缺陷管理',
+              '工程化',
+              '全局',
+            ];
+            const PRIORITIES = ['P1', 'P2', 'P3'];
+
+            const issue = context.payload.issue;
+            const body = issue.body || '';
+
+            function getSection(title) {
+              const marker = `### ${title}`;
+              const start = body.indexOf(marker);
+              if (start === -1) return null;
+              const lineEnd = body.indexOf('\n', start);
+              if (lineEnd === -1) return '';
+              const rest = body.slice(lineEnd + 1);
+              const next = rest.search(/\n###\s/);
+              return (next === -1 ? rest : rest.slice(0, next)).trim();
+            }
+
+            function splitValues(text) {
+              return text
+                .split(/[,\n，、]/)
+                .map((item) => item.trim())
+                .filter(Boolean);
+            }
+
+            const moduleText = getSection('所属模块');
+            const priorityText = getSection('优先级');
+
+            const selectedModules = moduleText === null ? [] : MODULES.filter((name) =>
+              splitValues(moduleText).includes(name),
+            );
+            const selectedPriorities = priorityText === null ? [] : PRIORITIES.filter((name) =>
+              splitValues(priorityText).includes(name),
+            );
+
+            const current = issue.labels.map((label) =>
+              typeof label === 'string' ? label : label.name,
+            );
+
+            const toAdd = [];
+            const toRemove = [];
+
+            if (selectedModules.length > 0) {
+              const desired = selectedModules.map((name) => `模块/${name}`);
+              toAdd.push(...desired.filter((name) => !current.includes(name)));
+              toRemove.push(
+                ...current.filter(
+                  (name) => name.startsWith('模块/') && !desired.includes(name),
+                ),
+              );
+            }
+
+            if (selectedPriorities.length > 0) {
+              const desired = [...selectedPriorities];
+              toAdd.push(...desired.filter((name) => !current.includes(name)));
+              toRemove.push(
+                ...current.filter(
+                  (name) => PRIORITIES.includes(name) && !desired.includes(name),
+                ),
+              );
+            }
+
+            if (toAdd.length === 0 && toRemove.length === 0) {
+              core.info('标签已是最新，无需调整。');
+              return;
+            }
+
+            for (const name of toRemove) {
+              try {
+                await github.rest.issues.removeLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issue.number,
+                  name,
+                });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+            }
+
+            if (toAdd.length > 0) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                labels: toAdd,
+              });
+            }
+
+            core.info(`已同步标签：+${toAdd.join(',') || '无'} / -${toRemove.join(',') || '无'}`);

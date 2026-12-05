@@ -1,20 +1,49 @@
 name: Bug 报告
 description: 反馈功能异常、交互问题或回归缺陷
-title: "[Bug]: "
-labels: ["bug"]
+type: Bug
 body:
   - type: markdown
     attributes:
       value: |
         请尽可能清晰地描述问题现象与复现路径，以便开发者或 AI 代理快速定位修复。
-  - type: input
+        提交后系统会自动按「所属模块」「优先级」生成原生标签；Issue 类型由本表单固定为 Bug。
+  - type: dropdown
     id: module
     attributes:
-      label: 所属模块 / 页面
-      description: 例如：接口自动化、Web 自动化、功能测试、系统设置等
-      placeholder: 例如：接口自动化 -> 用例列表
+      label: 所属模块
+      description: 可多选；跨模块问题请选全受影响的模块，提交后自动生成「模块/xxx」标签。
+      multiple: true
+      options:
+        - 功能测试
+        - 接口自动化
+        - Web 自动化
+        - APP 自动化
+        - 性能测试
+        - 数据库配置
+        - 缺陷管理
+        - 工程化
+        - 全局
     validations:
       required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: 优先级
+      description: 可选；选择后自动生成 P1/P2/P3 标签，未评估可留空。
+      options:
+        - P1
+        - P2
+        - P3
+    validations:
+      required: false
+  - type: input
+    id: environment
+    attributes:
+      label: 环境与版本
+      description: 可选；填写宿主版本、工作区、浏览器/视口、设备等复现环境。
+      placeholder: 例如：v1.18.0 / 工作区 crapi-e2e / Chrome 1440×900 / DEV-002
+    validations:
+      required: false
   - type: dropdown
     id: split_role
     attributes:
