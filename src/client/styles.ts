@@ -1174,6 +1174,8 @@ export const CSS_TEXT = `
 /* 页面级标签条：超出容器时自身横向滚动（不裁剪、不撑破父容器） */
 .qa-tabs { max-width:100%; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; }
 .qa-tabs::-webkit-scrollbar { height:0; }
+/* 抽屉内的页签：固定为不参与压缩的顶部区域，内容滚动时吸顶，避免被长内容压成 0 高 */
+.qa-drawer-body > .qa-tabs { flex:0 0 auto; align-self:stretch; width:auto; max-width:none; position:sticky; top:-18px; z-index:5; padding-top:18px; padding-bottom:10px; background:var(--dsw-alias-bg-layer-2,#fff); }
 .qa-deps-tabs { flex-wrap:nowrap; }
 
 /* md：640–899px，两列/多列布局降档 */
