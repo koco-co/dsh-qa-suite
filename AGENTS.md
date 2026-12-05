@@ -24,9 +24,8 @@
 修改代码后，须依次执行以下验证步骤：
 1. **静态检查与构建**：`pnpm typecheck && pnpm build`
 2. **自动化冒烟测试**：`pnpm test`（或按改动范围运行 `pnpm test:host` / `pnpm test:smoke` / `pnpm test:web`）；涉及布局或样式的改动，在宿主启动后追加 `pnpm audit:ui`（真实宿主两套验收窗口：桌面 1600×944、移动 402×874/内容区 350px，全页面巡检，页面级横向溢出即失败）；`pnpm audit:narrow`（9 档视口 × 全页面窄屏巡检）保留为响应式辅助回归
-3. **宿主热重载启动**：释放端口占用后执行 `dsh qa-audit --port 7801 --no-open > /tmp/qa-audit/host-7801.log 2>&1`
-4. **获取带 Token 的访问地址**：`grep 'dsh web:' /tmp/qa-audit/host-7801.log | tail -1`
-5. **浏览器端到端验证**：在真实浏览器中刷新页面，完整操作本次改动链路，确认控制台无报错、样式与布局无异常后，方可进入提交阶段。
+3. **宿主热重载启动与地址获取**：执行 `./scripts/qa-audit.command`（macOS 可在 Finder 中双击该脚本）。脚本会释放 7801 端口占用、后台启动 `dsh qa-audit`，并在终端只输出一行带 Token 的完整访问地址（日志固定写入 `/tmp/qa-audit/host-7801.log`）；如需自定义端口可传参 `./scripts/qa-audit.command <端口>`。
+4. **浏览器端到端验证**：在真实浏览器中打开上一步输出的地址并刷新页面，完整操作本次改动链路，确认控制台无报错、样式与布局无异常后，方可进入提交阶段。
 
 ### 3. 原子化提交与推送
 
@@ -54,7 +53,7 @@
 | 项目级技能（当前项目的 Agent 协作规范） | `.agents/skills/`                            |
 | 多语言文案                           | `locale/`                                    |
 | 演示靶场与示例数据                   | `examples/target/`                           |
-| 构建与冒烟脚本                       | `scripts/`                                   |
+| 构建与冒烟脚本                       | `scripts/`（含 `qa-audit.command`：启动审计宿主并只输出带 Token 的访问地址） |
 | 产品、架构、ADR 与参考文档           | `docs/{product,architecture,adr,reference}/` |
 | 本地原始证据与截图（不纳入版本控制） | `artifacts/`（gitignored）                   |
 | 构建产物（不纳入版本控制）           | `dist/`（gitignored）                        |

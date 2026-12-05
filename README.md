@@ -30,9 +30,10 @@ pnpm target                        # 可选：启动演示靶场（127.0.0.1:417
 
 ```bash
 # 首次安装：在 DSH 插件管理中使用本地目录安装本仓库绝对路径
-# 修改代码后构建并热重载验证：
-dsh qa-audit --port 7801 --no-open > /tmp/qa-audit/host-7801.log 2>&1 &
-grep 'dsh web:' /tmp/qa-audit/host-7801.log | tail -1
+# 修改代码后构建并热重载验证：启动审计宿主，终端只输出一行带 token 的地址
+# （macOS 可在 Finder 中双击 scripts/qa-audit.command）
+./scripts/qa-audit.command
+# 输出示例：http://127.0.0.1:7801/?token=xxx
 ```
 
 ## 文档入口
