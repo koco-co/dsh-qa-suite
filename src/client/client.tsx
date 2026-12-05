@@ -3747,6 +3747,34 @@ window.__ModuleLoader__.load({
         return () => observer.disconnect()
       }, [])
 
+      // macOS 桌面端：宿主侧边栏收起后页面贴到窗口左缘，红绿灯按钮会盖住顶部菜单，需要动态让出左侧空间。
+      const topRef = React.useRef<HTMLElement | null>(null)
+      const [trafficInset, setTrafficInset] = useState(0)
+      React.useLayoutEffect(() => {
+        const node = topRef.current
+        if (!node || typeof window === 'undefined') return undefined
+        const ua = window.navigator?.userAgent ?? ''
+        if (!/Electron/i.test(ua) || !/Macintosh|Mac OS X/i.test(ua)) return undefined
+        // 最大化 / 全屏时没有红绿灯，仅需避开宿主的左侧功能图标；非最大化窗口还要再避开红绿灯。
+        const measure = (): void => {
+          const fullFrame = window.outerWidth >= window.screen.availWidth - 8 && window.outerHeight >= window.screen.availHeight - 8
+          const maximized = fullFrame || Boolean(document.fullscreenElement)
+          const avoidWidth = maximized ? 84 : 210
+          const left = node.getBoundingClientRect().left
+          const next = left < avoidWidth ? Math.ceil(avoidWidth - left) : 0
+          setTrafficInset((prev) => (prev === next ? prev : next))
+        }
+        measure()
+        const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
+        observer?.observe(document.documentElement)
+        if (node.parentElement) observer?.observe(node.parentElement)
+        window.addEventListener('resize', measure)
+        return () => {
+          observer?.disconnect()
+          window.removeEventListener('resize', measure)
+        }
+      }, [])
+
       const railActive = hasSubnav && !subnavCollapsed && subnavRailAuto && !subnavRailOverride
       // 极窄内容区（模块宽度 < 640 内容档 + 65px 图标栏 + 1px 边框）不保留任何常驻子菜单：
       // 完整导航与图标栏都会挤占内容，改为顶栏「模块 / 子页面」两个选择器，内容区占满宿主宽度。
@@ -3770,7 +3798,11 @@ window.__ModuleLoader__.load({
         h(QaConfirmHost),
         h(
           'header',
-          { className: `qa-workbench-top${compactNav ? ' qa-workbench-top-compact' : ''}` },
+          {
+            ref: topRef,
+            className: `qa-workbench-top${compactNav ? ' qa-workbench-top-compact' : ''}${trafficInset > 0 ? ' qa-workbench-top-inset' : ''}`,
+            style: trafficInset > 0 ? ({ '--qa-traffic-inset': `${trafficInset}px` } as React.CSSProperties) : undefined,
+          },
           h(
             'div',
             { className: 'qa-workbench-top-left' },
