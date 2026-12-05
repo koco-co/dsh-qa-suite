@@ -66,8 +66,10 @@ export function createDocsSection(kit: ClientKit) {
     const [selected, setSelected] = useState<DocItem | null>(null)
     const [editTitle, setEditTitle] = useState('')
     const [editContent, setEditContent] = useState('')
+    const [editIteration, setEditIteration] = useState(false)
     const [saveBusy, setSaveBusy] = useState(false)
     const [openForm, setOpenForm] = useState(false)
+    const [formIteration, setFormIteration] = useState(false)
     const [title, setTitle] = useState('')
     const [content, setContent] = useState('')
     const [busy, setBusy] = useState(false)
@@ -152,6 +154,31 @@ export function createDocsSection(kit: ClientKit) {
             '字段契约：background 背景与问题 / goal 目标与范围 / roles 角色与场景 / scope 功能清单 / mainFlow 主流程 / rules 业务规则 / exceptions 异常与边界 / acceptance 验收标准 / openQuestions 开放问题 / sources 来源引用',
             `需求原文（截断至 6000 字符）：\n${(doc.content ?? '').slice(0, 6000)}`,
           ].join('\n'),
+        })
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    }
+
+    const openIterationSession = async (doc: DocItem): Promise<void> => {
+      try {
+        await startTestModeAiTask({
+          title: `迭代需求梳理：${doc.title}`,
+          skill: 'qa-requirement-design',
+          instruction: [
+            '这是一个「迭代需求」（仅有简要描述或截图），请按技能中的「迭代需求梳理协议」执行：',
+            '1. 先用 qa_list_function_modules、qa_list_business_rules、qa_list_test_points、qa_list_documents 核查既有资产，必要时用 qa_get_source_overview 查看源码现状；',
+            '2. 输出本次变更点、受影响功能模块、可能受影响的既有规则、建议核查的源码位置；',
+            '3. 最多提出 5 个高价值问题，每个问题写清「为什么问 / 影响哪个模块 / 可选答案」，并调用 qa_create_clarifications 写入待澄清事项草稿（detail 里带全三项）；',
+            '4. 在用户回答问题前，不要创建正式测试点或业务规则；不要编造需求中没有的信息。',
+          ].join('\n'),
+          context: [
+            `文档编号：${doc.id}`,
+            `标题：${doc.title}`,
+            `接入方式：${doc.sourceType ?? 'file'}｜迭代需求：是`,
+            doc.isIteration && doc.sourceDocId ? `来源文档：${doc.sourceDocId}` : '',
+            `需求原文（截断至 6000 字符）：\n${(doc.content ?? '').slice(0, 6000)}`,
+          ].filter(Boolean).join('\n'),
         })
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
@@ -279,9 +306,10 @@ export function createDocsSection(kit: ClientKit) {
       setBusy(true)
       setError(null)
       try {
-        await call('/qa/api/docs', { method: 'POST', body: JSON.stringify({ title, content, format: 'md' }) })
+        await call('/qa/api/docs', { method: 'POST', body: JSON.stringify({ title, content, format: 'md', isIteration: formIteration }) })
         setTitle('')
         setContent('')
+        setFormIteration(false)
         setOpenForm(false)
         docs.reload()
       } catch (err) {
@@ -304,6 +332,7 @@ export function createDocsSection(kit: ClientKit) {
       setSelected(doc)
       setEditTitle(doc.title)
       setEditContent(doc.content ?? '')
+      setEditIteration(doc.isIteration === true)
       setError(null)
     }
 
@@ -314,7 +343,7 @@ export function createDocsSection(kit: ClientKit) {
       try {
         const data = await call(`/qa/api/docs/${selected.id}`, {
           method: 'PATCH',
-          body: JSON.stringify({ title: editTitle.trim(), content: editContent }),
+          body: JSON.stringify({ title: editTitle.trim(), content: editContent, isIteration: editIteration }),
         })
         setSelected(data.item as DocItem)
         docs.reload()
@@ -384,7 +413,13 @@ export function createDocsSection(kit: ClientKit) {
                     'tr',
                     { key: doc.id },
                     h('td', { className: 'qa-mono' }, doc.id),
-                    h('td', null, doc.title, h('div', { className: 'qa-hint' }, doc.content ? `${doc.content.length} 字符` : '空内容')),
+                    h(
+                      'td',
+                      null,
+                      doc.title,
+                      doc.isIteration ? h('span', { className: 'qa-pill qa-pill-amber', style: { marginLeft: 6 } }, '迭代') : null,
+                      h('div', { className: 'qa-hint' }, doc.content ? `${doc.content.length} 字符` : '空内容'),
+                    ),
                     h('td', null, h(Badge, { status: doc.status })),
                     h(
                       'td',
@@ -401,6 +436,7 @@ export function createDocsSection(kit: ClientKit) {
                       h('div', { className: 'qa-row', style: { gap: 6 } },
                         h('button', { className: 'qa-btn', onClick: () => openDoc(doc) }, '查看/编辑'),
                         h('button', { className: 'qa-btn', onClick: () => openNormalize(doc) }, '规范化'),
+                        doc.isIteration ? h('button', { className: 'qa-btn', onClick: () => { void openIterationSession(doc) } }, '迭代梳理') : null,
                         doc.status === 'draft' ? h('button', { className: 'qa-btn', onClick: () => confirm(doc.id) }, '确认') : null,
                         h('button', { className: 'qa-btn qa-btn-danger', onClick: () => { void removeDoc(doc) } }, '删除'),
                       ),
@@ -416,6 +452,7 @@ export function createDocsSection(kit: ClientKit) {
               { className: 'qa-form', onSubmit: submit },
               h(Field, { label: '标题' }, h('input', { value: title, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setTitle(e.target.value), placeholder: '例如：MuSen 商城 PRD v1', required: true })),
               h(Field, { label: '内容（Markdown / 纯文本）' }, h('textarea', { value: content, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setContent(e.target.value), placeholder: '粘贴需求文档…' })),
+              h('label', { className: 'qa-check' }, h('input', { type: 'checkbox', checked: formIteration, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setFormIteration(e.target.checked) }), '标记为迭代需求（仅有简要描述或截图，由 AI 主动提问梳理变更点）'),
               h('div', { className: 'qa-form-actions' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setOpenForm(false) }, '取消'), h('button', { type: 'submit', className: 'qa-btn qa-btn-primary', disabled: busy }, busy ? '保存中…' : '保存草稿')),
             )
           : null,
@@ -464,6 +501,7 @@ export function createDocsSection(kit: ClientKit) {
               { className: 'qa-doc-editor' },
               h(Field, { label: '标题' }, h('input', { value: editTitle, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setEditTitle(event.target.value) })),
               h(Field, { label: '正文（Markdown / 纯文本）' }, h('textarea', { value: editContent, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setEditContent(event.target.value) })),
+              h('label', { className: 'qa-check' }, h('input', { type: 'checkbox', checked: editIteration, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setEditIteration(event.target.checked) }), '迭代需求（变更点梳理时由 AI 主动提问）'),
               h(
                 'div',
                 { className: 'qa-row' },

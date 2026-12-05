@@ -681,6 +681,8 @@ export const CSS_TEXT = `
 @media (max-width: 1240px) { .qa-kpis-5 { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
 .qa-table td:last-child { white-space:nowrap; }
 .qa-table td .qa-row { flex-wrap:nowrap; }
+/* 卡片模式下行的操作按钮组允许换行，避免多按钮在 350px 内容区溢出 1–2px。 */
+[data-qa-cards="1"] .qa-table td .qa-row { flex-wrap:wrap; }
 .qa-table td.qa-mono { white-space:nowrap; }
 .qa-ellipsis { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .qa-table td.qa-col-name { min-width:180px; max-width:200px; }

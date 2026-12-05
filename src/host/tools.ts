@@ -762,6 +762,74 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
       },
     },
     {
+      name: 'qa_list_clarifications',
+      description: '列出待澄清事项（默认仅 open）。用于迭代需求梳理前查重，避免重复提问。',
+      parameters: {
+        type: 'object',
+        properties: {
+          status: { type: 'string', enum: ['open', 'closed', 'all'], description: '筛选状态，默认 open' },
+          moduleId: { type: 'string', description: '只查某功能模块（MOD-001）' },
+        },
+        additionalProperties: false,
+      },
+      output: { schema: listSchema('items'), render: (_args, value) => textView(value) },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const status = readOptionalString(args.status) ?? 'open'
+        const moduleId = readOptionalString(args.moduleId)
+        const query = new URLSearchParams()
+        if (status !== 'all') query.set('status', status)
+        if (moduleId) query.set('moduleId', moduleId)
+        const body = await request(`/qa/api/clarifications${query.size > 0 ? `?${query.toString()}` : ''}`)
+        return { ok: true, items: Array.isArray(body.items) ? body.items : [] }
+      },
+    },
+    {
+      name: 'qa_create_clarifications',
+      description: '批量创建待澄清事项（草稿即 open 状态）。迭代需求梳理时必须使用：每次最多 5 条，detail 写清「为什么问 / 影响哪个模块 / 可选答案」。先 qa_list_clarifications 查重。',
+      parameters: {
+        type: 'object',
+        properties: {
+          moduleId: { type: 'string', description: '所属功能模块编号（可选）' },
+          items: {
+            type: 'array',
+            description: '1–5 条待澄清事项',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: '问题标题（一句话）' },
+                detail: { type: 'string', description: '为什么问 / 影响哪个模块 / 可选答案' },
+              },
+              required: ['title'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['items'],
+        additionalProperties: false,
+      },
+      output: { schema: listSchema('items'), render: (_args, value) => textView(value) },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const moduleId = readOptionalString(args.moduleId) ?? null
+        const items = readArray(args.items, 'items').slice(0, 5)
+        const created: unknown[] = []
+        for (const raw of items) {
+          const item = asRecord(raw)
+          const body = await request('/qa/api/clarifications', {
+            method: 'POST',
+            body: JSON.stringify({
+              moduleId,
+              title: readString(item.title, 'title'),
+              detail: readOptionalString(item.detail) ?? '',
+            }),
+          })
+          created.push(body.item)
+        }
+        return { ok: true, count: created.length, items: created }
+      },
+    },
+    {
       name: 'qa_analyze_run',
       description:
         '对一次失败/错误的运行做 AI 失败归因（只引用执行证据，不改断言）。需要先拿到运行编号，通常来自 qa_run_interface 或页面上的运行记录。',
@@ -1263,6 +1331,8 @@ export const QA_TOOL_NAMES = [
   'qa_list_function_modules',
   'qa_list_business_rules',
   'qa_create_business_rules',
+  'qa_list_clarifications',
+  'qa_create_clarifications',
   'qa_analyze_run',
   'qa_list_defects',
   'qa_create_defect',

@@ -321,6 +321,10 @@ expect(noToken.status === 401, `无令牌应 401，实际 ${noToken.status}`)
 const health = await api('/qa/api/health')
 expect(health.status === 200 && health.body.storage.state === 'open', 'health 异常')
 expect(health.body.storage.tables.projects === 1, '默认项目未创建')
+expect(
+  Array.isArray(health.body.tools?.names) && health.body.tools.names.includes('qa_create_clarifications') && health.body.tools.names.includes('qa_list_clarifications'),
+  `#99 工具未注册：${JSON.stringify(health.body.tools?.names ?? []).slice(0, 200)}`,
+)
 
 const doc = await api('/qa/api/docs', { method: 'POST', body: JSON.stringify({ title: '演示 PRD', content: '登录需求…' }) })
 expect(doc.status === 201 && doc.body.item.id === 'DOC-001', `文档创建失败：${JSON.stringify(doc.body)}`)
@@ -433,7 +437,7 @@ const notFound = await api('/qa/api/docs/NOPE')
 expect(notFound.status === 404, '未知文档应 404')
 
 // qa.* tools：工具注册 + 经 HTTP 调回 /qa/api 的闭环
-expect(registeredTools.size === 35, `应有 35 个 qa.* 工具，实际 ${registeredTools.size}`)
+expect(registeredTools.size === 37, `应有 37 个 qa.* 工具，实际 ${registeredTools.size}`)
 // preset-agent：只注入测试模式提示词；6 个测试技能改由 skill-filesystem 在 preset 作用域加载
 const presetMod = await import('../dist/host/preset-agent.js')
 const promptSections = []
@@ -1776,7 +1780,7 @@ expect(
 const health2 = await api('/qa/api/health')
 expect(
   health2.body.version === packageVersion &&
-    health2.body.tools.count === 35 &&
+    health2.body.tools.count === 37 &&
     health2.body.preset.state === 'ok' &&
     health2.body.storage.tables.webScripts >= 1 &&
     health2.body.storage.tables.runs >= 2 &&
