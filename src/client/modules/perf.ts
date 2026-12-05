@@ -95,6 +95,9 @@ export function createPerfModule(kit: ClientKit) {
     vus: number
     durationSec: number
     datasetId: string | null
+    /** 场景状态与来源（#83）：旧数据可能缺省，按已确认 / 人工处理。 */
+    status?: 'draft' | 'confirmed'
+    source?: 'manual' | 'ai'
     meta: { createdAt: string; updatedAt: string }
   }
 
@@ -342,7 +345,21 @@ export function createPerfModule(kit: ClientKit) {
       }
     }
 
+    const confirmScenario = async (scenario: PerfScenarioItem): Promise<void> => {
+      setError(null)
+      try {
+        await call('/qa/api/perf/scenarios/' + scenario.id, { method: 'PATCH', body: JSON.stringify({ status: 'confirmed' }) })
+        list.reload()
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+      }
+    }
+
     const start = async (scenario: PerfScenarioItem): Promise<void> => {
+      if (scenario.status === 'draft') {
+        setError('场景「' + scenario.name + '」为草稿，请先确认后再开始压测。')
+        return
+      }
       setRunningId(scenario.id)
       setError(null)
       try {
@@ -411,21 +428,29 @@ export function createPerfModule(kit: ClientKit) {
                 tableId: 'perf-scenarios',
                 className: 'qa-table',
                 columns: [
-                  { label: '场景名称', width: '34%' },
-                  { label: '数据集', width: '24%' },
-                  { label: '执行引擎', width: '12%', compact: true, align: 'center' },
-                  { label: '负载', width: '16%', compact: true, align: 'center' },
-                  { label: '操作', width: '14%', align: 'center' },
+                  { label: '场景名称', width: '31%' },
+                  { label: '数据集', width: '20%' },
+                  { label: '执行引擎', width: '10%', compact: true, align: 'center' },
+                  { label: '负载', width: '12%', compact: true, align: 'center' },
+                  { label: '来源', width: '9%', compact: true, align: 'center' },
+                  { label: '操作', width: '18%', align: 'center' },
                 ],
               },
               h('tbody', null, items.map((scenario) => h('tr', { key: scenario.id },
-                h('td', null, h('div', null, h('div', null, scenario.name), h('div', { className: 'qa-mono qa-hint' }, scenario.id + ' · ' + scenario.method + ' ' + scenario.url))),
+                h('td', null, h('div', null, h('div', null, scenario.name, ' ', scenario.status === 'draft'
+                  ? h('span', { className: 'qa-badge qa-badge-draft' }, '草稿')
+                  : h('span', { className: 'qa-badge qa-badge-confirmed' }, '已确认')), h('div', { className: 'qa-mono qa-hint' }, scenario.id + ' · ' + scenario.method + ' ' + scenario.url))),
                 h('td', null, datasetOf(scenario.datasetId) ? h('span', null, datasetOf(scenario.datasetId)?.name + '（' + (datasetOf(scenario.datasetId)?.rows.length ?? 0) + ' 行）') : h('span', { className: 'qa-hint' }, '未绑定')),
                 h('td', null, '内置 HTTP'),
                 h('td', { className: 'qa-mono' }, scenario.vus + ' 并发 · ' + scenario.durationSec + 's'),
+                h('td', null, scenario.source === 'ai'
+                  ? h('span', { className: 'qa-pill qa-pill-amber', title: '由 AI 生成，确认后才能开始压测' }, 'AI')
+                  : h('span', { className: 'qa-pill qa-pill-gray' }, '人工')),
                 h('td', null, h('div', { className: 'qa-row', style: { flexWrap: 'nowrap' } },
                   h(QaButton, { size: 'sm', onClick: () => setDetailId(scenario.id) }, '查看'),
-                  h(QaButton, { size: 'sm', variant: 'primary', disabled: runningId !== null, onClick: () => { void start(scenario) } }, runningId === scenario.id ? '压测中…' : '开始压测'),
+                  scenario.status === 'draft'
+                    ? h(QaButton, { size: 'sm', variant: 'primary', onClick: () => { void confirmScenario(scenario) } }, '确认')
+                    : h(QaButton, { size: 'sm', variant: 'primary', disabled: runningId !== null, onClick: () => { void start(scenario) } }, runningId === scenario.id ? '压测中…' : '开始压测'),
                   h(QaButton, { size: 'sm', onClick: () => openEdit(scenario) }, '编辑'),
                   h(QaButton, { size: 'sm', variant: 'danger', disabled: busy, onClick: () => { void remove(scenario) } }, '删除'),
                 )),

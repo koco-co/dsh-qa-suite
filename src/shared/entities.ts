@@ -399,6 +399,10 @@ export const perfScenarioSchema = z.object({
   durationSec: z.number().int().min(1).max(120).default(10),
   /** 绑定的压测数据集（v1.13）：请求按数据行轮换替换 {{key}} 占位符。 */
   datasetId: z.string().regex(/^PDATA-\d{3,}$/).nullable().default(null),
+  /** 场景状态（#83）：AI 生成的场景先落草稿，人工确认后才允许开始压测。 */
+  status: z.enum(['draft', 'confirmed']).default('confirmed'),
+  /** 场景来源（#83）：manual 为人工登记，ai 为 AI 生成。 */
+  source: z.enum(['manual', 'ai']).default('manual'),
   meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
 })
 export const perfScenarioCreate = z.object({
@@ -411,8 +415,11 @@ export const perfScenarioCreate = z.object({
   vus: z.number().int().min(1).max(50).optional(),
   durationSec: z.number().int().min(1).max(120).optional(),
   datasetId: z.string().regex(/^PDATA-\d{3,}$/).nullable().optional(),
+  status: z.enum(['draft', 'confirmed']).optional(),
+  source: z.enum(['manual', 'ai']).optional(),
 })
 export const perfScenarioPatch = z.object({
+  status: z.enum(['draft', 'confirmed']).optional(),
   description: z.string().max(500).optional(),
   method: HTTP_METHOD.optional(),
   url: z.string().trim().min(1).max(2_000).optional(),

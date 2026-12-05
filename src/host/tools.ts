@@ -1142,7 +1142,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
     },
     {
       name: 'qa_create_perf_scenario',
-      description: '创建性能压测场景草稿（不会自动发起压测；目标地址须符合白名单）。',
+      description: '创建性能压测场景草稿（来源记为 AI、状态为草稿；人工确认后才允许发起压测；目标地址须符合白名单）。',
       parameters: {
         type: 'object',
         properties: {
@@ -1171,6 +1171,8 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
             description: readOptionalString(args.description) ?? '',
             vus: typeof args.vus === 'number' ? args.vus : 5,
             durationSec: typeof args.durationSec === 'number' ? args.durationSec : 15,
+            status: 'draft',
+            source: 'ai',
           }),
         })
         return { ok: true, item: body.item }

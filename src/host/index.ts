@@ -1857,6 +1857,7 @@ export function apply(ctx: {
       try {
         const scenario = (await tableOf<PerfScenario>('perfscenarios').get(plan.scenarioId)) ?? null
         if (!scenario) throw new HttpError(422, `压测场景不存在：${plan.scenarioId}`)
+        if (scenario.status === 'draft') throw new HttpError(422, `压测场景 ${scenario.id} 为草稿，确认后才能执行计划`)
         const executed = await runPerfScenarioShared(scenario, plan.projectId || DEFAULT_PROJECT_ID)
         await tableOf<PerfPlan>('perfplans').put(planId, {
           ...plan,
@@ -4396,7 +4397,9 @@ export function apply(ctx: {
         vus: input.data.vus ?? 5,
         durationSec: input.data.durationSec ?? 10,
         datasetId: input.data.datasetId ?? null,
-        meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+        status: input.data.status ?? 'confirmed',
+        source: input.data.source ?? 'manual',
+        meta: { createdAt: at, updatedAt: at, createdBy: (input.data.source ?? 'manual') === 'ai' ? 'ai' : 'human' },
       }
       await tableOf<PerfScenario>('perfscenarios').put(id, scenario)
       send(res, 201, { ok: true, item: scenario })
@@ -4438,6 +4441,7 @@ export function apply(ctx: {
             ...(input.data.vus !== undefined ? { vus: input.data.vus } : {}),
             ...(input.data.durationSec !== undefined ? { durationSec: input.data.durationSec } : {}),
             ...(input.data.datasetId !== undefined ? { datasetId: input.data.datasetId } : {}),
+            ...(input.data.status !== undefined ? { status: input.data.status } : {}),
             meta: { ...existing.meta, updatedAt: nowIso() },
           }
           await table.put(scenarioId, updated)
@@ -4459,6 +4463,7 @@ export function apply(ctx: {
         const scenarioId = decodeURIComponent(runMatch[1])
         const scenario = (await tableOf<PerfScenario>('perfscenarios').get(scenarioId)) ?? null
         if (!scenario) throw new HttpError(404, `压测场景不存在：${scenarioId}`)
+        if (scenario.status === 'draft') throw new HttpError(409, `场景 ${scenarioId} 为草稿，确认后才能开始压测`)
         const executed = await runPerfScenarioShared(scenario, activeProjectId)
         send(res, 200, { ok: true, run: executed.run, result: executed.result })
         return
@@ -4632,6 +4637,7 @@ export function apply(ctx: {
         if (!plan) throw new HttpError(404, `压测计划不存在：${planId}`)
         const scenario = (await tableOf<PerfScenario>('perfscenarios').get(plan.scenarioId)) ?? null
         if (!scenario) throw new HttpError(422, `压测场景不存在：${plan.scenarioId}`)
+        if (scenario.status === 'draft') throw new HttpError(409, `压测场景 ${scenario.id} 为草稿，请先在压测场景页确认`)
         const executed = await runPerfScenarioShared(scenario, plan.projectId || DEFAULT_PROJECT_ID)
         const updated: PerfPlan = {
           ...plan,
