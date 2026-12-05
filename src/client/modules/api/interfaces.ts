@@ -1201,6 +1201,19 @@ export function createInterfacesSection(kit: ClientKit) {
     const [confirming, setConfirming] = useState(false)
     const [actionError, setActionError] = useState<string | null>(null)
     const [execResult, setExecResult] = useState<RunRecord | null>(null)
+    /** 执行前置校验：把问题定位到具体字段，避免点击后界面毫无反应。 */
+    const [execFieldError, setExecFieldError] = useState<{ field: 'env' | 'headers' | 'variables' | 'body'; message: string } | null>(null)
+    /** 右上角瞬时提示，用于告知「为什么没有执行」。 */
+    const [execNotice, setExecNotice] = useState<string | null>(null)
+    /** 执行结束后结果区高亮 2 秒，帮助用户定位到刚产生的记录。 */
+    const [execFlash, setExecFlash] = useState(false)
+    const [execCopied, setExecCopied] = useState(false)
+    const envRowRef = React.useRef<HTMLDivElement | null>(null)
+    const headersAreaRef = React.useRef<HTMLTextAreaElement | null>(null)
+    const variablesAreaRef = React.useRef<HTMLTextAreaElement | null>(null)
+    const bodyAreaRef = React.useRef<HTMLTextAreaElement | null>(null)
+    const resultAnchorRef = React.useRef<HTMLDivElement | null>(null)
+    const flashTimerRef = React.useRef<number | null>(null)
     const [dataRowsText, setDataRowsText] = useState('')
     const [dataBusy, setDataBusy] = useState(false)
     const [dataResult, setDataResult] = useState<{
@@ -1365,16 +1378,68 @@ export function createInterfacesSection(kit: ClientKit) {
       }
       return result
     }
-    const execute = async (): Promise<void> => {
+    /** 执行结束后把结果区滚到可视范围并高亮 2 秒。 */
+    const revealResult = (): void => {
+      window.setTimeout(() => {
+        const anchor = resultAnchorRef.current
+        if (!anchor) return
+        anchor.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        setExecFlash(true)
+        if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current)
+        flashTimerRef.current = window.setTimeout(() => setExecFlash(false), 2000)
+      }, 40)
+    }
+    /** 把校验失败的字段滚动到可视位置并聚焦，用户能立刻改。 */
+    const focusExecField = (field: 'env' | 'headers' | 'variables' | 'body'): void => {
+      const target =
+        field === 'env'
+          ? envRowRef.current
+          : field === 'headers'
+            ? headersAreaRef.current
+            : field === 'variables'
+              ? variablesAreaRef.current
+              : bodyAreaRef.current
+      if (!target) return
+      target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      if (target instanceof HTMLTextAreaElement) target.focus()
+      else target.querySelector('button')?.focus()
+    }
+    /** 点击执行的统一前置校验：返回第一处问题，没有问题时返回 null。 */
+    const validateExecInput = (): { field: 'env' | 'headers' | 'variables' | 'body'; message: string } | null => {
+      if (!environmentId) {
+        return { field: 'env', message: '请先选择运行环境：请求地址由环境 baseUrl 拼接，未选环境无法确定目标地址。' }
+      }
+      for (const [field, text, label] of [
+        ['headers', headersText, '请求头'],
+        ['variables', variablesText, '变量'],
+      ] as const) {
+        try {
+          parseOverrideObject(text, label)
+        } catch (err) {
+          return { field, message: err instanceof Error ? err.message : String(err) }
+        }
+      }
       const bodyInvalid = validateBodyText(bodyText)
-      if (bodyInvalid) {
-        setBodyError(bodyInvalid)
+      if (bodyInvalid) return { field: 'body', message: bodyInvalid }
+      return null
+    }
+    const execute = async (): Promise<void> => {
+      const issue = validateExecInput()
+      if (issue) {
+        setExecFieldError(issue)
+        setExecNotice(issue.message)
         setRequestError(null)
+        if (issue.field === 'body') setBodyError(issue.message)
+        focusExecField(issue.field)
         return
       }
+      setExecFieldError(null)
+      setExecNotice(null)
+      setBodyError(null)
       setRunning(true)
       setActionError(null)
       setRequestError(null)
+      setExecCopied(false)
       try {
         const headers = parseOverrideObject(headersText, '请求头')
         const variables = parseOverrideObject(variablesText, '变量')
@@ -1389,10 +1454,37 @@ export function createInterfacesSection(kit: ClientKit) {
           }),
         })
         setExecResult(data.run as RunRecord)
+        revealResult()
       } catch (err) {
         setRequestError(err instanceof Error ? err.message : String(err))
+        revealResult()
       } finally {
         setRunning(false)
+      }
+    }
+
+    /** 右上角提示 4 秒后自动收起，避免遮挡操作。 */
+    useEffect(() => {
+      if (!execNotice) return
+      const timer = window.setTimeout(() => setExecNotice(null), 4000)
+      return () => { window.clearTimeout(timer) }
+    }, [execNotice])
+
+    /** 复制本次执行的失败信息，便于贴到缺陷或对话里。 */
+    const copyExecError = async (): Promise<void> => {
+      const failed = (execResult?.assertions ?? [])
+        .filter((entry) => !entry.passed)
+        .map((entry) => `断言 ${entry.name ?? entry.type ?? ''}：期望 ${String(entry.expected ?? '—')}，实际 ${String(entry.actual ?? '—')}${entry.message ? `（${entry.message}）` : ''}`)
+      const text =
+        [execResult?.error, requestError, ...failed].filter((line): line is string => Boolean(line && String(line).trim())).join('\n') ||
+        '本次执行没有可复制的错误信息。'
+      try {
+        await navigator.clipboard.writeText(text)
+        setExecCopied(true)
+        setExecNotice('已复制错误信息')
+        window.setTimeout(() => setExecCopied(false), 2000)
+      } catch {
+        setExecNotice('浏览器未允许写入剪贴板，请手动选择错误文本复制。')
       }
     }
 
@@ -1584,6 +1676,7 @@ export function createInterfacesSection(kit: ClientKit) {
               ),
               h(QaButton, { size: 'sm', onClick: props.onClose }, '← 返回接口列表'),
             ),
+            execNotice ? h('div', { className: 'qa-toast qa-toast-error qa-toast-right', role: 'alert' }, execNotice) : null,
             h(
               'div',
               { className: 'qa-panel', style: { padding: '12px 14px', marginTop: 4 } },
@@ -1641,15 +1734,16 @@ export function createInterfacesSection(kit: ClientKit) {
                 ),
                 h(
                   'div',
-                  { className: 'qa-row', style: { alignItems: 'center', gap: 8 } },
+                  { className: 'qa-row', style: { alignItems: 'center', gap: 8 }, ref: envRowRef },
                   h('span', { className: 'qa-hint', style: { margin: 0 } }, '运行环境'),
                   h(
                     QaSelect,
-                    { className: 'qa-select', value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value), 'aria-label': '运行环境' },
+                    { className: 'qa-select', value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { setEnvironmentId(event.target.value); if (execFieldError?.field === 'env') setExecFieldError(null) }, 'aria-label': '运行环境' },
                     h('option', { value: '' }, '不使用环境'),
                     (envs.data?.items ?? []).map((env) => h('option', { key: env.id, value: env.id }, `${env.id} ${env.name}`)),
                   ),
                 ),
+                execFieldError?.field === 'env' ? h('div', { className: 'qa-field-err', style: { marginTop: 6 } }, execFieldError.message) : null,
               ),
               actionMessage ? h('div', { className: 'qa-hint', style: { marginTop: 8 } }, actionMessage) : null,
             ),
@@ -1849,8 +1943,10 @@ export function createInterfacesSection(kit: ClientKit) {
                   { className: 'qa-hint', style: { margin: 0 } },
                   `运行环境：${environmentId ? (envs.data?.items ?? []).find((env) => env.id === environmentId)?.name ?? environmentId : '未选择（使用接口相对路径）'}`,
                 ),
-                h('button', { className: 'qa-btn qa-btn-primary', disabled: running || Boolean(bodyError), onClick: execute }, running ? '执行中…' : '执行'),
+                h('button', { className: 'qa-btn qa-btn-primary', disabled: running || Boolean(bodyError), onClick: () => { void execute() } }, running ? '执行中…' : '执行'),
               ),
+              execFieldError && execFieldError.field !== 'env' ? h('div', { className: 'qa-field-err' }, execFieldError.message) : null,
+              running ? h('div', { className: 'qa-hint', style: { margin: 0 } }, '正在发送请求，完成后会自动定位到结果区…') : null,
               h('div', { className: 'qa-hint' }, '运行环境在详情顶部统一选择；切换后调试与数据驱动执行都会使用该环境。'),
               h('div', { className: 'qa-hint' }, '接口 path 拼到环境 baseUrl 后，变量以 {{name}} 替换；路径参数 {name} 可用同名变量填充；执行结果写入运行记录。'),
               h(
@@ -1859,9 +1955,12 @@ export function createInterfacesSection(kit: ClientKit) {
                 h('textarea', {
                   value: headersText,
                   rows: 3,
-                  onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setHeadersText(event.target.value),
+                  ref: headersAreaRef,
+                  className: execFieldError?.field === 'headers' ? 'qa-input-err' : undefined,
+                  onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => { setHeadersText(event.target.value); if (execFieldError?.field === 'headers') setExecFieldError(null) },
                   placeholder: '{"token":"demo"}',
                 }),
+                execFieldError?.field === 'headers' ? h('div', { className: 'qa-field-err' }, execFieldError.message) : null,
               ),
               h(
                 Field,
@@ -1869,6 +1968,7 @@ export function createInterfacesSection(kit: ClientKit) {
                 h('textarea', {
                   value: bodyText,
                   rows: 4,
+                  ref: bodyAreaRef,
                   className: bodyError ? 'qa-input-err' : undefined,
                   onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => {
                     setBodyText(event.target.value)
@@ -1895,9 +1995,12 @@ export function createInterfacesSection(kit: ClientKit) {
                 h('textarea', {
                   value: variablesText,
                   rows: 2,
-                  onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setVariablesText(event.target.value),
+                  ref: variablesAreaRef,
+                  className: execFieldError?.field === 'variables' ? 'qa-input-err' : undefined,
+                  onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => { setVariablesText(event.target.value); if (execFieldError?.field === 'variables') setExecFieldError(null) },
                   placeholder: '{"username":"demo"}',
                 }),
+                execFieldError?.field === 'variables' ? h('div', { className: 'qa-field-err' }, execFieldError.message) : null,
               ),
               h(
                 'div',
@@ -1979,16 +2082,40 @@ export function createInterfacesSection(kit: ClientKit) {
                     ),
                   )
                 : null,
-              execResult
+              running
+                ? h('div', { className: 'qa-exec-box qa-exec-running', ref: resultAnchorRef }, h('span', { className: 'qa-hint', style: { margin: 0 } }, '正在执行请求…'))
+                : null,
+              requestError
                 ? h(
                     'div',
-                    { className: 'qa-exec-box' },
+                    { className: `qa-exec-box qa-exec-failed${execFlash ? ' qa-exec-flash' : ''}`, ref: resultAnchorRef },
                     h(
                       'div',
-                      { className: 'qa-row', style: { alignItems: 'center', gap: 8 } },
-                      h('span', { className: 'qa-mono' }, `${execResult.request.method} ${execResult.request.url}`),
-                      h('span', { className: 'qa-mono' }, `${execResult.response?.status ?? '—'} · ${execResult.response?.ms ?? 0}ms`),
-                      h(Badge, { status: execResult.status }),
+                      { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
+                      h('span', null, '执行失败'),
+                      h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => { void copyExecError() } }, execCopied ? '已复制' : '复制错误'),
+                    ),
+                    h('div', { className: 'qa-error' }, requestError),
+                    h('div', { className: 'qa-hint' }, '可先确认运行环境地址与请求头 / 变量是否符合接口要求，再重新执行。'),
+                  )
+                : null,
+              !running && execResult
+                ? h(
+                    'div',
+                    { className: `qa-exec-box${execResult.status === 'passed' ? ' qa-exec-passed' : ' qa-exec-failed'}${execFlash ? ' qa-exec-flash' : ''}`, ref: resultAnchorRef },
+                    h(
+                      'div',
+                      { className: 'qa-row', style: { alignItems: 'center', gap: 8, justifyContent: 'space-between' } },
+                      h(
+                        'div',
+                        { className: 'qa-row', style: { alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                        h('span', { className: 'qa-mono' }, `${execResult.request.method} ${execResult.request.url}`),
+                        h('span', { className: 'qa-mono' }, `${execResult.response?.status ?? '—'} · ${execResult.response?.ms ?? 0}ms`),
+                        h(Badge, { status: execResult.status }),
+                      ),
+                      execResult.status === 'passed'
+                        ? null
+                        : h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => { void copyExecError() } }, execCopied ? '已复制' : '复制错误'),
                     ),
                     execResult.error ? h('div', { className: 'qa-error' }, execResult.error) : null,
                     h(AssertionsTable, { items: execResult.assertions ?? [] }),
@@ -1999,7 +2126,10 @@ export function createInterfacesSection(kit: ClientKit) {
                     ),
                     h('pre', { className: 'qa-code' }, execResult.response?.bodyPreview ? execResult.response.bodyPreview.slice(0, 4000) : '（空响应体）'),
                   )
-                : h('div', { className: 'qa-hint' }, '选择环境后点击「执行」，结果会内联显示在这里。'),
+                : null,
+              !running && !execResult && !requestError
+                ? h('div', { className: 'qa-hint', ref: resultAnchorRef }, '选择环境后点击「执行」，结果会内联显示在这里。')
+                : null,
               ),
             ),
             h(

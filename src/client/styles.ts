@@ -120,7 +120,13 @@ export const CSS_TEXT = `
 .qa-drawer .qa-table { font-size:11px; }
 .qa-drawer .qa-table th, .qa-drawer .qa-table td { padding:6px 8px; }
 .qa-drawer .qa-empty { padding:14px 8px; }
-.qa-exec-box { display:flex; flex-direction:column; gap:8px; }
+.qa-exec-box { display:flex; flex-direction:column; gap:8px; padding:10px 12px; border-radius:var(--dsw-radius-md,12px); border:.5px solid transparent; transition:background .18s ease, border-color .18s ease, box-shadow .18s ease; }
+.qa-exec-running { background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#247bbf) 6%, transparent); border-color:color-mix(in srgb, var(--dsw-alias-state-business-primary,#247bbf) 24%, transparent); }
+.qa-exec-passed { background:color-mix(in srgb, var(--dsw-alias-state-success-primary,#16a34a) 5%, transparent); border-color:color-mix(in srgb, var(--dsw-alias-state-success-primary,#16a34a) 22%, transparent); }
+.qa-exec-failed { background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 5%, transparent); border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 22%, transparent); }
+/* 执行结束后高亮 2 秒，帮助用户定位到刚出现的结果 */
+.qa-exec-flash { animation:qa-flash 2s ease-out; }
+@keyframes qa-flash { 0% { box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-business-primary,#247bbf) 45%, transparent); } 70% { box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-business-primary,#247bbf) 18%, transparent); } 100% { box-shadow:0 0 0 0 transparent; } }
 /* 运行详情：AI 失败归因 + 缺陷闭环 */
 .qa-analysis-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .qa-analysis-panel { border:1px solid #e3eef9; border-radius:9px; background:#f8fbff; padding:12px 14px; display:flex; flex-direction:column; gap:10px; }
@@ -478,6 +484,7 @@ export const CSS_TEXT = `
 /* Toast：原生位于顶部居中，16 圆角、14px、lv3 阴影 */
 .qa-toast { position:fixed; top:40px; left:50%; transform:translateX(-50%); background:var(--dsw-alias-toast-bg,#353638); color:var(--dsw-alias-toast-label,#fff); padding:12px 16px; border-radius:var(--dsw-radius-lg,16px); font-size:14px; line-height:22px; box-shadow:var(--dsw-shadow-lv3,0 12px 32px rgba(0,0,0,.2)); z-index:2000; max-width:min(640px,calc(100vw - 48px)); }
 .qa-toast-error { background:var(--dsw-alias-state-error-primary,#ec1313); }
+.qa-toast-right { left:auto; right:24px; transform:none; top:24px; max-width:min(420px,calc(100vw - 48px)); }
 /* 空态：图标 + 14/500 标题 + 13 说明 + CTA（对齐内置「自动化任务」空态） */
 .qa-empty { display:flex; flex-direction:column; align-items:center; gap:8px; padding:48px 16px; text-align:center; color:var(--dsw-alias-label-tertiary,#91888b); font-size:13px; }
 .qa-empty-icon { color:var(--dsw-alias-label-tertiary,#91888b); opacity:.9; line-height:0; }
