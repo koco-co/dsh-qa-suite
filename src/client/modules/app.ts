@@ -1484,6 +1484,33 @@ export function createAppModule(kit: ClientKit) {
     error: string | null
   }
 
+  interface AndroidAvdView {
+    name: string
+    path: string
+    imageId: string | null
+    target: string | null
+    abi: string | null
+    deviceProfile: string | null
+    ramMb: number | null
+    diskGb: number | null
+    source: 'plugin' | 'android-studio'
+    running: boolean
+    createdAt: string | null
+    isDefault?: boolean
+  }
+
+  interface AndroidAvdsCatalogView {
+    sdkReady: boolean
+    avdHome: string
+    avds: AndroidAvdView[]
+    hints: string[]
+    fetchedAt: string
+    defaultAvd: string | null
+    projectId: string | null
+  }
+
+  interface AndroidDeviceProfileView { id: string; label: string }
+
   /**
    * 环境与模拟：汇总测试环境、已登记设备与 Android 运行环境；
    * #108 提供 JDK / cmdline-tools / platform-tools / emulator 探测与 SDK 一键引导安装。
@@ -1716,6 +1743,167 @@ export function createAppModule(kit: ClientKit) {
       }
     }
 
+    // #110：Android 虚拟设备（AVD）创建、改名、删除与默认设备选择。
+    const avds = useLoad<{ avds: AndroidAvdsCatalogView }>(() => call('/qa/api/android/avds'), [])
+    const avdCatalog = avds.data?.avds ?? null
+    const avdItems = avdCatalog === null ? [] : avdCatalog.avds
+    const installedImageItems = catalog === null ? [] : catalog.installed
+    const [avdTab, setAvdTab] = useState<'all' | 'running' | 'studio'>('all')
+    const [avdQuery, setAvdQuery] = useState('')
+    const [avdCreateOpen, setAvdCreateOpen] = useState(false)
+    const [avdCreateStep, setAvdCreateStep] = useState(0)
+    const [avdName, setAvdName] = useState('')
+    const [avdImageId, setAvdImageId] = useState('')
+    const [avdProfile, setAvdProfile] = useState('')
+    const [avdRam, setAvdRam] = useState(4096)
+    const [avdDisk, setAvdDisk] = useState(4)
+    const [avdProfiles, setAvdProfiles] = useState<AndroidDeviceProfileView[]>([])
+    const [avdFormError, setAvdFormError] = useState('')
+    const [avdBusy, setAvdBusy] = useState('')
+    const [avdError, setAvdError] = useState('')
+    const [avdNotice, setAvdNotice] = useState('')
+    const [avdRenameTarget, setAvdRenameTarget] = useState<AndroidAvdView | null>(null)
+    const [avdRenameName, setAvdRenameName] = useState('')
+
+    const avdNamePattern = /^[A-Za-z0-9._-]{1,48}$/
+    const avdSourceLabel = (source: string): string => source === 'android-studio' ? 'Android Studio' : '本插件'
+    const avdImageLabel = (avd: AndroidAvdView): string => {
+      if (avd.imageId === null) return '未配置镜像'
+      const parts = avd.imageId.split(';')
+      const tag = parts[2] ?? ''
+      const abi = parts[3] ?? avd.abi ?? ''
+      const target = avd.target === null ? '' : avd.target.replace('android-', 'API ') + ' · '
+      return target + imageTagLabel(tag) + (abi === '' ? '' : ' · ' + abi)
+    }
+    const visibleAvds = avdItems.filter((avd) => {
+      if (avdTab === 'running' && !avd.running) return false
+      if (avdTab === 'studio' && avd.source !== 'android-studio') return false
+      const keyword = avdQuery.trim().toLowerCase()
+      if (keyword === '') return true
+      return avd.name.toLowerCase().includes(keyword)
+        || (avd.imageId ?? '').toLowerCase().includes(keyword)
+        || (avd.deviceProfile ?? '').toLowerCase().includes(keyword)
+    })
+    const avdNameError = (() => {
+      const value = avdName.trim()
+      if (value === '') return '请输入虚拟设备名称。'
+      if (!avdNamePattern.test(value)) return '名称仅允许字母、数字、点、下划线与短横线，长度 1–48 个字符。'
+      if (avdItems.some((item) => item.name.toLowerCase() === value.toLowerCase())) return '已存在同名虚拟设备「' + value + '」，请更换名称。'
+      return ''
+    })()
+    const avdRenameError = (() => {
+      if (avdRenameTarget === null) return ''
+      const value = avdRenameName.trim()
+      if (value === '') return '请输入新名称。'
+      if (!avdNamePattern.test(value)) return '名称仅允许字母、数字、点、下划线与短横线，长度 1–48 个字符。'
+      if (value !== avdRenameTarget.name && avdItems.some((item) => item.name.toLowerCase() === value.toLowerCase())) return '已存在同名虚拟设备「' + value + '」，请更换名称。'
+      return ''
+    })()
+    const reloadAvdSources = (): void => {
+      avds.reload()
+      images.reload()
+    }
+    const openAvdCreate = (): void => {
+      setAvdCreateOpen(true)
+      setAvdCreateStep(0)
+      setAvdName('')
+      setAvdFormError('')
+      setAvdImageId(installedImageItems.length > 0 ? installedImageItems[0].id : '')
+      setAvdProfile('')
+      setAvdRam(4096)
+      setAvdDisk(4)
+      void (async () => {
+        try {
+          const result = (await call('/qa/api/android/device-profiles')) as { profiles: AndroidDeviceProfileView[] }
+          setAvdProfiles(result.profiles)
+          const preferredProfile = result.profiles.find((profile) => profile.id === 'medium_phone') ?? result.profiles[0]
+          setAvdProfile(preferredProfile === undefined ? '' : preferredProfile.id)
+        } catch (cause) {
+          setAvdFormError(cause instanceof Error ? cause.message : String(cause))
+        }
+      })()
+    }
+    const createAvd = async (): Promise<void> => {
+      if (avdNameError !== '') {
+        setAvdFormError(avdNameError)
+        setAvdCreateStep(0)
+        return
+      }
+      if (avdImageId === '') {
+        setAvdFormError('请先安装至少一个 Android 系统镜像。')
+        return
+      }
+      if (avdProfile === '') {
+        setAvdFormError('请选择机型档案。')
+        return
+      }
+      setAvdBusy('create')
+      setAvdFormError('')
+      try {
+        const created = (await call('/qa/api/android/avds', { method: 'POST', body: JSON.stringify({ name: avdName.trim(), imageId: avdImageId, deviceProfile: avdProfile, ramMb: avdRam, diskGb: avdDisk }) })) as { avd: AndroidAvdView }
+        setAvdCreateOpen(false)
+        setAvdError('')
+        setAvdNotice('已创建虚拟设备「' + created.avd.name + '」，可在列表中查看参数或设为当前工作区的默认设备。')
+        reloadAvdSources()
+      } catch (cause) {
+        setAvdFormError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setAvdBusy('')
+      }
+    }
+    const submitAvdRename = async (): Promise<void> => {
+      if (avdRenameTarget === null) return
+      if (avdRenameError !== '') {
+        setAvdError(avdRenameError)
+        return
+      }
+      setAvdBusy('rename')
+      setAvdError('')
+      try {
+        await call('/qa/api/android/avds/' + encodeURIComponent(avdRenameTarget.name), { method: 'PATCH', body: JSON.stringify({ name: avdRenameName.trim() }) })
+        setAvdNotice('已将虚拟设备「' + avdRenameTarget.name + '」改名为「' + avdRenameName.trim() + '」。')
+        setAvdRenameTarget(null)
+        reloadAvdSources()
+      } catch (cause) {
+        setAvdError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setAvdBusy('')
+      }
+    }
+    const removeAvd = async (avd: AndroidAvdView): Promise<void> => {
+      const confirmed = await qaConfirm(
+        '删除虚拟设备「' + avd.name + '」会一并删除其数据分区（' + (avd.diskGb === null ? '未知大小' : avd.diskGb + ' GB') + '），删除后不可恢复' + (avd.source === 'android-studio' ? '，且会同时从 Android Studio 的设备列表中移除' : '') + '。',
+        { title: '删除虚拟设备', confirmLabel: '删除', danger: true },
+      )
+      if (!confirmed) return
+      setAvdBusy('remove')
+      setAvdError('')
+      setAvdNotice('')
+      try {
+        await call('/qa/api/android/avds/' + encodeURIComponent(avd.name), { method: 'DELETE' })
+        setAvdNotice('已删除虚拟设备「' + avd.name + '」，列表与磁盘目录已同步清理。')
+        reloadAvdSources()
+      } catch (cause) {
+        setAvdError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setAvdBusy('')
+      }
+    }
+    const setAvdDefault = async (avd: AndroidAvdView): Promise<void> => {
+      setAvdBusy('default')
+      setAvdError('')
+      setAvdNotice('')
+      try {
+        await call('/qa/api/android/avds/' + encodeURIComponent(avd.name) + '/default', { method: 'POST' })
+        setAvdNotice('已将「' + avd.name + '」设为当前工作区的默认虚拟设备。')
+        avds.reload()
+      } catch (cause) {
+        setAvdError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setAvdBusy('')
+      }
+    }
+
     const rows: Array<{ key: string; label: string; value: string; status: string; tone: string; copy: string | null }> = info === null ? [] : [
       { key: 'java', label: 'Java 运行环境', value: info.java.available ? info.java.version + ' · ' + info.java.path : '未检测到 Java', status: info.java.available ? (info.java.compatible ? '可用' : '版本过低') : '缺失', tone: info.java.available && info.java.compatible ? 'qa-badge-confirmed' : 'qa-badge-draft', copy: info.java.available ? info.java.path : null },
       { key: 'sdk', label: 'SDK 根目录', value: info.sdk.root, status: info.sdk.exists ? (info.sdk.managed ? '插件自管' : '复用已有') : '待创建', tone: info.sdk.exists ? 'qa-badge-confirmed' : 'qa-badge-draft', copy: info.sdk.root },
@@ -1804,7 +1992,7 @@ export function createAppModule(kit: ClientKit) {
       ),
       h(
         'div',
-        { className: 'qa-panel' },
+        { className: 'qa-panel', id: 'qa-android-images' },
         h(
           'div',
           { className: 'qa-panel-head' },
@@ -1916,6 +2104,138 @@ export function createAppModule(kit: ClientKit) {
                         ),
                       ),
                     ),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'qa-panel' },
+        h(
+          'div',
+          { className: 'qa-panel-head' },
+          h('h3', null, '虚拟设备'),
+          h('span', { className: 'qa-hint' }, avdCatalog === null
+            ? '正在读取本机虚拟设备…'
+            : '本机目录 ' + avdCatalog.avdHome + ' · 共 ' + avdItems.length + ' 个' + (avdCatalog.defaultAvd === null ? '' : ' · 默认 ' + avdCatalog.defaultAvd)),
+        ),
+        h(
+          'div',
+          { className: 'qa-stack', style: { padding: '12px 16px' } },
+          h(
+            'div',
+            { className: 'qa-row', style: { flexWrap: 'wrap' } },
+            h(QaSeg, {
+              value: avdTab,
+              items: [
+                { value: 'all', label: '全部' },
+                { value: 'running', label: '运行中' },
+                { value: 'studio', label: '来自 Android Studio' },
+              ],
+              onChange: (value: 'all' | 'running' | 'studio') => setAvdTab(value),
+            }),
+            h('input', {
+              value: avdQuery,
+              placeholder: '搜索名称、镜像或机型',
+              style: { maxWidth: '240px' },
+              onChange: (event: React.ChangeEvent<HTMLInputElement>) => setAvdQuery(event.target.value),
+            }),
+            h(QaButton, { size: 'sm', onClick: reloadAvdSources }, '刷新'),
+            h(QaButton, {
+              size: 'sm',
+              variant: 'primary',
+              disabled: avdCatalog === null || !avdCatalog.sdkReady || installedImageItems.length === 0,
+              title: avdCatalog !== null && !avdCatalog.sdkReady ? '请先安装 Android 运行环境' : installedImageItems.length === 0 ? '请先下载并安装系统镜像' : '创建虚拟设备',
+              onClick: openAvdCreate,
+            }, '创建虚拟设备'),
+          ),
+          avdCatalog !== null && avdCatalog.hints.length > 0 ? h('div', { className: 'qa-hint' }, avdCatalog.hints.join('；')) : null,
+          avdNotice !== '' ? h('div', { className: 'qa-hint' }, avdNotice) : null,
+          avdError !== '' ? h('div', { className: 'qa-field-err' }, avdError) : null,
+          avds.loading && avdCatalog === null
+            ? h(Empty, { text: '正在读取本机虚拟设备…' })
+            : avdCatalog === null
+              ? h(Empty, { text: '未能读取虚拟设备列表', hint: '点「刷新」重试。' })
+              : !avdCatalog.sdkReady
+                ? h(Empty, {
+                    text: '尚未安装 Android 运行环境',
+                    hint: '创建虚拟设备需要 avdmanager 与 emulator，请先安装运行环境。',
+                    action: h(QaButton, { size: 'sm', variant: 'primary', onClick: openInstall }, '先安装运行环境'),
+                  })
+                : installedImageItems.length === 0
+                  ? h(Empty, {
+                      text: '还没有已安装的系统镜像',
+                      hint: '虚拟设备必须基于已下载的系统镜像创建；请先在「Android 系统镜像」面板下载并安装镜像。',
+                      action: h(QaButton, {
+                        size: 'sm',
+                        variant: 'primary',
+                        onClick: () => document.getElementById('qa-android-images')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+                      }, '去下载系统镜像'),
+                    })
+                  : visibleAvds.length === 0
+                    ? h(Empty, {
+                        text: avdQuery.trim() !== '' ? '没有匹配的虚拟设备' : avdTab === 'running' ? '当前没有运行中的虚拟设备' : avdTab === 'studio' ? '没有来自 Android Studio 的虚拟设备' : '还没有虚拟设备',
+                        hint: avdQuery.trim() !== '' ? '尝试清空搜索关键词或切换筛选。' : '点「创建虚拟设备」按向导创建第一个虚拟设备。',
+                      })
+                    : h(
+                        'div',
+                        { className: 'qa-table-frame' },
+                        h(
+                          'div',
+                          { className: 'qa-table-scroll' },
+                          h(
+                            'table',
+                            { className: 'qa-table' },
+                            h('thead', null, h('tr', null, h('th', null, '名称'), h('th', null, '镜像'), h('th', null, '机型'), h('th', null, '内存 / 磁盘'), h('th', null, '来源'), h('th', null, '状态'), h('th', null, '操作'))),
+                            h(
+                              'tbody',
+                              null,
+                              visibleAvds.map((avd) =>
+                                h(
+                                  'tr',
+                                  { key: avd.name },
+                                  h(
+                                    'td',
+                                    null,
+                                    h('div', { className: 'qa-row', style: { flexWrap: 'wrap' } },
+                                      h('span', { className: 'qa-mono' }, avd.name),
+                                      avd.isDefault ? h('span', { className: 'qa-badge qa-badge-confirmed' }, '默认') : null,
+                                    ),
+                                    h('div', { className: 'qa-hint qa-ellipsis', title: avd.path }, avd.path),
+                                  ),
+                                  h('td', { title: avd.imageId ?? undefined }, avdImageLabel(avd)),
+                                  h('td', { className: 'qa-mono' }, avd.deviceProfile ?? '—'),
+                                  h('td', { className: 'qa-mono' }, (avd.ramMb === null ? '—' : avd.ramMb + ' MB') + ' / ' + (avd.diskGb === null ? '—' : avd.diskGb + ' GB')),
+                                  h('td', null, h('span', { className: 'qa-badge ' + (avd.source === 'plugin' ? 'qa-badge-draft' : 'qa-badge-confirmed') }, avdSourceLabel(avd.source))),
+                                  h('td', null, h('span', { className: 'qa-badge ' + (avd.running ? 'qa-badge-running' : 'qa-badge-draft') }, avd.running ? '运行中' : '已停止')),
+                                  h(
+                                    'td',
+                                    null,
+                                    h(
+                                      'div',
+                                      { className: 'qa-table-actions' },
+                                      avd.isDefault
+                                        ? null
+                                        : h(QaButton, { size: 'sm', disabled: avdBusy !== '', onClick: () => { void setAvdDefault(avd) } }, '设为默认'),
+                                      h(QaButton, {
+                                        size: 'sm',
+                                        disabled: avd.running || avdBusy !== '',
+                                        title: avd.running ? '虚拟设备运行中，请先停止后再改名' : '重命名该虚拟设备',
+                                        onClick: () => { setAvdError(''); setAvdRenameName(avd.name); setAvdRenameTarget(avd) },
+                                      }, '改名'),
+                                      h(QaButton, {
+                                        size: 'sm',
+                                        variant: 'danger',
+                                        disabled: avd.running || avdBusy !== '',
+                                        title: avd.running ? '虚拟设备运行中，请先停止后再删除' : '删除该虚拟设备及其数据分区',
+                                        onClick: () => { void removeAvd(avd) },
+                                      }, '删除'),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
         ),
       ),
       h(
@@ -2175,6 +2495,122 @@ export function createAppModule(kit: ClientKit) {
               ),
               imageJob.error ? h('div', { className: 'qa-field-err' }, imageJob.error) : null,
               h(DrawerSection, { title: '下载日志' }, h('pre', { className: 'qa-code' }, imageJob.logs.length > 0 ? imageJob.logs.join('\n') : '（暂无日志）')),
+            ),
+          )
+        : null,
+      avdCreateOpen
+        ? h(
+            QaModal,
+            {
+              title: '创建虚拟设备',
+              description: '按向导填写名称、选择系统镜像与机型资源；创建过程调用官方 avdmanager，完成后立即出现在列表中。',
+              onClose: () => { if (avdBusy !== 'create') setAvdCreateOpen(false) },
+              footer: h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' } },
+                h('span', { className: 'qa-hint' }, '第 ' + (avdCreateStep + 1) + ' / 3 步'),
+                h(
+                  'div',
+                  { className: 'qa-row', style: { flexWrap: 'wrap' } },
+                  h(QaButton, { disabled: avdBusy === 'create' || avdCreateStep === 0, onClick: () => setAvdCreateStep(avdCreateStep - 1) }, '上一步'),
+                  avdCreateStep < 2
+                    ? h(QaButton, {
+                        variant: 'primary',
+                        disabled: avdBusy === 'create' || (avdCreateStep === 0 && (avdName === '' || avdNameError !== '')) || (avdCreateStep === 1 && (avdImageId === '' || avdProfile === '')),
+                        onClick: () => { setAvdFormError(''); setAvdCreateStep(avdCreateStep + 1) },
+                      }, '下一步')
+                    : h(QaButton, { variant: 'primary', disabled: avdBusy === 'create', onClick: () => { void createAvd() } }, avdBusy === 'create' ? '创建中…' : '创建虚拟设备'),
+                  h(QaButton, { disabled: avdBusy === 'create', onClick: () => setAvdCreateOpen(false) }, '取消'),
+                ),
+              ),
+            },
+            h(
+              'div',
+              { className: 'qa-stack' },
+              avdCreateStep === 0
+                ? h(
+                    'div',
+                    { className: 'qa-stack' },
+                    h(Field, { label: '虚拟设备名称' }, h('input', {
+                      value: avdName,
+                      placeholder: '例如 E2E_AVD_110',
+                      className: avdName !== '' && avdNameError !== '' ? 'qa-input-err' : undefined,
+                      onChange: (event: React.ChangeEvent<HTMLInputElement>) => setAvdName(event.target.value),
+                    })),
+                    avdName !== '' && avdNameError !== ''
+                      ? h('div', { className: 'qa-field-err' }, avdNameError)
+                      : h('p', { className: 'qa-hint' }, '名称仅允许字母、数字、点、下划线与短横线，长度 1–48 个字符；会作为 AVD 的 AvdId 与 ~/.android/avd 下的文件名。'),
+                  )
+                : null,
+              avdCreateStep === 1
+                ? h(
+                    'div',
+                    { className: 'qa-stack' },
+                    h(Field, { label: '系统镜像（仅已安装）' }, h(QaSelect, {
+                      value: avdImageId,
+                      onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setAvdImageId(event.target.value),
+                    }, installedImageItems.map((image) => h('option', { key: image.id, value: image.id }, 'API ' + image.apiLevel + ' · ' + imageTagLabel(image.tag) + ' · ' + image.abi)))),
+                    h(Field, { label: '机型档案' }, avdProfiles.length === 0
+                      ? h('div', { className: 'qa-hint' }, '正在读取机型档案…')
+                      : h(QaSelect, {
+                          value: avdProfile,
+                          onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setAvdProfile(event.target.value),
+                        }, avdProfiles.map((profile) => h('option', { key: profile.id, value: profile.id }, profile.label)))),
+                    h('div', { className: 'qa-row', style: { flexWrap: 'wrap', gap: 12 } },
+                      h(Field, { label: '内存' }, h(QaSelect, {
+                        value: String(avdRam),
+                        onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setAvdRam(Number(event.target.value)),
+                      }, [2048, 4096, 6144, 8192].map((value) => h('option', { key: value, value: String(value) }, value + ' MB')))),
+                      h(Field, { label: '数据分区' }, h(QaSelect, {
+                        value: String(avdDisk),
+                        onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setAvdDisk(Number(event.target.value)),
+                      }, [2, 4, 8].map((value) => h('option', { key: value, value: String(value) }, value + ' GB')))),
+                    ),
+                    h('p', { className: 'qa-hint' }, '机型档案来自 avdmanager list device；内存与数据分区会写入 AVD 的 config.ini，并可在列表中核对。'),
+                  )
+                : null,
+              avdCreateStep === 2
+                ? h(
+                    'div',
+                    { className: 'qa-stack' },
+                    h('div', { className: 'qa-kv' }, h('span', null, '名称'), h('span', { className: 'qa-mono' }, avdName.trim())),
+                    h('div', { className: 'qa-kv' }, h('span', null, '系统镜像'), h('span', { className: 'qa-mono', style: { wordBreak: 'break-all' } }, avdImageId)),
+                    h('div', { className: 'qa-kv' }, h('span', null, '机型档案'), h('span', { className: 'qa-mono' }, avdProfile)),
+                    h('div', { className: 'qa-kv' }, h('span', null, '内存 / 数据分区'), h('span', null, avdRam + ' MB / ' + avdDisk + ' GB')),
+                    h('div', { className: 'qa-kv' }, h('span', null, '创建位置'), h('span', { className: 'qa-mono', style: { wordBreak: 'break-all' } }, avdCatalog === null ? '—' : avdCatalog.avdHome + '/' + avdName.trim() + '.avd')),
+                    h('p', { className: 'qa-hint' }, '确认后将调用 avdmanager 创建虚拟设备并写入资源参数；失败会自动清理半成品目录。'),
+                  )
+                : null,
+              avdFormError !== '' ? h('div', { className: 'qa-field-err' }, avdFormError) : null,
+            ),
+          )
+        : null,
+      avdRenameTarget
+        ? h(
+            QaModal,
+            {
+              title: '重命名虚拟设备',
+              description: '改名会同步重命名 AVD 的 .ini 与数据目录，并更新 AvdId；运行中的设备需先停止。',
+              onClose: () => { if (avdBusy !== 'rename') setAvdRenameTarget(null) },
+              footer: h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h(QaButton, { disabled: avdBusy === 'rename', onClick: () => setAvdRenameTarget(null) }, '取消'),
+                h(QaButton, { variant: 'primary', disabled: avdBusy === 'rename' || avdRenameName.trim() === '' || avdRenameError !== '', onClick: () => { void submitAvdRename() } }, avdBusy === 'rename' ? '保存中…' : '保存'),
+              ),
+            },
+            h(
+              'div',
+              { className: 'qa-stack' },
+              h('div', { className: 'qa-kv' }, h('span', null, '当前名称'), h('span', { className: 'qa-mono' }, avdRenameTarget.name)),
+              h(Field, { label: '新名称' }, h('input', {
+                value: avdRenameName,
+                className: avdRenameName.trim() !== '' && avdRenameError !== '' ? 'qa-input-err' : undefined,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => setAvdRenameName(event.target.value),
+              })),
+              avdRenameName.trim() !== '' && avdRenameError !== ''
+                ? h('div', { className: 'qa-field-err' }, avdRenameError)
+                : h('p', { className: 'qa-hint' }, '名称仅允许字母、数字、点、下划线与短横线，长度 1–48 个字符。'),
             ),
           )
         : null,

@@ -31,6 +31,11 @@ import {
   type AndroidImagesService,
 } from './android/images.js'
 import {
+  AndroidAvdsError,
+  createAndroidAvdsService,
+  type AndroidAvdsService,
+} from './android/avds.js'
+import {
   newmanImportRequest,
   dependencyMappingCreate,
   bulkStatusRequest,
@@ -2192,6 +2197,53 @@ export function apply(ctx: {
     }
     return androidImages
   }
+  /** Android 虚拟设备（#110）：AVD 属本机全局资源，默认 AVD 按测试工作区偏好保存。 */
+  let androidAvds: AndroidAvdsService | null = null
+  const getAndroidAvds = (): AndroidAvdsService => {
+    if (!androidAvds) {
+      androidAvds = createAndroidAvdsService({ probe: () => getAndroidToolchain().probe() })
+    }
+    return androidAvds
+  }
+  const ANDROID_DEFAULT_AVD_KEY = 'android-default-avd'
+  const readAndroidDefaultAvd = async (workspaceId: string): Promise<string | null> => {
+    if (!domain) return null
+    const row = await domain.table<SettingsRow>('settings').get(ANDROID_DEFAULT_AVD_KEY)
+    const value = row?.value
+    if (!value || typeof value !== 'object') return null
+    const defaults = (value as { defaults?: unknown }).defaults
+    if (!defaults || typeof defaults !== 'object') return null
+    const name = (defaults as Record<string, unknown>)[workspaceId]
+    return typeof name === 'string' && name ? name : null
+  }
+  const saveAndroidDefaultAvd = async (workspaceId: string, name: string): Promise<void> => {
+    if (!domain) throw new HttpError(503, '存储尚未就绪')
+    const row = await domain.table<SettingsRow>('settings').get(ANDROID_DEFAULT_AVD_KEY)
+    const previous = row?.value && typeof row.value === 'object' ? (row.value as { defaults?: unknown }) : {}
+    const defaults =
+      previous.defaults && typeof previous.defaults === 'object'
+        ? ({ ...(previous.defaults as Record<string, unknown>), [workspaceId]: name } as Record<string, string>)
+        : { [workspaceId]: name }
+    await domain.table<SettingsRow>('settings').put(ANDROID_DEFAULT_AVD_KEY, {
+      key: ANDROID_DEFAULT_AVD_KEY,
+      value: { defaults, updatedAt: nowIso() },
+    })
+  }
+  /** 删除虚拟设备后清理指向它的工作区默认偏好，避免列表头出现已失效的默认项。 */
+  const clearAndroidDefaultAvd = async (workspaceId: string, name: string): Promise<void> => {
+    if (!domain) return
+    const row = await domain.table<SettingsRow>('settings').get(ANDROID_DEFAULT_AVD_KEY)
+    if (!row?.value || typeof row.value !== 'object') return
+    const defaults = (row.value as { defaults?: unknown }).defaults
+    if (!defaults || typeof defaults !== 'object') return
+    if ((defaults as Record<string, unknown>)[workspaceId] !== name) return
+    const next = { ...(defaults as Record<string, unknown>) }
+    delete next[workspaceId]
+    await domain.table<SettingsRow>('settings').put(ANDROID_DEFAULT_AVD_KEY, {
+      key: ANDROID_DEFAULT_AVD_KEY,
+      value: { defaults: next, updatedAt: nowIso() },
+    })
+  }
   /** 把 Android 领域错误映射为本机 API 的 HttpError。 */
   const withAndroidToolchain = async <T>(work: () => Promise<T>): Promise<T> => {
     try {
@@ -2199,6 +2251,7 @@ export function apply(ctx: {
     } catch (error) {
       if (error instanceof AndroidToolchainError) throw new HttpError(error.status, error.message)
       if (error instanceof AndroidImagesError) throw new HttpError(error.status, error.message)
+      if (error instanceof AndroidAvdsError) throw new HttpError(error.status, error.message)
       throw error
     }
   }
@@ -2569,6 +2622,10 @@ export function apply(ctx: {
           'GET /qa/api/android/images',
           'POST /qa/api/android/images/:id/install',
           'DELETE /qa/api/android/images/:id',
+          'GET|POST /qa/api/android/avds',
+          'PATCH|DELETE /qa/api/android/avds/:name',
+          'POST /qa/api/android/avds/:name/default',
+          'GET /qa/api/android/device-profiles',
           'GET /qa/api/android/jobs/:id',
           'POST /qa/api/android/jobs/:id/cancel',
           'GET|POST /qa/api/appscripts',
@@ -5570,6 +5627,65 @@ export function apply(ctx: {
       const imageId = decodeURIComponent(androidImageMatch[1])
       const result = await withAndroidToolchain(() => getAndroidImages().remove(imageId))
       send(res, 200, { ok: true, result })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/android/avds') {
+      const projectId = resolveActiveProjectId(req, url)
+      const catalog = await withAndroidToolchain(() => getAndroidAvds().list())
+      const defaultAvd = await readAndroidDefaultAvd(projectId)
+      const avds = catalog.avds.map((item) => ({ ...item, isDefault: item.name === defaultAvd }))
+      send(res, 200, { ok: true, avds: { ...catalog, avds, defaultAvd, projectId } })
+      return
+    }
+    if (method === 'POST' && path === '/qa/api/android/avds') {
+      const body = (await readJson(req)) as {
+        name?: unknown
+        imageId?: unknown
+        deviceProfile?: unknown
+        ramMb?: unknown
+        diskGb?: unknown
+      }
+      const avd = await withAndroidToolchain(() => getAndroidAvds().create(body))
+      send(res, 201, { ok: true, avd })
+      return
+    }
+    const androidAvdDefaultMatch = /^\/qa\/api\/android\/avds\/([^/]+)\/default$/.exec(path)
+    if (androidAvdDefaultMatch && method === 'POST') {
+      const name = decodeURIComponent(androidAvdDefaultMatch[1])
+      const catalog = await withAndroidToolchain(() => getAndroidAvds().list())
+      if (!catalog.avds.some((item) => item.name === name)) {
+        throw new HttpError(404, '虚拟设备「' + name + '」不存在。')
+      }
+      const projectId = resolveActiveProjectId(req, url)
+      await saveAndroidDefaultAvd(projectId, name)
+      send(res, 200, { ok: true, defaultAvd: name, projectId })
+      return
+    }
+    const androidAvdMatch = /^\/qa\/api\/android\/avds\/([^/]+)$/.exec(path)
+    if (androidAvdMatch && method === 'PATCH') {
+      const name = decodeURIComponent(androidAvdMatch[1])
+      const body = (await readJson(req)) as { name?: unknown }
+      const projectId = resolveActiveProjectId(req, url)
+      const avd = await withAndroidToolchain(() => getAndroidAvds().rename(name, body))
+      // 改名同步工作区默认偏好，避免默认标记指向旧名称。
+      if ((await readAndroidDefaultAvd(projectId)) === name) {
+        await saveAndroidDefaultAvd(projectId, avd.name)
+      }
+      send(res, 200, { ok: true, avd })
+      return
+    }
+    if (androidAvdMatch && method === 'DELETE') {
+      const name = decodeURIComponent(androidAvdMatch[1])
+      const projectId = resolveActiveProjectId(req, url)
+      const result = await withAndroidToolchain(() => getAndroidAvds().remove(name))
+      await clearAndroidDefaultAvd(projectId, name)
+      send(res, 200, { ok: true, result })
+      return
+    }
+    if (method === 'GET' && path === '/qa/api/android/device-profiles') {
+      const result = await withAndroidToolchain(() => getAndroidAvds().devices())
+      send(res, 200, { ok: true, sdkReady: result.sdkReady, profiles: result.profiles })
       return
     }
 

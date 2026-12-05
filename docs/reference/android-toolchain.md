@@ -1,13 +1,13 @@
 # Android 运行环境探测与引导安装
 
-> 状态：现行（v1.19 #108 / #109）｜更新日期：2026-12-05
+> 状态：现行（v1.19 #108 / #109 / #110）｜更新日期：2026-12-05
 
 APP 自动化的「环境与模拟」页通过「运行环境能力」面板展示本机 Android 工具链的真实状态，并在缺失时提供官方命令行工具的一键引导安装。本文说明探测顺序、安装流程、接口契约与故障排查方式。
 
 ## 1. 适用范围
 
-- 覆盖：JDK 探测与选择、Android SDK 根目录、`cmdline-tools`（`sdkmanager` / `avdmanager`）、`platform-tools`（`adb`）、`emulator`、`scrcpy`，以及系统镜像目录（稳定渠道）的浏览、下载安装、占用查看与删除（#109，第 5 节）。
-- 不覆盖：Android Studio 的完整安装、内置 JDK、AVD 创建与生命周期（#110–#111）、真机投屏与触控（#43）。
+- 覆盖：JDK 探测与选择、Android SDK 根目录、`cmdline-tools`（`sdkmanager` / `avdmanager`）、`platform-tools`（`adb`）、`emulator`、`scrcpy`，系统镜像目录（稳定渠道）的浏览、下载安装、占用查看与删除（#109，第 5 节），以及虚拟设备（AVD）的创建、选择、改名与删除（#110，第 6 节）。
+- 不覆盖：Android Studio 的完整安装、内置 JDK、AVD 启动/停止与连接（#111）、真机投屏与触控（#43）。
 - 安装的 SDK 由插件自管于 `~/.cache/dsh-qa-suite/android-sdk`，不写入系统目录，也不需要 `sudo`。
 
 ## 2. 探测顺序
@@ -62,6 +62,12 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 | `GET /qa/api/android/images` | 返回系统镜像目录 `{ ok, images }`：`sdkReady`、平台 ABI、磁盘余量、`installed` / `available` / `hints`；`?refresh=1` 跳过 30 秒缓存 |
 | `POST /qa/api/android/images/:id/install` | 启动镜像安装任务，返回 `202 { ok, job }`（任务 kind 为 `image-install`）；镜像标识非法 / ABI 不匹配 / 磁盘不足返回 422，同镜像安装中返回 409 |
 | `DELETE /qa/api/android/images/:id` | 删除已安装镜像并释放空间，返回 `{ ok, result: { removed, imageId, freedBytes, usedFallback } }`；正被 AVD 引用返回 409（消息含 AVD 名称），未安装返回 404 |
+| `GET /qa/api/android/avds` | 返回虚拟设备列表 `{ ok, avds }`：`sdkReady`、`avdHome`、`avds`（名称/镜像/机型/内存/磁盘/来源/运行中/默认）、`hints`、`defaultAvd` 与 `projectId` |
+| `POST /qa/api/android/avds` | 创建虚拟设备，`{ name, imageId, deviceProfile, ramMb, diskGb }`，返回 201 `{ ok, avd }`；名称非法 / 重名 / 镜像未安装 / 机型或资源越界返回 422 |
+| `PATCH /qa/api/android/avds/:name` | 改名，`{ name }` 为新名称；运行中 409、重名 422、不存在 404，成功后同步目录与 `AvdId` |
+| `DELETE /qa/api/android/avds/:name` | 删除虚拟设备（含数据分区），返回 `{ ok, result: { removed } }`；运行中 409、不存在 404 |
+| `POST /qa/api/android/avds/:name/default` | 将指定设备设为当前测试工作区的默认虚拟设备（存于全局 `settings` key `android-default-avd`，按 `projectId` 分键） |
+| `GET /qa/api/android/device-profiles` | 返回 `avdmanager list device` 的机型档案 `{ ok, sdkReady, profiles: [{ id, label }] }` |
 
 任务记录保存在宿主内存（最多 20 条，重启后过期），SDK 配置与许可时间持久化在全局 `settings` 表 key `android-toolchain` 中，随 DSH storageDomain 保存。
 
@@ -75,20 +81,32 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 - 删除：已安装行可「删除」（二次确认，提示数据不可恢复）；若该镜像正被虚拟设备引用（读取 `$ANDROID_AVD_HOME` / `~/.android/avd/*.avd/config.ini` 的 `image.sysdir.1`），接口与页面均以 409 拒绝并列出 AVD 名称，避免 AVD 变成不可启动的坏状态；未被引用时删除并释放空间。
 - 磁盘余量低于 8 GB、镜像标识非法、ABI 不匹配或 API 越界时拒绝安装并给出中文原因；未安装 SDK 时面板显示引导空态，不报错。
 
-## 6. 安全边界
+## 6. 虚拟设备（AVD）
+
+「虚拟设备」面板列出本机 `$ANDROID_AVD_HOME`（缺省为 `~/.android/avd`）下的全部 AVD，并识别 Android Studio 创建的历史设备：
+
+- 来源识别：插件创建的 AVD 在 `.avd` 目录内写入标记文件 `dsh-qa-avd.json`，据此显示「本插件」；其余显示「Android Studio」，两类设备都可改名、删除与设为默认。
+- 创建向导分三步：名称（行内校验，仅允许字母、数字、点、下划线与短横线，1–48 字符，重名即时提示）→ 系统镜像（仅列出已安装镜像，无可用镜像时引导先去下载）与机型档案（`avdmanager list device`）→ 内存（2/4/6/8 GB）与数据分区（2/4/8 GB）及摘要确认。宿主执行 `avdmanager create avd -n <name> -k <imageId> -d <profile> --force`，成功后把 `hw.ramSize`、`disk.dataPartition.size`、`AvdId` 写回 `config.ini`；失败时清理半成品目录。
+- 列表分「全部 / 运行中 / 来自 Android Studio」三档并支持按名称、镜像或机型搜索；行内展示镜像、机型、内存/磁盘、来源与运行状态，可设为当前工作区默认设备（列表头显示默认项）。
+- 改名通过文件级同步完成：先移动 `<name>.ini` 与 `.avd` 目录、更新 `AvdId` 与 `ini.path`，失败回滚；运行中的设备拒绝改名与删除并提示先停止。删除前二次确认并提示数据分区不可恢复，删除后同步清理列表与磁盘目录；被删除设备若是工作区默认设备，会一并清除默认偏好。
+- 运行状态来自 `ps` 中 `emulator -avd <name>` 进程匹配，不依赖 AVD 是否可启动；端口、启动与连接能力见 #111。
+
+## 7. 安全边界
 
 - 不引入原生编译模块，全部通过子进程调用官方 `sdkmanager` 与系统 `unzip`/`ditto`。
 - 下载地址固定为 Google 官方域名，文件名与资源 ID 经白名单正则校验。
 - 不在仓库、日志或页面中出现密钥材料；Android SDK 安装本身不涉及凭据。
 - 取消与失败时清理半成品，避免留下不可用的 `cmdline-tools/latest`。
 
-## 7. 故障排查
+## 8. 故障排查
 
 | 现象 | 处理 |
 |---|---|
 | 页面提示「未检测到 Java」或「版本过低」 | 安装 JDK 17+（如 `brew install openjdk@21`），在「安装指引」中选择候选 JDK |
 | 下载失败 | 检查本机网络与代理；可先手动配置 `ANDROID_HOME` 复用已有 SDK 后刷新 |
 | 安装成功但页面仍显示缺失 | 点击面板「刷新」重新探测；检查 SDK 根目录是否被其他任务占用 |
+| 创建虚拟设备提示「镜像尚未安装」 | 先在「Android 系统镜像」面板下载与平台 ABI 匹配的镜像 |
+| 删除虚拟设备提示运行中 | 先停止该设备（启动/停止能力见 #111）后重试 |
 | `emulator` 无法启动（后续 #111） | 确认 `kern.hv_support`（Apple Silicon 需开启虚拟化）与 AVD 系统镜像架构匹配 |
 
 安装完成后 `~/.cache/dsh-qa-suite/android-sdk` 内应包含 `cmdline-tools/latest/bin/sdkmanager`、`platform-tools/adb` 与 `emulator/emulator`；`~/.cache/dsh-qa-suite/downloads` 存放下载的压缩包缓存。

@@ -2388,6 +2388,53 @@ try {
 }
 console.log('- #109: 镜像目录=' + (imageCatalog.sdkReady ? '就绪(' + imageCatalog.installed.length + ' 已安装/' + imageCatalog.available.length + ' 可下载)' : '未就绪') + ' abi=' + imageCatalog.abi + ' 非法ID=422 未安装=404 AVD引用=409')
 
+// #110：Android 虚拟设备（AVD）创建 / 改名 / 删除 / 默认选择与来源识别
+const avdsList = await api('/qa/api/android/avds')
+expect(avdsList.status === 200 && avdsList.body.avds, '#110 虚拟设备列表读取失败：' + JSON.stringify(avdsList.body).slice(0, 300))
+const avdCatalog = avdsList.body.avds
+expect(typeof avdCatalog.sdkReady === 'boolean' && Array.isArray(avdCatalog.avds) && Array.isArray(avdCatalog.hints), '#110 虚拟设备列表结构异常')
+expect(typeof avdCatalog.avdHome === 'string' && 'defaultAvd' in avdCatalog, '#110 虚拟设备列表缺少 avdHome/defaultAvd')
+expect(
+  avdCatalog.avds.every(
+    (item) => typeof item.name === 'string'
+      && typeof item.path === 'string'
+      && (item.source === 'plugin' || item.source === 'android-studio')
+      && typeof item.running === 'boolean',
+  ),
+  '#110 虚拟设备条目字段异常：' + JSON.stringify(avdCatalog.avds[0] ?? null).slice(0, 300),
+)
+const androidProfiles = await api('/qa/api/android/device-profiles')
+expect(androidProfiles.status === 200 && Array.isArray(androidProfiles.body.profiles), '#110 机型档案读取失败：' + JSON.stringify(androidProfiles.body).slice(0, 200))
+const badAvdCreate = await api('/qa/api/android/avds', { method: 'POST', body: JSON.stringify({ name: 'bad/name', imageId: 'system-images;android-34;default;arm64-v8a', deviceProfile: 'medium_phone', ramMb: 4096, diskGb: 4 }) })
+expect(badAvdCreate.status === 422, '#110 非法虚拟设备名称应 422，实际 ' + badAvdCreate.status)
+const missingAvdRename = await api('/qa/api/android/avds/NO_SUCH_AVD', { method: 'PATCH', body: JSON.stringify({ name: 'NOPE_AVD' }) })
+expect(missingAvdRename.status === 404, '#110 不存在的虚拟设备改名应 404，实际 ' + missingAvdRename.status)
+if (avdCatalog.sdkReady && imageCatalog.installed.length > 0 && androidProfiles.body.profiles.length > 0) {
+  const smokeAvdName = 'smoke_avd_' + process.pid
+  const smokeAvdImage = imageCatalog.installed[0].id
+  const smokeAvdProfile = androidProfiles.body.profiles[0].id
+  const createdAvd = await api('/qa/api/android/avds', { method: 'POST', body: JSON.stringify({ name: smokeAvdName, imageId: smokeAvdImage, deviceProfile: smokeAvdProfile, ramMb: 4096, diskGb: 4 }) })
+  expect(createdAvd.status === 201 && createdAvd.body.avd && createdAvd.body.avd.name === smokeAvdName, '#110 创建虚拟设备失败：' + createdAvd.status + ' ' + JSON.stringify(createdAvd.body).slice(0, 300))
+  expect(createdAvd.body.avd.source === 'plugin' && createdAvd.body.avd.ramMb === 4096 && createdAvd.body.avd.diskGb === 4, '#110 创建结果参数异常：' + JSON.stringify(createdAvd.body.avd).slice(0, 300))
+  const afterCreate = await api('/qa/api/android/avds')
+  expect(afterCreate.body.avds.avds.some((item) => item.name === smokeAvdName), '#110 创建后列表未包含新虚拟设备')
+  const duplicatedAvd = await api('/qa/api/android/avds', { method: 'POST', body: JSON.stringify({ name: smokeAvdName, imageId: smokeAvdImage, deviceProfile: smokeAvdProfile, ramMb: 2048, diskGb: 2 }) })
+  expect(duplicatedAvd.status === 422, '#110 重名虚拟设备应 422，实际 ' + duplicatedAvd.status)
+  const renamedAvd = await api('/qa/api/android/avds/' + encodeURIComponent(smokeAvdName), { method: 'PATCH', body: JSON.stringify({ name: smokeAvdName + '_r' }) })
+  expect(renamedAvd.status === 200 && renamedAvd.body.avd.name === smokeAvdName + '_r', '#110 虚拟设备改名失败：' + renamedAvd.status + ' ' + JSON.stringify(renamedAvd.body).slice(0, 300))
+  const defaultSet = await api('/qa/api/android/avds/' + encodeURIComponent(smokeAvdName + '_r') + '/default', { method: 'POST' })
+  expect(defaultSet.status === 200 && defaultSet.body.defaultAvd === smokeAvdName + '_r', '#110 设置默认虚拟设备失败：' + defaultSet.status)
+  const afterDefault = await api('/qa/api/android/avds')
+  expect(afterDefault.body.avds.avds.find((item) => item.name === smokeAvdName + '_r').isDefault === true, '#110 默认虚拟设备未在列表中标记')
+  const removedAvd = await api('/qa/api/android/avds/' + encodeURIComponent(smokeAvdName + '_r'), { method: 'DELETE' })
+  expect(removedAvd.status === 200 && removedAvd.body.result.removed === true, '#110 删除虚拟设备失败：' + removedAvd.status + ' ' + JSON.stringify(removedAvd.body).slice(0, 300))
+  const afterRemove = await api('/qa/api/android/avds')
+  expect(!afterRemove.body.avds.avds.some((item) => item.name === smokeAvdName + '_r'), '#110 删除后列表仍包含虚拟设备')
+  console.log('- #110: 列表结构=ok 机型档案=' + androidProfiles.body.profiles.length + ' 非法名=422 不存在=404 重名=422 创建/改名/默认/删除=ok')
+} else {
+  console.log('- #110: 列表结构=ok 机型档案=' + androidProfiles.body.profiles.length + ' 非法名=422 不存在=404（无已安装镜像，跳过真实 CRUD）')
+}
+
 // v1.14：APP 公共流程 + 串行套件（kind=app 资产编排，执行依赖 Appium 返回 422）
 const aflowCreated = await api('/qa/api/appflows', {
   method: 'POST',
