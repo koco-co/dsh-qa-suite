@@ -150,6 +150,22 @@ const ctx = {
           yield { type: 'finish', reason: { kind: 'stop' } }
         })()
       }
+      if (system.includes('用例规范')) {
+        const text = JSON.stringify({
+          title: '团队用例规范（AI 解析）',
+          notes: '冒烟：由样例文件归纳',
+          confidence: 0.82,
+          fields: {
+            title: { rule: '用例标题以「验证」开头', sample: '验证登录成功' },
+            steps: { rule: '步骤使用祈使句并逐条编号', sample: '1. 打开登录页' },
+          },
+          evidence: [{ field: 'title', file: 'sample.md', excerpt: '验证登录成功' }],
+        })
+        return (async function* () {
+          yield { type: 'text-delta', index: 0, text }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        })()
+      }
       if (system.includes('测试用例草稿')) {
         const text = JSON.stringify({
           cases: [
@@ -350,6 +366,22 @@ const specOtherWs = await api('/qa/api/case-specs', { headers: { 'x-qa-workspace
 expect(specOtherWs.status === 200 && specOtherWs.body.items.length === 0, '用例规范未按工作区隔离')
 const specNoId = await api('/qa/api/case-specs/CSPEC-999')
 expect(specNoId.status === 404, `不存在的规范应 404，实际 ${specNoId.status}`)
+// #101 AI 解析：样例内容 → 规范草案（不落库），提示词携带字段契约
+const specParse = await api('/qa/api/case-specs/parse', {
+  method: 'POST',
+  body: JSON.stringify({
+    files: [{ name: 'sample.md', content: '# 团队样例\n验证登录成功\n1. 打开登录页' }],
+  }),
+})
+expect(specParse.status === 200 && specParse.body.ok === true, `用例规范解析失败：${JSON.stringify(specParse.body)}`)
+expect(specParse.body.draft.title === '团队用例规范（AI 解析）' && specParse.body.draft.confidence === 0.82, '用例规范解析草案内容错误')
+expect(specParse.body.draft.fields.title.rule === '用例标题以「验证」开头', '用例规范解析字段规则缺失')
+expect(Array.isArray(specParse.body.draft.evidence) && specParse.body.draft.evidence.length === 1, '用例规范解析证据缺失')
+expect(specParse.body.model === 'fake/fake-model', '用例规范解析模型标记错误')
+expect(llmCalls[llmCalls.length - 1].system.includes('用例规范'), '用例规范解析提示词缺失')
+const specParseBad = await api('/qa/api/case-specs/parse', { method: 'POST', body: JSON.stringify({ files: [] }) })
+expect(specParseBad.status === 422, `空文件解析应 422，实际 ${specParseBad.status}`)
+
 console.log(`- #100: 用例规范=${spec.body.item.id} 版本=${specV2.body.item.version} 工作区隔离=ok`)
 
 const overview = await api('/qa/api/overview')

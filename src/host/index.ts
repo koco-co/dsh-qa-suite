@@ -95,8 +95,11 @@ import {
   testCaseCreate,
   testCasePatch,
   testCaseRestore,
+  CASE_SPEC_FIELD_LABELS,
   caseSpecCreate,
+  caseSpecDraftSchema,
   caseSpecFieldSet,
+  caseSpecParseRequest,
   caseSpecPatch,
   CASE_SPEC_FIELD_KEYS,
   testPointCreate,
@@ -2273,6 +2276,7 @@ export function apply(ctx: {
           'GET|POST /qa/api/case-specs',
           'GET|PATCH /qa/api/case-specs/:id',
           'POST /qa/api/case-specs/:id/confirm',
+          'POST /qa/api/case-specs/parse',
           'POST /qa/api/newman/import',
           'GET|POST /qa/api/environments',
           'PATCH /qa/api/environments/:id',
@@ -2980,6 +2984,48 @@ export function apply(ctx: {
       }
       await caseSpecs.put(id, item)
       send(res, 201, { ok: true, item })
+      return
+    }
+
+    // #101：AI 从团队样例用例中提炼规范草案（只返回草案，不落库；确认由页面走创建+确认接口）。
+    if (method === 'POST' && path === '/qa/api/case-specs/parse') {
+      const input = caseSpecParseRequest.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      if (!ctx.llm || !ctx.agentDefaultModel) {
+        throw new HttpError(503, '当前宿主未提供 llm/agentDefaultModel 服务，无法解析用例规范')
+      }
+      const selection = ctx.agentDefaultModel.currentSelection()
+      if (!selection?.provider || !selection?.model) {
+        throw new HttpError(503, '未配置默认模型，请先在 DSH 设置中选择模型后再试')
+      }
+      const samples = input.data.files.map((file) => ({ name: file.name, content: file.content.slice(0, 12000) }))
+      const fieldHints = CASE_SPEC_FIELD_KEYS.map((key) => `${key}（${CASE_SPEC_FIELD_LABELS[key]}）`).join('、')
+      const system =
+        '你是一名资深测试架构师，负责从团队提供的样例用例中提炼可复用的用例规范。只输出一个 JSON 对象，不要 Markdown 代码围栏、不要额外解释；不要编造样例里不存在的约定，无法判断的字段给空规则。'
+      const prompt = [
+        '请阅读下面这些团队样例用例，提炼一份可执行的团队用例规范草案。',
+        '要求：',
+        `1. 输出字段必须且仅包含这些键：${fieldHints}；每个字段给出 rule（一句话可执行的规则，中文）与 sample（样例中对应的示例摘录，尽量短）。`,
+        '2. 规范要能直接用于评审新用例，规则需可判定（避免「尽量」「合理」这类模糊表述）。',
+        '3. confidence 取 0-1：样例覆盖越充分越高；证据不足时给低置信度。',
+        '4. evidence 数组逐条引用文件与原文摘录（每条不超过 200 字），引用必须来自样例原文。',
+        '5. 只输出 JSON：{"title":"团队用例规范","notes":"可选补充说明","confidence":0.8,"fields":{"title":{"rule":"...","sample":"..."}},"evidence":[{"field":"title","file":"a.md","excerpt":"..."}]}',
+        input.data.title ? `规范标题建议：${input.data.title}` : '',
+        '',
+        '样例文件：',
+        JSON.stringify(samples, null, 2),
+      ]
+        .filter((line) => line !== '')
+        .join('\n')
+      const draft = await callModelForJson({
+        selection: { provider: selection.provider, model: selection.model },
+        system,
+        prompt,
+        temperature: 0,
+        schema: caseSpecDraftSchema,
+        label: '用例规范',
+      })
+      send(res, 200, { ok: true, draft, model: `${selection.provider}/${selection.model}` })
       return
     }
 

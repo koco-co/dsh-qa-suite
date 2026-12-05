@@ -235,6 +235,7 @@ const MUST_INCLUDE = [
   '功能需求',
   '业务规则',
   '测试点',
+  '用例规范',
   '测试用例',
   '待澄清事项',
   '源码与版本',
@@ -285,6 +286,11 @@ const clientBundle = await readFile(new URL('../dist/client/client.js', import.m
 const clientBundleText = clientBundle.replace(/\\u([0-9a-fA-F]{4})/g, (_all, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
 for (const expected of [
   'qa-tree-card',
+  '上传样例用例',
+  'AI 解析（测试模式）',
+  '导入 AI 回复',
+  '用例规范草案',
+  'qa-case-spec',
   'qa-workbench-settings',
   '单独调整子菜单不影响父模块状态',
   '/qa/api/settings',

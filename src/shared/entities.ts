@@ -1211,6 +1211,20 @@ export const CASE_SPEC_STATUS = z.enum(['draft', 'confirmed'])
 /** 规范覆盖的 10 个核心字段（标题、前置条件、操作步骤、预期结果、优先级、标签、模块归属、数据构造、清理步骤、禁止模式）。 */
 export const CASE_SPEC_FIELD_KEYS = ['title', 'precondition', 'steps', 'expected', 'priority', 'tags', 'module', 'dataSetup', 'cleanup', 'forbidden'] as const
 
+/** 用例规范字段的中文名（宿主提示词、前端表单与 AI 提示词共用）。 */
+export const CASE_SPEC_FIELD_LABELS: Record<(typeof CASE_SPEC_FIELD_KEYS)[number], string> = {
+  title: '标题',
+  precondition: '前置条件',
+  steps: '操作步骤',
+  expected: '预期结果',
+  priority: '优先级',
+  tags: '标签',
+  module: '模块归属',
+  dataSetup: '数据构造',
+  cleanup: '清理步骤',
+  forbidden: '禁止模式',
+}
+
 const caseSpecField = z.object({
   /** 该字段是否必填。 */
   required: z.boolean().default(false),
@@ -1288,6 +1302,54 @@ export const caseSpecPatch = z.object({
   confidence: z.number().min(0).max(1).nullable().optional(),
   fields: caseSpecFieldSetPatch.optional(),
 })
+
+/** AI 规范解析的入参：样例文件内容（仅用于当次解析，不落库）。 */
+export const caseSpecParseRequest = z.object({
+  files: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(200),
+        content: z.string().min(1).max(200000),
+      }),
+    )
+    .min(1)
+    .max(5),
+  title: z.string().trim().max(120).optional(),
+})
+
+/** AI 从样例用例中提炼出的规范草案（未确认，不直接落库）。 */
+export const caseSpecDraftSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  notes: z.string().max(2000).default(''),
+  confidence: z.number().min(0).max(1).default(0.6),
+  fields: z.partialRecord(
+    z.enum(CASE_SPEC_FIELD_KEYS),
+    z.object({
+      rule: z.string().max(4000).default(''),
+      sample: z.string().max(2000).default(''),
+    }),
+  ),
+  evidence: z
+    .array(
+      z.object({
+        field: z.string().max(40).optional(),
+        file: z.string().max(200),
+        excerpt: z.string().max(400),
+      }),
+    )
+    .max(20)
+    .default([]),
+})
+
+/** AI 解析响应。 */
+export const caseSpecParseResult = z.object({
+  ok: z.literal(true),
+  draft: caseSpecDraftSchema,
+  model: z.string(),
+})
+
+export type CaseSpecParseRequest = z.infer<typeof caseSpecParseRequest>
+export type CaseSpecDraft = z.infer<typeof caseSpecDraftSchema>
 
 export type CaseSpec = z.infer<typeof caseSpecSchema>
 

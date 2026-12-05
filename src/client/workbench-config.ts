@@ -160,6 +160,7 @@ export const MODULES: WorkbenchModuleDef[] = [
           { id: 'function-modules', labelKey: 'pageTestsuiteFunctionModules', subtitle: '从需求拆出的功能模块清单，维护状态与规则、用例数量。' },
           { id: 'business-rules', labelKey: 'pageTestsuiteBusinessRules', subtitle: '按模块沉淀业务规则，作为测试点设计与覆盖审计的依据。' },
           { id: 'testpoints', labelKey: 'pageTestsuiteTestpoints', subtitle: '从需求与规则拆出的验证点，标注分类、优先级与所属模块。' },
+          { id: 'case-specs', labelKey: 'pageTestsuiteCaseSpecs', subtitle: '上传团队样例用例，由 AI 提炼用例规范草案，人工确认后作为团队规范生效。' },
           { id: 'cases', labelKey: 'pageTestsuiteCases', subtitle: '按模块维护功能测试用例，支持评审、状态流转与步骤管理。' },
           { id: 'clarifications', labelKey: 'pageTestsuiteClarifications', subtitle: '记录需求中的待澄清问题，跟踪处理状态避免遗漏。' },
         ],

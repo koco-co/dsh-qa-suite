@@ -12,6 +12,7 @@ import { createModulesSection } from './functional/modules.js'
 import { createQualitySection } from './functional/quality.js'
 import { createDataSection } from './functional/data.js'
 import { createKnowledgeSection } from './functional/knowledge.js'
+import { createCaseSpecsSection } from './functional/case-specs.js'
 
 export function createFunctionalModule(kit: ClientKit) {
   return {
@@ -23,5 +24,6 @@ export function createFunctionalModule(kit: ClientKit) {
     ...createQualitySection(kit),
     ...createDataSection(kit),
     ...createKnowledgeSection(kit),
+    ...createCaseSpecsSection(kit),
   }
 }
