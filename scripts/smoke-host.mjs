@@ -2413,7 +2413,12 @@ expect(androidProfiles.status === 200 && Array.isArray(androidProfiles.body.prof
 const badAvdCreate = await api('/qa/api/android/avds', { method: 'POST', body: JSON.stringify({ name: 'bad/name', imageId: 'system-images;android-34;default;arm64-v8a', deviceProfile: 'medium_phone', ramMb: 4096, diskGb: 4 }) })
 expect(badAvdCreate.status === 422, '#110 非法虚拟设备名称应 422，实际 ' + badAvdCreate.status)
 const missingAvdRename = await api('/qa/api/android/avds/NO_SUCH_AVD', { method: 'PATCH', body: JSON.stringify({ name: 'NOPE_AVD' }) })
-expect(missingAvdRename.status === 404, '#110 不存在的虚拟设备改名应 404，实际 ' + missingAvdRename.status)
+// #116：宿主先判断 SDK 就绪（409）再查设备是否存在（404）；无 SDK 的 CI runner 上应接受 409。
+const expectedMissingAvdRenameStatus = avdCatalog.sdkReady ? 404 : 409
+expect(
+  missingAvdRename.status === expectedMissingAvdRenameStatus,
+  '#110 不存在的虚拟设备改名应 ' + expectedMissingAvdRenameStatus + '（SDK' + (avdCatalog.sdkReady ? '就绪' : '未就绪') + '），实际 ' + missingAvdRename.status,
+)
 if (avdCatalog.sdkReady && imageCatalog.installed.length > 0 && androidProfiles.body.profiles.length > 0) {
   const smokeAvdName = 'smoke_avd_' + process.pid
   const smokeAvdImage = imageCatalog.installed[0].id
@@ -2435,9 +2440,9 @@ if (avdCatalog.sdkReady && imageCatalog.installed.length > 0 && androidProfiles.
   expect(removedAvd.status === 200 && removedAvd.body.result.removed === true, '#110 删除虚拟设备失败：' + removedAvd.status + ' ' + JSON.stringify(removedAvd.body).slice(0, 300))
   const afterRemove = await api('/qa/api/android/avds')
   expect(!afterRemove.body.avds.avds.some((item) => item.name === smokeAvdName + '_r'), '#110 删除后列表仍包含虚拟设备')
-  console.log('- #110: 列表结构=ok 机型档案=' + androidProfiles.body.profiles.length + ' 非法名=422 不存在=404 重名=422 创建/改名/默认/删除=ok')
+  console.log('- #110: 列表结构=ok 机型档案=' + androidProfiles.body.profiles.length + ' 非法名=422 不存在=' + expectedMissingAvdRenameStatus + ' 重名=422 创建/改名/默认/删除=ok')
 } else {
-  console.log('- #110: 列表结构=ok 机型档案=' + androidProfiles.body.profiles.length + ' 非法名=422 不存在=404（无已安装镜像，跳过真实 CRUD）')
+  console.log('- #110: 列表结构=ok 机型档案=' + androidProfiles.body.profiles.length + ' 非法名=422 不存在=' + expectedMissingAvdRenameStatus + '（无已安装镜像，跳过真实 CRUD）')
 }
 
 // #111：Android 模拟器启动 / 停止 / 会话
