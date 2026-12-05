@@ -430,6 +430,14 @@ if (PRESETS.length) {
       let lastError = ''
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
+          // 先回到桌面宽度完成导航：窄档位（<=860）子菜单会收成图标栏 / 顶部选择器，
+          // 直接在当前宽度点击子菜单会超时，导致巡检进入恢复循环（#84）。
+          try {
+            await page.setViewportSize({ width: 1600, height: HEIGHT })
+            await sleep(160)
+          } catch {
+            await recoverPanel(`导航前恢复桌面宽度失败`)
+          }
           if ((await page.locator('.qa-content').count()) === 0 && !(await recoverPanel('导航前丢失面板'))) {
             throw new Error('panel missing')
           }
@@ -440,6 +448,12 @@ if (PRESETS.length) {
           }
           await page.locator(NAV).nth(p).click({ timeout: 6000 })
           await sleep(240)
+          try {
+            await page.setViewportSize({ width, height: HEIGHT })
+            await sleep(280)
+          } catch {
+            await recoverPanel(`导航后调整视口到 ${width}px 失败`)
+          }
           const measured = await page.evaluate(overflows)
           if (measured && measured.error) throw new Error(measured.error)
           result = measured
