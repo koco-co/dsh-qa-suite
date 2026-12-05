@@ -1,13 +1,13 @@
 # Android 运行环境探测与引导安装
 
-> 状态：现行（v1.19 #108）｜更新日期：2026-12-05
+> 状态：现行（v1.19 #108 / #109）｜更新日期：2026-12-05
 
 APP 自动化的「环境与模拟」页通过「运行环境能力」面板展示本机 Android 工具链的真实状态，并在缺失时提供官方命令行工具的一键引导安装。本文说明探测顺序、安装流程、接口契约与故障排查方式。
 
 ## 1. 适用范围
 
-- 覆盖：JDK 探测与选择、Android SDK 根目录、`cmdline-tools`（`sdkmanager` / `avdmanager`）、`platform-tools`（`adb`）、`emulator`、`scrcpy`。
-- 不覆盖：Android Studio 的完整安装、内置 JDK、系统镜像下载与 AVD 生命周期（分别由 #109–#111 承接）、真机投屏与触控（#43）。
+- 覆盖：JDK 探测与选择、Android SDK 根目录、`cmdline-tools`（`sdkmanager` / `avdmanager`）、`platform-tools`（`adb`）、`emulator`、`scrcpy`，以及系统镜像目录（稳定渠道）的浏览、下载安装、占用查看与删除（#109，第 5 节）。
+- 不覆盖：Android Studio 的完整安装、内置 JDK、AVD 创建与生命周期（#110–#111）、真机投屏与触控（#43）。
 - 安装的 SDK 由插件自管于 `~/.cache/dsh-qa-suite/android-sdk`，不写入系统目录，也不需要 `sudo`。
 
 ## 2. 探测顺序
@@ -59,17 +59,30 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 | `POST /qa/api/android/sdk/bootstrap` | 启动安装任务，`{ acceptLicense: true, javaPath?, sdkRoot? }`，返回 `202 { ok, job }`；未确认许可、JDK 不兼容、磁盘不足或已就绪时返回 422，已有任务进行中返回 409 |
 | `GET /qa/api/android/jobs/:id` | 查询任务：`status`（pending / running / succeeded / failed / canceled）、`stage`、`percent`、`message`、`logs`（最多 400 行）、`stages`、`result` |
 | `POST /qa/api/android/jobs/:id/cancel` | 取消任务并清理本次安装产生的半成品 `cmdline-tools/latest` 与下载临时文件 |
+| `GET /qa/api/android/images` | 返回系统镜像目录 `{ ok, images }`：`sdkReady`、平台 ABI、磁盘余量、`installed` / `available` / `hints`；`?refresh=1` 跳过 30 秒缓存 |
+| `POST /qa/api/android/images/:id/install` | 启动镜像安装任务，返回 `202 { ok, job }`（任务 kind 为 `image-install`）；镜像标识非法 / ABI 不匹配 / 磁盘不足返回 422，同镜像安装中返回 409 |
+| `DELETE /qa/api/android/images/:id` | 删除已安装镜像并释放空间，返回 `{ ok, result: { removed, imageId, freedBytes, usedFallback } }`；正被 AVD 引用返回 409（消息含 AVD 名称），未安装返回 404 |
 
 任务记录保存在宿主内存（最多 20 条，重启后过期），SDK 配置与许可时间持久化在全局 `settings` 表 key `android-toolchain` 中，随 DSH storageDomain 保存。
 
-## 5. 安全边界
+## 5. 系统镜像目录
+
+「Android 系统镜像」面板以本机 `sdkmanager --list --channel=0`（稳定渠道）的真实输出为准，只列出与当前平台匹配的系统镜像：
+
+- 平台 ABI：macOS / Linux 的 arm64 机器只列 `arm64-v8a`，其余列 `x86_64`；镜像标识白名单为 `system-images;android-<30–36>;<google_apis|google_apis_playstore|default>;<abi>`。
+- 列表分「可下载 / 已安装 / 全部」三档，支持按 API 级别或镜像类型搜索；面板头部展示稳定渠道、平台 ABI、磁盘剩余与已安装数量，30 秒缓存。
+- 下载安装：行内「下载」打开确认弹窗（镜像名、镜像标识、ABI、预计占用、磁盘剩余、安装路径、许可勾选），勾选许可后开始；任务抽屉实时展示百分比与 `sdkmanager` 日志，可取消；完成后自动切到「已安装」，展示占用大小与安装时间。
+- 删除：已安装行可「删除」（二次确认，提示数据不可恢复）；若该镜像正被虚拟设备引用（读取 `$ANDROID_AVD_HOME` / `~/.android/avd/*.avd/config.ini` 的 `image.sysdir.1`），接口与页面均以 409 拒绝并列出 AVD 名称，避免 AVD 变成不可启动的坏状态；未被引用时删除并释放空间。
+- 磁盘余量低于 8 GB、镜像标识非法、ABI 不匹配或 API 越界时拒绝安装并给出中文原因；未安装 SDK 时面板显示引导空态，不报错。
+
+## 6. 安全边界
 
 - 不引入原生编译模块，全部通过子进程调用官方 `sdkmanager` 与系统 `unzip`/`ditto`。
 - 下载地址固定为 Google 官方域名，文件名与资源 ID 经白名单正则校验。
 - 不在仓库、日志或页面中出现密钥材料；Android SDK 安装本身不涉及凭据。
 - 取消与失败时清理半成品，避免留下不可用的 `cmdline-tools/latest`。
 
-## 6. 故障排查
+## 7. 故障排查
 
 | 现象 | 处理 |
 |---|---|

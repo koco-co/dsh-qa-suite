@@ -598,7 +598,7 @@ for (const [pageId, expected] of [
 }
 
 // APP 环境与模拟（#108）：Android 工具链探测与 SDK 一键引导安装。
-for (const expected of ['运行环境能力', '安装运行环境', '安装指引', '检测结果', '/qa/api/android/toolchain', '/qa/api/android/sdk/bootstrap']) {
+for (const expected of ['运行环境能力', '安装运行环境', '安装指引', '检测结果', '/qa/api/android/toolchain', '/qa/api/android/sdk/bootstrap', '/qa/api/android/images']) {
   assert(clientBundleText.includes(expected), `app toolchain UI is missing ${JSON.stringify(expected)}`)
 }
 const envSimulatorHtml = renderToStaticMarkup(
@@ -606,7 +606,7 @@ const envSimulatorHtml = renderToStaticMarkup(
     initialView: { moduleId: 'app', pageId: 'env-simulator', settings: { modules: { app: true }, submenus: {} } },
   }),
 )
-for (const expected of ['环境与模拟', '运行环境能力', '安装运行环境', '安装指引', '模拟器与端口转发']) {
+for (const expected of ['环境与模拟', '运行环境能力', '安装运行环境', '安装指引', '模拟器与端口转发', 'Android 系统镜像', '可下载', '已安装']) {
   assert(envSimulatorHtml.includes(expected), `app:env-simulator render is missing ${JSON.stringify(expected)}`)
 }
 assert(!envSimulatorHtml.includes('这个页面还没有实现'), 'app:env-simulator 不应再是占位页')

@@ -2343,6 +2343,51 @@ const missingJob = await api('/qa/api/android/jobs/AJOB-NOPE')
 expect(missingJob.status === 404, '#108 未知安装任务应 404，实际 ' + missingJob.status)
 console.log('- #108: 平台=' + androidInfo.platform + '/' + androidInfo.arch + ' Java=' + (androidInfo.java.available ? androidInfo.java.version + '(' + (androidInfo.java.compatible ? '兼容' : '过低') + ')' : '缺失') + ' SDK来源=' + androidInfo.sdk.source + ' 许可未确认=422 非法路径=422')
 
+// #109：Android 系统镜像目录（稳定渠道）与下载/删除
+const androidImages = await api('/qa/api/android/images')
+expect(androidImages.status === 200 && androidImages.body.images, '#109 系统镜像目录读取失败：' + JSON.stringify(androidImages.body).slice(0, 300))
+const imageCatalog = androidImages.body.images
+expect(typeof imageCatalog.sdkReady === 'boolean' && typeof imageCatalog.abi === 'string' && typeof imageCatalog.platform === 'string', '#109 镜像目录结构异常')
+expect(Array.isArray(imageCatalog.installed) && Array.isArray(imageCatalog.available) && Array.isArray(imageCatalog.hints), '#109 镜像列表结构异常')
+expect(imageCatalog.disk && typeof imageCatalog.disk.path === 'string', '#109 镜像目录缺少磁盘信息')
+if (imageCatalog.sdkReady) {
+  const allImages = imageCatalog.installed.concat(imageCatalog.available)
+  expect(
+    allImages.every(
+      (item) =>
+        typeof item.id === 'string'
+        && /^system-images;android-\d+;[a-z_]+;(arm64-v8a|x86_64)$/.test(item.id)
+        && item.abi === imageCatalog.abi
+        && typeof item.installed === 'boolean'
+        && typeof item.displayName === 'string',
+    ),
+    '#109 镜像条目字段异常：' + JSON.stringify(allImages[0] ?? null).slice(0, 200),
+  )
+} else {
+  expect(imageCatalog.hints.length > 0, '#109 未就绪 SDK 应给出引导提示')
+}
+const badImageInstall = await api('/qa/api/android/images/not-a-real-image/install', { method: 'POST' })
+expect(badImageInstall.status === 422, '#109 非法镜像标识安装应 422，实际 ' + badImageInstall.status)
+const badImageRemove = await api('/qa/api/android/images/not-a-real-image', { method: 'DELETE' })
+expect(badImageRemove.status === 422, '#109 非法镜像标识删除应 422，实际 ' + badImageRemove.status)
+const missingImageRemove = await api('/qa/api/android/images/' + encodeURIComponent('system-images;android-30;default;' + imageCatalog.abi), { method: 'DELETE' })
+expect(missingImageRemove.status === 404, '#109 未安装镜像删除应 404，实际 ' + missingImageRemove.status)
+// AVD 引用保护：伪造 ~/.android/avd 下的设备配置指向该镜像，删除时必须 409 并列出设备名。
+const avdHomeBackup = process.env.ANDROID_AVD_HOME
+const fakeAvdHome = join(tmpdir(), `dsh-qa-smoke-avd-${process.pid}`)
+mkdirSync(join(fakeAvdHome, 'smoke-avd.avd'), { recursive: true })
+writeFileSync(join(fakeAvdHome, 'smoke-avd.avd', 'config.ini'), 'image.sysdir.1=system-images;android-34;google_apis;arm64-v8a/\n')
+process.env.ANDROID_AVD_HOME = fakeAvdHome
+try {
+  const referencedRemove = await api('/qa/api/android/images/' + encodeURIComponent('system-images;android-34;google_apis;arm64-v8a'), { method: 'DELETE' })
+  expect(referencedRemove.status === 409 && JSON.stringify(referencedRemove.body).includes('smoke-avd'), '#109 被 AVD 引用的镜像删除应 409 并列出设备名：' + referencedRemove.status + ' ' + JSON.stringify(referencedRemove.body).slice(0, 200))
+} finally {
+  if (avdHomeBackup === undefined) delete process.env.ANDROID_AVD_HOME
+  else process.env.ANDROID_AVD_HOME = avdHomeBackup
+  rmSync(fakeAvdHome, { recursive: true, force: true })
+}
+console.log('- #109: 镜像目录=' + (imageCatalog.sdkReady ? '就绪(' + imageCatalog.installed.length + ' 已安装/' + imageCatalog.available.length + ' 可下载)' : '未就绪') + ' abi=' + imageCatalog.abi + ' 非法ID=422 未安装=404 AVD引用=409')
+
 // v1.14：APP 公共流程 + 串行套件（kind=app 资产编排，执行依赖 Appium 返回 422）
 const aflowCreated = await api('/qa/api/appflows', {
   method: 'POST',

@@ -26,6 +26,11 @@ import {
   type AndroidToolchainState,
 } from './android/toolchain.js'
 import {
+  AndroidImagesError,
+  createAndroidImagesService,
+  type AndroidImagesService,
+} from './android/images.js'
+import {
   newmanImportRequest,
   dependencyMappingCreate,
   bulkStatusRequest,
@@ -2179,12 +2184,21 @@ export function apply(ctx: {
     }
     return androidToolchain
   }
+  /** Android 系统镜像目录（#109）：复用工具链探测结果，任务模型与 #108 一致。 */
+  let androidImages: AndroidImagesService | null = null
+  const getAndroidImages = (): AndroidImagesService => {
+    if (!androidImages) {
+      androidImages = createAndroidImagesService({ probe: () => getAndroidToolchain().probe() })
+    }
+    return androidImages
+  }
   /** 把 Android 领域错误映射为本机 API 的 HttpError。 */
   const withAndroidToolchain = async <T>(work: () => Promise<T>): Promise<T> => {
     try {
       return await work()
     } catch (error) {
       if (error instanceof AndroidToolchainError) throw new HttpError(error.status, error.message)
+      if (error instanceof AndroidImagesError) throw new HttpError(error.status, error.message)
       throw error
     }
   }
@@ -2552,6 +2566,9 @@ export function apply(ctx: {
           'GET /qa/api/android/toolchain',
           'POST /qa/api/android/toolchain/preferences',
           'POST /qa/api/android/sdk/bootstrap',
+          'GET /qa/api/android/images',
+          'POST /qa/api/android/images/:id/install',
+          'DELETE /qa/api/android/images/:id',
           'GET /qa/api/android/jobs/:id',
           'POST /qa/api/android/jobs/:id/cancel',
           'GET|POST /qa/api/appscripts',
@@ -5533,18 +5550,41 @@ export function apply(ctx: {
       return
     }
 
+    if (method === 'GET' && path === '/qa/api/android/images') {
+      const force = url.searchParams.get('refresh') === '1'
+      const catalog = await withAndroidToolchain(() => getAndroidImages().listCatalog(force))
+      send(res, 200, { ok: true, images: catalog })
+      return
+    }
+
+    const androidImageInstall = /^\/qa\/api\/android\/images\/([^/]+)\/install$/.exec(path)
+    if (androidImageInstall && method === 'POST') {
+      const imageId = decodeURIComponent(androidImageInstall[1])
+      const job = await withAndroidToolchain(() => getAndroidImages().install(imageId))
+      send(res, 202, { ok: true, job })
+      return
+    }
+
+    const androidImageMatch = /^\/qa\/api\/android\/images\/([^/]+)$/.exec(path)
+    if (androidImageMatch && method === 'DELETE') {
+      const imageId = decodeURIComponent(androidImageMatch[1])
+      const result = await withAndroidToolchain(() => getAndroidImages().remove(imageId))
+      send(res, 200, { ok: true, result })
+      return
+    }
+
     const androidJobMatch = /^\/qa\/api\/android\/jobs\/([^/]+)(\/cancel)?$/.exec(path)
     if (androidJobMatch) {
       const jobId = decodeURIComponent(androidJobMatch[1])
       if (androidJobMatch[2] && method === 'POST') {
-        const job = getAndroidToolchain().cancelJob(jobId)
-        if (!job) throw new HttpError(404, '安装任务不存在或已过期')
+        const job = getAndroidToolchain().cancelJob(jobId) ?? getAndroidImages().cancelJob(jobId)
+        if (!job) throw new HttpError(404, 'Android 任务不存在或已过期')
         send(res, 200, { ok: true, job })
         return
       }
       if (!androidJobMatch[2] && method === 'GET') {
-        const job = getAndroidToolchain().getJob(jobId)
-        if (!job) throw new HttpError(404, '安装任务不存在或已过期')
+        const job = getAndroidToolchain().getJob(jobId) ?? getAndroidImages().getJob(jobId)
+        if (!job) throw new HttpError(404, 'Android 任务不存在或已过期')
         send(res, 200, { ok: true, job })
         return
       }

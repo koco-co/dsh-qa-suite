@@ -2904,6 +2904,7 @@ window.__ModuleLoader__.load({
       formatMs,
       Badge,
       QaButton,
+      QaSeg,
       QaSelect,
       QaModal,
       QaInfoTip,

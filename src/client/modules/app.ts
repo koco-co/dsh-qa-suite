@@ -34,6 +34,7 @@ export function createAppModule(kit: ClientKit) {
     formatMs,
     Badge,
     QaButton,
+    QaSeg,
     QaSelect,
     QaModal,
     QaInfoTip,
@@ -1445,6 +1446,44 @@ export function createAppModule(kit: ClientKit) {
     error: string | null
   }
 
+  interface AndroidSystemImageView {
+    id: string
+    apiLevel: number
+    tag: string
+    abi: string
+    displayName: string
+    installed: boolean
+    installPath: string | null
+    sizeBytes: number | null
+    installedAt: string | null
+    usedByAvds: string[]
+  }
+
+  interface AndroidImagesCatalogView {
+    sdkRoot: string
+    sdkReady: boolean
+    platform: string
+    arch: string
+    abi: string
+    disk: { freeBytes: number | null; path: string }
+    installed: AndroidSystemImageView[]
+    available: AndroidSystemImageView[]
+    hints: string[]
+    fetchedAt: string
+  }
+
+  interface AndroidImageJobView {
+    id: string
+    kind: string
+    status: string
+    imageId: string
+    stage: string
+    percent: number
+    message: string
+    logs: string[]
+    error: string | null
+  }
+
   /**
    * 环境与模拟：汇总测试环境、已登记设备与 Android 运行环境；
    * #108 提供 JDK / cmdline-tools / platform-tools / emulator 探测与 SDK 一键引导安装。
@@ -1468,6 +1507,53 @@ export function createAppModule(kit: ClientKit) {
     const ready = info !== null && Boolean(info.sdk.sdkmanager && info.sdk.platformTools && info.sdk.emulator)
     const javaReady = info !== null && info.java.available && info.java.compatible
     const jobTerminal = job !== null && (job.status === 'succeeded' || job.status === 'failed' || job.status === 'canceled')
+
+    // #109：Android 系统镜像目录（稳定渠道），下载任务沿用 #108 的 job 模型。
+    const images = useLoad<{ images: AndroidImagesCatalogView }>(() => call('/qa/api/android/images'), [])
+    const catalog = images.data?.images ?? null
+    const imageItems = catalog === null ? [] : catalog.installed.concat(catalog.available)
+    const [imageTab, setImageTab] = useState<'available' | 'installed' | 'all'>('available')
+    const [imageQuery, setImageQuery] = useState('')
+    const [imageInstallTarget, setImageInstallTarget] = useState<AndroidSystemImageView | null>(null)
+    const [imageLicenseChecked, setImageLicenseChecked] = useState(false)
+    const [imageStartError, setImageStartError] = useState('')
+    const [imageStarting, setImageStarting] = useState(false)
+    const [imageJob, setImageJob] = useState<AndroidImageJobView | null>(null)
+    const [imageJobOpen, setImageJobOpen] = useState(false)
+    const [imageDetail, setImageDetail] = useState<AndroidSystemImageView | null>(null)
+    const [imageBusy, setImageBusy] = useState('')
+    const [imageError, setImageError] = useState('')
+    const [imageNotice, setImageNotice] = useState('')
+
+    useEffect(() => {
+      if (!imageJob) return
+      const jobId = imageJob.id
+      let cancelled = false
+      let finished = false
+      const tick = async (): Promise<void> => {
+        if (cancelled || finished) return
+        try {
+          const next = (await call('/qa/api/android/jobs/' + jobId)) as { job: AndroidImageJobView }
+          if (cancelled) return
+          setImageJob(next.job)
+          if (next.job.status === 'succeeded') {
+            finished = true
+            images.reload()
+            setImageTab('installed')
+            return
+          }
+          if (next.job.status === 'failed' || next.job.status === 'canceled') {
+            finished = true
+            return
+          }
+        } catch {
+          // 网络抖动时继续轮询，避免镜像状态卡在「下载中」。
+        }
+        if (!cancelled) setTimeout(() => { void tick() }, 1500)
+      }
+      const timer = setTimeout(() => { void tick() }, 1200)
+      return () => { cancelled = true; clearTimeout(timer) }
+    }, [imageJob?.id])
 
     useEffect(() => {
       if (!job) return
@@ -1555,6 +1641,81 @@ export function createAppModule(kit: ClientKit) {
       }
     }
 
+    // #109：系统镜像交互（下载任务、删除保护、磁盘余量提示）。
+    const imageJobActive = imageJob !== null && (imageJob.status === 'pending' || imageJob.status === 'running')
+    const formatBytes = (bytes: number | null): string => {
+      if (bytes === null || !Number.isFinite(bytes)) return '未知'
+      if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + ' GB'
+      return Math.max(1, Math.round(bytes / 1024 / 1024)) + ' MB'
+    }
+    const freeDiskText = catalog !== null && catalog.disk.freeBytes !== null ? formatBytes(catalog.disk.freeBytes) : '未知'
+    const imageTagLabel = (tag: string): string => tag === 'google_apis' ? 'Google APIs' : tag === 'google_apis_playstore' ? 'Google Play' : tag === 'default' ? '默认镜像' : tag
+    const visibleImages = imageItems.filter((image) => {
+      if (imageTab === 'available' && image.installed) return false
+      if (imageTab === 'installed' && !image.installed) return false
+      const keyword = imageQuery.trim().toLowerCase()
+      if (keyword === '') return true
+      return image.displayName.toLowerCase().includes(keyword)
+        || String(image.apiLevel) === keyword
+        || ('android-' + image.apiLevel).includes(keyword)
+        || image.tag.includes(keyword)
+    })
+    const openImageInstall = (image: AndroidSystemImageView): void => {
+      setImageStartError('')
+      setImageLicenseChecked(false)
+      setImageInstallTarget(image)
+    }
+    const startImageInstall = async (): Promise<void> => {
+      if (!imageInstallTarget) return
+      setImageStarting(true)
+      setImageStartError('')
+      try {
+        const created = (await call('/qa/api/android/images/' + encodeURIComponent(imageInstallTarget.id) + '/install', { method: 'POST' })) as { job: AndroidImageJobView }
+        setImageJob(created.job)
+        setImageJobOpen(true)
+        setImageInstallTarget(null)
+        setImageLicenseChecked(false)
+        setImageError('')
+        setImageNotice('已开始下载 ' + created.job.imageId + '，可在行内查看进度或打开日志。')
+      } catch (cause) {
+        setImageStartError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setImageStarting(false)
+      }
+    }
+    const cancelImageJob = async (): Promise<void> => {
+      if (!imageJob) return
+      setImageBusy(imageJob.id)
+      try {
+        const next = (await call('/qa/api/android/jobs/' + imageJob.id + '/cancel', { method: 'POST' })) as { job: AndroidImageJobView }
+        setImageJob(next.job)
+      } catch (cause) {
+        setImageError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setImageBusy('')
+      }
+    }
+    const removeImage = async (image: AndroidSystemImageView): Promise<void> => {
+      const confirmed = await qaConfirm(
+        '删除系统镜像「' + image.displayName + '」' + (image.sizeBytes === null ? '' : '将释放约 ' + formatBytes(image.sizeBytes)) + '，删除后需重新下载，且不可恢复。',
+        { title: '删除系统镜像', confirmLabel: '删除', danger: true },
+      )
+      if (!confirmed) return
+      setImageBusy(image.id)
+      setImageError('')
+      setImageNotice('')
+      try {
+        const result = (await call('/qa/api/android/images/' + encodeURIComponent(image.id), { method: 'DELETE' })) as { result: { freedBytes: number } }
+        setImageNotice('已删除 ' + image.displayName + '，释放 ' + formatBytes(result.result.freedBytes) + '。')
+        setImageDetail(null)
+        images.reload()
+      } catch (cause) {
+        setImageError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setImageBusy('')
+      }
+    }
+
     const rows: Array<{ key: string; label: string; value: string; status: string; tone: string; copy: string | null }> = info === null ? [] : [
       { key: 'java', label: 'Java 运行环境', value: info.java.available ? info.java.version + ' · ' + info.java.path : '未检测到 Java', status: info.java.available ? (info.java.compatible ? '可用' : '版本过低') : '缺失', tone: info.java.available && info.java.compatible ? 'qa-badge-confirmed' : 'qa-badge-draft', copy: info.java.available ? info.java.path : null },
       { key: 'sdk', label: 'SDK 根目录', value: info.sdk.root, status: info.sdk.exists ? (info.sdk.managed ? '插件自管' : '复用已有') : '待创建', tone: info.sdk.exists ? 'qa-badge-confirmed' : 'qa-badge-draft', copy: info.sdk.root },
@@ -1639,6 +1800,122 @@ export function createAppModule(kit: ClientKit) {
                   ),
                 ),
               ),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'qa-panel' },
+        h(
+          'div',
+          { className: 'qa-panel-head' },
+          h('h3', null, 'Android 系统镜像'),
+          h('span', { className: 'qa-hint' }, catalog === null
+            ? '正在读取镜像目录…'
+            : '稳定渠道 · ' + catalog.abi + ' · 磁盘剩余 ' + freeDiskText + ' · 已安装 ' + catalog.installed.length + ' 个'),
+        ),
+        h(
+          'div',
+          { className: 'qa-stack', style: { padding: '12px 16px' } },
+          h(
+            'div',
+            { className: 'qa-row', style: { flexWrap: 'wrap' } },
+            h(QaSeg, {
+              value: imageTab,
+              items: [
+                { value: 'available', label: '可下载' },
+                { value: 'installed', label: '已安装' },
+                { value: 'all', label: '全部' },
+              ],
+              onChange: (value: 'available' | 'installed' | 'all') => setImageTab(value),
+            }),
+            h('input', {
+              value: imageQuery,
+              placeholder: '搜索 API 级别或镜像类型',
+              style: { maxWidth: '240px' },
+              onChange: (event: React.ChangeEvent<HTMLInputElement>) => setImageQuery(event.target.value),
+            }),
+            h(QaButton, { size: 'sm', onClick: () => images.reload() }, '刷新'),
+          ),
+          catalog !== null && catalog.hints.length > 0 ? h('div', { className: 'qa-hint' }, catalog.hints.join('；')) : null,
+          imageNotice !== '' ? h('div', { className: 'qa-hint' }, imageNotice) : null,
+          imageError !== '' ? h('div', { className: 'qa-field-err' }, imageError) : null,
+          images.loading && catalog === null
+            ? h(Empty, { text: '正在读取系统镜像目录…' })
+            : catalog === null
+              ? h(Empty, { text: '未能读取系统镜像目录', hint: '点「刷新」重试。' })
+              : !catalog.sdkReady
+                ? h(Empty, {
+                    text: '尚未安装 Android 运行环境',
+                    hint: '先安装 cmdline-tools、platform-tools 与 emulator，安装完成后回到本页下载系统镜像。',
+                    action: h(QaButton, { size: 'sm', variant: 'primary', onClick: openInstall }, '先安装运行环境'),
+                  })
+                : visibleImages.length === 0
+                  ? h(Empty, {
+                      text: imageQuery.trim() !== '' ? '没有匹配的系统镜像' : '暂无可显示的系统镜像',
+                      hint: imageQuery.trim() !== '' ? '尝试清空搜索关键词或切换筛选。' : '可点「刷新」重新拉取稳定渠道目录。',
+                    })
+                  : h(
+                      'div',
+                      { className: 'qa-table-frame' },
+                      h(
+                        'div',
+                        { className: 'qa-table-scroll' },
+                        h(
+                          'table',
+                          { className: 'qa-table' },
+                          h('thead', null, h('tr', null, h('th', null, 'API'), h('th', null, '镜像类型'), h('th', null, 'ABI'), h('th', null, '占用'), h('th', null, '状态'), h('th', null, '操作'))),
+                          h(
+                            'tbody',
+                            null,
+                            visibleImages.map((image) => {
+                              const rowBusy = imageJobActive && imageJob !== null && imageJob.imageId === image.id
+                              const rowFailed = imageJob !== null && imageJob.imageId === image.id && imageJob.status === 'failed'
+                              const usedBy = image.usedByAvds.length
+                              return h(
+                                'tr',
+                                { key: image.id },
+                                h('td', { className: 'qa-mono' }, 'API ' + image.apiLevel),
+                                h('td', null, imageTagLabel(image.tag)),
+                                h('td', { className: 'qa-mono' }, image.abi),
+                                h('td', null, image.installed ? formatBytes(image.sizeBytes) : '按下载包计'),
+                                h(
+                                  'td',
+                                  null,
+                                  rowBusy && imageJob !== null
+                                    ? h(
+                                        'div',
+                                        { style: { minWidth: '180px' } },
+                                        h('div', { className: 'qa-progress-label' }, h('span', null, imageJob.message || '安装中'), h('span', { className: 'qa-mono' }, imageJob.percent + '%')),
+                                        h('div', { className: 'qa-progress' }, h('div', { className: 'qa-progress-fill', style: { width: Math.max(2, Math.min(100, imageJob.percent)) + '%' } })),
+                                      )
+                                    : rowFailed
+                                      ? h('span', { className: 'qa-field-err' }, '安装失败')
+                                      : h('span', { className: 'qa-badge ' + (image.installed ? 'qa-badge-confirmed' : 'qa-badge-draft') }, image.installed ? '已安装' : '可下载'),
+                                ),
+                                h(
+                                  'td',
+                                  null,
+                                  h(
+                                    'div',
+                                    { className: 'qa-table-actions' },
+                                    rowBusy && imageJob !== null
+                                      ? h(QaButton, { size: 'sm', disabled: imageBusy === imageJob.id, onClick: () => { void cancelImageJob() } }, '取消')
+                                      : image.installed
+                                        ? h(
+                                            'div',
+                                            { className: 'qa-table-actions' },
+                                            h(QaButton, { size: 'sm', onClick: () => setImageDetail(image) }, '详情'),
+                                            h(QaButton, { size: 'sm', variant: 'danger', disabled: imageBusy === image.id || usedBy > 0, title: usedBy > 0 ? '该镜像正被虚拟设备使用，请先删除或改配这些设备：' + image.usedByAvds.join('、') : '删除该镜像并释放磁盘空间', onClick: () => { void removeImage(image) } }, '删除'),
+                                          )
+                                        : h(QaButton, { size: 'sm', variant: 'primary', onClick: () => openImageInstall(image) }, '下载'),
+                                  ),
+                                ),
+                              )
+                            }),
+                          ),
+                        ),
+                      ),
+                    ),
         ),
       ),
       h(
@@ -1804,6 +2081,100 @@ export function createAppModule(kit: ClientKit) {
               ),
               job.error ? h('div', { className: 'qa-field-err' }, job.error) : null,
               h(DrawerSection, { title: '安装日志' }, h('pre', { className: 'qa-code' }, job.logs.length > 0 ? job.logs.join('\n') : '（暂无日志）')),
+            ),
+          )
+        : null,
+      imageInstallTarget
+        ? h(
+            QaModal,
+            {
+              title: '下载 Android 系统镜像',
+              description: '将从 dl.google.com 下载系统镜像并安装到插件自管 SDK 目录；下载期间可在列表行内查看进度或取消。',
+              onClose: () => { if (!imageStarting) { setImageInstallTarget(null); setImageLicenseChecked(false); setImageStartError('') } },
+              footer: h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h(QaButton, { disabled: imageStarting, onClick: () => { setImageInstallTarget(null); setImageLicenseChecked(false); setImageStartError('') } }, '取消'),
+                h(QaButton, { variant: 'primary', disabled: !imageLicenseChecked || imageStarting, onClick: () => { void startImageInstall() } }, imageStarting ? '正在启动…' : '开始下载'),
+              ),
+            },
+            h(
+              'div',
+              { className: 'qa-stack' },
+              h('div', { className: 'qa-kv' }, h('span', null, '镜像'), h('span', null, imageInstallTarget.displayName)),
+              h('div', { className: 'qa-kv' }, h('span', null, '镜像标识'), h('span', { className: 'qa-mono', style: { wordBreak: 'break-all' } }, imageInstallTarget.id)),
+              h('div', { className: 'qa-kv' }, h('span', null, 'ABI'), h('span', { className: 'qa-mono' }, imageInstallTarget.abi)),
+              h('div', { className: 'qa-kv' }, h('span', null, '预计占用'), h('span', null, imageInstallTarget.sizeBytes === null ? '约 1–2 GB（以下载包为准）' : formatBytes(imageInstallTarget.sizeBytes))),
+              h('div', { className: 'qa-kv' }, h('span', null, '磁盘剩余'), h('span', null, freeDiskText)),
+              h('div', { className: 'qa-kv' }, h('span', null, '安装路径'), h('span', { className: 'qa-mono', style: { wordBreak: 'break-all' } }, catalog === null ? '—' : catalog.sdkRoot + '/' + imageInstallTarget.id.split(';').join('/'))),
+              imageStartError ? h('div', { className: 'qa-field-err' }, imageStartError) : null,
+              h(
+                'label',
+                { className: 'qa-check' },
+                h('input', { type: 'checkbox', checked: imageLicenseChecked, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setImageLicenseChecked(event.target.checked) }),
+                h('span', null, '我已阅读并同意 Android SDK 许可协议，并确认下载会占用磁盘空间'),
+              ),
+            ),
+          )
+        : null,
+      imageDetail
+        ? h(
+            Drawer,
+            {
+              title: '系统镜像详情',
+              subtitle: imageDetail.displayName + ' · API ' + imageDetail.apiLevel,
+              onClose: () => setImageDetail(null),
+              footer: h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h(QaButton, { disabled: imageDetail.usedByAvds.length > 0 || imageBusy === imageDetail.id, title: imageDetail.usedByAvds.length > 0 ? '该镜像正被虚拟设备使用' : undefined, variant: 'danger', onClick: () => { void removeImage(imageDetail) } }, imageBusy === imageDetail.id ? '删除中…' : '删除镜像'),
+                h(QaButton, { variant: 'primary', onClick: () => setImageDetail(null) }, '关闭'),
+              ),
+            },
+            h(
+              'div',
+              { className: 'qa-stack' },
+              h('div', { className: 'qa-kv' }, h('span', null, '镜像标识'), h('span', { className: 'qa-mono', style: { wordBreak: 'break-all' } }, imageDetail.id)),
+              h('div', { className: 'qa-kv' }, h('span', null, '镜像类型'), h('span', null, imageTagLabel(imageDetail.tag) + ' · ' + imageDetail.abi)),
+              h('div', { className: 'qa-kv' }, h('span', null, '安装路径'), h('span', { className: 'qa-mono', style: { wordBreak: 'break-all' } }, imageDetail.installPath ?? '—')),
+              h('div', { className: 'qa-kv' }, h('span', null, '磁盘占用'), h('span', null, formatBytes(imageDetail.sizeBytes))),
+              h('div', { className: 'qa-kv' }, h('span', null, '安装时间'), h('span', null, imageDetail.installedAt === null ? '—' : nowText(imageDetail.installedAt))),
+              h(
+                DrawerSection,
+                { title: '使用该镜像的虚拟设备' },
+                imageDetail.usedByAvds.length === 0
+                  ? h('p', { className: 'qa-hint' }, '当前没有虚拟设备引用该镜像，可安全删除。')
+                  : h('ul', null, imageDetail.usedByAvds.map((name) => h('li', { key: name, className: 'qa-mono' }, name))),
+              ),
+            ),
+          )
+        : null,
+      imageJobOpen && imageJob
+        ? h(
+            Drawer,
+            {
+              title: '下载 Android 系统镜像',
+              subtitle: imageJob.id + ' · ' + imageJob.imageId,
+              wide: true,
+              onClose: () => setImageJobOpen(false),
+              footer: h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h(QaButton, { disabled: !imageJobActive || imageBusy === imageJob.id, onClick: () => { void cancelImageJob() } }, imageJobActive ? '取消下载' : '已结束'),
+                h(QaButton, { variant: 'primary', onClick: () => setImageJobOpen(false) }, '关闭'),
+              ),
+            },
+            h(
+              'div',
+              { className: 'qa-stack' },
+              h(
+                'div',
+                { className: 'qa-progress-row' },
+                h('div', { className: 'qa-progress-label' }, h('span', null, imageJob.message || '准备中…'), h('span', { className: 'qa-mono' }, imageJob.percent + '%')),
+                h('div', { className: 'qa-progress' }, h('div', { className: 'qa-progress-fill', style: { width: Math.max(2, Math.min(100, imageJob.percent)) + '%' } })),
+              ),
+              imageJob.error ? h('div', { className: 'qa-field-err' }, imageJob.error) : null,
+              h(DrawerSection, { title: '下载日志' }, h('pre', { className: 'qa-code' }, imageJob.logs.length > 0 ? imageJob.logs.join('\n') : '（暂无日志）')),
             ),
           )
         : null,
