@@ -12,8 +12,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, open, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -101,7 +101,7 @@ import {
   interfaceCreate,
   interfaceImport,
   interfacePatch,
-  nextCounter,
+  parseIdNumber,
   defectCreate,
   defectPatch,
   projectCreate,
@@ -841,24 +841,125 @@ async function withCounterLock<T>(key: string, task: () => Promise<T>): Promise<
   }
 }
 
+/**
+ * #126：编号计数器存在项目记录的 counters 里，但每个宿主进程各持一份内存副本。
+ * 桌面端常驻、qa-audit 同时起时，旧副本写回会把计数器改小，下一轮又分配到同一个编号，
+ * 而 runs.put 等以编号为 key，直接覆盖别人的记录（RUN-174 就是这么丢的）。
+ * 这里改用「共享序号文件 + 文件锁」作为跨进程的权威序号，分配前再扫一遍该前缀的最大编号兜底。
+ */
+const ID_TABLES = Object.keys(domainSpec.tables)
+
+/** 序号文件默认放在插件自己的缓存目录，QA_COUNTER_FILE 可覆盖（测试用临时文件隔离）。 */
+function counterStateFile(): string {
+  const custom = process.env.QA_COUNTER_FILE?.trim()
+  if (custom) return resolve(custom)
+  return join(homedir(), '.cache', 'dsh-qa-suite', 'counters.json')
+}
+
+type CounterState = Partial<Record<CounterKind, number>>
+
+async function readCounterState(): Promise<CounterState> {
+  try {
+    const raw = await readFile(counterStateFile(), 'utf8')
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const state: CounterState = {}
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'number' && Number.isFinite(value)) state[key as CounterKind] = value
+    }
+    return state
+  } catch {
+    return {}
+  }
+}
+
+async function writeCounterState(state: CounterState): Promise<void> {
+  const file = counterStateFile()
+  await mkdir(dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  await writeFile(tmp, JSON.stringify(state), { mode: 0o600 })
+  await rename(tmp, file)
+}
+
+/** 跨进程文件锁：抢不到就短等重试；锁陈旧（15 秒未释放）直接接管，等满 5 秒仍拿不到则放行，靠最大编号兜底。 */
+async function withCounterFileLock<T>(task: () => Promise<T>): Promise<T> {
+  const lockPath = `${counterStateFile()}.lock`
+  await mkdir(dirname(lockPath), { recursive: true })
+  const deadline = Date.now() + 5000
+  let handle: Awaited<ReturnType<typeof open>> | null = null
+  while (handle === null) {
+    try {
+      handle = await open(lockPath, 'wx', 0o600)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      const stale = await stat(lockPath).then((info) => Date.now() - info.mtimeMs > 15000).catch(() => true)
+      if (stale) {
+        await unlink(lockPath).catch(() => undefined)
+        continue
+      }
+      if (Date.now() > deadline) break
+      await new Promise((done) => setTimeout(done, 8 + Math.random() * 12))
+    }
+  }
+  try {
+    return await task()
+  } finally {
+    if (handle) await handle.close().catch(() => undefined)
+    await unlink(lockPath).catch(() => undefined)
+  }
+}
+
+/** 该前缀在所有表里出现过的最大编号；编号是全局单键空间，其他工作区的记录也算。 */
+async function maxExistingId(domain: Domain, kind: CounterKind): Promise<number> {
+  const prefix = `${PREFIX[kind]}-`
+  let max = 0
+  for (const name of ID_TABLES) {
+    const table = domain.table<Record<string, unknown>>(name)
+    for await (const entry of table.entries()) {
+      const key = String(entry[0])
+      if (!key.startsWith(prefix)) continue
+      const value = parseIdNumber(key)
+      if (value !== null && value > max) max = value
+    }
+  }
+  return max
+}
+
+async function idExists(domain: Domain, id: string): Promise<boolean> {
+  for (const name of ID_TABLES) {
+    const found = await domain.table<Record<string, unknown>>(name).get(id)
+    if (found !== undefined) return true
+  }
+  return false
+}
+
 async function nextEntityId(domain: Domain, projectId: string, kind: CounterKind): Promise<string> {
-  return withCounterLock(projectId, async () => {
+  return withCounterLock(projectId, () => withCounterFileLock(async () => {
     const projects = domain.table<Project>('projects')
+    const project = await projects.get(projectId)
+    if (!project) throw new HttpError(404, `项目不存在：${projectId}`)
+    const state = await readCounterState()
+    const floor = Math.max(project.counters[kind] ?? 0, state[kind] ?? 0, await maxExistingId(domain, kind))
+    let value = floor
+    let id = ''
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const project = await projects.get(projectId)
-      if (!project) throw new HttpError(404, `项目不存在：${projectId}`)
-      const value = nextCounter(project.counters[kind] ?? 0)
-      const updated: Project = {
+      value += 1
+      const candidate = formatId(PREFIX[kind], value)
+      if (await idExists(domain, candidate)) continue
+      id = candidate
+      break
+    }
+    if (!id) throw new HttpError(409, `编号分配冲突，请重试：${kind}`)
+    await writeCounterState({ ...state, [kind]: value })
+    // 存储里的计数器仍同步写回，供其他读方参考；它可能被旧副本改小，所以只当参考值，分配时取 max。
+    if (value > (project.counters[kind] ?? 0)) {
+      await projects.put(project.id, {
         ...project,
         counters: { ...project.counters, [kind]: value },
         updatedAt: nowIso(),
-      }
-      await projects.put(project.id, updated)
-      const check = await projects.get(projectId)
-      if (check && check.counters[kind] === value) return formatId(PREFIX[kind], value)
+      })
     }
-    throw new HttpError(409, `编号分配冲突，请重试：${kind}`)
-  })
+    return id
+  }))
 }
 
 const DEFECT_TRANSITIONS: Record<string, string[]> = {

@@ -19,6 +19,8 @@ const packageVersion = JSON.parse(readFileSync(new URL('../package.json', import
 const tables = new Map()
 /** #125：并发编号测试用来放大「读-改-写」窗口的模拟延迟，默认关闭。 */
 let projectWriteDelayMs = 0
+/** #126：一次性把项目计数器伪装成「另一个宿主的旧副本」，验证分配会顺延而不是复用编号。 */
+let staleCounterOnce = false
 
 function tableOf(name) {
   if (!tables.has(name)) tables.set(name, new Map())
@@ -28,6 +30,13 @@ function tableOf(name) {
       return map.size
     },
     get(key) {
+      // #126：伪装成「另一个宿主进程持有的旧计数器副本」——一次性返回被改小的计数，
+      // 编号分配若只信这份旧值就会复用已有编号、覆盖别人的记录。
+      if (staleCounterOnce && name === 'projects' && typeof key === 'string' && key.startsWith('PROJ-') && map.get(key)) {
+        staleCounterOnce = false
+        const current = map.get(key)
+        return { ...current, counters: { ...current.counters, api: 0 } }
+      }
       return map.get(key)
     },
     entries() {
@@ -52,6 +61,8 @@ const domain = { table: (name) => tableOf(name), async close() {} }
 // Web 执行证据写到临时目录，冒烟结束后删除。
 const artifactsDir = join(tmpdir(), `dsh-qa-smoke-${process.pid}`)
 process.env.QA_ARTIFACTS_DIR = artifactsDir
+// #126：跨进程共享的编号序号文件同样隔离到临时目录，避免冒烟把开发机的共享序号推高。
+process.env.QA_COUNTER_FILE = join(artifactsDir, 'counters.json')
 
 let route
 let disposed = false
@@ -1976,6 +1987,41 @@ for (const row of concurrentRows) {
 }
 projectWriteDelayMs = 0
 console.log('- v1.25: 并发导入编号唯一=ok 三份定义都在=ok')
+
+// #126 跨进程计数器回滚：伪装成另一个宿主持有旧计数器副本（内存计数与共享序号文件同时回到 1），
+// 分配时必须按表里已有的最大编号顺延，不能复用 API-0xx 覆盖别人的记录。
+const interfacesBefore = await api('/qa/api/interfaces?limit=100')
+const maxApiNumber = interfacesBefore.body.items.reduce((max, item) => {
+  const value = Number(String(item.id).split('-')[1])
+  return Number.isFinite(value) && value > max ? value : max
+}, 0)
+staleCounterOnce = true
+mkdirSync(artifactsDir, { recursive: true })
+writeFileSync(process.env.QA_COUNTER_FILE, JSON.stringify({ api: 1 }), 'utf8')
+const rollbackImport = await api('/qa/api/interfaces/import', {
+  method: 'POST',
+  body: JSON.stringify({
+    content: `openapi: 3.0.0
+info: { title: 序号回滚, version: '1.0' }
+paths:
+  /qa/api/counter-rollback:
+    get: { summary: 序号回滚 }
+`,
+  }),
+})
+expect(rollbackImport.status === 200 && rollbackImport.body.imported === 1, `序号回滚后导入应新增 1 个接口：${JSON.stringify(rollbackImport.body)}`)
+const rollbackId = rollbackImport.body.items[0].id
+const rollbackNumber = Number(String(rollbackId).split('-')[1])
+expect(rollbackNumber > maxApiNumber, `计数器回滚后应顺延分配，实际拿到 ${rollbackId}，已有最大 API-${maxApiNumber}`)
+expect(
+  !interfacesBefore.body.items.some((item) => item.id === rollbackId),
+  `顺延后的编号仍与已有记录冲突：${rollbackId}`,
+)
+const counterAfterRollback = JSON.parse(readFileSync(process.env.QA_COUNTER_FILE, 'utf8'))
+expect(counterAfterRollback.api === rollbackNumber, `共享序号文件未推进到分配值：${JSON.stringify(counterAfterRollback)}`)
+const rollbackRemoved = await api(`/qa/api/interfaces/${encodeURIComponent(rollbackId)}`, { method: 'DELETE' })
+expect(rollbackRemoved.status === 200, `清理序号回滚接口失败：${rollbackId}`)
+console.log('- v1.26: 计数器回滚顺延=ok 编号不覆盖=ok')
 
 const presetPatch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 const preset = presetRoster.find((item) => item.id === 'test-mode')
