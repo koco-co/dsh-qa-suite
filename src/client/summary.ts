@@ -165,6 +165,25 @@ export function createGenerationBanner(kit: ClientKit) {
     if (kind !== 'rule' && record.ruleIds.length > 0) others.push(`${record.ruleIds.length} 条业务规则`)
     if (kind !== 'point' && record.pointIds.length > 0) others.push(`${record.pointIds.length} 条测试点`)
     if (kind !== 'clarification' && record.clarificationIds.length > 0) others.push(`${record.clarificationIds.length} 条待澄清`)
+    /** #123：删除这条生成记录，已生成的资产保留，只移除横幅与摘要里的记录。 */
+    const remove = async (): Promise<void> => {
+      const confirmed = await kit.qaConfirm(
+        `删除这条生成记录？本次生成的 ${own} 条${meta.label}会保留在列表中（草稿仍是草稿），只是不再显示「AI 本轮生成」横幅与摘要数字。`,
+        { title: '删除生成记录', confirmLabel: '删除', danger: true },
+      )
+      if (!confirmed) return
+      setBusy(true)
+      setFeedback(null)
+      try {
+        await call(`/qa/api/generations/${encodeURIComponent(record.id)}`, { method: 'DELETE' })
+        setVersion((value) => value + 1)
+        onConfirmed?.()
+      } catch (err) {
+        setFeedback(err instanceof Error ? err.message : String(err))
+      } finally {
+        setBusy(false)
+      }
+    }
     const confirm = async (): Promise<void> => {
       setBusy(true)
       setFeedback(null)
@@ -192,6 +211,7 @@ export function createGenerationBanner(kit: ClientKit) {
       actions: [
         h('button', { key: 'show', type: 'button', className: 'qa-btn qa-btn-sm', onClick: onShowDrafts, disabled: pendingOfKind === 0 }, pendingOfKind === 0 ? '没有待确认' : '查看待确认'),
         h('button', { key: 'confirm', type: 'button', className: 'qa-btn qa-btn-sm qa-btn-primary', onClick: confirm, disabled: busy || pendingOfKind === 0 }, busy ? '确认中…' : `批量确认 ${pendingOfKind} 条`),
+        h('button', { key: 'delete', type: 'button', className: 'qa-btn qa-btn-sm qa-btn-danger', onClick: () => { void remove() }, disabled: busy }, '删除记录'),
         h('button', { key: 'hide', type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => setHidden(true) }, '收起'),
       ],
     })

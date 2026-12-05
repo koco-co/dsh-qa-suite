@@ -1926,6 +1926,50 @@ expect(
 )
 expect(health2.body.activeRuns === 0, `health.activeRuns 应为 0，实际 ${health2.body.activeRuns}`)
 
+// #123 数据维护：删除导入记录与生成记录，只删记录不动资产。
+const deletedImport = await api(`/qa/api/imports/${encodeURIComponent(again.body.record.id)}`, { method: 'DELETE' })
+expect(deletedImport.status === 200 && deletedImport.body.ok === true, '删除导入记录失败：' + JSON.stringify(deletedImport.body))
+const importListAfterDelete = await api('/qa/api/imports?limit=50')
+expect(
+  !(importListAfterDelete.body.items ?? []).some((item) => item.id === again.body.record.id),
+  '删除后导入记录仍在列表里',
+)
+const missingImportDelete = await api('/qa/api/imports/IMP-NOT-EXIST', { method: 'DELETE' })
+expect(missingImportDelete.status === 404, '删除不存在的导入记录应返回 404：' + JSON.stringify(missingImportDelete.body))
+const sessionHeader = { 'x-qa-session': 'SMOKE-DELETE-SESSION' }
+const generatedRule = await api('/qa/api/business-rules', {
+  method: 'POST',
+  headers: sessionHeader,
+  body: JSON.stringify({ moduleId: 'MOD-001', title: '删除记录用规则', content: '仅用于校验删除链路' }),
+})
+const generationLatest = await api('/qa/api/generations/latest', { headers: sessionHeader })
+expect(
+  generationLatest.status === 200 &&
+    generationLatest.body.record &&
+    generationLatest.body.record.ruleIds.includes(generatedRule.body.item.id),
+  '生成记录未登记：' + JSON.stringify(generationLatest.body),
+)
+const generationId = generationLatest.body.record.id
+const deletedGeneration = await api(`/qa/api/generations/${encodeURIComponent(generationId)}`, { method: 'DELETE' })
+expect(deletedGeneration.status === 200 && deletedGeneration.body.ok === true, '删除生成记录失败：' + JSON.stringify(deletedGeneration.body))
+const generationAfterDelete = await api('/qa/api/generations/latest', { headers: sessionHeader })
+expect(
+  !generationAfterDelete.body.record || generationAfterDelete.body.record.id !== generationId,
+  '删除后生成记录仍被读取到',
+)
+const rulesAfterDelete = await api('/qa/api/business-rules?limit=100')
+expect(
+  (rulesAfterDelete.body.items ?? []).some((item) => item.id === generatedRule.body.item.id),
+  '删除生成记录不应删掉已生成资产',
+)
+const crossWorkspaceDelete = await api(`/qa/api/imports/${encodeURIComponent(again.body.record.id)}`, {
+  method: 'DELETE',
+  headers: { 'x-qa-workspace': 'WS-SMOKE-OTHER' },
+})
+expect(crossWorkspaceDelete.status === 404, '跨工作区删除应被拒绝：' + JSON.stringify(crossWorkspaceDelete.body))
+console.log('- v1.21: 删除导入记录=ok 删除生成记录=ok 跨工作区=404')
+
+
 // 构造最小 DOCX（单个 word/document.xml，store 压缩）用于知识库导入冒烟。
 function makeDocx(paragraphs) {
   const xml =

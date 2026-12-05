@@ -400,6 +400,23 @@ export function createInterfacesSection(kit: ClientKit) {
       }
     }
 
+    /** #123：删除一条导入记录。只移除记录本身，已导入接口与产物文件都不动。 */
+    const removeImportRecord = async (item: ImportRecordItem): Promise<void> => {
+      const confirmed = await qaConfirm(
+        `删除「${item.title || '未命名文档'}」这条导入记录？记录里的新增、补全数量会一并消失，但已经导入的接口与运行产物文件都不会被删除。`,
+        { title: '删除导入记录', confirmLabel: '删除', danger: true },
+      )
+      if (!confirmed) return
+      try {
+        await call(`/qa/api/imports/${encodeURIComponent(item.id)}`, { method: 'DELETE' })
+        setHistoryItems((items) => (items ?? []).filter((entry) => entry.id !== item.id))
+        setImportSummary((current) => (current?.id === item.id ? null : current))
+        setHistoryError(null)
+      } catch (error) {
+        setHistoryError(error instanceof Error ? error.message : String(error))
+      }
+    }
+
     const doImport = async (event?: React.FormEvent): Promise<void> => {
       event?.preventDefault()
       if (!uploadPath.trim() && !content.trim()) {
@@ -665,6 +682,7 @@ export function createInterfacesSection(kit: ClientKit) {
                             'div',
                             { className: 'qa-row', style: { justifyContent: 'flex-end' } },
                             h('button', { className: 'qa-btn qa-btn-sm', onClick: () => { setImportSummary(item); setHistoryOpen(false) } }, '在页面上查看'),
+                            h('button', { className: 'qa-btn qa-btn-sm qa-btn-danger', onClick: () => { void removeImportRecord(item) } }, '删除'),
                           ),
                         }),
                       ),

@@ -4389,6 +4389,16 @@ export function apply(ctx: {
       return
     }
 
+    if (method === 'DELETE' && idMatch('/qa/api/imports')) {
+      // #123：只删记录，不动已导入接口与产物文件。
+      const id = idMatch('/qa/api/imports') as string
+      const existing = await importRecords.get(id)
+      if (!existing) throw new HttpError(404, `导入记录不存在：${id}`)
+      await importRecords.delete?.(id)
+      send(res, 200, { ok: true, id })
+      return
+    }
+
     if (method === 'POST' && path === '/qa/api/interfaces') {
       const input = interfaceCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
@@ -6976,6 +6986,16 @@ export function apply(ctx: {
       }
       const detail = await describeGeneration(latest)
       send(res, 200, { ok: true, record: latest, pending: detail.pending, total: detail.total })
+      return
+    }
+
+    if (method === 'DELETE' && /^\/qa\/api\/generations\/[^/]+$/.test(path)) {
+      // #123：只删生成记录，已生成的规则、测试点与澄清都保留。
+      const id = decodeURIComponent(path.slice('/qa/api/generations/'.length))
+      const existing = await generationRecords.get(id)
+      if (!existing) throw new HttpError(404, `生成记录不存在：${id}`)
+      await generationRecords.delete?.(id)
+      send(res, 200, { ok: true, id })
       return
     }
 
