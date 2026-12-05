@@ -325,6 +325,7 @@ expect(health.body.storage.tables.projects === 1, '默认项目未创建')
 const doc = await api('/qa/api/docs', { method: 'POST', body: JSON.stringify({ title: '演示 PRD', content: '登录需求…' }) })
 expect(doc.status === 201 && doc.body.item.id === 'DOC-001', `文档创建失败：${JSON.stringify(doc.body)}`)
 expect(doc.body.item.status === 'draft', '新文档应为 draft')
+expect(doc.body.item.sourceType === 'paste' && doc.body.item.version === 0 && doc.body.item.normalizeStatus === 'draft', `文档规范化默认值异常：${JSON.stringify(doc.body.item).slice(0, 300)}`)
 
 const confirmed = await api(`/qa/api/docs/${doc.body.item.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'confirmed' }) })
 expect(confirmed.status === 200 && confirmed.body.item.status === 'confirmed', '文档确认失败')
@@ -337,6 +338,34 @@ expect(tp.status === 201 && tp.body.item.id === 'TP-001', '测试点创建失败
 
 const cs = await api('/qa/api/cases', { method: 'POST', body: JSON.stringify({ title: '错误密码登录', kind: 'api', priority: 'P0', steps: ['请求登录', '断言 401'], testPointId: tp.body.item.id }) })
 expect(cs.status === 201 && cs.body.item.id === 'CASE-001', '用例创建失败')
+
+// v1.19 #98：需求文档规范化（章节+原文引用、草稿确认与版本递增）
+const normSave = await api(`/qa/api/docs/${doc.body.item.id}/normalize`, {
+  method: 'POST',
+  body: JSON.stringify({ normalized: { background: { text: '登录需求', refs: ['登录需求…'] }, rules: { text: '账号密码登录' } } }),
+})
+expect(normSave.status === 200 && normSave.body.item.normalizeStatus === 'draft', `规范化保存失败：${JSON.stringify(normSave.body).slice(0, 300)}`)
+expect(normSave.body.item.normalized.background.refs[0] === '登录需求…', '原文片段引用未保留')
+const normBad = await api(`/qa/api/docs/${doc.body.item.id}/normalize`, { method: 'POST', body: JSON.stringify({ normalized: { background: { text: 1 } } }) })
+expect(normBad.status === 422, `非法规范化内容应 422，实际 ${normBad.status}`)
+const normConfirm1 = await api(`/qa/api/docs/${doc.body.item.id}/normalize/confirm`, { method: 'POST', body: '{}' })
+expect(normConfirm1.status === 200 && normConfirm1.body.item.normalizeStatus === 'confirmed' && normConfirm1.body.item.version === 1, `首次确认失败：${JSON.stringify(normConfirm1.body).slice(0, 300)}`)
+const normConfirmAgain = await api(`/qa/api/docs/${doc.body.item.id}/normalize/confirm`, { method: 'POST', body: '{}' })
+expect(normConfirmAgain.status === 409, `已确认后重复确认应 409，实际 ${normConfirmAgain.status}`)
+const normEdit = await api(`/qa/api/docs/${doc.body.item.id}/normalize`, {
+  method: 'POST',
+  body: JSON.stringify({ normalized: { background: { text: '登录需求（修订）', refs: [] }, rules: { text: '账号密码 + 短信验证码登录' } } }),
+})
+expect(normEdit.status === 200 && normEdit.body.item.normalizeStatus === 'draft' && normEdit.body.item.version === 1, '修订后应回到草稿且版本不变')
+const normConfirm2 = await api(`/qa/api/docs/${doc.body.item.id}/normalize/confirm`, { method: 'POST', body: '{}' })
+expect(normConfirm2.status === 200 && normConfirm2.body.item.version === 2, `二次确认应升到 v2：${JSON.stringify(normConfirm2.body).slice(0, 300)}`)
+const iterPatch = await api(`/qa/api/docs/${doc.body.item.id}`, { method: 'PATCH', body: JSON.stringify({ isIteration: true }) })
+expect(iterPatch.status === 200 && iterPatch.body.item.isIteration === true, '迭代需求标记未保存')
+const emptyDoc = await api('/qa/api/docs', { method: 'POST', body: JSON.stringify({ title: '空规范化文档' }) })
+const emptyConfirm = await api(`/qa/api/docs/${emptyDoc.body.item.id}/normalize/confirm`, { method: 'POST', body: '{}' })
+expect(emptyConfirm.status === 422 && String(emptyConfirm.body.error ?? '').includes('规范化结果为空'), `空规范化确认应 422：${JSON.stringify(emptyConfirm.body)}`)
+await api(`/qa/api/docs/${emptyDoc.body.item.id}`, { method: 'DELETE' })
+console.log(`- v1.19 #98: 文档规范化=${doc.body.item.id} 版本=${normConfirm2.body.item.version} 原文引用=ok 迭代标记=ok`)
 
 // #100 团队用例规范：草稿→编辑→确认→版本递增→旧版本保留→已确认不可改→工作区隔离
 const spec = await api('/qa/api/case-specs', { method: 'POST', body: JSON.stringify({ title: '团队用例规范', notes: '来自样例归纳', fields: { title: { required: true, rule: '以「验证」开头', sample: '验证登录成功' } } }) })

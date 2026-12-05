@@ -13,6 +13,38 @@ export const CREATED_BY = z.enum(['human', 'ai'])
 export const DOC_SOURCE = z.enum(['paste', 'file', 'openapi'])
 export const DOC_FORMAT = z.enum(['md', 'txt', 'json', 'yaml', 'docx'])
 export const DOC_STATUS = z.enum(['draft', 'confirmed'])
+export const DOC_SOURCE_TYPE = z.enum(['file', 'paste', 'link'])
+export const NORMALIZE_STATUS = z.enum(['draft', 'confirmed'])
+/** 需求文档规范化章节（内容 + 原文片段引用，禁止只存 AI 摘要）。 */
+export const DOC_NORMALIZED_KEYS = [
+  'background',
+  'goal',
+  'roles',
+  'scope',
+  'mainFlow',
+  'rules',
+  'exceptions',
+  'acceptance',
+  'openQuestions',
+  'sources',
+] as const
+export const DOC_NORMALIZED_LABELS: Record<(typeof DOC_NORMALIZED_KEYS)[number], string> = {
+  background: '背景与问题',
+  goal: '目标与范围',
+  roles: '角色与场景',
+  scope: '功能清单',
+  mainFlow: '主流程',
+  rules: '业务规则',
+  exceptions: '异常与边界',
+  acceptance: '验收标准',
+  openQuestions: '开放问题',
+  sources: '来源引用',
+}
+export const docNormalizedSection = z.object({
+  text: z.string().max(20_000).default(''),
+  refs: z.array(z.string().max(400)).max(20).default([]),
+})
+export const docNormalizedSchema = z.partialRecord(z.enum(DOC_NORMALIZED_KEYS), docNormalizedSection)
 export const TP_CATEGORY = z.enum(['functional', 'api', 'web', 'perf', 'security', 'compat'])
 export const TP_PRIORITY = z.enum(['P0', 'P1', 'P2', 'P3'])
 export const TP_STATUS = z.enum(['draft', 'confirmed', 'deprecated'])
@@ -77,6 +109,20 @@ export const docSchema = z.object({
   format: DOC_FORMAT,
   source: DOC_SOURCE,
   status: DOC_STATUS,
+  /** 需求接入方式（v1.19 #98）。 */
+  sourceType: DOC_SOURCE_TYPE.default('file'),
+  /** 来源文件绝对路径（上传/链接引用，便于追溯）。 */
+  sourceFiles: z.array(z.string().max(500)).max(20).default([]),
+  /** 规范化结果：10 个固定章节，含原文片段引用。 */
+  normalized: docNormalizedSchema.default({}),
+  /** 规范化状态：草稿可编辑，确认后作为正式需求文档。 */
+  normalizeStatus: NORMALIZE_STATUS.default('draft'),
+  /** 迭代需求标记（#99）。 */
+  isIteration: z.boolean().default(false),
+  /** 规范化版本：每次确认 +1。 */
+  version: z.number().int().nonnegative().default(0),
+  /** 迭代需求来源文档（可选）。 */
+  sourceDocId: z.string().regex(/^DOC-\d{3,}$/).nullable().default(null),
   ...meta,
 })
 
@@ -696,6 +742,10 @@ export const docCreate = z.object({
   content: z.string().max(200_000).optional(),
   format: DOC_FORMAT.optional(),
   source: DOC_SOURCE.optional(),
+  sourceType: DOC_SOURCE_TYPE.optional(),
+  sourceFiles: z.array(z.string().max(500)).max(20).optional(),
+  isIteration: z.boolean().optional(),
+  sourceDocId: z.string().regex(/^DOC-\d{3,}$/).nullable().optional(),
 })
 
 export const docPatch = z.object({
@@ -703,6 +753,15 @@ export const docPatch = z.object({
   content: z.string().max(200_000).optional(),
   format: DOC_FORMAT.optional(),
   status: DOC_STATUS.optional(),
+  sourceType: DOC_SOURCE_TYPE.optional(),
+  sourceFiles: z.array(z.string().max(500)).max(20).optional(),
+  isIteration: z.boolean().optional(),
+  sourceDocId: z.string().regex(/^DOC-\d{3,}$/).nullable().optional(),
+})
+
+/** 保存规范化草稿：章节文本 + 原文片段引用。 */
+export const docNormalizeSave = z.object({
+  normalized: docNormalizedSchema,
 })
 
 export const testPointCreate = z.object({

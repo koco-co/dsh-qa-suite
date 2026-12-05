@@ -90,6 +90,13 @@ export interface DocItem {
   format: string
   content: string
   updatedAt: string
+  sourceType?: string
+  sourceFiles?: string[]
+  normalized?: Record<string, { text?: string; refs?: string[] }>
+  normalizeStatus?: string
+  isIteration?: boolean
+  version?: number
+  sourceDocId?: string | null
 }
 
 export interface TpItem {

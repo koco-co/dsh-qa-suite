@@ -33,6 +33,7 @@ import {
   suitePatch,
   docCreate,
   docPatch,
+  docNormalizeSave,
   environmentCreate,
   environmentPatch,
   executeRequest,
@@ -2253,6 +2254,8 @@ export function apply(ctx: {
           'GET|PUT /qa/api/workspace-registry',
           'GET|POST /qa/api/docs',
           'POST /qa/api/docs/import',
+          'POST /qa/api/docs/:id/normalize',
+          'POST /qa/api/docs/:id/normalize/confirm',
           'GET|PATCH|DELETE /qa/api/docs/:id',
           'GET|POST /qa/api/testpoints',
           'PATCH /qa/api/testpoints/:id',
@@ -3097,6 +3100,13 @@ export function apply(ctx: {
         format: input.data.format ?? 'md',
         source: input.data.source ?? 'paste',
         status: 'draft',
+        sourceType: input.data.sourceType ?? 'paste',
+        sourceFiles: input.data.sourceFiles ?? [],
+        normalized: {},
+        normalizeStatus: 'draft',
+        isIteration: input.data.isIteration ?? false,
+        version: 0,
+        sourceDocId: input.data.sourceDocId ?? null,
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
@@ -3157,12 +3167,47 @@ export function apply(ctx: {
         format,
         source: 'file',
         status: 'draft',
+        sourceType: 'file',
+        sourceFiles: [fileName],
+        normalized: {},
+        normalizeStatus: 'draft',
+        isIteration: false,
+        version: 0,
+        sourceDocId: null,
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
       }
       await docs.put(id, doc)
       send(res, 201, { ok: true, item: doc })
+      return
+    }
+
+    if (method === 'POST' && /^\/qa\/api\/docs\/[^/]+\/normalize\/confirm$/.test(path)) {
+      const id = path.split('/')[4] as string
+      const existing = await docs.get(id)
+      if (!existing) throw new HttpError(404, `文档不存在：${id}`)
+      if (existing.normalizeStatus === 'confirmed') {
+        throw new HttpError(409, '规范化结果已确认；如需修改请先保存草稿，再重新确认')
+      }
+      const normalized = existing.normalized ?? {}
+      const hasContent = Object.values(normalized).some((section) => (section?.text ?? '').trim().length > 0)
+      if (!hasContent) throw new HttpError(422, '规范化结果为空：请先填写或导入章节内容再确认')
+      const item: Doc = { ...existing, normalizeStatus: 'confirmed', version: existing.version + 1, updatedAt: nowIso() }
+      await docs.put(id, item)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'POST' && /^\/qa\/api\/docs\/[^/]+\/normalize$/.test(path)) {
+      const id = path.split('/')[4] as string
+      const existing = await docs.get(id)
+      if (!existing) throw new HttpError(404, `文档不存在：${id}`)
+      const input = docNormalizeSave.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const item: Doc = { ...existing, normalized: input.data.normalized, normalizeStatus: 'draft', updatedAt: nowIso() }
+      await docs.put(id, item)
+      send(res, 200, { ok: true, item })
       return
     }
 
