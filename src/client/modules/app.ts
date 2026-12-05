@@ -1410,27 +1410,171 @@ export function createAppModule(kit: ClientKit) {
     )
   }
 
+  /** Android 工具链视图（#108：本机运行环境探测与安装任务）。 */
+  interface AndroidJavaCandidate {
+    path: string
+    home: string
+    version: string
+    major: number
+    compatible: boolean
+    source: string
+  }
+
+  interface AndroidToolchainView {
+    platform: string
+    arch: string
+    java: { available: boolean; version: string; major: number; path: string; home: string; compatible: boolean; source: string }
+    javaCandidates: AndroidJavaCandidate[]
+    sdk: { root: string; exists: boolean; managed: boolean; source: string; cmdlineTools: string | null; sdkmanager: string | null; avdmanager: string | null; adb: string | null; emulator: string | null; platformTools: string | null }
+    scrcpy: { available: boolean; path: string | null }
+    disk: { freeBytes: number; path: string }
+    licensesAcceptedAt: string | null
+    hints: string[]
+  }
+
+  interface AndroidJobStageView { key: string; label: string; status: string }
+
+  interface AndroidJobView {
+    id: string
+    status: string
+    stage: string
+    percent: number
+    message: string
+    logs: string[]
+    stages: AndroidJobStageView[]
+    error: string | null
+  }
+
   /**
-   * 环境与模拟（#34 v1）：汇总测试环境与已登记设备；模拟器启停、端口转发受宿主能力限制，按钮禁用并说明。
+   * 环境与模拟：汇总测试环境、已登记设备与 Android 运行环境；
+   * #108 提供 JDK / cmdline-tools / platform-tools / emulator 探测与 SDK 一键引导安装。
    */
   function AppEnvSimulatorPage(): JSX.Element {
     const envs = useLoad<{ items: EnvironmentItem[] }>(() => call('/qa/api/environments'), [])
     const devices = useLoad<{ items: DeviceItem[] }>(() => call('/qa/api/devices'), [])
+    const toolchain = useLoad<{ toolchain: AndroidToolchainView }>(() => call('/qa/api/android/toolchain'), [])
     const envItems = envs.data?.items ?? []
     const deviceItems = devices.data?.items ?? []
     const onlineDevices = deviceItems.filter((item) => item.status === 'online').length
+    const info = toolchain.data?.toolchain ?? null
+    const [licenseOpen, setLicenseOpen] = useState(false)
+    const [licenseChecked, setLicenseChecked] = useState(false)
+    const [installing, setInstalling] = useState(false)
+    const [installError, setInstallError] = useState('')
+    const [job, setJob] = useState<AndroidJobView | null>(null)
+    const [jobOpen, setJobOpen] = useState(false)
+    const [guideOpen, setGuideOpen] = useState(false)
+    const [prefBusy, setPrefBusy] = useState('')
+    const ready = info !== null && Boolean(info.sdk.sdkmanager && info.sdk.platformTools && info.sdk.emulator)
+    const javaReady = info !== null && info.java.available && info.java.compatible
+    const jobTerminal = job !== null && (job.status === 'succeeded' || job.status === 'failed' || job.status === 'canceled')
+
+    useEffect(() => {
+      if (!job) return
+      const jobId = job.id
+      let cancelled = false
+      let finished = false
+      const tick = async (): Promise<void> => {
+        if (cancelled || finished) return
+        try {
+          const next = (await call('/qa/api/android/jobs/' + jobId)) as { job: AndroidJobView }
+          if (cancelled) return
+          setJob(next.job)
+          if (next.job.status === 'succeeded') {
+            finished = true
+            toolchain.reload()
+            return
+          }
+          if (next.job.status === 'failed' || next.job.status === 'canceled') {
+            finished = true
+            return
+          }
+        } catch {
+          // 网络抖动时继续轮询，避免任务状态卡在「安装中」。
+        }
+        if (!cancelled) setTimeout(() => { void tick() }, 1500)
+      }
+      const timer = setTimeout(() => { void tick() }, 1200)
+      return () => { cancelled = true; clearTimeout(timer) }
+    }, [job?.id])
+
+    const jobStatusLabel = (status: string): string => status === 'succeeded' ? '已完成' : status === 'failed' ? '安装失败' : status === 'canceled' ? '已取消' : status === 'running' ? '安装中' : '等待开始'
+    const stageLabel = (status: string): string => status === 'done' ? '完成' : status === 'active' ? '进行中' : status === 'failed' ? '失败' : '等待'
+    const stageTone = (status: string): string => status === 'done' ? 'qa-badge-confirmed' : status === 'active' ? 'qa-badge-running' : status === 'failed' ? 'qa-badge-failed' : 'qa-badge-draft'
+    const capabilityLabel = info === null ? (toolchain.loading ? '检测中' : '未接入') : ready ? '已就绪' : javaReady ? '待安装组件' : '待配置 JDK'
+    const capabilityHint = ready ? 'cmdline-tools、platform-tools 与 emulator 均已可用' : javaReady ? 'JDK 已就绪，待安装 Android 命令行工具与模拟器' : '需要 JDK 17 及以上版本才能安装 Android 工具链'
+
+    const copyText = (text: string): void => {
+      void navigator.clipboard?.writeText(text)
+    }
+
+    const openInstall = (): void => {
+      setInstallError('')
+      setLicenseChecked(false)
+      setLicenseOpen(true)
+    }
+
+    const startInstall = async (): Promise<void> => {
+      setInstalling(true)
+      setInstallError('')
+      try {
+        const created = (await call('/qa/api/android/sdk/bootstrap', { method: 'POST', body: JSON.stringify({ acceptLicense: true }) })) as { job: AndroidJobView }
+        setJob(created.job)
+        setLicenseOpen(false)
+        setLicenseChecked(false)
+        setJobOpen(true)
+      } catch (cause) {
+        setInstallError(cause instanceof Error ? cause.message : String(cause))
+        setLicenseOpen(false)
+      } finally {
+        setInstalling(false)
+      }
+    }
+
+    const cancelInstall = async (): Promise<void> => {
+      if (!job) return
+      try {
+        const next = (await call('/qa/api/android/jobs/' + job.id + '/cancel', { method: 'POST' })) as { job: AndroidJobView }
+        setJob(next.job)
+      } catch (cause) {
+        setInstallError(cause instanceof Error ? cause.message : String(cause))
+      }
+    }
+
+    const useJava = async (candidate: AndroidJavaCandidate): Promise<void> => {
+      setPrefBusy(candidate.path)
+      setInstallError('')
+      try {
+        await call('/qa/api/android/toolchain/preferences', { method: 'POST', body: JSON.stringify({ javaPath: candidate.path }) })
+        toolchain.reload()
+        setGuideOpen(false)
+      } catch (cause) {
+        setInstallError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setPrefBusy('')
+      }
+    }
+
+    const rows: Array<{ key: string; label: string; value: string; status: string; tone: string; copy: string | null }> = info === null ? [] : [
+      { key: 'java', label: 'Java 运行环境', value: info.java.available ? info.java.version + ' · ' + info.java.path : '未检测到 Java', status: info.java.available ? (info.java.compatible ? '可用' : '版本过低') : '缺失', tone: info.java.available && info.java.compatible ? 'qa-badge-confirmed' : 'qa-badge-draft', copy: info.java.available ? info.java.path : null },
+      { key: 'sdk', label: 'SDK 根目录', value: info.sdk.root, status: info.sdk.exists ? (info.sdk.managed ? '插件自管' : '复用已有') : '待创建', tone: info.sdk.exists ? 'qa-badge-confirmed' : 'qa-badge-draft', copy: info.sdk.root },
+      { key: 'cmdline-tools', label: 'cmdline-tools', value: info.sdk.sdkmanager ?? '未安装', status: info.sdk.sdkmanager ? '可用' : '缺失', tone: info.sdk.sdkmanager ? 'qa-badge-confirmed' : 'qa-badge-draft', copy: null },
+      { key: 'platform-tools', label: 'platform-tools · adb', value: info.sdk.adb ?? '未安装', status: info.sdk.platformTools ? '可用' : '缺失', tone: info.sdk.platformTools ? 'qa-badge-confirmed' : 'qa-badge-draft', copy: null },
+      { key: 'emulator', label: 'emulator', value: info.sdk.emulator ?? '未安装', status: info.sdk.emulator ? '可用' : '缺失', tone: info.sdk.emulator ? 'qa-badge-confirmed' : 'qa-badge-draft', copy: null },
+      { key: 'scrcpy', label: 'scrcpy（投屏，供 #43 使用）', value: info.scrcpy.path ?? '未检测到', status: info.scrcpy.available ? '可用' : '缺失', tone: info.scrcpy.available ? 'qa-badge-confirmed' : 'qa-badge-draft', copy: null },
+    ]
 
     return h(
       'div',
       { className: 'qa-stack' },
-      h(ErrorBanner, { error: envs.error ?? devices.error }),
+      h(ErrorBanner, { error: envs.error ?? devices.error ?? toolchain.error ?? (installError || null) }),
       h(PageHead, {
         title: '环境与模拟',
-        subtitle: '汇总当前测试环境与已登记设备；模拟器启停、端口转发等运行环境能力由宿主提供，v1 先呈现清单与依赖状态。',
+        subtitle: '汇总当前测试环境、已登记设备与 Android 运行环境；可在这里检测 JDK、Android SDK 与模拟器依赖，并一键引导安装官方命令行工具。',
         actions: h(
           'div',
           { className: 'qa-table-actions' },
-          h(QaButton, { onClick: () => { envs.reload(); devices.reload() } }, '刷新'),
+          h(QaButton, { onClick: () => { toolchain.reload(); envs.reload(); devices.reload() } }, '刷新'),
           h(QaNavButton, { moduleId: 'api', pageId: 'environments' }, '去环境管理'),
           h(QaNavButton, { moduleId: 'app', pageId: 'devices', variant: 'primary' }, '去设备管理'),
         ),
@@ -1441,7 +1585,61 @@ export function createAppModule(kit: ClientKit) {
         h(StatCard, { label: '测试环境', value: String(envItems.length), hint: '来自接口自动化的环境配置' }),
         h(StatCard, { label: '已登记设备', value: String(deviceItems.length), hint: 'APP 设备清单' }),
         h(StatCard, { label: '在线设备', value: String(onlineDevices), hint: '状态为在线的设备' }),
-        h(StatCard, { label: '运行环境能力', value: '未接入', hint: '模拟器与端口转发依赖宿主 v2 能力' }),
+        h(StatCard, { label: '运行环境能力', value: capabilityLabel, hint: capabilityHint }),
+      ),
+      h(
+        'div',
+        { className: 'qa-panel' },
+        h(
+          'div',
+          { className: 'qa-panel-head' },
+          h('h3', null, '运行环境能力'),
+          h('span', { className: 'qa-hint' }, info === null ? '正在探测本机 Android 工具链…' : 'SDK 位于 ' + info.sdk.root + ' · 平台 ' + info.platform + '/' + info.arch),
+        ),
+        h(
+          'div',
+          { className: 'qa-stack', style: { padding: '12px 16px' } },
+          h(
+            'div',
+            { className: 'qa-row', style: { flexWrap: 'wrap' } },
+            h(QaButton, { size: 'sm', onClick: () => toolchain.reload() }, '刷新'),
+            h(QaButton, { size: 'sm', variant: 'primary', disabled: ready || installing || (info !== null && !javaReady), title: ready ? 'Android 运行环境已就绪' : info !== null && !javaReady ? '需要先配置 JDK 17 及以上版本，请点「安装指引」' : '下载并安装 cmdline-tools、platform-tools 与 emulator', onClick: openInstall }, installing ? '安装中…' : '安装运行环境'),
+            h(QaButton, { size: 'sm', onClick: () => setGuideOpen(true) }, '安装指引'),
+          ),
+          info !== null && !javaReady
+            ? h('div', { className: 'qa-hint' }, '当前 Java 版本不满足 JDK 17 及以上要求，无法安装 Android 工具链；请点「安装指引」选择一个本机可用的 JDK，或安装 openjdk@21。')
+            : null,
+          info !== null && info.hints.length > 0 ? h('div', { className: 'qa-hint' }, '待处理：' + info.hints.join('；')) : null,
+          installError && !licenseOpen && !jobOpen ? h('div', { className: 'qa-field-err' }, installError) : null,
+          info === null
+            ? h(Empty, { text: toolchain.loading ? '正在探测运行环境…' : '未能获取运行环境信息', hint: '点「刷新」重新探测。' })
+            : h(
+                'div',
+                { className: 'qa-table-frame' },
+                h(
+                  'div',
+                  { className: 'qa-table-scroll' },
+                  h(
+                    'table',
+                    { className: 'qa-table' },
+                    h('thead', null, h('tr', null, h('th', null, '能力项'), h('th', null, '检测结果'), h('th', null, '状态'))),
+                    h(
+                      'tbody',
+                      null,
+                      rows.map((row) =>
+                        h(
+                          'tr',
+                          { key: row.key },
+                          h('td', null, row.label),
+                          h('td', { className: 'qa-mono', title: row.copy ? '点击复制路径' : undefined, style: { wordBreak: 'break-all', cursor: row.copy ? 'pointer' : undefined }, onClick: row.copy ? () => copyText(row.copy as string) : undefined }, row.value),
+                          h('td', null, h('span', { className: 'qa-badge ' + row.tone }, row.status)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+        ),
       ),
       h(
         'div',
@@ -1538,6 +1736,122 @@ export function createAppModule(kit: ClientKit) {
           '宿主当前未提供模拟器控制、adb 会话与端口转发接口，因此上述按钮保持禁用；设备登记状态可在设备工作台同步，避免写入无法兑现的假数据。',
         ),
       ),
+      licenseOpen
+        ? h(
+            QaModal,
+            {
+              title: '安装 Android 运行环境',
+              description: '将下载官方 Android 命令行工具、platform-tools 与模拟器（约 1.2 GB），安装到插件自管目录；安装需要 JDK 17 及以上版本，并会代表你接受 Android SDK 许可协议。',
+              onClose: () => { if (!installing) { setLicenseOpen(false); setLicenseChecked(false) } },
+              footer: h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h(QaButton, { disabled: installing, onClick: () => { setLicenseOpen(false); setLicenseChecked(false) } }, '取消'),
+                h(QaButton, { variant: 'primary', disabled: !licenseChecked || installing, onClick: () => { void startInstall() } }, installing ? '正在启动…' : '开始安装'),
+              ),
+            },
+            h(
+              'div',
+              { className: 'qa-stack' },
+              h('div', { className: 'qa-kv' }, h('span', null, 'SDK 目录'), h('span', { className: 'qa-mono', style: { wordBreak: 'break-all' } }, info?.sdk.root ?? '—')),
+              h('div', { className: 'qa-kv' }, h('span', null, 'Java'), h('span', { className: 'qa-mono', style: { wordBreak: 'break-all' } }, info?.java.path ?? '—')),
+              h('div', { className: 'qa-kv' }, h('span', null, '下载来源'), h('span', { className: 'qa-mono' }, 'dl.google.com/android/repository')),
+              installError ? h('div', { className: 'qa-field-err' }, installError) : null,
+              h(
+                'label',
+                { className: 'qa-check' },
+                h('input', { type: 'checkbox', checked: licenseChecked, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setLicenseChecked(event.target.checked) }),
+                h('span', null, '我已阅读并同意 Android SDK 许可协议，并确认安装会占用约 1.2 GB 磁盘空间'),
+              ),
+            ),
+          )
+        : null,
+      jobOpen && job
+        ? h(
+            Drawer,
+            {
+              title: '安装 Android 运行环境',
+              subtitle: job.id + ' · ' + jobStatusLabel(job.status),
+              wide: true,
+              onClose: () => setJobOpen(false),
+              footer: h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h(QaButton, { disabled: jobTerminal, onClick: () => { void cancelInstall() } }, jobTerminal ? '已结束' : '取消安装'),
+                h(QaButton, { variant: 'primary', onClick: () => setJobOpen(false) }, '关闭'),
+              ),
+            },
+            h(
+              'div',
+              { className: 'qa-stack' },
+              h(
+                'div',
+                { className: 'qa-progress-row' },
+                h('div', { className: 'qa-progress-label' }, h('span', null, job.message || '准备中…'), h('span', { className: 'qa-mono' }, job.percent + '%')),
+                h('div', { className: 'qa-progress' }, h('div', { className: 'qa-progress-fill', style: { width: Math.max(2, Math.min(100, job.percent)) + '%' } })),
+              ),
+              h(
+                'div',
+                { className: 'qa-stack', style: { gap: 6 } },
+                job.stages.map((stage) =>
+                  h(
+                    'div',
+                    { key: stage.key, className: 'qa-row', style: { justifyContent: 'space-between' } },
+                    h('span', null, stage.label),
+                    h('span', { className: 'qa-badge ' + stageTone(stage.status) }, stageLabel(stage.status)),
+                  ),
+                ),
+              ),
+              job.error ? h('div', { className: 'qa-field-err' }, job.error) : null,
+              h(DrawerSection, { title: '安装日志' }, h('pre', { className: 'qa-code' }, job.logs.length > 0 ? job.logs.join('\n') : '（暂无日志）')),
+            ),
+          )
+        : null,
+      guideOpen && info
+        ? h(
+            Drawer,
+            {
+              title: '安装指引',
+              subtitle: '准备 JDK 17+，或复用本机已有的 Android SDK',
+              wide: true,
+              onClose: () => setGuideOpen(false),
+            },
+            h(
+              'div',
+              { className: 'qa-stack' },
+              h(
+                DrawerSection,
+                { title: '第 1 步：准备 JDK 17 及以上版本' },
+                h('p', { className: 'qa-hint' }, 'Android 命令行工具需要 JDK 17 及以上版本。若本机默认 java 版本过低，可安装 Homebrew openjdk@21，或在下方「检测到的 JDK」中直接选择一个使用。'),
+                h('pre', { className: 'qa-code' }, 'brew install openjdk@21\nexport JAVA_HOME="$(brew --prefix openjdk@21)"'),
+                info.javaCandidates.length === 0
+                  ? h('div', { className: 'qa-hint' }, '未检测到任何 JDK；安装 openjdk@21 后点「刷新」重新探测。')
+                  : h(
+                      'div',
+                      { className: 'qa-stack', style: { gap: 8 } },
+                      info.javaCandidates.map((candidate) =>
+                        h(
+                          'div',
+                          { key: candidate.path, className: 'qa-row', style: { justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+                          h('span', { className: 'qa-mono', style: { wordBreak: 'break-all', flex: '1 1 320px' } }, (candidate.compatible ? '可用' : '版本过低') + ' · ' + candidate.version + ' · ' + candidate.path),
+                          h(QaButton, { size: 'sm', disabled: !candidate.compatible || prefBusy === candidate.path, onClick: () => { void useJava(candidate) } }, prefBusy === candidate.path ? '保存中…' : candidate.compatible ? '使用该 JDK' : '版本过低'),
+                        ),
+                      ),
+                    ),
+              ),
+              h(
+                DrawerSection,
+                { title: '第 2 步：复用已有 Android SDK（可选）' },
+                h('p', { className: 'qa-hint' }, '若本机已通过 Android Studio 安装 SDK，插件会自动复用（优先检测 ~/Library/Android/sdk）；也可通过环境变量 QA_ANDROID_SDK_ROOT、ANDROID_HOME 或 ANDROID_SDK_ROOT 指定 SDK 根目录后重启宿主。插件自管目录为 ~/.cache/dsh-qa-suite/android-sdk。'),
+              ),
+              h(
+                DrawerSection,
+                { title: '第 3 步：开始安装' },
+                h('p', { className: 'qa-hint' }, '回到「运行环境能力」面板点「安装运行环境」，确认许可后自动下载 cmdline-tools、platform-tools 与 emulator，并实时展示进度；可在任务抽屉中取消，取消后会清理未完成的半成品。'),
+              ),
+            ),
+          )
+        : null,
     )
   }
 

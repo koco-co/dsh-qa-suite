@@ -597,6 +597,20 @@ for (const [pageId, expected] of [
   assert(!html.includes('这个页面还没有实现'), `app:${pageId} 不应再是占位页`)
 }
 
+// APP 环境与模拟（#108）：Android 工具链探测与 SDK 一键引导安装。
+for (const expected of ['运行环境能力', '安装运行环境', '安装指引', '检测结果', '/qa/api/android/toolchain', '/qa/api/android/sdk/bootstrap']) {
+  assert(clientBundleText.includes(expected), `app toolchain UI is missing ${JSON.stringify(expected)}`)
+}
+const envSimulatorHtml = renderToStaticMarkup(
+  React.createElement(mains[0].component, {
+    initialView: { moduleId: 'app', pageId: 'env-simulator', settings: { modules: { app: true }, submenus: {} } },
+  }),
+)
+for (const expected of ['环境与模拟', '运行环境能力', '安装运行环境', '安装指引', '模拟器与端口转发']) {
+  assert(envSimulatorHtml.includes(expected), `app:env-simulator render is missing ${JSON.stringify(expected)}`)
+}
+assert(!envSimulatorHtml.includes('这个页面还没有实现'), 'app:env-simulator 不应再是占位页')
+
 // Web 模块默认关闭，默认 SSR 视图到不了；用 initialView 显式启用 web 并渲染子页。
 const renderView = (pageId) =>
   renderToStaticMarkup(

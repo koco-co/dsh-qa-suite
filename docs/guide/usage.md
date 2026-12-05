@@ -97,6 +97,8 @@
 
 当前版本支持设备与脚本资产登记、批量回归编排；真机 / 模拟器执行依赖 Appium 等外部能力接入，状态回传暂未开放，列表中状态列显示「—」并在表头 i 气泡中说明。
 
+「环境与模拟」页的「运行环境能力」面板展示 JDK 版本与兼容性、Android SDK 根目录、cmdline-tools、platform-tools（adb）、emulator 与 scrcpy 的探测结果，并标注 SDK 来源（环境变量 / 插件设置 / Android Studio / 插件自管）。缺失时可勾选接受 Android SDK 许可后一键安装官方命令行工具、platform-tools 与 emulator（约 1.2 GB，约 1–2 分钟，进度与日志在右侧抽屉展示，可中途取消并清理半成品）。JDK 低于 17 时页面会列出本机已安装的候选 JDK 并支持一键切换，也可按指引用 Homebrew 或 `JAVA_HOME` 配置；已安装 Android Studio 或已有 SDK 的机器会优先复用，不重复下载。
+
 ### 3.5 性能测试
 
 **菜单**：快速开始、压测环境、服务器数据采集、压测数据集、压测场景、压测计划、压测记录。

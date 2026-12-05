@@ -2325,6 +2325,24 @@ await api('/qa/api/devices/DEV-001', { method: 'DELETE' })
 expect((await api('/qa/api/devices')).body.items.length === 0, '设备删除失败')
 console.log(`- v1.7: 设备=DEV-001 adb可用=no 脚本=APP-001 更新/删除=ok`)
 
+// #108：Android 工具链探测与 SDK 引导安装
+const androidToolchain = await api('/qa/api/android/toolchain')
+expect(androidToolchain.status === 200 && androidToolchain.body.toolchain, '#108 工具链探测失败：' + JSON.stringify(androidToolchain.body).slice(0, 300))
+const androidInfo = androidToolchain.body.toolchain
+expect(typeof androidInfo.platform === 'string' && typeof androidInfo.arch === 'string', '#108 工具链平台信息缺失')
+expect(androidInfo.java && typeof androidInfo.java.compatible === 'boolean' && Array.isArray(androidInfo.javaCandidates), '#108 JDK 探测结构异常')
+expect(androidInfo.sdk && typeof androidInfo.sdk.root === 'string' && androidInfo.sdk.root.length > 0 && typeof androidInfo.sdk.managed === 'boolean', '#108 SDK 探测结构异常')
+expect(Array.isArray(androidInfo.hints) && typeof androidInfo.scrcpy?.available === 'boolean', '#108 工具链提示或投屏探测结构异常')
+const licenseRejected = await api('/qa/api/android/sdk/bootstrap', { method: 'POST', body: JSON.stringify({}) })
+expect(licenseRejected.status === 422 && JSON.stringify(licenseRejected.body).includes('许可'), '#108 未确认许可应 422：' + JSON.stringify(licenseRejected.body).slice(0, 200))
+const relativeJava = await api('/qa/api/android/sdk/bootstrap', { method: 'POST', body: JSON.stringify({ acceptLicense: true, javaPath: 'relative/java' }) })
+expect(relativeJava.status === 422 && JSON.stringify(relativeJava.body).includes('绝对路径'), '#108 相对 JDK 路径应 422：' + JSON.stringify(relativeJava.body).slice(0, 200))
+const badJava = await api('/qa/api/android/sdk/bootstrap', { method: 'POST', body: JSON.stringify({ acceptLicense: true, javaPath: '/nonexistent/bin/java' }) })
+expect(badJava.status === 422, '#108 不在探测结果的 JDK 应 422，实际 ' + badJava.status)
+const missingJob = await api('/qa/api/android/jobs/AJOB-NOPE')
+expect(missingJob.status === 404, '#108 未知安装任务应 404，实际 ' + missingJob.status)
+console.log('- #108: 平台=' + androidInfo.platform + '/' + androidInfo.arch + ' Java=' + (androidInfo.java.available ? androidInfo.java.version + '(' + (androidInfo.java.compatible ? '兼容' : '过低') + ')' : '缺失') + ' SDK来源=' + androidInfo.sdk.source + ' 许可未确认=422 非法路径=422')
+
 // v1.14：APP 公共流程 + 串行套件（kind=app 资产编排，执行依赖 Appium 返回 422）
 const aflowCreated = await api('/qa/api/appflows', {
   method: 'POST',

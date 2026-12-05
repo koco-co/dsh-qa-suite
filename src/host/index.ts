@@ -18,6 +18,14 @@ import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
+  ANDROID_TOOLCHAIN_SETTINGS_KEY,
+  AndroidToolchainError,
+  createAndroidToolchainService,
+  type AndroidToolchainPreferencesInput,
+  type AndroidToolchainService,
+  type AndroidToolchainState,
+} from './android/toolchain.js'
+import {
   newmanImportRequest,
   dependencyMappingCreate,
   bulkStatusRequest,
@@ -2145,6 +2153,42 @@ export function apply(ctx: {
     return next
   }
 
+  /** Android 运行环境设置（全局，不随测试工作区隔离；#108）。 */
+  let androidToolchain: AndroidToolchainService | null = null
+  const readAndroidToolchainState = async (): Promise<AndroidToolchainState> => {
+    if (!domain) return {}
+    const row = await domain.table<SettingsRow>('settings').get(ANDROID_TOOLCHAIN_SETTINGS_KEY)
+    const value = row?.value
+    return value && typeof value === 'object' ? (value as AndroidToolchainState) : {}
+  }
+  const saveAndroidToolchainState = async (patch: Partial<AndroidToolchainState>): Promise<void> => {
+    if (!domain) throw new HttpError(503, '存储尚未就绪')
+    const current = await readAndroidToolchainState()
+    const nextValue: AndroidToolchainState = { ...current, ...patch }
+    await domain.table<SettingsRow>('settings').put(ANDROID_TOOLCHAIN_SETTINGS_KEY, {
+      key: ANDROID_TOOLCHAIN_SETTINGS_KEY,
+      value: nextValue,
+    })
+  }
+  const getAndroidToolchain = (): AndroidToolchainService => {
+    if (!androidToolchain) {
+      androidToolchain = createAndroidToolchainService({
+        readState: readAndroidToolchainState,
+        saveState: saveAndroidToolchainState,
+      })
+    }
+    return androidToolchain
+  }
+  /** 把 Android 领域错误映射为本机 API 的 HttpError。 */
+  const withAndroidToolchain = async <T>(work: () => Promise<T>): Promise<T> => {
+    try {
+      return await work()
+    } catch (error) {
+      if (error instanceof AndroidToolchainError) throw new HttpError(error.status, error.message)
+      throw error
+    }
+  }
+
   /** 源码目录优先级：手动登记目录 > 当前测试工作区路径 > 插件仓库。 */
   const resolveSourceDir = async (workspaceId: string): Promise<string> => {
     const config = await readSourceConfig()
@@ -2505,6 +2549,11 @@ export function apply(ctx: {
           'GET|POST /qa/api/devices',
           'GET /qa/api/devices/detect',
           'GET|PATCH|DELETE /qa/api/devices/:id',
+          'GET /qa/api/android/toolchain',
+          'POST /qa/api/android/toolchain/preferences',
+          'POST /qa/api/android/sdk/bootstrap',
+          'GET /qa/api/android/jobs/:id',
+          'POST /qa/api/android/jobs/:id/cancel',
           'GET|POST /qa/api/appscripts',
           'GET|PATCH|DELETE /qa/api/appscripts/:id',
           'GET|POST /qa/api/appflows',
@@ -5437,6 +5486,69 @@ export function apply(ctx: {
         }
         throw new HttpError(404, '未知的采集器路由')
       }
+    }
+
+    /* ---------------- APP 自动化：Android 运行环境（#108） ---------------- */
+
+    if (method === 'GET' && path === '/qa/api/android/toolchain') {
+      const toolchain = await withAndroidToolchain(() => getAndroidToolchain().probe())
+      send(res, 200, { ok: true, toolchain })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/android/toolchain/preferences') {
+      const body = (await readJson(req)) as Record<string, unknown>
+      const input: AndroidToolchainPreferencesInput = {}
+      if (body && typeof body === 'object') {
+        if ('javaPath' in body) {
+          if (body.javaPath !== null && typeof body.javaPath !== 'string') throw new HttpError(422, 'javaPath 必须是字符串或 null')
+          input.javaPath = body.javaPath as string | null
+        }
+        if ('androidSdkRoot' in body) {
+          if (body.androidSdkRoot !== null && typeof body.androidSdkRoot !== 'string') {
+            throw new HttpError(422, 'androidSdkRoot 必须是字符串或 null')
+          }
+          input.androidSdkRoot = body.androidSdkRoot as string | null
+        }
+      }
+      const toolchain = await withAndroidToolchain(() => getAndroidToolchain().savePreferences(input))
+      send(res, 200, { ok: true, toolchain })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/android/sdk/bootstrap') {
+      const body = (await readJson(req)) as Record<string, unknown>
+      if (!body || typeof body !== 'object') throw new HttpError(422, '请求体必须是 JSON 对象')
+      const acceptLicense = body.acceptLicense === true
+      const javaPath = typeof body.javaPath === 'string' && body.javaPath.trim() ? body.javaPath.trim() : undefined
+      const sdkRoot = typeof body.sdkRoot === 'string' && body.sdkRoot.trim() ? body.sdkRoot.trim() : undefined
+      const job = await withAndroidToolchain(() =>
+        getAndroidToolchain().bootstrap({
+          acceptLicense,
+          ...(javaPath ? { javaPath } : {}),
+          ...(sdkRoot ? { sdkRoot } : {}),
+        }),
+      )
+      send(res, 202, { ok: true, job })
+      return
+    }
+
+    const androidJobMatch = /^\/qa\/api\/android\/jobs\/([^/]+)(\/cancel)?$/.exec(path)
+    if (androidJobMatch) {
+      const jobId = decodeURIComponent(androidJobMatch[1])
+      if (androidJobMatch[2] && method === 'POST') {
+        const job = getAndroidToolchain().cancelJob(jobId)
+        if (!job) throw new HttpError(404, '安装任务不存在或已过期')
+        send(res, 200, { ok: true, job })
+        return
+      }
+      if (!androidJobMatch[2] && method === 'GET') {
+        const job = getAndroidToolchain().getJob(jobId)
+        if (!job) throw new HttpError(404, '安装任务不存在或已过期')
+        send(res, 200, { ok: true, job })
+        return
+      }
+      throw new HttpError(404, '未知的 Android 任务路由')
     }
 
     /* ---------------- APP 自动化（v1.7）：设备登记 + 脚本资产 ---------------- */
