@@ -4350,7 +4350,8 @@ export function apply(ctx: {
       }
       // #120：导入结果落一条记录，供接口管理回看历史；数字与接口返回保持同一口径，不做二次加工。
       const importRecord: ImportRecord = {
-        id: `IMP-${Date.now().toString(36).toUpperCase()}`,
+        // 毫秒级时间戳会撞号（连续两次导入落在同一毫秒），补两位随机后缀保证唯一。
+        id: `IMP-${Date.now().toString(36).toUpperCase()}${randomBytes(2).toString('hex').toUpperCase()}`,
         projectId: activeProjectId,
         title: parsed.title,
         version: parsed.version,
