@@ -12,9 +12,9 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
@@ -207,6 +207,7 @@ import {
   artifactsRoot,
   legacyArtifactsRoot,
   prepareArtifactDir,
+  probeWritableDir,
   resolveArtifact,
   runWebScript,
   writeRunLog,
@@ -1572,6 +1573,7 @@ export function apply(ctx: {
       id: runId,
       projectId: workspaceId,
       kind: 'scenario',
+      artifactsDir: null,
       interfaceId: null,
       environmentId: env.id,
       dataRow: input.dataRow ?? null,
@@ -1840,6 +1842,7 @@ export function apply(ctx: {
       id: runId,
       projectId: workspaceId,
       kind: 'perf',
+      artifactsDir: null,
       interfaceId: null,
       environmentId: scenario.environmentId,
       dataRow: null,
@@ -2241,44 +2244,92 @@ export function apply(ctx: {
     const envDir = process.env.QA_ARTIFACTS_DIR?.trim()
     if (envDir) return { root: resolve(envDir), source: 'env', legacyRoot, workspaceRoot }
     const config = await readRunsConfig()
-    if (config.artifactsDir) return { root: resolve(config.artifactsDir), source: 'setting', legacyRoot, workspaceRoot }
+    if (config.artifactsDir) {
+      // 设置项存的是相对工作区根的路径（历史数据可能是绝对路径），两种都兼容（#122 返修）。
+      const base = workspaceRoot ?? repoDir()
+      const root = isAbsolute(config.artifactsDir) ? resolve(config.artifactsDir) : resolve(base, config.artifactsDir)
+      return { root, source: 'setting', legacyRoot, workspaceRoot }
+    }
     if (workspaceRoot) return { root: join(workspaceRoot, 'artifacts'), source: 'workspace', legacyRoot, workspaceRoot }
     return { root: legacyRoot, source: 'legacy', legacyRoot, workspaceRoot }
   }
 
-  /** 设置项校验：绝对路径、父级必须存在、目标不能是文件；返回错误文案或 null。 */
-  const validateArtifactsDir = async (raw: string): Promise<string | null> => {
-    const value = raw.trim()
-    if (!value) return null
-    if (!isAbsolute(value)) return '请填写绝对路径，例如 /Users/you/projects/demo/artifacts'
-    const target = resolve(value)
-    if (target === resolve('/')) return '不能把运行产物直接写到根目录，请指定一个子目录'
-    try {
-      const info = await stat(target)
-      return info.isDirectory() ? null : '该路径已存在但不是目录，请换一个目录'
-    } catch {
-      const parent = dirname(target)
-      try {
-        const info = await stat(parent)
-        if (!info.isDirectory()) return `父级路径不是目录：${parent}`
-      } catch {
-        return `父级目录不存在：${parent}（请先创建，或在设置里填写已存在的目录）`
-      }
-      return null
+  /** 找到最深的已存在祖先目录，用于在创建前做 realpath 比对。 */
+  const nearestExistingAncestor = (target: string): string => {
+    let probe = resolve(target)
+    while (!existsSync(probe)) {
+      const parent = dirname(probe)
+      if (parent === probe) return probe
+      probe = parent
     }
+    return probe
   }
 
-  /** 一次运行的产物目录信息：优先当前根目录，缺失时回退旧缓存目录（只读兼容）。 */
+  const insideWorkspace = (target: string, realBase: string): boolean =>
+    target === realBase || target.startsWith(realBase + sep)
+
+  /**
+   * 设置项校验（#122 返修）：产物根目录只允许落在当前测试工作区内。
+   * - 相对路径按工作区根解析，绝对路径必须仍在工作区根之内；
+   * - 创建前用已存在祖先的 realpath 比对，创建后再比对一次，挡住符号链接逃逸；
+   * - 保存前做一次 mkdir + 写入探针，不可写直接拒绝（/etc 这类当场拦下）。
+   * 成功时返回归一化的「工作区相对路径」，便于切换工作区后继续跟随。
+   */
+  const normalizeArtifactsDir = async (
+    raw: string,
+    workspaceId: string,
+  ): Promise<{ ok: true; value: string } | { ok: false; error: string }> => {
+    const value = raw.trim()
+    if (!value) return { ok: true, value: '' }
+    const base = (await workspaceRootOf(workspaceId)) ?? repoDir()
+    const realBase = await realpath(base).catch(() => base)
+    const target = isAbsolute(value) ? resolve(value) : resolve(base, value)
+    const outsideHint = `产物目录必须位于当前工作区内（${base}）；要放到工作区外请用 QA_ARTIFACTS_DIR 环境变量`
+    const ancestor = nearestExistingAncestor(target)
+    const realAncestor = await realpath(ancestor).catch(() => ancestor)
+    if (!insideWorkspace(target, base) || !insideWorkspace(realAncestor, realBase)) {
+      return { ok: false, error: outsideHint }
+    }
+    if (existsSync(target)) {
+      const info = await stat(target).catch(() => null)
+      if (!info || !info.isDirectory()) return { ok: false, error: '该路径已存在但不是目录，请换一个目录' }
+    }
+    let probeDir: string
+    try {
+      probeDir = await probeWritableDir(target)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (message.includes('不可写')) {
+        return { ok: false, error: `${message}；请换一个可写目录，或留空使用工作区的 artifacts/` }
+      }
+      return { ok: false, error: message }
+    }
+    const realTarget = await realpath(probeDir).catch(() => probeDir)
+    if (!insideWorkspace(realTarget, realBase)) return { ok: false, error: outsideHint }
+    const rel = relative(realBase, realTarget)
+    return { ok: true, value: rel === '' ? '.' : rel }
+  }
+
+  /**
+   * 一次运行的产物目录信息：优先使用记录里固化的根目录（#122 返修），
+   * 其次当前根目录，最后回退旧缓存目录（只读兼容）。
+   */
   const describeRunArtifacts = async (
     workspaceId: string,
     runId: string,
-  ): Promise<{ dir: string; exists: boolean; legacy: boolean; root: string }> => {
+    recordDir?: string | null,
+  ): Promise<{ dir: string; exists: boolean; legacy: boolean; root: string; pinned: boolean }> => {
+    if (recordDir && recordDir.trim()) {
+      const pinnedRoot = resolve(recordDir.trim())
+      const dir = join(pinnedRoot, 'runs', runId)
+      return { dir, exists: existsSync(dir), legacy: false, root: pinnedRoot, pinned: true }
+    }
     const paths = await resolveArtifactPaths(workspaceId)
     const current = join(paths.root, 'runs', runId)
-    if (existsSync(current)) return { dir: current, exists: true, legacy: false, root: paths.root }
+    if (existsSync(current)) return { dir: current, exists: true, legacy: false, root: paths.root, pinned: false }
     const former = join(paths.legacyRoot, 'runs', runId)
-    if (existsSync(former)) return { dir: former, exists: true, legacy: true, root: paths.legacyRoot }
-    return { dir: current, exists: false, legacy: false, root: paths.root }
+    if (existsSync(former)) return { dir: former, exists: true, legacy: true, root: paths.legacyRoot, pinned: false }
+    return { dir: current, exists: false, legacy: false, root: paths.root, pinned: false }
   }
 
   /** 在系统文件管理器里打开目录；失败给明确提示。 */
@@ -2514,9 +2565,20 @@ export function apply(ctx: {
       if (slash <= 0) throw new HttpError(404, '证据文件不存在')
       let file: string | null = null
       try {
-        // 先查当前工作区的产物根目录，再回退旧版缓存目录，历史运行照常可看（#122）。
-        const paths = await resolveArtifactPaths(resolveActiveProjectId(req, url))
+        // 优先用运行记录里固化的产物根目录，其次当前设置，最后旧版缓存（#122 返修）。
+        const requestProject = resolveActiveProjectId(req, url)
+        const paths = await resolveArtifactPaths(requestProject)
         const roots = [paths.root, paths.legacyRoot]
+        if (domain) {
+          try {
+            const record = await createScopedDomain(domain, requestProject)
+              .table<Run>('runs')
+              .get(decodeURIComponent(rest.slice(0, slash)))
+            if (record?.artifactsDir) roots.unshift(record.artifactsDir)
+          } catch {
+            // 记录读不到时按默认解析继续，不影响证据下载。
+          }
+        }
         file = resolveArtifact(decodeURIComponent(rest.slice(0, slash)), decodeURIComponent(rest.slice(slash + 1)), roots)
       } catch {
         throw new HttpError(404, '证据文件不存在')
@@ -2650,6 +2712,15 @@ export function apply(ctx: {
       const extracts = data.extracts ?? iface?.extracts ?? []
       const contentType = data.contentType ?? iface?.contentType ?? 'application/json'
       const formData = data.formData ?? iface?.formData ?? []
+      // #122 返修：开跑前确认产物根目录可写，避免跑完才发现证据丢失。
+      const artifactRoot = await resolveArtifactPaths(activeProjectId)
+        .then((paths) => paths.root)
+        .catch(() => artifactsRoot())
+      try {
+        await probeWritableDir(artifactRoot)
+      } catch (error) {
+        throw new HttpError(422, error instanceof Error ? error.message : String(error))
+      }
       const startedAt = nowIso()
       const outcome = await executeApi({
         method,
@@ -2668,10 +2739,6 @@ export function apply(ctx: {
       const secrets = (env?.variables ?? []).filter((item) => item.secret).map((item) => item.value)
       // 二进制响应（图片/视频/PDF 等）落盘为运行产物，供页面内联预览或下载。
       const artifacts: string[] = []
-      // #122：产物根目录按当前工作区解析（环境变量 > 设置项 > 工作区 artifacts/）。
-      const artifactRoot = await resolveArtifactPaths(activeProjectId)
-        .then((paths) => paths.root)
-        .catch(() => artifactsRoot())
       if (outcome.binary) {
         try {
           const artifactDir = await prepareArtifactDir(artifactRoot, 'runs', runId)
@@ -2685,6 +2752,7 @@ export function apply(ctx: {
         id: runId,
         projectId: DEFAULT_PROJECT_ID,
         kind: 'debug',
+        artifactsDir: artifactRoot,
         interfaceId: data.iface?.id ?? null,
         environmentId: data.env?.id ?? null,
         dataRow: data.dataRow ?? null,
@@ -4533,6 +4601,7 @@ export function apply(ctx: {
           id,
           projectId: DEFAULT_PROJECT_ID,
           kind: 'debug',
+          artifactsDir: null,
           interfaceId: null,
           environmentId: null,
           dataRow: null,
@@ -4806,6 +4875,7 @@ export function apply(ctx: {
           id: runId,
           projectId: activeProjectId,
           kind: 'scenario',
+          artifactsDir: null,
           interfaceId: null,
           environmentId: env.id,
           request: { method: 'GET', url: `scenario://${scenario.id}`, headers: {}, body: null },
@@ -6381,9 +6451,9 @@ export function apply(ctx: {
     if (method === 'PATCH' && path === '/qa/api/runs/config') {
       const input = runsConfigPatch.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
-      const invalid = await validateArtifactsDir(input.data.artifactsDir)
-      if (invalid) throw new HttpError(422, invalid)
-      await saveRunsConfig({ artifactsDir: input.data.artifactsDir })
+      const normalized = await normalizeArtifactsDir(input.data.artifactsDir, activeProjectId)
+      if (!normalized.ok) throw new HttpError(422, normalized.error)
+      await saveRunsConfig({ artifactsDir: normalized.value })
       send(res, 200, await runConfigPayload())
       return
     }
@@ -6393,7 +6463,7 @@ export function apply(ctx: {
       const id = runArtifactsMatch[1]
       const item = await runs.get(id)
       if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
-      const info = await describeRunArtifacts(activeProjectId, id)
+      const info = await describeRunArtifacts(activeProjectId, id, item.artifactsDir)
       send(res, 200, { ok: true, ...info, artifacts: item.artifacts ?? [] })
       return
     }
@@ -6403,7 +6473,7 @@ export function apply(ctx: {
       const id = runRevealMatch[1]
       const item = await runs.get(id)
       if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
-      const info = await describeRunArtifacts(activeProjectId, id)
+      const info = await describeRunArtifacts(activeProjectId, id, item.artifactsDir)
       if (!info.exists) throw new HttpError(404, `该运行还没有产物目录：${info.dir}`)
       await revealInFileManager(info.dir)
       send(res, 200, { ok: true, dir: info.dir, legacy: info.legacy })
@@ -7190,12 +7260,22 @@ export function apply(ctx: {
           throw new HttpError(429, `当前并发执行已达上限（${MAX_ACTIVE_RUNS}），请稍后重试`)
         }
         const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+        // #122 返修：开跑前确认产物根目录可写，并固化到运行记录。
+        const webArtifactRoot = await resolveArtifactPaths(activeProjectId)
+          .then((paths) => paths.root)
+          .catch(() => artifactsRoot())
+        try {
+          await probeWritableDir(webArtifactRoot)
+        } catch (error) {
+          throw new HttpError(422, error instanceof Error ? error.message : String(error))
+        }
         const createdAt = nowIso()
         const controller = new AbortController()
         const stub: Run = {
           id: runId,
           projectId: DEFAULT_PROJECT_ID,
           kind: 'web',
+          artifactsDir: webArtifactRoot,
           interfaceId: null,
           environmentId,
           request: { method: 'GET', url: `web://${script.id}`, headers: {}, body: null },
@@ -7216,10 +7296,6 @@ export function apply(ctx: {
         }
         await runs.put(runId, stub)
         activeRuns.set(runId, controller)
-        // #122：异步 Web 运行同样把产物写进当前工作区的产物根目录。
-        const webArtifactRoot = await resolveArtifactPaths(activeProjectId)
-          .then((paths) => paths.root)
-          .catch(() => artifactsRoot())
         send(res, 202, { ok: true, run: stub, async: true })
         void (async () => {
           const startedAt = nowIso()
@@ -7288,10 +7364,15 @@ export function apply(ctx: {
       }
 
       const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
-      const startedAt = nowIso()
       const webArtifactRoot = await resolveArtifactPaths(activeProjectId)
         .then((paths) => paths.root)
         .catch(() => artifactsRoot())
+      try {
+        await probeWritableDir(webArtifactRoot)
+      } catch (error) {
+        throw new HttpError(422, error instanceof Error ? error.message : String(error))
+      }
+      const startedAt = nowIso()
       const outcome: WebOutcome = await runWebScript({
         script: script.source,
         baseUrl,
@@ -7308,6 +7389,7 @@ export function apply(ctx: {
         id: runId,
         projectId: DEFAULT_PROJECT_ID,
         kind: 'web',
+        artifactsDir: webArtifactRoot,
         interfaceId: null,
         environmentId,
         request: { method: 'GET', url: `web://${script.id}`, headers: {}, body: null },

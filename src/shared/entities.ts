@@ -737,6 +737,11 @@ export const runSchema = z.object({
   steps: z.array(runStepSchema).max(60).default([]),
   /** Web 执行证据相对路径（截图 / trace.zip），由 /qa/api/artifacts 提供。 */
   artifacts: z.array(z.string().max(500)).max(50).default([]),
+  /**
+   * 本次运行实际使用的产物根目录（绝对路径，#122 返修）。
+   * 固化后即使之后改了设置或切了工作区，旧运行的证据仍然找得到；缺失时回退当前解析结果。
+   */
+  artifactsDir: z.string().max(1000).nullable().default(null),
   perf: perfResultSchema.nullable().optional(),
   /** 一键建缺陷后回填的缺陷编号。 */
   defectId: z.string().regex(/^BUG-\d{3,}$/).nullable().default(null),

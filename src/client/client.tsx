@@ -2140,7 +2140,7 @@ window.__ModuleLoader__.load({
 
     /** 运行产物目录（#122）：展示本次运行的实际落盘位置，并提供「打开产物目录」。 */
     function RunArtifactsLocation(props: { runId: string }): JSX.Element {
-      const info = useLoad<{ dir: string; exists: boolean; legacy: boolean; root: string }>(
+      const info = useLoad<{ dir: string; exists: boolean; legacy: boolean; root: string; pinned?: boolean }>(
         () => call(`/qa/api/runs/${encodeURIComponent(props.runId)}/artifacts`),
         [props.runId],
       )
@@ -2160,6 +2160,7 @@ window.__ModuleLoader__.load({
       }
       const dir = info.data?.dir ?? ''
       const legacy = Boolean(info.data?.legacy)
+      const pinned = Boolean(info.data?.pinned)
       return h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
@@ -2168,7 +2169,7 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'qa-hint', style: { margin: 0, wordBreak: 'break-all' } },
               `产物目录：${dir}`,
-              legacy ? '（旧版缓存目录，只读兼容）' : '',
+              legacy ? '（旧版缓存目录，只读兼容）' : pinned ? '（运行记录中固化的目录）' : '',
             )
           : null,
         h(
@@ -3311,7 +3312,7 @@ window.__ModuleLoader__.load({
     }
 
     /** 系统设置「测试一体化平台」：父子级树状折叠列表，父菜单批量控制子菜单，操作子菜单不影响父菜单。 */
-    /** 运行产物根目录（#122）：默认跟随当前工作区的 artifacts/，可填绝对路径覆盖。 */
+    /** 运行产物根目录（#122）：默认跟随当前工作区的 artifacts/，只允许工作区内路径（返修后）。 */
     function RunsArtifactsCard(): JSX.Element {
       const info = useLoad<{
         config: { artifactsDir: string }
@@ -3328,7 +3329,7 @@ window.__ModuleLoader__.load({
       }, [info.data])
       const save = async (value: string): Promise<void> => {
         if (!value.trim()) {
-          setError('请填写绝对路径；若要跟随当前工作区，请点「恢复默认」')
+          setError('请填写工作区内的路径（如 out/artifacts）；若要跟随默认 artifacts/ 目录，请点「恢复默认」')
           return
         }
         setBusy(true)
@@ -3337,7 +3338,7 @@ window.__ModuleLoader__.load({
         try {
           await call('/qa/api/runs/config', { method: 'PATCH', body: JSON.stringify({ artifactsDir: value.trim() }) })
           info.reload()
-          setFlash('已保存，之后的运行会写入该目录')
+          setFlash('已保存，之后的运行会写入该目录；本次之前的运行仍按各自记录中的目录打开')
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err))
         } finally {
@@ -3377,12 +3378,12 @@ window.__ModuleLoader__.load({
           h(
             'span',
             { className: 'qa-hint', style: { margin: 0 } },
-            '接口、Web 与节点流运行产生的截图、trace 与运行日志，按 runs/<运行编号>/ 写入该目录；上传原件写入其下的 uploads/。留空表示跟随当前工作区的 artifacts/ 目录，环境变量 QA_ARTIFACTS_DIR 始终优先。',
+            '接口、Web 与节点流运行产生的截图、trace 与运行日志，按 runs/<运行编号>/ 写入该目录；上传原件写入其下的 uploads/。只允许填写当前工作区内的路径：填相对路径按工作区根解析，填绝对路径必须仍在工作区内；要放到工作区外请改用 QA_ARTIFACTS_DIR 环境变量。留空表示跟随工作区的 artifacts/ 目录。每次运行都会把实际目录写进运行记录，改设置不会让历史证据找不到。',
           ),
         ),
         h('input', {
           className: 'qa-input',
-          placeholder: '例如 /Users/you/projects/demo/artifacts',
+          placeholder: '留空＝工作区 artifacts/；也可填工作区内路径，如 out/artifacts',
           value: draft,
           onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
             setDraft(event.target.value)

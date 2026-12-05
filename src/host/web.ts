@@ -86,6 +86,28 @@ export async function prepareArtifactDir(root: string, ...segments: string[]): P
   return realTarget
 }
 
+/**
+ * 创建产物目录并做一次真实写入探针（#122 返修）：只读挂载、权限不足、
+ * 配额耗尽都要在开跑前暴露，避免跑完才发现证据没落盘。
+ */
+export async function probeWritableDir(root: string, ...segments: string[]): Promise<string> {
+  let dir: string
+  try {
+    dir = await prepareArtifactDir(root, ...segments)
+  } catch (error) {
+    throw new Error(`无法创建产物目录：${error instanceof Error ? error.message : String(error)}`)
+  }
+  const probe = join(dir, `.qa-write-probe-${process.pid}-${Date.now()}`)
+  try {
+    await writeFile(probe, 'ok', { encoding: 'utf8', mode: 0o600 })
+  } catch (error) {
+    throw new Error(`产物目录不可写：${dir}（${error instanceof Error ? error.message : String(error)}）`)
+  } finally {
+    await rm(probe, { force: true }).catch(() => undefined)
+  }
+  return dir
+}
+
 /** 运行日志（run.json）与证据同目录留存，便于在工作区里直接翻查一次运行。 */
 export async function writeRunLog(root: string, runId: string, payload: unknown): Promise<string> {
   const dir = await prepareArtifactDir(root, 'runs', runId)
