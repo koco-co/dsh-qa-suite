@@ -58,14 +58,31 @@ body:
         2. 点击 ...
         3. 观察到 ...
     validations:
-      required: false
+      required: true
   - type: textarea
     id: analysis
     attributes:
-      label: 补充信息 / 初步排查
-      description: 控制台报错、接口返回、关联代码位置或初步根因分析（如有）
+      label: 初步根因 / 证据
+      description: 控制台报错、接口返回、运行编号、关联代码位置或初步根因；截图须文字化，且不得包含令牌、密码或个人路径。
     validations:
       required: false
+  - type: textarea
+    id: impact
+    attributes:
+      label: 影响范围
+      description: 受影响的模块、页面、数据与用户操作；是否丢数据、是否有绕过方式。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 修复后可观察、可复现的验证条件。
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+    validations:
+      required: true
   - type: textarea
     id: dependencies
     attributes:

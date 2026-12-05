@@ -42,22 +42,46 @@ body:
     validations:
       required: true
   - type: textarea
+    id: current
+    attributes:
+      label: 现状
+      description: 结合当前代码/界面核实后的现状，附关键文件路径或页面位置；截图必须文字化，不要只写「见截图」。
+    validations:
+      required: true
+  - type: textarea
     id: goal
     attributes:
-      label: 期望目标与方案
-      description: 希望达成什么效果？如有具体交互或技术方案建议请一并说明。
+      label: 期望目标
+      description: 希望达成什么可观察的效果？
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: 方案与取舍
+      description: 推荐方案与备选方案的取舍；涉及 UI 须写明弹层形式、空态、错误态与窄屏表现；涉及数据/接口须写明存储、工作区隔离与失败回滚。
+    validations:
+      required: false
+  - type: textarea
+    id: scope
+    attributes:
+      label: 范围与范围外
+      description: 本单包含与明确不包含的内容；运维/手工操作类事项请在此注明。
+      placeholder: |
+        范围：...
+        范围外：...
     validations:
       required: true
   - type: textarea
     id: acceptance
     attributes:
       label: 验收标准
-      description: 满足哪些条件可视为完成？
+      description: 满足哪些条件可视为完成？须可观察、可复现，不超过 5 条；超过请拆单。
       placeholder: |
         - [ ] ...
         - [ ] ...
     validations:
-      required: false
+      required: true
   - type: textarea
     id: dependencies
     attributes:
@@ -71,3 +95,10 @@ body:
         - 受影响的上下游模块：功能测试 -> 项目文档 / 测试点
     validations:
       required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: 风险与待确认
+      description: 需要维护者确认的取舍、外部依赖与已知风险；无则写「无」。
+    validations:
+      required: false
