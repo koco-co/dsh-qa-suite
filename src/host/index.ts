@@ -146,6 +146,7 @@ import {
   type DependencyMappingRecord,
   type ExperienceRecord,
   type AuditLogRecord,
+  type ImportRecord,
   type DbConnection,
   type SqlSnippet,
   type WebFlow,
@@ -2431,6 +2432,7 @@ export function apply(ctx: {
     const defects = store.table<Defect>('defects')
     const caseSpecs = store.table<CaseSpec>('casespecs')
     const caseSpecSuggestions = store.table<CaseSpecSuggestion>('casespecsuggestions')
+    const importRecords = store.table<ImportRecord>('importrecords')
     const smoke = store.table<{ id: string; at: string; note: string }>('smoke')
 
     const idMatch = (base: string): string | null => {
@@ -3986,9 +3988,10 @@ export function apply(ctx: {
             ? basename(rawBody.filePath.trim()).replace(/^\d+-[0-9a-f]+-/, '')
             : ''
       const fileName = rawFileName.slice(0, 200)
+      const postmanDocument = isPostmanCollection(input.data.content)
       let parsed: ReturnType<typeof parseOpenApi>
       try {
-        parsed = isPostmanCollection(input.data.content)
+        parsed = postmanDocument
           ? parsePostmanCollection(input.data.content, { fileName })
           : parseOpenApi(input.data.content, { fileName })
       } catch (error) {
@@ -4085,6 +4088,23 @@ export function apply(ctx: {
           cleanedMappings += 1
         }
       }
+      // #120：导入结果落一条记录，供接口管理回看历史；数字与接口返回保持同一口径，不做二次加工。
+      const importRecord: ImportRecord = {
+        id: `IMP-${Date.now().toString(36).toUpperCase()}`,
+        projectId: activeProjectId,
+        title: parsed.title,
+        version: parsed.version,
+        fileName,
+        source: postmanDocument ? 'postman' : 'openapi',
+        imported: created.length,
+        enriched,
+        skippedExisting: parsed.interfaces.length - created.length,
+        skipped: parsed.skipped,
+        cleanedMappings,
+        createdAt: nowIso(),
+        createdBy: req.headers['x-qa-session'] ? 'ai' : 'human',
+      }
+      await importRecords.put(importRecord.id, importRecord)
       send(res, 200, {
         ok: true,
         title: parsed.title,
@@ -4095,7 +4115,17 @@ export function apply(ctx: {
         skipped: parsed.skipped,
         cleanedMappings,
         items: created,
+        record: importRecord,
       })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/imports') {
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 30) || 30, 1), 100)
+      const items = (await collect(importRecords))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, limit)
+      send(res, 200, { ok: true, items })
       return
     }
 

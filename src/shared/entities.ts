@@ -1706,6 +1706,27 @@ export type Overview = {
   defectSeverity: Record<string, number>
 }
 
+/* ---------------- 结果回流：导入记录与 AI 生成记录（#120 / #121） ---------------- */
+
+/** OpenAPI / Postman 导入结果记录：导入完成即落一条，供接口管理回看历史（#120）。 */
+export const importRecordSchema = z.object({
+  id: z.string(),
+  projectId: z.string().default('default'),
+  title: z.string().max(200).default(''),
+  version: z.string().max(80).default(''),
+  fileName: z.string().max(200).default(''),
+  source: z.enum(['openapi', 'postman']).default('openapi'),
+  imported: z.number().int().nonnegative().default(0),
+  enriched: z.number().int().nonnegative().default(0),
+  skippedExisting: z.number().int().nonnegative().default(0),
+  skipped: z.number().int().nonnegative().default(0),
+  cleanedMappings: z.number().int().nonnegative().default(0),
+  createdAt: z.string(),
+  createdBy: z.enum(['human', 'ai']).default('human'),
+})
+
+export type ImportRecord = z.infer<typeof importRecordSchema>
+
 export const ID_WIDTH = 3
 
 export function formatId(

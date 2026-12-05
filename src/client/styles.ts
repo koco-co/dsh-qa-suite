@@ -1392,6 +1392,30 @@ export const CSS_TEXT = `
 .qa-mobile-nav-option .qa-exp-badge { flex:0 0 auto; }
 .qa-mobile-nav-check { flex:0 0 auto; color:var(--dsw-alias-state-business-primary,#d97757); }
 
+/* #120 / #121：结果回流摘要卡（导入摘要与 AI 生成横幅共用同一套排版） */
+.qa-summary { display:flex; flex-direction:column; gap:10px; padding:14px 16px; border:.5px solid var(--dsw-alias-border-l2,#dedede); border-radius:14px; background:var(--dsw-alias-bg-layer-2,#fff); }
+.qa-summary-good { border-color:color-mix(in srgb, var(--dsw-alias-state-success-primary,#16a34a) 30%, transparent); background:color-mix(in srgb, var(--dsw-alias-state-success-primary,#16a34a) 4%, var(--dsw-alias-bg-layer-2,#fff)); }
+.qa-summary-warn { border-color:color-mix(in srgb, var(--dsw-alias-state-warning-primary,#d97706) 30%, transparent); background:color-mix(in srgb, var(--dsw-alias-state-warning-primary,#d97706) 4%, var(--dsw-alias-bg-layer-2,#fff)); }
+.qa-summary-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.qa-summary-heading { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.qa-summary-title { font-size:13px; font-weight:600; color:var(--dsw-alias-label-primary,#161616); }
+.qa-summary-sub { font-size:12px; color:var(--dsw-alias-label-secondary,#70696b); overflow-wrap:anywhere; }
+.qa-summary-metrics { display:flex; flex-wrap:wrap; gap:8px; }
+.qa-summary-metric { flex:1 1 110px; min-width:96px; display:flex; flex-direction:column; gap:1px; padding:8px 10px; border-radius:10px; background:var(--dsw-alias-bg-layer-1,#fafafa); }
+.qa-summary-metrics-compact .qa-summary-metric { flex:0 1 auto; min-width:64px; padding:5px 8px; }
+.qa-summary-metric-value { font-size:18px; font-weight:600; line-height:1.15; color:var(--dsw-alias-label-primary,#161616); font-variant-numeric:tabular-nums; }
+.qa-summary-metric-label { font-size:12px; color:var(--dsw-alias-label-secondary,#70696b); }
+.qa-summary-metric-hint { font-size:11px; color:var(--dsw-alias-label-tertiary,#9a9a9a); }
+.qa-summary-metric-good .qa-summary-metric-value { color:var(--dsw-alias-state-success-primary,#16a34a); }
+.qa-summary-metric-warn .qa-summary-metric-value { color:var(--dsw-alias-state-warning-primary,#d97706); }
+.qa-summary-metric-bad .qa-summary-metric-value { color:var(--dsw-alias-state-error-primary,#ec1313); }
+.qa-summary-metric-muted .qa-summary-metric-value { color:var(--dsw-alias-label-secondary,#70696b); }
+.qa-summary-notes { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--dsw-alias-label-secondary,#70696b); }
+.qa-summary-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.qa-summary-row { display:flex; flex-direction:column; gap:6px; padding:10px 12px; border:.5px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:12px; background:var(--dsw-alias-bg-layer-1,#fafafa); }
+.qa-summary-row-head { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.qa-summary-row-title { font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); overflow-wrap:anywhere; }
+
 /* #94：极窄屏（≤360px）详情抽屉字段改为单列堆叠，标签在上、值在下，避免 5 字标签折行 */
 @media (max-width: 360px) {
   .qa-defect-fields { grid-template-columns:minmax(0,1fr); gap:2px 0; }

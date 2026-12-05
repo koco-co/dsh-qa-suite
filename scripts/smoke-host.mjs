@@ -548,6 +548,19 @@ expect(imported.body.items[0].id === 'API-001' && imported.body.items[0].source 
 const again = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: openapiYaml }) })
 expect(again.body.imported === 0 && again.body.skippedExisting === 2, '重复导入应全部跳过')
 
+// #120：导入结果回流——每次导入落一条记录，数字与响应同口径，可按工作区回看。
+expect(
+  imported.body.record && imported.body.record.imported === 2 && imported.body.record.enriched === 0 && imported.body.record.skippedExisting === 0,
+  `首次导入应返回导入记录且数字与响应一致：${JSON.stringify(imported.body.record)}`,
+)
+expect(
+  again.body.record && again.body.record.imported === 0 && again.body.record.skippedExisting === 2,
+  `重复导入的记录应全部记为已存在：${JSON.stringify(again.body.record)}`,
+)
+const importHistory = await api('/qa/api/imports?limit=5')
+expect(importHistory.status === 200 && importHistory.body.items.length >= 2, '导入历史应可回看')
+expect(importHistory.body.items[0].id === again.body.record.id, '导入历史应按时间倒序，最新记录在前')
+
 const env = await api('/qa/api/environments', { method: 'POST', body: JSON.stringify({ name: '本地冒烟', baseUrl: base }) })
 expect(env.status === 201 && env.body.item.id === 'ENV-001', '环境创建失败')
 
@@ -3067,4 +3080,5 @@ console.log(`- m3c: 异步节点流=${asyncScenarioDone.id} 取消=${canceled.bo
 console.log(`- f10: 密钥环境=${secretEnv.body.item.id} 掩码=${maskedVar.masked} 并发上限=${congestionRuns[3].body.error?.slice(0, 8)}… 脱敏=${secretRun.body.run.request.headers.token}`)
 console.log(`- v1.2: 夹具=${fixture.body.item.id} 待澄清=${clarification.body.item.id} 套件=${suite.body.item.id} 套件运行=${suiteRun.body.results[0].runId} 计划=${plan.body.item.id} 计划运行=${planRun.body.results[0].runId}`)
 console.log(`- v1.18: multipart=${uploadRun.body.run.status} 二进制产物=${binaryRun.body.run.artifacts.join(',')} 表单导入=${formApi.id}`)
+console.log(`- v1.19: 导入记录=${importHistory.body.items.length} 最新=${importHistory.body.items[0].id}/${importHistory.body.items[0].imported}新增`)
 console.log(`- m2: import=${imported.body.imported} 环境=${env.body.item.id} runs=${runsList.body.items.length} 非回环被拒=${blocked.body.result.error ? 'yes' : 'no'} 5断言=${jp.body.result.assertions.length}/提取=${Object.keys(jp.body.run.extracted).join(',')}`)

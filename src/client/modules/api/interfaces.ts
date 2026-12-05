@@ -5,6 +5,7 @@ import type React from 'react'
 import type { ClientKit } from '../../kit.js'
 import type { ApiItem, EnvItem, RunRecord, RunItem } from './types.js'
 import { DEFAULT_IMPORT_PROMPT } from '../../prompts.js'
+import { createSummarySection } from '../../summary.js'
 import { SOURCE_LABEL } from '../../workbench-config.js'
 import type { DbConnectionItem } from '../db.js'
 import {
@@ -34,6 +35,22 @@ const MENU_ITEM_STYLE: React.CSSProperties = {
   fontSize: 12.5,
   textAlign: 'left',
   cursor: 'pointer',
+}
+
+/** 导入记录（#120）：与宿主 importRecordSchema 同形，仅取页面需要的字段。 */
+interface ImportRecordItem {
+  id: string
+  title: string
+  version: string
+  fileName: string
+  source: 'openapi' | 'postman'
+  imported: number
+  enriched: number
+  skippedExisting: number
+  skipped: number
+  cleanedMappings: number
+  createdAt: string
+  createdBy: 'human' | 'ai'
 }
 
 type BodyFieldParam = { name: string; in: string; type?: string; required?: boolean }
@@ -114,11 +131,31 @@ export function createInterfacesSection(kit: ClientKit) {
   } = kit
 
   const rulesEditor = createRulesEditor(kit)
+  const summary = createSummarySection(kit)
 
   function InterfacesTab(): JSX.Element {
     const list = useLoad<{ items: ApiItem[] }>(() => call('/qa/api/interfaces'), [])
     const [showImport, setShowImport] = useState(false)
     usePageAction('api:import', () => setShowImport(true))
+    /** #120：最近一次导入的摘要；关闭后仍可在导入历史里回看。 */
+    const [importSummary, setImportSummary] = useState<ImportRecordItem | null>(null)
+    const [historyOpen, setHistoryOpen] = useState(false)
+    const [historyItems, setHistoryItems] = useState<ImportRecordItem[] | null>(null)
+    const [historyError, setHistoryError] = useState<string | null>(null)
+    const [historyLoading, setHistoryLoading] = useState(false)
+    const openImportHistory = async (): Promise<void> => {
+      setHistoryOpen(true)
+      setHistoryError(null)
+      setHistoryLoading(true)
+      try {
+        const data = (await call('/qa/api/imports?limit=50')) as { items?: ImportRecordItem[] }
+        setHistoryItems(data.items ?? [])
+      } catch (err) {
+        setHistoryError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setHistoryLoading(false)
+      }
+    }
     /** 手工登记接口抽屉；编辑接口复用同一抽屉组件。 */
     const [createOpen, setCreateOpen] = useState(false)
     const [editingItem, setEditingItem] = useState<ApiItem | null>(null)
@@ -375,7 +412,25 @@ export function createInterfacesSection(kit: ClientKit) {
       try {
         const payload = uploadPath.trim() ? { filePath: uploadPath.trim() } : { content }
         const data = await call('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify(payload) })
-        setMessage(`导入完成：新增 ${data.imported} 个，已存在跳过 ${data.skippedExisting} 个（${data.title}${data.version ? ' ' + data.version : ''}）`)
+        // 摘要直接消费接口返回的数字，逐项展示新增/补全/已存在/跳过，避免前端二次推断。
+        const record = data.record as ImportRecordItem | undefined
+        setImportSummary(
+          record ?? {
+            id: 'local',
+            title: String(data.title ?? ''),
+            version: String(data.version ?? ''),
+            fileName: fileName || '',
+            source: 'openapi',
+            imported: Number(data.imported ?? 0),
+            enriched: Number(data.enriched ?? 0),
+            skippedExisting: Number(data.skippedExisting ?? 0),
+            skipped: Number(data.skipped ?? 0),
+            cleanedMappings: Number(data.cleanedMappings ?? 0),
+            createdAt: new Date().toISOString(),
+            createdBy: 'human',
+          },
+        )
+        setMessage(null)
         setContent('')
         setFileName('')
         setUploadPath('')
@@ -419,6 +474,28 @@ export function createInterfacesSection(kit: ClientKit) {
       'div',
       { className: 'qa-stack' },
       h(ErrorBanner, { error: list.error ?? error }),
+      importSummary
+        ? h(summary.SummaryCard, {
+            title: importSummary.imported > 0 ? '导入完成' : importSummary.enriched > 0 ? '导入完成（以补全为主）' : '导入完成，没有新增接口',
+            subtitle: `${importSummary.title || '未命名文档'}${importSummary.version ? ` ${importSummary.version}` : ''}${importSummary.fileName ? ` · ${importSummary.fileName}` : ''} · ${nowText(importSummary.createdAt)}`,
+            tone: importSummary.imported > 0 ? 'good' : importSummary.enriched > 0 ? 'good' : 'warn',
+            metrics: [
+              { label: '新增接口', value: importSummary.imported, tone: importSummary.imported > 0 ? 'good' : 'muted' },
+              { label: '补全字段', value: importSummary.enriched },
+              { label: '已存在', value: importSummary.skippedExisting, hint: '同方法同路径，未重复创建' },
+              { label: '文档内跳过', value: importSummary.skipped, hint: '解析阶段未识别的条目' },
+            ],
+            notes:
+              importSummary.imported === 0 && importSummary.skippedExisting > 0 && importSummary.enriched === 0
+                ? ['本次文档里的接口均已登记，且没有可补全的字段；如需覆盖人工维护的内容，请在详情抽屉里手工修改。']
+                : [],
+            actions: [
+              h('button', { key: 'history', className: 'qa-btn qa-btn-sm', onClick: () => { void openImportHistory() } }, '查看导入历史'),
+              h('button', { key: 'skip', className: 'qa-btn qa-btn-sm', onClick: () => { setQuery(''); setMethodFilter(''); setModuleFilter(''); setSourceFilter(''); list.reload() } }, '刷新列表'),
+            ],
+            onClose: () => setImportSummary(null),
+          })
+        : null,
       message ? h('div', { className: 'qa-hint' }, message) : null,
       h(
         'div',
@@ -451,6 +528,7 @@ export function createInterfacesSection(kit: ClientKit) {
             ),
             h('button', { className: 'qa-btn', onClick: () => list.reload() }, '刷新接口'),
             h('button', { className: 'qa-btn', onClick: () => setCreateOpen(true) }, '+ 新建接口'),
+            h('button', { className: 'qa-btn', onClick: () => { void openImportHistory() } }, '导入历史'),
             h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setShowImport(true) }, '导入接口'),
           ),
         ),
@@ -556,6 +634,43 @@ export function createInterfacesSection(kit: ClientKit) {
                 ),
               ),
         h(QaPager, { page: pagedInterfaces.page, total: filtered.length, onPage: pagedInterfaces.setPage }),
+        historyOpen
+          ? h(
+              Drawer,
+              {
+                title: '导入历史',
+                subtitle: '按工作区隔离，仅展示当前工作区的导入记录。',
+                onClose: () => setHistoryOpen(false),
+              },
+              historyError ? h(ErrorBanner, { error: historyError }) : null,
+              historyLoading
+                ? h('div', { className: 'qa-hint' }, '正在读取导入记录…')
+                : (historyItems ?? []).length === 0
+                  ? h(Empty, { text: '还没有导入记录', hint: '通过「导入接口」导入 OpenAPI / Postman 文档后，这里会保留每次的摘要。' })
+                  : h(
+                      'div',
+                      { className: 'qa-stack', style: { gap: 10 } },
+                      (historyItems ?? []).map((item) =>
+                        h(summary.SummaryRow, {
+                          key: item.id,
+                          title: `${item.title || '未命名文档'}${item.version ? ` ${item.version}` : ''}`,
+                          meta: `${nowText(item.createdAt)} · ${item.source === 'postman' ? 'Postman' : 'OpenAPI'}${item.fileName ? ` · ${item.fileName}` : ''}${item.createdBy === 'ai' ? ' · AI 触发' : ''}`,
+                          metrics: [
+                            { label: '新增', value: item.imported },
+                            { label: '补全', value: item.enriched },
+                            { label: '已存在', value: item.skippedExisting },
+                            { label: '跳过', value: item.skipped },
+                          ],
+                          extra: h(
+                            'div',
+                            { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                            h('button', { className: 'qa-btn qa-btn-sm', onClick: () => { setImportSummary(item); setHistoryOpen(false) } }, '在页面上查看'),
+                          ),
+                        }),
+                      ),
+                    ),
+            )
+          : null,
         showImport
           ? h(
               QaModal,

@@ -1,21 +1,21 @@
 # 数据模型与存储设计
 
-> 状态：现行基准｜更新日期：2026-12-04｜适用版本：v1.17.0
+> 状态：现行基准｜更新日期：2026-12-06｜适用版本：v1.18.0
 
 ## 1. 存储域概况
 
 - **存储引擎**：DSH 内置 `storageDomain`（JSON `per-record` 布局，无外部数据库依赖）。
-- **域名与版本**：`qa_suite`，当前版本 **`21`**，向后兼容读取 `1..20`（定义见 [src/host/domain.ts](../../src/host/domain.ts)）。
+- **域名与版本**：`qa_suite`，当前版本 **`22`**，向后兼容读取 `1..21`（定义见 [src/host/domain.ts](../../src/host/domain.ts)）。
 - **契约校验**：全部实体 schema 由 [src/shared/entities.ts](../../src/shared/entities.ts) 使用 `zod` 统一定义，Host 读写与工具入参共享同一校验规则。
 
 ## 2. 工作区数据隔离
 
-- 除全局表（`projects`、`settings`、`smoke`）外，其余 28 张业务表在每次 HTTP 请求中经 `createScopedDomain` 按请求头 `x-qa-workspace` / `x-qa-workspace-name` 自动过滤与注入 `projectId`。
+- 除全局表（`projects`、`settings`、`smoke`）外，其余 29 张业务表在每次 HTTP 请求中经 `createScopedDomain` 按请求头 `x-qa-workspace` / `x-qa-workspace-name` 自动过滤与注入 `projectId`。
 - 历史默认数据（`projectId: 'default'`）自动归属至主工作区 `dsh-qa-suite`；切换至其它工作区时，仅可见该工作区所属记录，无数据时返回空列表与 `0` 统计。
 - 测试工作区登记清单：右上角下拉框只展示手动登记的 DSH 工作区。清单存于全局 `settings` 表（key `registered-workspaces`，仅存 `workspaceId`，不分工作区隔离），经 `GET|PUT /qa/api/workspace-registry` 读写；首次升级自动迁入 `dsh-qa-suite`；移除只移出清单，不删除该工作区的业务数据；DSH 中已删除的工作区在下拉框中标记「已失效」并可手动清理。
 - 实体自增编号（如 `DOC-001`、`API-001`、`CASE-001`）统一在全局计数器单调递增，保证跨工作区主键唯一不冲突。
 
-## 3. 存储表清单（共 31 张表）
+## 3. 存储表清单（共 32 张表）
 
 | 域 / 模块 | 表名 | 编号前缀 | 说明 |
 |---|---|---|---|
@@ -33,6 +33,7 @@
 | | `clarifications` | `CLAR-` | 需求待澄清事项 |
 | | `experiences` | `EXP-` | 可复用的测试经验沉淀 |
 | **接口自动化** | `interfaces` | `API-` | 接口资产（含请求体、内容类型与表单字段、参数及类型/必填、响应字段、断言与变量提取） |
+| | `importrecords` | `IMP-` | OpenAPI / Postman 导入记录（#120）：本次导入的新增 / 补全 / 已存在 / 跳过数量、来源文件与创建者（`human` / `ai`），按工作区隔离，供接口管理中回看导入历史 |
 | | `dependencymaps` | `DEP-` | 接口依赖图谱手工映射记录 |
 | | `scenarios` | `SCN-` | 节点流编排（多步骤串行 + 夹具引用） |
 | | `fixtures` | `FIX-` | 前置/后置测试夹具（含可执行前置步骤） |
