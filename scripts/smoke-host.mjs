@@ -1853,6 +1853,38 @@ expect(
   '响应产物下载内容不一致',
 )
 
+// #122 运行产物根目录：环境变量最高优先、非法路径拦截、运行产物目录可查。
+const runsConfig = await api('/qa/api/runs/config')
+expect(
+  runsConfig.status === 200 &&
+    runsConfig.body.config.artifactsDir === '' &&
+    runsConfig.body.envOverride === true &&
+    runsConfig.body.effective.root === artifactsDir,
+  '运行产物根目录解析异常：' + JSON.stringify(runsConfig.body),
+)
+const badRunsConfig = await api('/qa/api/runs/config', { method: 'PATCH', body: JSON.stringify({ artifactsDir: 'relative/artifacts' }) })
+expect(
+  badRunsConfig.status === 422 && String(badRunsConfig.body.error || '').includes('绝对路径'),
+  '非法产物根目录未被拦截：' + JSON.stringify(badRunsConfig.body),
+)
+const missingParentConfig = await api('/qa/api/runs/config', {
+  method: 'PATCH',
+  body: JSON.stringify({ artifactsDir: join(tmpdir(), 'dsh-qa-smoke-missing-parent', 'artifacts') }),
+})
+expect(
+  missingParentConfig.status === 422 && String(missingParentConfig.body.error || '').includes('父级目录不存在'),
+  '父级目录缺失未被拦截：' + JSON.stringify(missingParentConfig.body),
+)
+const runArtifacts = await api(`/qa/api/runs/${binaryRun.body.run.id}/artifacts`)
+expect(
+  runArtifacts.status === 200 &&
+    runArtifacts.body.exists === true &&
+    runArtifacts.body.dir === join(artifactsDir, 'runs', binaryRun.body.run.id) &&
+    runArtifacts.body.artifacts.includes('response.bin'),
+  '运行产物目录查询异常：' + JSON.stringify(runArtifacts.body),
+)
+console.log(`- v1.20: 产物根目录=${runsConfig.body.effective.source} 非法路径=422 运行目录=${runArtifacts.body.exists ? 'ok' : 'missing'}`)
+
 const presetPatch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 const preset = presetRoster.find((item) => item.id === 'test-mode')
 expect(preset, '测试模式 preset roster 缺失')

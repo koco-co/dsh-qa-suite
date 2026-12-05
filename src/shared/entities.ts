@@ -1290,6 +1290,18 @@ export const sourceConfigPatch = z.object({
   baseline: z.string().trim().max(120).optional(),
 })
 
+/**
+ * 运行产物根目录（#122）：空字符串表示跟随当前测试工作区根目录下的 `artifacts/`；
+ * 填写后作为全局根目录（`QA_ARTIFACTS_DIR` 环境变量仍优先），运行证据统一写入 `<根>/runs/<runId>/`。
+ */
+export const runsConfig = z.object({
+  artifactsDir: z.string().trim().max(1000).default(''),
+})
+
+export const runsConfigPatch = z.object({
+  artifactsDir: z.string().trim().max(1000),
+})
+
 /* ---------------- 团队用例规范资产（#100）：草稿经人工确认后保存为新版本，旧版本保留 ---------------- */
 
 export const CASE_SPEC_STATUS = z.enum(['draft', 'confirmed'])

@@ -5,7 +5,7 @@
  * 证据落盘到 artifactsRoot()/runs/<runId>/，由 /qa/api/artifacts 路由按只读方式提供。
  */
 
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
@@ -54,14 +54,44 @@ export interface RunWebOptions {
   runId: string
   spawn: WebSpawnFn
   resolveExecutable: (command: string) => Promise<string>
+  /** 本次运行的产物根目录（#122 由宿主按工作区解析）；缺省回退全局缓存目录。 */
+  artifactsRoot?: string
   signal?: AbortSignal
 }
 
 const RUN_ID_RE = /^RUN-\d{3,}$/
 const FILE_RE = /^[A-Za-z0-9._\-\/]+$/
 
+/** 旧版全局产物目录（不读环境变量）：历史运行记录继续从这里只读兼容（#122）。 */
+export function legacyArtifactsRoot(): string {
+  return join(homedir(), '.cache', 'dsh-qa-suite', 'artifacts')
+}
+
+/** 全局产物目录：`QA_ARTIFACTS_DIR` 覆盖，否则旧版缓存目录。 */
 export function artifactsRoot(): string {
-  return process.env.QA_ARTIFACTS_DIR || join(homedir(), '.cache', 'dsh-qa-suite', 'artifacts')
+  return process.env.QA_ARTIFACTS_DIR || legacyArtifactsRoot()
+}
+
+/**
+ * 创建产物目录并做真实路径校验（#122）：解析后的目录必须落在 `root` 之内，
+ * 防止 `../` 或符号链接把产物写到工作区之外。越界抛错，由调用方转换成明确提示。
+ */
+export async function prepareArtifactDir(root: string, ...segments: string[]): Promise<string> {
+  const base = resolve(root)
+  const target = resolve(base, ...segments)
+  if (target !== base && !target.startsWith(base + sep)) throw new Error(`产物目录越界：${target} 不在 ${base} 之内`)
+  await mkdir(target, { recursive: true, mode: 0o700 })
+  const [realBase, realTarget] = await Promise.all([realpath(base), realpath(target)])
+  if (realTarget !== realBase && !realTarget.startsWith(realBase + sep)) throw new Error(`产物目录越界：${realTarget} 不在 ${realBase} 之内`)
+  return realTarget
+}
+
+/** 运行日志（run.json）与证据同目录留存，便于在工作区里直接翻查一次运行。 */
+export async function writeRunLog(root: string, runId: string, payload: unknown): Promise<string> {
+  const dir = await prepareArtifactDir(root, 'runs', runId)
+  const file = join(dir, 'run.json')
+  await writeFile(file, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 })
+  return file
 }
 
 /** dist/host/index.js → 仓库根目录（bundle 内 import.meta.url 指向产物位置）。 */
@@ -75,9 +105,8 @@ function runnerPath(): string {
 }
 
 /** 把一次 Web 运行的结果与证据搬进持久目录，返回相对 run 目录的证据列表。 */
-async function collectArtifacts(jobDir: string, runId: string, declared: string[]): Promise<string[]> {
-  const targetDir = join(artifactsRoot(), 'runs', runId)
-  await mkdir(targetDir, { recursive: true })
+async function collectArtifacts(jobDir: string, runId: string, declared: string[], root: string): Promise<string[]> {
+  const targetDir = await prepareArtifactDir(root, 'runs', runId)
   const saved: string[] = []
   for (const item of declared) {
     if (!FILE_RE.test(item) || item.includes('..')) continue
@@ -92,19 +121,23 @@ async function collectArtifacts(jobDir: string, runId: string, declared: string[
 }
 
 /** 解析 /qa/api/artifacts/<runId>/<file...>；越界返回 null。 */
-export function resolveArtifact(runId: string, pathPart: string): string | null {
+export function resolveArtifact(runId: string, pathPart: string, roots: string[] = [artifactsRoot()]): string | null {
   if (!RUN_ID_RE.test(runId)) return null
   if (!pathPart || !FILE_RE.test(pathPart) || pathPart.includes('..')) return null
-  const base = join(artifactsRoot(), 'runs', runId)
-  const target = resolve(base, pathPart)
-  if (target !== base && !target.startsWith(base + sep)) return null
-  return existsSync(target) ? target : null
+  for (const root of roots) {
+    const base = join(root, 'runs', runId)
+    const target = resolve(base, pathPart)
+    if (target !== base && !target.startsWith(base + sep)) continue
+    if (existsSync(target)) return target
+  }
+  return null
 }
 
 /** 执行一个 Web 脚本任务；失败也会返回结构化结果（不抛错）。 */
 export async function runWebScript(options: RunWebOptions): Promise<WebOutcome> {
   const startedAt = Date.now()
-  const jobDir = join(artifactsRoot(), 'jobs', `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+  const root = options.artifactsRoot || artifactsRoot()
+  const jobDir = join(root, 'jobs', `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
   await mkdir(jobDir, { recursive: true })
   const jobPath = join(jobDir, 'job.json')
   await writeFile(
@@ -153,7 +186,7 @@ export async function runWebScript(options: RunWebOptions): Promise<WebOutcome> 
     }
 
     const raw = JSON.parse(await readFile(resultPath, 'utf8')) as WebOutcome
-    const saved = await collectArtifacts(jobDir, options.runId, raw.artifacts ?? [])
+    const saved = await collectArtifacts(jobDir, options.runId, raw.artifacts ?? [], root)
     return { ...raw, artifacts: saved }
   } catch (error) {
     return {

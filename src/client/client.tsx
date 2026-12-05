@@ -2138,6 +2138,61 @@ window.__ModuleLoader__.load({
       URL.revokeObjectURL(url)
     }
 
+    /** 运行产物目录（#122）：展示本次运行的实际落盘位置，并提供「打开产物目录」。 */
+    function RunArtifactsLocation(props: { runId: string }): JSX.Element {
+      const info = useLoad<{ dir: string; exists: boolean; legacy: boolean; root: string }>(
+        () => call(`/qa/api/runs/${encodeURIComponent(props.runId)}/artifacts`),
+        [props.runId],
+      )
+      const [busy, setBusy] = useState(false)
+      const [message, setMessage] = useState<string | null>(null)
+      const openDir = async (): Promise<void> => {
+        setBusy(true)
+        setMessage(null)
+        try {
+          const data = await call(`/qa/api/runs/${encodeURIComponent(props.runId)}/reveal`, { method: 'POST' })
+          setMessage(`已在文件管理器中打开：${String(data?.dir ?? '')}`)
+        } catch (error) {
+          setMessage(error instanceof Error ? error.message : String(error))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const dir = info.data?.dir ?? ''
+      const legacy = Boolean(info.data?.legacy)
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+        dir
+          ? h(
+              'div',
+              { className: 'qa-hint', style: { margin: 0, wordBreak: 'break-all' } },
+              `产物目录：${dir}`,
+              legacy ? '（旧版缓存目录，只读兼容）' : '',
+            )
+          : null,
+        h(
+          'div',
+          { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+          h(
+            QaButton,
+            {
+              size: 'sm',
+              disabled: busy || info.data?.exists === false,
+              onClick: () => {
+                void openDir()
+              },
+            },
+            busy ? '打开中…' : '打开产物目录',
+          ),
+          info.data && info.data.exists === false
+            ? h('span', { className: 'qa-hint', style: { margin: 0 } }, '该运行还没有产物目录（旧记录未落盘）。')
+            : null,
+        ),
+        message ? h('div', { className: 'qa-hint', style: { margin: 0 } }, message) : null,
+      )
+    }
+
     function RunDrawer(props: { runId: string; onClose: () => void; onRunChange?: () => void }): JSX.Element {
       const detail = useLoad<{ item: RunRecord }>(() => call(`/qa/api/runs/${props.runId}`), [props.runId])
       const serverRun = detail.data?.item ?? null
@@ -2233,12 +2288,12 @@ window.__ModuleLoader__.load({
                         )
                       : h(Empty, { text: run.perf ? '性能压测不记录单次响应，统计见下方。' : '没有收到响应（请求失败）。' }),
                   ),
-              run.artifacts && run.artifacts.length > 0
-                ? h(
-                    DrawerSection,
-                    { title: '执行证据（截图 / trace / 响应产物）' },
-                    h('div', { className: 'qa-hint' }, `证据文件位于宿主缓存目录 ~/.cache/dsh-qa-suite/artifacts/runs/${run.id}/`),
-                    run.artifacts.map((artifact) =>
+              h(
+                DrawerSection,
+                { title: '执行证据（截图 / trace / 运行日志）' },
+                h(RunArtifactsLocation, { runId: run.id }),
+                run.artifacts && run.artifacts.length > 0
+                  ? run.artifacts.map((artifact) =>
                       h(
                         'div',
                         { key: artifact, className: 'qa-row', style: { gap: 10, alignItems: 'center' } },
@@ -2257,9 +2312,9 @@ window.__ModuleLoader__.load({
                           '下载',
                         ),
                       ),
-                    ),
-                  )
-                : null,
+                    )
+                  : h('div', { className: 'qa-hint', style: { margin: 0 } }, '本次运行没有截图或响应产物，运行日志见上方目录。'),
+              ),
               run.perf
                 ? h(
                     DrawerSection,
@@ -3256,6 +3311,109 @@ window.__ModuleLoader__.load({
     }
 
     /** 系统设置「测试一体化平台」：父子级树状折叠列表，父菜单批量控制子菜单，操作子菜单不影响父菜单。 */
+    /** 运行产物根目录（#122）：默认跟随当前工作区的 artifacts/，可填绝对路径覆盖。 */
+    function RunsArtifactsCard(): JSX.Element {
+      const info = useLoad<{
+        config: { artifactsDir: string }
+        effective: { root: string; source: 'env' | 'setting' | 'workspace' | 'legacy'; workspaceRoot: string | null }
+        legacyRoot: string
+        envOverride: boolean
+      }>(() => call('/qa/api/runs/config'), [])
+      const [draft, setDraft] = useState('')
+      const [error, setError] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [flash, setFlash] = useState('')
+      useEffect(() => {
+        if (info.data) setDraft(info.data.config.artifactsDir ?? '')
+      }, [info.data])
+      const save = async (value: string): Promise<void> => {
+        if (!value.trim()) {
+          setError('请填写绝对路径；若要跟随当前工作区，请点「恢复默认」')
+          return
+        }
+        setBusy(true)
+        setError('')
+        setFlash('')
+        try {
+          await call('/qa/api/runs/config', { method: 'PATCH', body: JSON.stringify({ artifactsDir: value.trim() }) })
+          info.reload()
+          setFlash('已保存，之后的运行会写入该目录')
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const restore = async (): Promise<void> => {
+        setBusy(true)
+        setError('')
+        setFlash('')
+        try {
+          await call('/qa/api/runs/config', { method: 'PATCH', body: JSON.stringify({ artifactsDir: '' }) })
+          info.reload()
+          setFlash('已恢复默认：产物写入当前工作区的 artifacts/ 目录')
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const effective = info.data?.effective
+      const sourceText =
+        effective?.source === 'env'
+          ? '当前由环境变量 QA_ARTIFACTS_DIR 覆盖'
+          : effective?.source === 'setting'
+            ? '当前使用设置里填写的目录'
+            : effective?.source === 'workspace'
+              ? '当前使用工作区内的 artifacts/ 目录'
+              : '当前工作区没有可用路径，暂用旧版全局缓存目录'
+      return h(
+        'div',
+        { className: 'qa-tree-card', style: { padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 } },
+        h(
+          'div',
+          { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+          h('strong', { style: { fontSize: 13, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, '运行产物根目录'),
+          h(
+            'span',
+            { className: 'qa-hint', style: { margin: 0 } },
+            '接口、Web 与节点流运行产生的截图、trace 与运行日志，按 runs/<运行编号>/ 写入该目录；上传原件写入其下的 uploads/。留空表示跟随当前工作区的 artifacts/ 目录，环境变量 QA_ARTIFACTS_DIR 始终优先。',
+          ),
+        ),
+        h('input', {
+          className: 'qa-input',
+          placeholder: '例如 /Users/you/projects/demo/artifacts',
+          value: draft,
+          onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+            setDraft(event.target.value)
+            setError('')
+            setFlash('')
+          },
+          style: error ? { borderColor: 'var(--dsw-alias-state-error-primary,#d93025)' } : undefined,
+        }),
+        error ? h('span', { className: 'qa-error', style: { fontSize: 12 } }, error) : null,
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+          h(
+            QaButton,
+            { size: 'sm', disabled: busy, onClick: () => { void save(draft) } },
+            busy ? '保存中…' : '保存目录',
+          ),
+          h(
+            QaButton,
+            { size: 'sm', disabled: busy, onClick: () => { void restore() } },
+            '恢复默认',
+          ),
+          effective?.root
+            ? h('span', { className: 'qa-hint', style: { margin: 0, wordBreak: 'break-all' } }, `当前生效：${effective.root}`)
+            : null,
+        ),
+        h('span', { className: 'qa-hint', style: { margin: 0 } }, sourceText),
+        flash ? h('span', { className: 'qa-success', style: { fontSize: 12 } }, flash) : null,
+      )
+    }
+
     function WorkbenchSettingsPage(props: {
       t: (key: string) => string
       settings: WorkspaceSettingsData
@@ -3452,6 +3610,7 @@ window.__ModuleLoader__.load({
           ),
           prefMsg ? h('span', { className: 'qa-success', style: { fontSize: 12 } }, prefMsg) : null,
         ),
+        h(RunsArtifactsCard),
         h(
           'div',
           { className: 'qa-tree-card', style: { padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 } },

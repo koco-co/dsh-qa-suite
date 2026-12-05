@@ -13,6 +13,7 @@
 - 除全局表（`projects`、`settings`、`smoke`）外，其余 29 张业务表在每次 HTTP 请求中经 `createScopedDomain` 按请求头 `x-qa-workspace` / `x-qa-workspace-name` 自动过滤与注入 `projectId`。
 - 历史默认数据（`projectId: 'default'`）自动归属至主工作区 `dsh-qa-suite`；切换至其它工作区时，仅可见该工作区所属记录，无数据时返回空列表与 `0` 统计。
 - 测试工作区登记清单：右上角下拉框只展示手动登记的 DSH 工作区。清单存于全局 `settings` 表（key `registered-workspaces`，仅存 `workspaceId`，不分工作区隔离），经 `GET|PUT /qa/api/workspace-registry` 读写；首次升级自动迁入 `dsh-qa-suite`；移除只移出清单，不删除该工作区的业务数据；DSH 中已删除的工作区在下拉框中标记「已失效」并可手动清理。
+- 运行产物根目录偏好存于全局 `settings` 表（key `runs-config`，仅含 `artifactsDir`），经 `GET|PATCH /qa/api/runs/config` 读写；留空表示跟随当前工作区路径，`QA_ARTIFACTS_DIR` 环境变量始终优先（见 ADR-0067）。产物文件本身不进入存储域，也不随工作区数据导出/恢复。
 - 实体自增编号（如 `DOC-001`、`API-001`、`CASE-001`）统一在全局计数器单调递增，保证跨工作区主键唯一不冲突。
 
 ## 3. 存储表清单（共 32 张表）
