@@ -988,6 +988,23 @@ export const CSS_TEXT = `
 .qa-qs-step-link:hover { text-decoration:underline; }
 .qa-qs-step-link:disabled { opacity:.45; cursor:not-allowed; }
 .qa-qs-step-chevron { flex:0 0 auto; margin-top:6px; color:var(--dsw-alias-label-tertiary,#b2b7be); }
+.qa-qs-step-status {
+  display:inline-flex; align-items:center; gap:6px; align-self:flex-start;
+  font-size:12px; color:var(--dsw-alias-label-tertiary,#8c8c8c); line-height:1.5;
+  padding:1px 8px; border-radius:999px; border:.5px solid var(--dsw-alias-border-l2,#e5e7eb);
+  background:var(--dsw-alias-bg-layer-1,#fafafa);
+}
+.qa-qs-aux {
+  display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:-6px 0 18px; padding:0 2px;
+  font-size:12.5px; color:var(--dsw-alias-label-tertiary,#8c8c8c);
+}
+.qa-qs-aux-label { font-weight:600; color:var(--dsw-alias-label-secondary,#555); }
+.qa-qs-aux-link {
+  border:0; background:transparent; padding:0; cursor:pointer; font:inherit; font-size:12.5px;
+  color:var(--dsw-alias-state-business-primary,#d97757);
+}
+.qa-qs-aux-link:hover { text-decoration:underline; }
+.qa-qs-aux-hint { color:var(--dsw-alias-label-tertiary,#b2b7be); }
 
 /* 报错分级：可跳转业务错误条 + 表单行内校验 */
 .qa-alert-bar {

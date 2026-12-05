@@ -1516,8 +1516,9 @@ window.__ModuleLoader__.load({
       title: string
       tag?: string
       desc: string
+      status?: string
       cta: string
-      extraAction?: { label: string; onClick: () => void }
+      extraAction?: { label: string; onClick: () => void; disabled?: boolean }
       disabled?: boolean
       onClick: () => void
     }
@@ -1560,6 +1561,7 @@ window.__ModuleLoader__.load({
                       { className: 'qa-qs-step-body' },
                       h('div', { className: 'qa-qs-step-title' }, card.title),
                       h('div', { className: 'qa-qs-step-desc' }, card.desc),
+                      card.status ? h('div', { className: 'qa-qs-step-status' }, card.status) : null,
                       h(
                         'div',
                         { className: 'qa-qs-step-actions' },
@@ -1567,7 +1569,7 @@ window.__ModuleLoader__.load({
                           ? h(QaButton, { size: 'sm', variant: 'primary', disabled: card.disabled, onClick: card.onClick }, card.cta.replace(/\s*→$/, ''))
                           : h('button', { type: 'button', className: 'qa-qs-step-link', disabled: card.disabled, onClick: card.onClick }, card.cta.replace(/\s*→$/, '')),
                         card.extraAction
-                          ? h('button', { type: 'button', className: 'qa-qs-step-link', onClick: card.extraAction.onClick }, card.extraAction.label)
+                          ? h('button', { type: 'button', className: 'qa-qs-step-link', disabled: card.extraAction.disabled, onClick: card.extraAction.onClick }, card.extraAction.label)
                           : null,
                       ),
                     ),
