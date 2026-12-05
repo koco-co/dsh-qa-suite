@@ -58,6 +58,8 @@ export const projectSchema = z.object({
     plan: z.number().int().nonnegative().default(0),
     exp: z.number().int().nonnegative().default(0),
     clar: z.number().int().nonnegative().default(0),
+    /** 团队用例规范编号（#100）：CSPEC-### 由全局计数器分配。 */
+    cspec: z.number().int().nonnegative().default(0),
     sql: z.number().int().nonnegative().default(0),
     pdata: z.number().int().nonnegative().default(0),
     pplan: z.number().int().nonnegative().default(0),
@@ -1202,6 +1204,93 @@ export const sourceConfigPatch = z.object({
   baseline: z.string().trim().max(120).optional(),
 })
 
+/* ---------------- 团队用例规范资产（#100）：草稿经人工确认后保存为新版本，旧版本保留 ---------------- */
+
+export const CASE_SPEC_STATUS = z.enum(['draft', 'confirmed'])
+
+/** 规范覆盖的 10 个核心字段（标题、前置条件、操作步骤、预期结果、优先级、标签、模块归属、数据构造、清理步骤、禁止模式）。 */
+export const CASE_SPEC_FIELD_KEYS = ['title', 'precondition', 'steps', 'expected', 'priority', 'tags', 'module', 'dataSetup', 'cleanup', 'forbidden'] as const
+
+const caseSpecField = z.object({
+  /** 该字段是否必填。 */
+  required: z.boolean().default(false),
+  /** 字段级书写规范（来自样例归纳或人工整理）。 */
+  rule: z.string().max(4000).default(''),
+  /** 样例片段中该字段的原文，便于生成时对齐风格。 */
+  sample: z.string().max(2000).default(''),
+})
+
+const emptyField = { required: false, rule: '', sample: '' }
+
+export const caseSpecFieldSet = z.object({
+  title: caseSpecField.default(emptyField),
+  precondition: caseSpecField.default(emptyField),
+  steps: caseSpecField.default(emptyField),
+  expected: caseSpecField.default(emptyField),
+  priority: caseSpecField.default(emptyField),
+  tags: caseSpecField.default(emptyField),
+  module: caseSpecField.default(emptyField),
+  dataSetup: caseSpecField.default(emptyField),
+  cleanup: caseSpecField.default(emptyField),
+  forbidden: caseSpecField.default(emptyField),
+})
+
+const caseSpecFieldPatch = caseSpecField.partial()
+
+/** 新建/编辑入参：字段可只给需要覆盖的子项（required/rule/sample 均可省略）。 */
+export const caseSpecFieldSetPatch = z.object({
+  title: caseSpecFieldPatch.optional(),
+  precondition: caseSpecFieldPatch.optional(),
+  steps: caseSpecFieldPatch.optional(),
+  expected: caseSpecFieldPatch.optional(),
+  priority: caseSpecFieldPatch.optional(),
+  tags: caseSpecFieldPatch.optional(),
+  module: caseSpecFieldPatch.optional(),
+  dataSetup: caseSpecFieldPatch.optional(),
+  cleanup: caseSpecFieldPatch.optional(),
+  forbidden: caseSpecFieldPatch.optional(),
+})
+
+export const caseSpecSchema = z.object({
+  id: z.string().regex(/^CSPEC-\d{3,}$/),
+  projectId: z.string(),
+  /** 版本谱系：同一份规范的各版本共享首个版本的编号。 */
+  lineage: z.string().regex(/^CSPEC-\d{3,}$/),
+  version: z.number().int().min(1),
+  title: z.string().trim().min(1).max(120),
+  status: CASE_SPEC_STATUS,
+  /** 来源：人工整理或 AI 从样例解析。 */
+  source: z.enum(['manual', 'ai']),
+  /** 样例文件（落盘后的绝对路径，仅登记路径不传内容）。 */
+  sourceFiles: z.array(z.string().max(500)).max(20).default([]),
+  notes: z.string().max(2000).default(''),
+  /** AI 解析置信度（0–1），人工整理时为 null。 */
+  confidence: z.number().min(0).max(1).nullable().default(null),
+  fields: caseSpecFieldSet,
+  ...meta,
+})
+
+export const caseSpecCreate = z.object({
+  title: z.string().trim().min(1).max(120),
+  /** 基于已有规范新建草稿时传入其编号，新版本号自动递增。 */
+  lineage: z.string().regex(/^CSPEC-\d{3,}$/).optional(),
+  source: z.enum(['manual', 'ai']).optional(),
+  sourceFiles: z.array(z.string().max(500)).max(20).optional(),
+  notes: z.string().max(2000).optional(),
+  confidence: z.number().min(0).max(1).nullable().optional(),
+  fields: caseSpecFieldSetPatch.optional(),
+})
+
+export const caseSpecPatch = z.object({
+  title: z.string().trim().min(1).max(120).optional(),
+  sourceFiles: z.array(z.string().max(500)).max(20).optional(),
+  notes: z.string().max(2000).optional(),
+  confidence: z.number().min(0).max(1).nullable().optional(),
+  fields: caseSpecFieldSetPatch.optional(),
+})
+
+export type CaseSpec = z.infer<typeof caseSpecSchema>
+
 export type Project = z.infer<typeof projectSchema>
 export type Doc = z.infer<typeof docSchema>
 export type TestPoint = z.infer<typeof testPointSchema>
@@ -1438,7 +1527,7 @@ export function formatId(
   prefix:
     | 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN'
     | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW'
-    | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'PCOLL' | 'AFLOW',
+    | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'PCOLL' | 'AFLOW' | 'CSPEC',
   n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }

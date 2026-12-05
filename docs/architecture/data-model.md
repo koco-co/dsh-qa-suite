@@ -5,7 +5,7 @@
 ## 1. 存储域概况
 
 - **存储引擎**：DSH 内置 `storageDomain`（JSON `per-record` 布局，无外部数据库依赖）。
-- **域名与版本**：`qa_suite`，当前版本 **`19`**，向后兼容读取 `1..18`（定义见 [src/host/domain.ts](../../src/host/domain.ts)）。
+- **域名与版本**：`qa_suite`，当前版本 **`20`**，向后兼容读取 `1..19`（定义见 [src/host/domain.ts](../../src/host/domain.ts)）。
 - **契约校验**：全部实体 schema 由 [src/shared/entities.ts](../../src/shared/entities.ts) 使用 `zod` 统一定义，Host 读写与工具入参共享同一校验规则。
 
 ## 2. 工作区数据隔离
@@ -28,6 +28,7 @@
 | | `businessrules` | `BR-` | 按模块沉淀的业务规则 |
 | | `testpoints` | `TP-` | 从需求与规则拆解的测试点 |
 | | `cases` | `CASE-` | 功能 / 接口 / 节点流测试用例（支持回链 `interfaceId`/`scenarioId`） |
+| | `casespecs` | `CSPEC-` | 团队用例规范（10 个字段级规则与样例；草稿确认后固化，新版本按谱系递增且旧版本保留，v1.19 #100） |
 | | `clarifications` | `CLAR-` | 需求待澄清事项 |
 | | `experiences` | `EXP-` | 可复用的测试经验沉淀 |
 | **接口自动化** | `interfaces` | `API-` | 接口资产（含请求体、内容类型与表单字段、参数及类型/必填、响应字段、断言与变量提取） |

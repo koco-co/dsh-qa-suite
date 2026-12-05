@@ -95,9 +95,14 @@ import {
   testCaseCreate,
   testCasePatch,
   testCaseRestore,
+  caseSpecCreate,
+  caseSpecFieldSet,
+  caseSpecPatch,
+  CASE_SPEC_FIELD_KEYS,
   testPointCreate,
   testPointPatch,
   type BusinessRule,
+  type CaseSpec,
   type Clarification,
   type Defect,
   type DependencyMappingRecord,
@@ -280,12 +285,12 @@ type DomainFacility = {
 type CounterKind =
   | 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
   | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow' | 'perf' | 'device' | 'app' | 'exp' | 'sql'
-  | 'pdata' | 'pplan' | 'pcoll' | 'aflow'
+  | 'pdata' | 'pplan' | 'pcoll' | 'aflow' | 'cspec'
 
 const PREFIX: Record<
   CounterKind,
   'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'
-  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'PCOLL' | 'AFLOW'
+  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'PCOLL' | 'AFLOW' | 'CSPEC'
 > = {
   doc: 'DOC',
   tp: 'TP',
@@ -313,6 +318,7 @@ const PREFIX: Record<
   pplan: 'PPLAN',
   pcoll: 'PCOLL',
   aflow: 'AFLOW',
+  cspec: 'CSPEC',
 }
 
 const nowIso = () => new Date().toISOString()
@@ -666,6 +672,26 @@ async function collect<T>(table: KvTable<T>): Promise<T[]> {
 
 const GLOBAL_UNSCOPED_TABLES = new Set(['projects', 'settings', 'smoke'])
 
+/** 用例规范字段级合并：只覆盖请求里显式出现的子项，避免 zod 默认值把未修改字段清空（#100）。 */
+function applyCaseSpecFieldPatch(
+  fields: CaseSpec['fields'],
+  raw: unknown,
+): void {
+  if (!raw || typeof raw !== 'object') return
+  const source = raw as Record<string, unknown>
+  for (const key of CASE_SPEC_FIELD_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(source, key)) continue
+    const patch = source[key]
+    if (!patch || typeof patch !== 'object') continue
+    const entry = { ...fields[key] }
+    const item = patch as Record<string, unknown>
+    if (typeof item.required === 'boolean') entry.required = item.required
+    if (typeof item.rule === 'string') entry.rule = item.rule
+    if (typeof item.sample === 'string') entry.sample = item.sample
+    fields[key] = entry
+  }
+}
+
 function resolveActiveProjectId(req: IncomingMessage, url: URL): string {
   const rawId = String(req.headers['x-qa-workspace'] ?? url.searchParams.get('workspaceId') ?? '').trim()
   const rawName = decodeURIComponent(String(req.headers['x-qa-workspace-name'] ?? '').trim())
@@ -733,7 +759,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     name: '演示项目',
     counters: {
       doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, pcoll: 0, aflow: 0,
+      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, pcoll: 0, aflow: 0, cspec: 0,
     },
     createdAt: at,
     updatedAt: at,
@@ -2089,6 +2115,7 @@ export function apply(ctx: {
     const plans = store.table<Plan>('plans')
     const clarifications = store.table<Clarification>('clarifications')
     const defects = store.table<Defect>('defects')
+    const caseSpecs = store.table<CaseSpec>('casespecs')
     const smoke = store.table<{ id: string; at: string; note: string }>('smoke')
 
     const idMatch = (base: string): string | null => {
@@ -2243,6 +2270,9 @@ export function apply(ctx: {
           'PATCH /qa/api/testpoints/bulk',
           'PATCH /qa/api/cases/bulk',
           'POST /qa/api/cases/restore',
+          'GET|POST /qa/api/case-specs',
+          'GET|PATCH /qa/api/case-specs/:id',
+          'POST /qa/api/case-specs/:id/confirm',
           'POST /qa/api/newman/import',
           'GET|POST /qa/api/environments',
           'PATCH /qa/api/environments/:id',
@@ -2740,7 +2770,7 @@ export function apply(ctx: {
         name: input.data.name,
         counters: {
           doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, pcoll: 0, aflow: 0,
+          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, pcoll: 0, aflow: 0, cspec: 0,
         },
         createdAt: at,
         updatedAt: at,
@@ -2902,6 +2932,98 @@ export function apply(ctx: {
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       const item: BusinessRule = { ...existing, ...input.data, updatedAt: nowIso() }
       await businessRules.put(id, item)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/case-specs') {
+      const keyword = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+      const status = (url.searchParams.get('status') ?? '').trim()
+      const lineage = (url.searchParams.get('lineage') ?? '').trim()
+      let items = (await collect(caseSpecs)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      if (keyword) items = items.filter((item) => `${item.title}\n${item.notes}`.toLowerCase().includes(keyword))
+      if (status) items = items.filter((item) => item.status === status)
+      if (lineage) items = items.filter((item) => item.lineage === lineage)
+      send(res, 200, { ok: true, items })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/case-specs') {
+      const rawBody = (await readJson(req)) as Record<string, unknown>
+      const input = caseSpecCreate.safeParse(rawBody)
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const at = nowIso()
+      const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'cspec')
+      const lineage = input.data.lineage ?? id
+      const sameLineage = (await collect(caseSpecs)).filter((item) => item.lineage === lineage)
+      if (input.data.lineage && sameLineage.length === 0) {
+        throw new HttpError(422, `用例规范谱系不存在：${lineage}`)
+      }
+      const version = sameLineage.reduce((max, item) => Math.max(max, item.version), 0) + 1
+      const fields = caseSpecFieldSet.parse({})
+      applyCaseSpecFieldPatch(fields, rawBody.fields)
+      const item: CaseSpec = {
+        id,
+        projectId: DEFAULT_PROJECT_ID,
+        lineage,
+        version,
+        title: input.data.title,
+        status: 'draft',
+        source: input.data.source ?? 'manual',
+        sourceFiles: input.data.sourceFiles ?? [],
+        notes: input.data.notes ?? '',
+        confidence: input.data.confidence ?? null,
+        fields,
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await caseSpecs.put(id, item)
+      send(res, 201, { ok: true, item })
+      return
+    }
+
+    if (method === 'POST' && /^\/qa\/api\/case-specs\/[^/]+\/confirm$/.test(path)) {
+      const id = decodeURIComponent(path.split('/')[4] ?? '')
+      const existing = await caseSpecs.get(id)
+      if (!existing) throw new HttpError(404, `用例规范不存在：${id}`)
+      if (existing.status !== 'draft') throw new HttpError(409, `用例规范 ${id} 已确认，无需重复确认`)
+      const item: CaseSpec = { ...existing, status: 'confirmed', updatedAt: nowIso() }
+      await caseSpecs.put(id, item)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'GET' && idMatch('/qa/api/case-specs')) {
+      const id = idMatch('/qa/api/case-specs') as string
+      const item = await caseSpecs.get(id)
+      if (!item) throw new HttpError(404, `用例规范不存在：${id}`)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'PATCH' && idMatch('/qa/api/case-specs')) {
+      const id = idMatch('/qa/api/case-specs') as string
+      const existing = await caseSpecs.get(id)
+      if (!existing) throw new HttpError(404, `用例规范不存在：${id}`)
+      if (existing.status !== 'draft') {
+        throw new HttpError(409, `用例规范 ${id} 已确认，不可直接编辑；请基于它新建草稿版本`)
+      }
+      const rawBody = (await readJson(req)) as Record<string, unknown>
+      const input = caseSpecPatch.safeParse(rawBody)
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const fields = { ...existing.fields }
+      applyCaseSpecFieldPatch(fields, rawBody.fields)
+      const item: CaseSpec = {
+        ...existing,
+        title: input.data.title ?? existing.title,
+        sourceFiles: input.data.sourceFiles ?? existing.sourceFiles,
+        notes: input.data.notes ?? existing.notes,
+        confidence: input.data.confidence === undefined ? existing.confidence : input.data.confidence,
+        fields,
+        updatedAt: nowIso(),
+      }
+      await caseSpecs.put(id, item)
       send(res, 200, { ok: true, item })
       return
     }
