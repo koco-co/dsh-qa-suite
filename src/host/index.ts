@@ -36,6 +36,11 @@ import {
   type AndroidAvdsService,
 } from './android/avds.js'
 import {
+  AndroidSessionsError,
+  createAndroidSessionsService,
+  type AndroidSessionsService,
+} from './android/sessions.js'
+import {
   newmanImportRequest,
   dependencyMappingCreate,
   bulkStatusRequest,
@@ -2205,6 +2210,17 @@ export function apply(ctx: {
     }
     return androidAvds
   }
+  /** Android 模拟器会话（#111）：启动 / 停止 AVD，并把运行中的模拟器并入设备探测。 */
+  let androidSessions: AndroidSessionsService | null = null
+  const getAndroidSessions = (): AndroidSessionsService => {
+    if (!androidSessions) {
+      androidSessions = createAndroidSessionsService({
+        probe: () => getAndroidToolchain().probe(),
+        listAvds: async () => (await getAndroidAvds().list()).avds,
+      })
+    }
+    return androidSessions
+  }
   const ANDROID_DEFAULT_AVD_KEY = 'android-default-avd'
   const readAndroidDefaultAvd = async (workspaceId: string): Promise<string | null> => {
     if (!domain) return null
@@ -2252,6 +2268,7 @@ export function apply(ctx: {
       if (error instanceof AndroidToolchainError) throw new HttpError(error.status, error.message)
       if (error instanceof AndroidImagesError) throw new HttpError(error.status, error.message)
       if (error instanceof AndroidAvdsError) throw new HttpError(error.status, error.message)
+      if (error instanceof AndroidSessionsError) throw new HttpError(error.status, error.message)
       throw error
     }
   }
@@ -2625,6 +2642,10 @@ export function apply(ctx: {
           'GET|POST /qa/api/android/avds',
           'PATCH|DELETE /qa/api/android/avds/:name',
           'POST /qa/api/android/avds/:name/default',
+          'POST /qa/api/android/avds/:name/start',
+          'POST /qa/api/android/avds/:name/stop',
+          'GET /qa/api/android/sessions',
+          'GET /qa/api/android/sessions/:name/log',
           'GET /qa/api/android/device-profiles',
           'GET /qa/api/android/jobs/:id',
           'POST /qa/api/android/jobs/:id/cancel',
@@ -5689,17 +5710,46 @@ export function apply(ctx: {
       return
     }
 
+    if (method === 'GET' && path === '/qa/api/android/sessions') {
+      const sessions = await withAndroidToolchain(() => getAndroidSessions().sessions())
+      send(res, 200, { ok: true, sessions })
+      return
+    }
+    const androidSessionLogMatch = /^\/qa\/api\/android\/sessions\/([^/]+)\/log$/.exec(path)
+    if (androidSessionLogMatch && method === 'GET') {
+      const name = decodeURIComponent(androidSessionLogMatch[1])
+      const result = await withAndroidToolchain(() => getAndroidSessions().readLog(name))
+      send(res, 200, { ok: true, ...result })
+      return
+    }
+    const androidAvdActionMatch = /^\/qa\/api\/android\/avds\/([^/]+)\/(start|stop)$/.exec(path)
+    if (androidAvdActionMatch && method === 'POST') {
+      const name = decodeURIComponent(androidAvdActionMatch[1])
+      if (androidAvdActionMatch[2] === 'start') {
+        const job = await withAndroidToolchain(() => getAndroidSessions().start(name))
+        send(res, 202, { ok: true, job })
+        return
+      }
+      const result = await withAndroidToolchain(() => getAndroidSessions().stop(name))
+      send(res, 200, { ok: true, result })
+      return
+    }
+
     const androidJobMatch = /^\/qa\/api\/android\/jobs\/([^/]+)(\/cancel)?$/.exec(path)
     if (androidJobMatch) {
       const jobId = decodeURIComponent(androidJobMatch[1])
       if (androidJobMatch[2] && method === 'POST') {
-        const job = getAndroidToolchain().cancelJob(jobId) ?? getAndroidImages().cancelJob(jobId)
+        const job =
+          getAndroidToolchain().cancelJob(jobId) ??
+          getAndroidImages().cancelJob(jobId) ??
+          getAndroidSessions().cancelJob(jobId)
         if (!job) throw new HttpError(404, 'Android 任务不存在或已过期')
         send(res, 200, { ok: true, job })
         return
       }
       if (!androidJobMatch[2] && method === 'GET') {
-        const job = getAndroidToolchain().getJob(jobId) ?? getAndroidImages().getJob(jobId)
+        const job =
+          getAndroidToolchain().getJob(jobId) ?? getAndroidImages().getJob(jobId) ?? getAndroidSessions().getJob(jobId)
         if (!job) throw new HttpError(404, 'Android 任务不存在或已过期')
         send(res, 200, { ok: true, job })
         return
@@ -5723,17 +5773,38 @@ export function apply(ctx: {
     if (method === 'GET' && path === '/qa/api/devices/detect') {
       let adbPath: string | null = null
       let detectError: string | null = null
-      const found: Array<{ serial: string; state: string; model: string; os: string; resolution: string; activeTask: string }> = []
+      let adbEnv: NodeJS.ProcessEnv | undefined
+      const found: Array<{
+        serial: string
+        state: string
+        model: string
+        os: string
+        resolution: string
+        activeTask: string
+        source: 'emulator' | 'physical'
+      }> = []
+      // 优先使用平台自管的 Android SDK adb（#108 安装后不在 PATH 中）；未安装时回退 PATH 探测。
       try {
-        const subprocess = ctx.subprocess as { resolveExecutable?: (command: string) => Promise<string> } | undefined
-        if (!subprocess?.resolveExecutable) throw new Error('当前宿主未提供 subprocess 服务')
-        adbPath = await subprocess.resolveExecutable('adb')
-      } catch (error) {
-        detectError = error instanceof Error ? error.message : String(error)
+        const toolchain = await getAndroidToolchain().probe()
+        if (toolchain.sdk.adb) {
+          adbPath = toolchain.sdk.adb
+          adbEnv = { ...process.env, ANDROID_SDK_ROOT: toolchain.sdk.root, ANDROID_HOME: toolchain.sdk.root }
+        }
+      } catch {
+        // 工具链探测失败时继续走 PATH 回退，避免探测异常阻断设备检查。
+      }
+      if (!adbPath) {
+        try {
+          const subprocess = ctx.subprocess as { resolveExecutable?: (command: string) => Promise<string> } | undefined
+          if (!subprocess?.resolveExecutable) throw new Error('当前宿主未提供 subprocess 服务')
+          adbPath = await subprocess.resolveExecutable('adb')
+        } catch (error) {
+          detectError = error instanceof Error ? error.message : String(error)
+        }
       }
       if (adbPath) {
         try {
-          const output = execFileSync(adbPath, ['devices', '-l'], { encoding: 'utf8', timeout: 3_000 })
+          const output = execFileSync(adbPath, ['devices', '-l'], { encoding: 'utf8', timeout: 3_000, env: adbEnv })
           for (const line of output.split('\n').slice(1)) {
             const trimmed = line.trim()
             if (!trimmed) continue
@@ -5742,7 +5813,7 @@ export function apply(ctx: {
             // 只对已授权在线的设备补系统版本/分辨率/前台应用；每条命令独立超时，失败留空。
             const probe = (args: string[]): string => {
               try {
-                return execFileSync(adbPath as string, ['-s', serial, 'shell', ...args], { encoding: 'utf8', timeout: 1_500 }).trim()
+                return execFileSync(adbPath as string, ['-s', serial, 'shell', ...args], { encoding: 'utf8', timeout: 1_500, env: adbEnv }).trim()
               } catch {
                 return ''
               }
@@ -5760,6 +5831,8 @@ export function apply(ctx: {
               os: osProp ? 'Android ' + osProp : '',
               resolution: sizeMatch ? sizeMatch[1] + '×' + sizeMatch[2] : '',
               activeTask: focusMatch ? focusMatch[1]?.trim().slice(0, 120) ?? '' : '',
+              // 模拟器 serial 形如 emulator-5554；无线真机为 IP:port，其余视为 USB 真机（#111）。
+              source: serial.startsWith('emulator-') || /^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(serial) ? 'emulator' : 'physical',
             })
           }
         } catch (error) {

@@ -1,13 +1,13 @@
 # Android 运行环境探测与引导安装
 
-> 状态：现行（v1.19 #108 / #109 / #110）｜更新日期：2026-12-05
+> 状态：现行（v1.19 #108 / #109 / #110 / #111）｜更新日期：2026-12-05
 
 APP 自动化的「环境与模拟」页通过「运行环境能力」面板展示本机 Android 工具链的真实状态，并在缺失时提供官方命令行工具的一键引导安装。本文说明探测顺序、安装流程、接口契约与故障排查方式。
 
 ## 1. 适用范围
 
-- 覆盖：JDK 探测与选择、Android SDK 根目录、`cmdline-tools`（`sdkmanager` / `avdmanager`）、`platform-tools`（`adb`）、`emulator`、`scrcpy`，系统镜像目录（稳定渠道）的浏览、下载安装、占用查看与删除（#109，第 5 节），以及虚拟设备（AVD）的创建、选择、改名与删除（#110，第 6 节）。
-- 不覆盖：Android Studio 的完整安装、内置 JDK、AVD 启动/停止与连接（#111）、真机投屏与触控（#43）。
+- 覆盖：JDK 探测与选择、Android SDK 根目录、`cmdline-tools`（`sdkmanager` / `avdmanager`）、`platform-tools`（`adb`）、`emulator`、`scrcpy`，系统镜像目录（稳定渠道）的浏览、下载安装、占用查看与删除（#109，第 5 节），虚拟设备（AVD）的创建、选择、改名与删除（#110，第 6 节），以及 AVD 的启动、停止、会话状态与孤儿进程处理（#111，第 7 节）。
+- 不覆盖：Android Studio 的完整安装、内置 JDK、真机投屏与触控（#43）。
 - 安装的 SDK 由插件自管于 `~/.cache/dsh-qa-suite/android-sdk`，不写入系统目录，也不需要 `sudo`。
 
 ## 2. 探测顺序
@@ -68,6 +68,10 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 | `DELETE /qa/api/android/avds/:name` | 删除虚拟设备（含数据分区），返回 `{ ok, result: { removed } }`；运行中 409、不存在 404 |
 | `POST /qa/api/android/avds/:name/default` | 将指定设备设为当前测试工作区的默认虚拟设备（存于全局 `settings` key `android-default-avd`，按 `projectId` 分键） |
 | `GET /qa/api/android/device-profiles` | 返回 `avdmanager list device` 的机型档案 `{ ok, sdkReady, profiles: [{ id, label }] }` |
+| `GET /qa/api/android/sessions` | 返回当前模拟器会话 `{ ok, sessions }`：名称、序列号、端口、进程号、状态（`booting` / `online` / `offline` / `orphan`）、开机完成标记、日志路径与启动耗时 |
+| `GET /qa/api/android/sessions/:name/log` | 返回该虚拟设备最新启动日志 `{ ok, path, tail }`（最多 200 行）；无日志返回 404 |
+| `POST /qa/api/android/avds/:name/start` | 启动虚拟设备，返回 `202 { ok, job }`（任务 kind 为 `avd-start`，阶段「准备中 → 等待开机 → 已连接」，可取消）；不存在 / 缺少 emulator 或 adb / 关联镜像未安装返回 422，已在运行或启动中返回 409 |
+| `POST /qa/api/android/avds/:name/stop` | 停止虚拟设备并清理 adb 会话，返回 `{ ok, result: { stopped, forced, serial } }`；未运行返回 409、不存在返回 404 |
 
 任务记录保存在宿主内存（最多 20 条，重启后过期），SDK 配置与许可时间持久化在全局 `settings` 表 key `android-toolchain` 中，随 DSH storageDomain 保存。
 
@@ -89,16 +93,28 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 - 创建向导分三步：名称（行内校验，仅允许字母、数字、点、下划线与短横线，1–48 字符，重名即时提示）→ 系统镜像（仅列出已安装镜像，无可用镜像时引导先去下载）与机型档案（`avdmanager list device`）→ 内存（2/4/6/8 GB）与数据分区（2/4/8 GB）及摘要确认。宿主执行 `avdmanager create avd -n <name> -k <imageId> -d <profile> --force`，成功后把 `hw.ramSize`、`disk.dataPartition.size`、`AvdId` 写回 `config.ini`；失败时清理半成品目录。
 - 列表分「全部 / 运行中 / 来自 Android Studio」三档并支持按名称、镜像或机型搜索；行内展示镜像、机型、内存/磁盘、来源与运行状态，可设为当前工作区默认设备（列表头显示默认项）。
 - 改名通过文件级同步完成：先移动 `<name>.ini` 与 `.avd` 目录、更新 `AvdId` 与 `ini.path`，失败回滚；运行中的设备拒绝改名与删除并提示先停止。删除前二次确认并提示数据分区不可恢复，删除后同步清理列表与磁盘目录；被删除设备若是工作区默认设备，会一并清除默认偏好。
-- 运行状态来自 `ps` 中 `emulator -avd <name>` 进程匹配，不依赖 AVD 是否可启动；端口、启动与连接能力见 #111。
+- 运行状态来自 `ps` 中 `emulator -avd <name>` 进程匹配，不依赖 AVD 是否可启动；启动、连接与停止能力见第 7 节。
 
-## 7. 安全边界
+## 7. 启动、连接与停止
+
+「虚拟设备」面板的每一行都提供「启动 / 停止 / 日志」入口，启动过程以宿主任务呈现阶段、百分比与日志，可随时取消：
+
+- 启动命令固定为 `emulator -avd <name> -port <port> -netdelay none -netspeed full -no-snapshot-save`，以独立会话（detached）拉起，stdout/stderr 写入 `~/.cache/dsh-qa-suite/android/logs/<name>-<时间戳>.log`；不要求图形窗口存在，也不会复用快照造成状态污染。
+- 端口默认从 `5554` 起按偶数为该设备分配，跳过已被 `adb devices` 占用的序列号（最多尝试 4 个候选），避免多开模拟器时端口冲突。
+- 就绪判定：每秒执行 `adb -s emulator-<port> shell getprop sys.boot_completed`，读回 `1` 视为开机完成；任务阶段为「准备中 → 等待开机 → 已连接」，百分比 10% → 95% → 100%，整体上限 180 秒；超时或进程提前退出则任务失败并返回日志尾部。
+- 状态合并：`GET /qa/api/android/sessions` 同时读取 `ps` 中的 `emulator -avd <name>` 进程与 `adb devices`，给出 `booting` / `online` / `offline` / `orphan` 四种状态。进程存活但 adb 无记录标记为「孤儿进程」（可强制结束，避免残留进程占住端口）；adb 有记录但进程缺失也会补一条便于排查。
+- 停止：先向同设备的启动任务发出取消，再执行 `adb -s emulator-<port> emu kill`；20 秒内轮询确认进程与 adb 序列号消失，超时升级为 `SIGTERM` → `SIGKILL` 并标记强制结束，仍无法退出则返回 500 引导查看日志。
+- 运行中的模拟器会以「模拟器 · 名称」出现在「设备工作台」的设备选择器中，标注为临时设备（不计入设备资产），可一键「登记为资产」；`/qa/api/devices/detect` 的探测结果新增 `source`（`emulator` / `physical`），设备管理与工作台据此显示来源徽章。
+- 失败原因以中文返回：虚拟设备不存在（422）、缺少 emulator / adb（422）、关联系统镜像未安装（422）、已在运行（409）、启动中重复启动或停止（409）、端口冲突自动换端口后仍失败（失败任务 + 日志）。
+
+## 8. 安全边界
 
 - 不引入原生编译模块，全部通过子进程调用官方 `sdkmanager` 与系统 `unzip`/`ditto`。
 - 下载地址固定为 Google 官方域名，文件名与资源 ID 经白名单正则校验。
 - 不在仓库、日志或页面中出现密钥材料；Android SDK 安装本身不涉及凭据。
 - 取消与失败时清理半成品，避免留下不可用的 `cmdline-tools/latest`。
 
-## 8. 故障排查
+## 9. 故障排查
 
 | 现象 | 处理 |
 |---|---|
@@ -107,6 +123,9 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 | 安装成功但页面仍显示缺失 | 点击面板「刷新」重新探测；检查 SDK 根目录是否被其他任务占用 |
 | 创建虚拟设备提示「镜像尚未安装」 | 先在「Android 系统镜像」面板下载与平台 ABI 匹配的镜像 |
 | 删除虚拟设备提示运行中 | 先停止该设备（启动/停止能力见 #111）后重试 |
-| `emulator` 无法启动（后续 #111） | 确认 `kern.hv_support`（Apple Silicon 需开启虚拟化）与 AVD 系统镜像架构匹配 |
+| `emulator` 无法启动 | 确认 `kern.hv_support`（Apple Silicon 需开启虚拟化）与 AVD 系统镜像架构匹配；查看该行「日志」中的 stderr 尾部 |
+| 启动长期停在「等待开机」 | 打开该行「日志」查看 emulator 输出；确认系统镜像已安装、端口 5554 起未被占用，必要时重启 adb server 后重试 |
+| 停止后仍有 emulator 进程 | 状态列显示「孤儿进程」时点其「强制结束」；仍残留可在终端 `ps -ax | grep emulator` 后手动结束 |
+| 设备列表看不到运行中的模拟器 | 点面板「刷新」；确认 `adb devices` 中存在 `emulator-5554` 等序列号，必要时执行 `adb kill-server` 后重新启动 |
 
 安装完成后 `~/.cache/dsh-qa-suite/android-sdk` 内应包含 `cmdline-tools/latest/bin/sdkmanager`、`platform-tools/adb` 与 `emulator/emulator`；`~/.cache/dsh-qa-suite/downloads` 存放下载的压缩包缓存。

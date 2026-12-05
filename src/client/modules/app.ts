@@ -82,6 +82,8 @@ export function createAppModule(kit: ClientKit) {
     os: string
     resolution: string
     activeTask: string
+    /** 设备来源：#111 起宿主按序列号识别模拟器（emulator-* 或 IP:port）与真机。 */
+    source?: 'emulator' | 'physical'
   }
 
   const DEVICE_STATE_CLASS: Record<string, string> = {
@@ -132,6 +134,7 @@ export function createAppModule(kit: ClientKit) {
     const occupied = items.filter((item) => item.status === 'busy').length
     const pending = items.filter((item) => item.status === 'unauthorized').length
     const detected = detect?.devices ?? []
+    const detectedEmulatorCount = detected.filter((device) => device.source === 'emulator').length
 
     const submit = async (event: React.FormEvent): Promise<void> => {
       event.preventDefault()
@@ -217,7 +220,7 @@ export function createAppModule(kit: ClientKit) {
       setName(device.model || device.serial)
       setPlatform('android')
       setSerial(device.serial)
-      setNote(device.os ? device.os + (device.resolution ? ' · ' + device.resolution : '') : '')
+      setNote((device.source === 'emulator' ? '本机模拟器 · ' : '') + (device.os ? device.os + (device.resolution ? ' · ' + device.resolution : '') : ''))
       openForm()
     }
 
@@ -229,7 +232,7 @@ export function createAppModule(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
-        h('div', { className: 'qa-hint' }, '当前支持安卓设备登记与 adb 环境探测；真机投屏与自动执行处于实验阶段。'),
+        h('div', { className: 'qa-hint' }, '当前支持安卓设备登记与 adb 环境探测（含本机模拟器，来源自动标注）；真机投屏与自动执行处于实验阶段。'),
         h(
           'div',
           { className: 'qa-row', style: { gap: 8 } },
@@ -254,20 +257,24 @@ export function createAppModule(kit: ClientKit) {
               h('span', { className: 'qa-hint' }, detect.adb.available ? 'adb：' + (detect.adb.path ?? '已找到') : '未找到 adb'),
             ),
             h('p', { className: 'qa-hint', style: { padding: '0 16px' } }, detect.adb.available
-              ? (detected.length === 0 ? '已找到 adb，但没有已连接且授权调试的设备。连接设备并开启 USB 调试后可再次检查。' : '检测到 ' + detected.length + ' 台设备；点「登记为资产」可把设备写入平台。')
+              ? (detected.length === 0 ? '已找到 adb，但没有已连接且授权调试的设备。连接设备、开启 USB 调试或启动本机模拟器后可再次检查。' : '检测到 ' + detected.length + ' 台设备' + (detectedEmulatorCount > 0 ? '，其中 ' + detectedEmulatorCount + ' 台来自本机模拟器' : '') + '；点「登记为资产」可把设备写入平台。')
               : (detect.hint ?? '未检测到本机 adb，请先安装 Android SDK platform-tools。')),
             detect.error ? h('p', { className: 'qa-error', style: { padding: '0 16px' } }, detect.error) : null,
             detected.length === 0
               ? null
               : h('div', { className: 'qa-grid', style: { padding: '12px 16px' } }, detected.map((device) => h('div', { key: device.serial, className: 'qa-card qa-stack' },
-                  h('div', { className: 'qa-row', style: { justifyContent: 'space-between' } },
+                  h('div', { className: 'qa-row', style: { justifyContent: 'space-between', gap: 6 } },
                     h('strong', null, device.model || device.serial),
-                    h('span', { className: 'qa-badge ' + (DEVICE_STATE_CLASS[device.state] ?? 'qa-badge-draft') }, device.state),
+                    h('div', { className: 'qa-row', style: { gap: 6 } },
+                      h('span', { className: 'qa-badge ' + (device.source === 'emulator' ? 'qa-badge-running' : 'qa-badge-draft') }, device.source === 'emulator' ? '模拟器' : '真机'),
+                      h('span', { className: 'qa-badge ' + (DEVICE_STATE_CLASS[device.state] ?? 'qa-badge-draft') }, device.state),
+                    ),
                   ),
                   h('div', { className: 'qa-kv' }, h('span', null, '序列号'), h('code', { className: 'qa-mono' }, device.serial)),
                   h('div', { className: 'qa-kv' }, h('span', null, '系统'), h('span', null, device.os || '—')),
                   h('div', { className: 'qa-kv' }, h('span', null, '分辨率'), h('span', null, device.resolution || '—')),
                   h('div', { className: 'qa-kv' }, h('span', null, '前台应用'), h('span', { className: 'qa-ellipsis', title: device.activeTask }, device.activeTask || '—')),
+                  device.source === 'emulator' ? h('div', { className: 'qa-hint' }, '来自本机模拟器，属临时设备；登记为资产后可长期在选择器中使用。') : null,
                   h('div', { className: 'qa-row' }, h(QaButton, { size: 'sm', onClick: () => adopt(device) }, '登记为资产')),
                 ))),
           )
@@ -1108,32 +1115,44 @@ export function createAppModule(kit: ClientKit) {
   /** 跨页动作：设备管理 →「在工作台使用」时携带当前设备 ID。 */
   interface WorkbenchDevicePayload {
     deviceId?: string
+    /** #111：从「模拟器与设备」直接带入运行中的模拟器序列号（临时设备，不必先登记）。 */
+    emulatorSerial?: string
   }
 
   /**
-   * 设备工作台（#34 / #36 v1）：
-   * 提供设备选择、设备信息、登记状态同步与 adb 依赖说明；投屏、自由操控与视觉识别依赖 adb + scrcpy，待 v2 接入。
+   * 设备工作台（#34 / #36 v1，#111 扩展）：
+   * 提供已登记设备与运行中模拟器的选择、设备信息、登记状态同步与 adb 依赖说明；投屏、自由操控与视觉识别依赖 adb + scrcpy，待 v2 接入。
    */
   function AppDeviceWorkbenchPage(): JSX.Element {
     const list = useLoad<{ items: DeviceItem[] }>(() => call('/qa/api/devices'), [])
     const devices = list.data?.items ?? []
+    const sessions = useLoad<{ sessions: AndroidSessionView[] }>(() => call('/qa/api/android/sessions'), [])
+    const sessionItems = sessions.data?.sessions ?? []
     const [selectedId, setSelectedId] = useState<string | null>(null)
+    const [selectedSerial, setSelectedSerial] = useState<string | null>(null)
     const [tab, setTab] = useState<'manual' | 'target' | 'evidence'>('manual')
     const [detect, setDetect] = useState<DeviceDetectResult | null>(null)
     const [busy, setBusy] = useState(false)
     const [notice, setNotice] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
 
-    // 设备管理页点「在工作台使用」后跳转到这里，并携带 deviceId 选中对应设备。
+    // 设备管理页点「在工作台使用」后跳转到这里，并携带 deviceId 选中对应设备；模拟器则携带 emulatorSerial。
     usePageAction<WorkbenchDevicePayload>('select-device', (payload) => {
-      if (payload?.deviceId) {
+      if (payload?.emulatorSerial) {
+        setSelectedSerial(payload.emulatorSerial)
+        setSelectedId(null)
+        setNotice(null)
+      } else if (payload?.deviceId) {
         setSelectedId(payload.deviceId)
+        setSelectedSerial(null)
         setNotice(null)
       }
     })
 
-    const selected = devices.find((item) => item.id === selectedId) ?? devices.find((item) => item.status === 'online') ?? devices[0] ?? null
-    const selectedStatusLabel = selected ? DEVICE_STATUS_LABEL[selected.status] ?? selected.status : '未选择'
+    const sessionLabel = (session: AndroidSessionView): string => session.state === 'online' ? '已连接' : session.state === 'orphan' ? '孤儿进程' : session.state === 'offline' ? '已离线' : '等待开机'
+    const selectedEmulator = selectedSerial === null ? null : sessionItems.find((item) => item.serial === selectedSerial) ?? null
+    const selected = selectedEmulator !== null ? null : devices.find((item) => item.id === selectedId) ?? devices.find((item) => item.status === 'online') ?? devices[0] ?? null
+    const selectedStatusLabel = selected ? DEVICE_STATUS_LABEL[selected.status] ?? selected.status : selectedEmulator ? '模拟器 · ' + sessionLabel(selectedEmulator) : '未选择'
     const detected = detect?.devices ?? []
     const onlineCount = devices.filter((item) => item.status === 'online').length
 
@@ -1176,7 +1195,43 @@ export function createAppModule(kit: ClientKit) {
         label,
       )
 
-    const statusPanel = selected
+    /** 把运行中的模拟器（或 adb 检测结果）登记为平台设备资产，便于后续长期复用。 */
+    const registerEmulator = async (name: string, serial: string, note: string): Promise<void> => {
+      if (!serial) return
+      setBusy(true)
+      setError(null)
+      setNotice(null)
+      try {
+        await call('/qa/api/devices', { method: 'POST', body: JSON.stringify({ name, platform: 'android', serial, note }) })
+        setNotice(`已将模拟器「${name}」登记为平台设备资产。`)
+        list.reload()
+        sessions.reload()
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setBusy(false)
+      }
+    }
+
+    const statusPanel = selectedEmulator
+      ? selectedEmulator.state === 'online'
+        ? h('div', { className: 'qa-success' }, '模拟器已在线，adb 已连接，可参与后续脚本执行；投屏与触控需 v2 接入 adb + scrcpy 后开放。')
+        : h(
+            'div',
+            { className: 'qa-alert-bar' },
+            h(
+              'div',
+              { className: 'qa-alert-main' },
+              h(
+                'span',
+                { className: 'qa-alert-text' },
+                selectedEmulator.state === 'orphan'
+                  ? '模拟器进程存活但 adb 无记录，属于孤儿进程；可回到「环境与模拟 → 模拟器运行会话」强制结束，或重新启动模拟器。'
+                  : '模拟器正在启动，等待系统开机完成（sys.boot_completed=1）后会自动变为「已连接」。',
+              ),
+            ),
+          )
+      : selected
       ? selected.status === 'online'
         ? h('div', { className: 'qa-success' }, '设备当前登记为在线。v1 尚未打通真机链路，投屏与操控待 v2 接入 adb + scrcpy 后开放。')
         : h(
@@ -1196,7 +1251,35 @@ export function createAppModule(kit: ClientKit) {
           )
       : null
 
-    const infoPanel = selected
+    const infoPanel = selectedEmulator
+      ? h(
+          'div',
+          { className: 'qa-panel' },
+          h(
+            'div',
+            { className: 'qa-panel-head' },
+            h('h3', null, '模拟器信息'),
+            h('span', { className: 'qa-badge ' + (selectedEmulator.state === 'online' ? 'qa-badge-confirmed' : selectedEmulator.state === 'orphan' ? 'qa-badge-failed' : 'qa-badge-running') }, sessionLabel(selectedEmulator)),
+          ),
+          h(
+            'div',
+            { style: { padding: '12px 16px' } },
+            h('div', { className: 'qa-kv' }, h('span', null, '虚拟设备'), h('span', null, selectedEmulator.name)),
+            h('div', { className: 'qa-kv' }, h('span', null, '序列号'), h('code', { className: 'qa-mono' }, selectedEmulator.serial ?? '—')),
+            h('div', { className: 'qa-kv' }, h('span', null, '来源'), h('span', null, '模拟器（临时设备，未计入设备资产）')),
+            h('div', { className: 'qa-kv' }, h('span', null, '状态'), h('span', { className: 'qa-hint' }, sessionLabel(selectedEmulator) + (selectedEmulator.warning ? ' · ' + selectedEmulator.warning : ''))),
+            h('div', { className: 'qa-kv' }, h('span', null, '运行时长'), h('span', { className: 'qa-hint' }, Math.max(0, Math.round((selectedEmulator.elapsedMs ?? 0) / 1000)) + ' 秒')),
+            h('div', { className: 'qa-kv' }, h('span', null, '启动日志'), h('code', { className: 'qa-mono qa-ellipsis', title: selectedEmulator.logPath }, selectedEmulator.logPath || '—')),
+            h(
+              'div',
+              { className: 'qa-row', style: { justifyContent: 'flex-end', paddingTop: 8 } },
+              devices.some((item) => item.serial && item.serial === selectedEmulator.serial)
+                ? h('span', { className: 'qa-hint' }, '该模拟器序列号已登记为平台设备资产。')
+                : h(QaButton, { size: 'sm', disabled: busy || !selectedEmulator.serial, onClick: () => { void registerEmulator(selectedEmulator.name, selectedEmulator.serial ?? '', '本机模拟器 · ' + sessionLabel(selectedEmulator)) } }, busy ? '登记中…' : '登记为资产'),
+            ),
+          ),
+        )
+      : selected
       ? h(
           'div',
           { className: 'qa-panel' },
@@ -1249,8 +1332,8 @@ export function createAppModule(kit: ClientKit) {
             { className: 'qa-hint', style: { padding: '0 16px' } },
             detect.adb.available
               ? detected.length === 0
-                ? '已找到 adb，但当前没有已连接且授权调试的设备。连接设备并开启 USB 调试后可再次检测。'
-                : `检测到 ${detected.length} 台设备；设备管理页可把识别到的设备登记为平台资产。`
+                ? '已找到 adb，但当前没有已连接且授权调试的设备。连接设备、开启 USB 调试或先启动本机模拟器后可再次检测。'
+                : `检测到 ${detected.length} 台设备${detected.some((device) => device.source === 'emulator') ? '（含本机模拟器）' : ''}；设备管理页可把识别到的设备登记为平台资产。`
               : detect.hint ?? '未检测到本机 adb，请先安装 Android SDK platform-tools。',
           ),
           detect.error ? h('p', { className: 'qa-error', style: { padding: '0 24px' } }, detect.error) : null,
@@ -1265,15 +1348,23 @@ export function createAppModule(kit: ClientKit) {
                     { key: device.serial, className: 'qa-card qa-stack' },
                     h(
                       'div',
-                      { className: 'qa-row', style: { justifyContent: 'space-between' } },
+                      { className: 'qa-row', style: { justifyContent: 'space-between', gap: 6 } },
                       h('strong', null, device.model || device.serial),
-                      h('span', { className: 'qa-badge ' + (DEVICE_STATE_CLASS[device.state] ?? 'qa-badge-draft') }, device.state),
+                      h('div', { className: 'qa-row', style: { gap: 6 } },
+                        h('span', { className: 'qa-badge ' + (device.source === 'emulator' ? 'qa-badge-running' : 'qa-badge-draft') }, device.source === 'emulator' ? '模拟器' : '真机'),
+                        h('span', { className: 'qa-badge ' + (DEVICE_STATE_CLASS[device.state] ?? 'qa-badge-draft') }, device.state),
+                      ),
                     ),
                     h('div', { className: 'qa-kv' }, h('span', null, '序列号'), h('code', { className: 'qa-mono' }, device.serial)),
                     h('div', { className: 'qa-kv' }, h('span', null, '系统'), h('span', null, device.os || '—')),
                     devices.some((item) => item.serial && item.serial === device.serial)
                       ? h('div', { className: 'qa-hint' }, '该序列号已登记为平台设备资产。')
-                      : null,
+                      : device.source === 'emulator'
+                        ? h('div', { className: 'qa-row', style: { justifyContent: 'space-between', gap: 6 } },
+                            h('span', { className: 'qa-hint' }, '来自本机模拟器，属临时设备。'),
+                            h(QaButton, { size: 'sm', disabled: busy, onClick: () => { void registerEmulator(device.model || device.serial, device.serial, '本机模拟器 · ' + (device.os || 'Android')) } }, '登记为资产'),
+                          )
+                        : null,
                   ),
                 ),
               ),
@@ -1338,22 +1429,22 @@ export function createAppModule(kit: ClientKit) {
       notice ? h('div', { className: 'qa-success' }, notice) : null,
       h(PageHead, {
         title: '设备工作台',
-        subtitle: '选择已登记设备查看状态并同步连接状态；投屏、自由操控与视觉识别需 v2 接入 adb + scrcpy。',
+        subtitle: '选择已登记设备或运行中的模拟器查看状态；投屏、自由操控与视觉识别需 v2 接入 adb + scrcpy。',
         actions: h(
           'div',
           { className: 'qa-table-actions' },
-          h(QaButton, { variant: 'primary', onClick: () => list.reload() }, '刷新设备'),
+          h(QaButton, { variant: 'primary', onClick: () => { list.reload(); sessions.reload() } }, '刷新设备'),
           h(QaButton, { onClick: () => { void runDetect() }, disabled: busy }, busy ? '检测中…' : '检测 adb 环境'),
           h(QaNavButton, { moduleId: 'app', pageId: 'devices' }, '← 返回设备管理'),
         ),
       }),
-      list.loading
-        ? h(Empty, { text: '正在加载已登记设备…' })
-        : devices.length === 0
+      list.loading && sessions.loading
+        ? h(Empty, { text: '正在加载设备与模拟器…' })
+        : devices.length === 0 && sessionItems.length === 0
           ? h(Empty, {
-              text: '还没有登记设备',
-              hint: '先到设备管理检测 adb 环境或手动登记一台设备，再回到工作台选择并使用。',
-              action: h(QaNavButton, { moduleId: 'app', pageId: 'devices', variant: 'primary' }, '去设备管理'),
+              text: '还没有可用设备',
+              hint: '先到「环境与模拟」启动一台 Android 模拟器，或到设备管理检测 adb、手动登记设备，再回到工作台选择使用。',
+              action: h(QaNavButton, { moduleId: 'app', pageId: 'env-simulator', variant: 'primary' }, '去环境与模拟'),
             })
           : h(
               'div',
@@ -1365,7 +1456,7 @@ export function createAppModule(kit: ClientKit) {
                   'div',
                   { className: 'qa-panel-head' },
                   h('h3', null, '工作台设备'),
-                  h('span', { className: 'qa-hint' }, `${devices.length} 台已登记 · ${onlineCount} 台在线`),
+                  h('span', { className: 'qa-hint' }, `${devices.length} 台已登记 · ${sessionItems.length} 台模拟器运行中`),
                 ),
                 h(
                   'div',
@@ -1374,33 +1465,43 @@ export function createAppModule(kit: ClientKit) {
                   h(
                     QaSelect,
                     {
-                      value: selected?.id ?? '',
+                      value: selectedEmulator !== null ? 'emu:' + (selectedEmulator.serial ?? '') : 'device:' + (selected?.id ?? ''),
                       'aria-label': '选择工作台设备',
                       onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
-                        setSelectedId(event.target.value)
+                        const next = event.target.value
+                        if (next.startsWith('emu:')) {
+                          setSelectedSerial(next.slice(4))
+                          setSelectedId(null)
+                        } else {
+                          setSelectedId(next.startsWith('device:') ? next.slice(7) : next)
+                          setSelectedSerial(null)
+                        }
                         setNotice(null)
                         setError(null)
                       },
                     },
                     devices.map((item) =>
-                      h('option', { key: item.id, value: item.id }, `${item.name}（${DEVICE_STATUS_LABEL[item.status] ?? item.status}）`),
+                      h('option', { key: 'device:' + item.id, value: 'device:' + item.id }, `${item.name}（已登记 · ${DEVICE_STATUS_LABEL[item.status] ?? item.status}）`),
+                    ),
+                    sessionItems.map((item) =>
+                      h('option', { key: 'emu:' + item.name, value: 'emu:' + (item.serial ?? ''), disabled: !item.serial }, `模拟器 · ${item.name}（${sessionLabel(item)}）`),
                     ),
                   ),
                   h(
                     QaButton,
-                    { size: 'sm', disabled: busy || !selected || selected.status === 'online', onClick: () => { void changeStatus('online') } },
+                    { size: 'sm', disabled: busy || selectedEmulator !== null || !selected || selected.status === 'online', onClick: () => { void changeStatus('online') } },
                     '连接设备',
                   ),
                   h(
                     QaButton,
-                    { size: 'sm', variant: 'danger', disabled: busy || !selected || selected.status === 'offline', onClick: () => { void changeStatus('offline') } },
+                    { size: 'sm', variant: 'danger', disabled: busy || selectedEmulator !== null || !selected || selected.status === 'offline', onClick: () => { void changeStatus('offline') } },
                     '断开设备',
                   ),
                 ),
                 h(
                   'p',
                   { className: 'qa-hint', style: { padding: '0 16px 14px' } },
-                  '「连接设备 / 断开设备」调用设备登记接口同步状态；真机连接与投屏链路待 v2 接入 adb + scrcpy 后开放，当前不会伪造画面。',
+                  '运行中的模拟器会以「模拟器 · 名称」出现在选择器中，属临时设备，可直接使用或「登记为资产」长期复用；「连接设备 / 断开设备」只同步已登记设备的平台状态，真机连接与投屏链路待 v2 接入 adb + scrcpy 后开放。',
                 ),
               ),
               infoPanel,
@@ -1510,6 +1611,36 @@ export function createAppModule(kit: ClientKit) {
   }
 
   interface AndroidDeviceProfileView { id: string; label: string }
+
+  /** 运行中的模拟器会话（#111：ps 进程 + adb 状态合并结果）。 */
+  interface AndroidSessionView {
+    name: string
+    serial: string | null
+    port: number | null
+    pid: number | null
+    state: 'booting' | 'online' | 'offline' | 'orphan'
+    booted: boolean
+    logPath: string | null
+    startedAt: string | null
+    elapsedMs: number | null
+    warning: string | null
+  }
+
+  interface AndroidSessionJobView {
+    id: string
+    kind: 'avd-start' | 'avd-stop'
+    status: string
+    avdName: string
+    stage: string
+    percent: number
+    message: string
+    logs: string[]
+    error: string | null
+    serial: string | null
+    port: number | null
+    logPath: string | null
+    result: { serial: string; port: number } | null
+  }
 
   /**
    * 环境与模拟：汇总测试环境、已登记设备与 Android 运行环境；
@@ -1765,6 +1896,49 @@ export function createAppModule(kit: ClientKit) {
     const [avdRenameTarget, setAvdRenameTarget] = useState<AndroidAvdView | null>(null)
     const [avdRenameName, setAvdRenameName] = useState('')
 
+    // #111：AVD 启动/停止会话（任务进度、adb 连接状态、启动日志）。
+    const sessions = useLoad<{ sessions: AndroidSessionView[] }>(() => call('/qa/api/android/sessions'), [])
+    const sessionItems = sessions.data?.sessions ?? []
+    const [avdJob, setAvdJob] = useState<AndroidSessionJobView | null>(null)
+    const [avdJobOpen, setAvdJobOpen] = useState(false)
+    const [avdLogTarget, setAvdLogTarget] = useState<{ name: string; path: string; tail: string } | null>(null)
+    const [avdLogBusy, setAvdLogBusy] = useState('')
+
+    useEffect(() => {
+      if (!avdJob) return
+      const jobId = avdJob.id
+      let cancelled = false
+      let finished = false
+      const tick = async (): Promise<void> => {
+        if (cancelled || finished) return
+        try {
+          const next = (await call('/qa/api/android/jobs/' + jobId)) as { job: AndroidSessionJobView }
+          if (cancelled) return
+          setAvdJob(next.job)
+          if (next.job.status === 'succeeded') {
+            finished = true
+            reloadAvdSources()
+            sessions.reload()
+            const serial = next.job.result === null ? '' : next.job.result.serial
+            setAvdNotice('虚拟设备「' + next.job.avdName + '」已启动' + (serial === '' ? '' : '：' + serial) + '，可在「模拟器与设备」中查看连接状态。')
+            return
+          }
+          if (next.job.status === 'failed' || next.job.status === 'canceled') {
+            finished = true
+            reloadAvdSources()
+            sessions.reload()
+            if (next.job.status === 'failed') setAvdError(next.job.error === null || next.job.error === '' ? (next.job.message || '启动失败，请查看日志。') : next.job.error)
+            return
+          }
+        } catch {
+          // 网络抖动时继续轮询，避免启动状态卡在「启动中」。
+        }
+        if (!cancelled) setTimeout(() => { void tick() }, 1500)
+      }
+      const timer = setTimeout(() => { void tick() }, 1200)
+      return () => { cancelled = true; clearTimeout(timer) }
+    }, [avdJob?.id])
+
     const avdNamePattern = /^[A-Za-z0-9._-]{1,48}$/
     const avdSourceLabel = (source: string): string => source === 'android-studio' ? 'Android Studio' : '本插件'
     const avdImageLabel = (avd: AndroidAvdView): string => {
@@ -1774,6 +1948,32 @@ export function createAppModule(kit: ClientKit) {
       const abi = parts[3] ?? avd.abi ?? ''
       const target = avd.target === null ? '' : avd.target.replace('android-', 'API ') + ' · '
       return target + imageTagLabel(tag) + (abi === '' ? '' : ' · ' + abi)
+    }
+    const sessionFor = (name: string): AndroidSessionView | null => sessionItems.find((item) => item.name === name) ?? null
+    const avdJobActive = avdJob !== null && (avdJob.status === 'pending' || avdJob.status === 'running')
+    const sessionStateLabel = (session: AndroidSessionView): string => session.state === 'online' ? '已连接' : session.state === 'orphan' ? '孤儿进程' : session.state === 'offline' ? '已离线' : '等待开机'
+    const sessionStateTone = (session: AndroidSessionView): string => session.state === 'online' ? 'qa-badge-confirmed' : session.state === 'orphan' ? 'qa-badge-failed' : session.state === 'offline' ? 'qa-badge-draft' : 'qa-badge-running'
+    const elapsedText = (ms: number | null): string => {
+      if (ms === null) return '—'
+      if (ms < 60_000) return Math.max(1, Math.round(ms / 1000)) + ' 秒'
+      return Math.floor(ms / 60_000) + ' 分 ' + Math.round((ms % 60_000) / 1000) + ' 秒'
+    }
+    const avdRuntimeLabel = (avd: AndroidAvdView): string => {
+      const session = sessionFor(avd.name)
+      if (avdJobActive && avdJob !== null && avdJob.avdName === avd.name) return avdJob.stage === 'booting' ? '等待开机' : '启动中'
+      if (session !== null) return sessionStateLabel(session)
+      return avd.running ? '运行中' : '已停止'
+    }
+    const avdRuntimeTone = (avd: AndroidAvdView): string => {
+      const session = sessionFor(avd.name)
+      if (avdJobActive && avdJob !== null && avdJob.avdName === avd.name) return 'qa-badge-running'
+      if (session !== null) return sessionStateTone(session)
+      return avd.running ? 'qa-badge-running' : 'qa-badge-draft'
+    }
+    const avdRunning = (avd: AndroidAvdView): boolean => avd.running || sessionFor(avd.name) !== null
+    const avdSessionHint = (name: string): string | null => {
+      const session = sessionFor(name)
+      return session === null ? null : (session.serial ?? '—') + ' · ' + sessionStateLabel(session)
     }
     const visibleAvds = avdItems.filter((avd) => {
       if (avdTab === 'running' && !avd.running) return false
@@ -1901,6 +2101,75 @@ export function createAppModule(kit: ClientKit) {
         setAvdError(cause instanceof Error ? cause.message : String(cause))
       } finally {
         setAvdBusy('')
+      }
+    }
+    // #111：启动 / 停止 AVD，轮询启动任务并通过 adb 确认开机完成。
+    const startAvd = async (avd: AndroidAvdView): Promise<void> => {
+      if (!ready) {
+        setAvdError('启动虚拟设备需要 cmdline-tools、platform-tools 与 emulator，请先安装 Android 运行环境。')
+        return
+      }
+      setAvdBusy('start:' + avd.name)
+      setAvdError('')
+      setAvdNotice('')
+      try {
+        const created = (await call('/qa/api/android/avds/' + encodeURIComponent(avd.name) + '/start', { method: 'POST' })) as { job: AndroidSessionJobView }
+        setAvdJob(created.job)
+        setAvdJobOpen(true)
+      } catch (cause) {
+        setAvdError(cause instanceof Error ? cause.message : String(cause))
+        sessions.reload()
+      } finally {
+        setAvdBusy('')
+      }
+    }
+    const stopAvd = async (name: string): Promise<void> => {
+      const confirmed = await qaConfirm(
+        '停止虚拟设备「' + name + '」会结束模拟器进程并清理 adb 会话，设备数据分区与已安装应用会保留。',
+        { title: '停止虚拟设备', confirmLabel: '停止', danger: true },
+      )
+      if (!confirmed) return
+      setAvdBusy('stop:' + name)
+      setAvdError('')
+      setAvdNotice('')
+      try {
+        const result = (await call('/qa/api/android/avds/' + encodeURIComponent(name) + '/stop', { method: 'POST' })) as { result: { stopped: boolean; forced: boolean; serial: string | null } }
+        setAvdNotice(result.result.forced
+          ? '已强制结束虚拟设备「' + name + '」的模拟器进程，adb 会话已清理。'
+          : '已停止虚拟设备「' + name + '」，模拟器进程与 adb 会话已清理。')
+        reloadAvdSources()
+        sessions.reload()
+      } catch (cause) {
+        setAvdError(cause instanceof Error ? cause.message : String(cause))
+        reloadAvdSources()
+        sessions.reload()
+      } finally {
+        setAvdBusy('')
+      }
+    }
+    const openAvdLog = async (name: string): Promise<void> => {
+      setAvdLogBusy(name)
+      try {
+        const result = (await call('/qa/api/android/sessions/' + encodeURIComponent(name) + '/log')) as { path: string; tail: string }
+        setAvdLogTarget({ name, path: result.path, tail: result.tail })
+      } catch (cause) {
+        if (avdJob !== null && avdJob.logPath !== null) {
+          setAvdLogTarget({ name, path: avdJob.logPath, tail: avdJob.logs.join('\n') })
+        } else {
+          setAvdError(cause instanceof Error ? cause.message : String(cause))
+        }
+      } finally {
+        setAvdLogBusy('')
+      }
+    }
+    const cancelAvdJob = async (): Promise<void> => {
+      if (!avdJob) return
+      try {
+        const next = (await call('/qa/api/android/jobs/' + avdJob.id + '/cancel', { method: 'POST' })) as { job: AndroidSessionJobView }
+        setAvdJob(next.job)
+        sessions.reload()
+      } catch (cause) {
+        setAvdError(cause instanceof Error ? cause.message : String(cause))
       }
     }
 
@@ -2200,32 +2469,59 @@ export function createAppModule(kit: ClientKit) {
                                       avd.isDefault ? h('span', { className: 'qa-badge qa-badge-confirmed' }, '默认') : null,
                                     ),
                                     h('div', { className: 'qa-hint qa-ellipsis', title: avd.path }, avd.path),
+                                    avdSessionHint(avd.name) === null ? null : h('div', { className: 'qa-hint qa-mono' }, avdSessionHint(avd.name)),
                                   ),
                                   h('td', { title: avd.imageId ?? undefined }, avdImageLabel(avd)),
                                   h('td', { className: 'qa-mono' }, avd.deviceProfile ?? '—'),
                                   h('td', { className: 'qa-mono' }, (avd.ramMb === null ? '—' : avd.ramMb + ' MB') + ' / ' + (avd.diskGb === null ? '—' : avd.diskGb + ' GB')),
                                   h('td', null, h('span', { className: 'qa-badge ' + (avd.source === 'plugin' ? 'qa-badge-draft' : 'qa-badge-confirmed') }, avdSourceLabel(avd.source))),
-                                  h('td', null, h('span', { className: 'qa-badge ' + (avd.running ? 'qa-badge-running' : 'qa-badge-draft') }, avd.running ? '运行中' : '已停止')),
+                                  h('td', null,
+                                    h('span', { className: 'qa-badge ' + avdRuntimeTone(avd) }, avdRuntimeLabel(avd)),
+                                    avdJobActive && avdJob !== null && avdJob.avdName === avd.name && avdJob.stage === 'booting'
+                                      ? h('div', { className: 'qa-hint qa-mono' }, avdJob.percent + '%')
+                                      : null,
+                                  ),
                                   h(
                                     'td',
                                     null,
                                     h(
                                       'div',
                                       { className: 'qa-table-actions' },
+                                      avdRunning(avd)
+                                        ? h(QaButton, {
+                                            size: 'sm',
+                                            variant: 'danger',
+                                            disabled: avdBusy !== '' || (avdJobActive && avdJob !== null && avdJob.avdName === avd.name),
+                                            title: '停止该虚拟设备并清理 adb 会话',
+                                            onClick: () => { void stopAvd(avd.name) },
+                                          }, '停止')
+                                        : h(QaButton, {
+                                            size: 'sm',
+                                            variant: 'primary',
+                                            disabled: avdBusy !== '' || !ready,
+                                            title: ready ? '启动该虚拟设备并等待开机完成' : '请先安装 Android 运行环境',
+                                            onClick: () => { void startAvd(avd) },
+                                          }, avdJobActive && avdJob !== null && avdJob.avdName === avd.name ? '启动中…' : '启动'),
+                                      h(QaButton, {
+                                        size: 'sm',
+                                        disabled: avdLogBusy === avd.name,
+                                        title: '查看该虚拟设备最近一次启动日志',
+                                        onClick: () => { void openAvdLog(avd.name) },
+                                      }, avdLogBusy === avd.name ? '日志…' : '日志'),
                                       avd.isDefault
                                         ? null
                                         : h(QaButton, { size: 'sm', disabled: avdBusy !== '', onClick: () => { void setAvdDefault(avd) } }, '设为默认'),
                                       h(QaButton, {
                                         size: 'sm',
-                                        disabled: avd.running || avdBusy !== '',
-                                        title: avd.running ? '虚拟设备运行中，请先停止后再改名' : '重命名该虚拟设备',
+                                        disabled: avdRunning(avd) || avdBusy !== '',
+                                        title: avdRunning(avd) ? '虚拟设备运行中，请先停止后再改名' : '重命名该虚拟设备',
                                         onClick: () => { setAvdError(''); setAvdRenameName(avd.name); setAvdRenameTarget(avd) },
                                       }, '改名'),
                                       h(QaButton, {
                                         size: 'sm',
                                         variant: 'danger',
-                                        disabled: avd.running || avdBusy !== '',
-                                        title: avd.running ? '虚拟设备运行中，请先停止后再删除' : '删除该虚拟设备及其数据分区',
+                                        disabled: avdRunning(avd) || avdBusy !== '',
+                                        title: avdRunning(avd) ? '虚拟设备运行中，请先停止后再删除' : '删除该虚拟设备及其数据分区',
                                         onClick: () => { void removeAvd(avd) },
                                       }, '删除'),
                                     ),
@@ -2274,13 +2570,13 @@ export function createAppModule(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-panel' },
-        h('div', { className: 'qa-panel-head' }, h('h3', null, '模拟器与设备'), h('span', { className: 'qa-hint' }, `${deviceItems.length} 台已登记 · ${onlineDevices} 台在线`)),
-        devices.loading
+        h('div', { className: 'qa-panel-head' }, h('h3', null, '模拟器与设备'), h('span', { className: 'qa-hint' }, deviceItems.length + ' 台已登记 · ' + sessionItems.length + ' 台模拟器运行中')),
+        devices.loading && sessionItems.length === 0
           ? h(Empty, { text: '加载中…' })
-          : deviceItems.length === 0
+          : deviceItems.length === 0 && sessionItems.length === 0
             ? h(Empty, {
-                text: '还没有登记移动设备',
-                hint: '先到设备管理检测 adb 环境或手动登记设备，再回来查看模拟器与设备状态。',
+                text: '还没有登记移动设备，也没有运行中的模拟器',
+                hint: '先到设备管理检测 adb 环境或手动登记设备；也可以在虚拟设备列表中点「启动」，开机后会自动出现在这里。',
                 action: h(QaNavButton, { moduleId: 'app', pageId: 'devices', variant: 'primary' }, '去设备管理'),
               })
             : h(
@@ -2313,25 +2609,74 @@ export function createAppModule(kit: ClientKit) {
                       ),
                     ),
                   ),
+                  sessionItems.map((session) =>
+                    h(
+                      'tr',
+                      { key: 'session:' + session.name },
+                      h('td', null,
+                        h('div', { className: 'qa-row', style: { flexWrap: 'wrap' } },
+                          h('span', null, session.name),
+                          h('span', { className: 'qa-badge qa-badge-draft' }, '模拟器'),
+                        ),
+                        h('div', { className: 'qa-hint' }, '临时设备 · 未登记'),
+                      ),
+                      h('td', null, 'Android'),
+                      h('td', { className: 'qa-mono' }, session.serial ?? '—'),
+                      h('td', null,
+                        h('span', { className: 'qa-badge ' + sessionStateTone(session) }, '模拟器 · ' + sessionStateLabel(session)),
+                        session.warning === null ? null : h('div', { className: 'qa-hint' }, session.warning),
+                      ),
+                      h('td', null,
+                        h('div', { className: 'qa-table-actions' },
+                          h(QaButton, { size: 'sm', disabled: session.serial === null, onClick: () => requestPageAction('app', 'device-workbench', 'select-device', { emulatorSerial: session.serial ?? '' }) }, '在工作台使用'),
+                          h(QaButton, { size: 'sm', variant: 'danger', disabled: avdBusy !== '', onClick: () => { void stopAvd(session.name) } }, '停止'),
+                          h(QaButton, { size: 'sm', disabled: avdLogBusy === session.name, onClick: () => { void openAvdLog(session.name) } }, '日志'),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
       ),
       h(
         'div',
         { className: 'qa-panel' },
-        h('div', { className: 'qa-panel-head' }, h('h3', null, '模拟器与端口转发'), h('span', { className: 'qa-hint' }, 'v2 能力，当前禁用')),
-        h(
-          'div',
-          { className: 'qa-row', style: { padding: '12px 16px' } },
-          h(QaButton, { size: 'sm', disabled: true, title: '宿主未提供模拟器启动 API（v2）' }, '启动模拟器'),
-          h(QaButton, { size: 'sm', disabled: true, title: '宿主未提供模拟器停止 API（v2）' }, '停止模拟器'),
-          h(QaButton, { size: 'sm', disabled: true, title: '宿主未提供端口转发 API（v2）' }, '端口转发'),
-        ),
-        h(
-          'p',
-          { className: 'qa-hint', style: { padding: '0 16px 14px' } },
-          '宿主当前未提供模拟器控制、adb 会话与端口转发接口，因此上述按钮保持禁用；设备登记状态可在设备工作台同步，避免写入无法兑现的假数据。',
-        ),
+        h('div', { className: 'qa-panel-head' }, h('h3', null, '模拟器运行会话'), h('span', { className: 'qa-hint' }, sessionItems.length === 0 ? '暂无运行中的模拟器' : sessionItems.length + ' 台模拟器进程')),
+        sessions.loading && sessionItems.length === 0
+          ? h(Empty, { text: '加载中…' })
+          : sessionItems.length === 0
+            ? h(Empty, {
+                text: '当前没有运行中的模拟器',
+                hint: '在上方虚拟设备列表中点「启动」，开机完成后会在这里显示 adb 连接状态、启动耗时与日志入口。',
+              })
+            : h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, h('th', null, '名称'), h('th', null, '序列号'), h('th', null, '状态'), h('th', null, '启动耗时'), h('th', null, '操作'))),
+                h(
+                  'tbody',
+                  null,
+                  sessionItems.map((session) =>
+                    h(
+                      'tr',
+                      { key: 'live:' + session.name },
+                      h('td', null,
+                        h('span', { className: 'qa-mono' }, session.name),
+                        session.warning === null ? null : h('div', { className: 'qa-hint' }, session.warning),
+                      ),
+                      h('td', { className: 'qa-mono' }, session.serial ?? '—'),
+                      h('td', null, h('span', { className: 'qa-badge ' + sessionStateTone(session) }, sessionStateLabel(session))),
+                      h('td', { className: 'qa-mono' }, elapsedText(session.elapsedMs)),
+                      h('td', null,
+                        h('div', { className: 'qa-table-actions' },
+                          h(QaButton, { size: 'sm', disabled: avdLogBusy === session.name, onClick: () => { void openAvdLog(session.name) } }, '日志'),
+                          h(QaButton, { size: 'sm', variant: 'danger', disabled: avdBusy !== '', onClick: () => { void stopAvd(session.name) } }, session.state === 'orphan' ? '强制结束' : '停止'),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
       ),
       licenseOpen
         ? h(
@@ -2612,6 +2957,50 @@ export function createAppModule(kit: ClientKit) {
                 ? h('div', { className: 'qa-field-err' }, avdRenameError)
                 : h('p', { className: 'qa-hint' }, '名称仅允许字母、数字、点、下划线与短横线，长度 1–48 个字符。'),
             ),
+          )
+        : null,
+      avdJobOpen && avdJob
+        ? h(
+            Drawer,
+            {
+              title: avdJob.kind === 'avd-start' ? '启动虚拟设备' : '停止虚拟设备',
+              subtitle: avdJob.id + ' · ' + avdJob.avdName,
+              wide: true,
+              onClose: () => setAvdJobOpen(false),
+              footer: h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h(QaButton, { disabled: !avdJobActive, onClick: () => { void cancelAvdJob() } }, avdJobActive ? '取消启动' : '已结束'),
+                h(QaButton, { variant: 'primary', onClick: () => setAvdJobOpen(false) }, '关闭'),
+              ),
+            },
+            h(
+              'div',
+              { className: 'qa-stack' },
+              h(
+                'div',
+                { className: 'qa-progress-row' },
+                h('div', { className: 'qa-progress-label' }, h('span', null, avdJob.message || '准备中…'), h('span', { className: 'qa-mono' }, avdJob.percent + '%')),
+                h('div', { className: 'qa-progress' }, h('div', { className: 'qa-progress-fill', style: { width: Math.max(2, Math.min(100, avdJob.percent)) + '%' } })),
+              ),
+              avdJob.serial === null ? null : h('div', { className: 'qa-kv' }, h('span', null, 'adb 序列号'), h('span', { className: 'qa-mono' }, avdJob.serial)),
+              avdJob.logPath === null ? null : h('div', { className: 'qa-kv' }, h('span', null, '启动日志'), h('span', { className: 'qa-mono', style: { wordBreak: 'break-all' } }, avdJob.logPath)),
+              avdJob.error ? h('div', { className: 'qa-field-err' }, avdJob.error) : null,
+              h(DrawerSection, { title: '任务日志' }, h('pre', { className: 'qa-code' }, avdJob.logs.length > 0 ? avdJob.logs.join('\n') : '（暂无日志）')),
+            ),
+          )
+        : null,
+      avdLogTarget
+        ? h(
+            Drawer,
+            {
+              title: '启动日志 · ' + avdLogTarget.name,
+              subtitle: avdLogTarget.path,
+              wide: true,
+              onClose: () => setAvdLogTarget(null),
+              footer: h('div', { className: 'qa-row', style: { justifyContent: 'flex-end' } }, h(QaButton, { variant: 'primary', onClick: () => setAvdLogTarget(null) }, '关闭')),
+            },
+            h('pre', { className: 'qa-code' }, avdLogTarget.tail.trim() === '' ? '（日志为空）' : avdLogTarget.tail),
           )
         : null,
       guideOpen && info

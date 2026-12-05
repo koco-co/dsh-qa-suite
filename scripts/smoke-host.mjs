@@ -2313,8 +2313,13 @@ expect((await api('/qa/api/devices')).body.items.length === 1, '设备列表异�
 const devicePatched = await api('/qa/api/devices/DEV-001', { method: 'PATCH', body: JSON.stringify({ status: 'online' }) })
 expect(devicePatched.status === 200 && devicePatched.body.item.status === 'online', '设备状态更新失败')
 const detected = await api('/qa/api/devices/detect')
-expect(detected.status === 200 && detected.body.adb.available === false, 'adb 探测应返回不可用（测试环境无 adb）')
-expect(typeof detected.body.hint === 'string' && detected.body.hint.includes('未找到 adb'), 'adb 探测缺少提示')
+expect(detected.status === 200, 'adb 探测接口异常：' + JSON.stringify(detected.body).slice(0, 200))
+expect((detected.body.devices ?? []).every((item) => item.source === 'emulator' || item.source === 'physical'), '#111 adb 探测结果应标注设备来源')
+if (detected.body.adb.available) {
+  expect(typeof detected.body.adb.path === 'string' && detected.body.adb.path.length > 0, 'adb 可用时应返回可执行文件路径')
+} else {
+  expect(typeof detected.body.hint === 'string' && detected.body.hint.includes('未找到 adb'), 'adb 不可用时应给出安装提示')
+}
 const appCreated = await api('/qa/api/appscripts', { method: 'POST', body: JSON.stringify({ name: '登录流程', platform: 'android', source: 'await driver.$("~login").click()' }) })
 expect(appCreated.status === 201 && appCreated.body.item.id === 'APP-001', `APP 脚本创建失败：${JSON.stringify(appCreated.body).slice(0, 200)}`)
 const appPatched = await api('/qa/api/appscripts/APP-001', { method: 'PATCH', body: JSON.stringify({ description: 'smoke 更新' }) })
@@ -2323,7 +2328,7 @@ await api('/qa/api/appscripts/APP-001', { method: 'DELETE' })
 expect((await api('/qa/api/appscripts')).body.items.length === 0, 'APP 脚本删除失败')
 await api('/qa/api/devices/DEV-001', { method: 'DELETE' })
 expect((await api('/qa/api/devices')).body.items.length === 0, '设备删除失败')
-console.log(`- v1.7: 设备=DEV-001 adb可用=no 脚本=APP-001 更新/删除=ok`)
+console.log(`- v1.7: 设备=DEV-001 adb可用=${detected.body.adb.available ? 'yes' : 'no'} 脚本=APP-001 更新/删除=ok`)
 
 // #108：Android 工具链探测与 SDK 引导安装
 const androidToolchain = await api('/qa/api/android/toolchain')
@@ -2434,6 +2439,33 @@ if (avdCatalog.sdkReady && imageCatalog.installed.length > 0 && androidProfiles.
 } else {
   console.log('- #110: 列表结构=ok 机型档案=' + androidProfiles.body.profiles.length + ' 非法名=422 不存在=404（无已安装镜像，跳过真实 CRUD）')
 }
+
+// #111：Android 模拟器启动 / 停止 / 会话
+const sessionsList = await api('/qa/api/android/sessions')
+expect(sessionsList.status === 200 && Array.isArray(sessionsList.body.sessions), '#111 模拟器会话列表读取失败：' + JSON.stringify(sessionsList.body).slice(0, 300))
+expect(
+  sessionsList.body.sessions.every(
+    (item) => typeof item.name === 'string'
+      && 'serial' in item
+      && (item.logPath === null || typeof item.logPath === 'string')
+      && (item.state === 'booting' || item.state === 'online' || item.state === 'offline' || item.state === 'orphan'),
+  ),
+  '#111 模拟器会话条目字段异常：' + JSON.stringify(sessionsList.body.sessions[0] ?? null).slice(0, 300),
+)
+const badSessionStart = await api('/qa/api/android/avds/NO_SUCH_AVD/start', { method: 'POST' })
+expect(badSessionStart.status === 422, '#111 启动不存在的虚拟设备应 422，实际 ' + badSessionStart.status)
+const badSessionStop = await api('/qa/api/android/avds/NO_SUCH_AVD/stop', { method: 'POST' })
+expect(badSessionStop.status === 404, '#111 停止不存在的虚拟设备应 404，实际 ' + badSessionStop.status)
+const missingSessionJob = await api('/qa/api/android/jobs/ASESS-NOPE')
+expect(missingSessionJob.status === 404, '#111 未知模拟器任务应 404，实际 ' + missingSessionJob.status)
+let idleStopChecked = false
+const idleAvd = avdCatalog.avds.find((item) => !item.running && !sessionsList.body.sessions.some((session) => session.name === item.name))
+if (idleAvd && avdCatalog.sdkReady) {
+  const idleStop = await api('/qa/api/android/avds/' + encodeURIComponent(idleAvd.name) + '/stop', { method: 'POST' })
+  expect(idleStop.status === 409, '#111 停止未运行的虚拟设备应 409，实际 ' + idleStop.status)
+  idleStopChecked = true
+}
+console.log('- #111: 会话列表=ok 未知AVD启动=422 停止=404 未知任务=404' + (idleStopChecked ? ' 未运行停止=409' : ''))
 
 // v1.14：APP 公共流程 + 串行套件（kind=app 资产编排，执行依赖 Appium 返回 422）
 const aflowCreated = await api('/qa/api/appflows', {
