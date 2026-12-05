@@ -92,6 +92,7 @@ export interface DocItem {
   updatedAt: string
   sourceType?: string
   sourceFiles?: string[]
+  designPlatform?: 'figma' | 'lanhu' | 'other' | null
   normalized?: Record<string, { text?: string; refs?: string[] }>
   normalizeStatus?: string
   isIteration?: boolean

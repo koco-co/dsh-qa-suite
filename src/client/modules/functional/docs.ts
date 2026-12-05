@@ -88,6 +88,18 @@ export function createDocsSection(kit: ClientKit) {
     const [linkNote, setLinkNote] = useState('')
     const [linkBusy, setLinkBusy] = useState(false)
     const [sourceHint, setSourceHint] = useState<string | null>(null)
+    const [designOpen, setDesignOpen] = useState(false)
+    const [exportOpen, setExportOpen] = useState(false)
+    const [designPlatform, setDesignPlatform] = useState<'figma' | 'lanhu' | 'other'>('figma')
+    const [designTitle, setDesignTitle] = useState('')
+    const [designUrl, setDesignUrl] = useState('')
+    const [designVersion, setDesignVersion] = useState('')
+    const [designNote, setDesignNote] = useState('')
+    const [designFiles, setDesignFiles] = useState<File[]>([])
+    const [designDocId, setDesignDocId] = useState('')
+    const [designBusy, setDesignBusy] = useState(false)
+    const [designError, setDesignError] = useState<string | null>(null)
+    const designFileRef = React.useRef<HTMLInputElement | null>(null)
 
     const [normDoc, setNormDoc] = useState<DocItem | null>(null)
     const [normSections, setNormSections] = useState<Record<string, DocSection>>(emptyDocSections())
@@ -157,7 +169,9 @@ export function createDocsSection(kit: ClientKit) {
               ? '本需求来源为外部链接：若当前会话无法访问该链接内容，请让用户粘贴正文或提供可访问文本，不要抓取需要登录的页面，也不要编造。'
               : doc.sourceType === 'pdf'
                 ? '本需求来自 PDF 文本层提取：引用原文时在 refs 中标注来源 PDF 文件名。'
-                : ''
+                : doc.sourceType === 'design'
+                  ? '本需求来源为设计稿：上下文给出设计稿平台与导出素材路径（图片/PDF/JSON），请结合素材整理，看不清或无法读取的交互写入 openQuestions 并提示补充文字，不要编造图层或交互细节。'
+                  : ''
         await startTestModeAiTask({
           title: `需求文档规范化：${doc.title}`,
           skill: 'qa-requirement-design',
@@ -170,6 +184,7 @@ export function createDocsSection(kit: ClientKit) {
             `接入方式：${doc.sourceType ?? 'file'}｜来源文件：${(doc.sourceFiles ?? []).join('、') || '—'}`,
             doc.sourceType === 'image' ? `图片文件（可在会话中读取）：${(doc.sourceFiles ?? []).join('、') || '—'}` : '',
             doc.sourceType === 'link' ? `外部链接：${(doc.sourceFiles ?? []).join('、') || '—'}（如无法访问请要求用户粘贴正文）` : '',
+            doc.sourceType === 'design' ? `设计稿素材（可在会话中读取）：${(doc.sourceFiles ?? []).join('、') || '—'}` : '',
             '字段契约：background 背景与问题 / goal 目标与范围 / roles 角色与场景 / scope 功能清单 / mainFlow 主流程 / rules 业务规则 / exceptions 异常与边界 / acceptance 验收标准 / openQuestions 开放问题 / sources 来源引用',
             `需求原文（截断至 6000 字符）：\n${(doc.content ?? '').slice(0, 6000)}`,
           ].filter(Boolean).join('\n'),
@@ -347,6 +362,109 @@ export function createDocsSection(kit: ClientKit) {
       }
     }
 
+    const pickDesignFiles = (fileList: FileList | null): void => {
+      setDesignError(null)
+      if (!fileList) return
+      const next: File[] = []
+      for (const file of Array.from(fileList)) {
+        const ext = file.name.includes('.') ? file.name.slice(file.name.lastIndexOf('.')).toLowerCase() : ''
+        if (!['.png', '.jpg', '.jpeg', '.pdf', '.json'].includes(ext)) {
+          setDesignError(`导出素材仅支持 PNG/JPG/PDF/JSON（收到：${file.name}）`)
+          return
+        }
+        if (file.size > 5 * 1024 * 1024) {
+          setDesignError(`素材过大（${file.name}），单文件上限 5 MB`)
+          return
+        }
+        next.push(file)
+      }
+      setDesignFiles((prev) => [...prev, ...next].slice(0, 6))
+    }
+
+    const sanitizeDesignUrl = (raw: string): string => {
+      const trimmed = raw.trim()
+      if (!trimmed) return ''
+      try {
+        const url = new URL(trimmed)
+        if (!/^https?:$/i.test(url.protocol)) return ''
+        // 设计平台分享链接的查询参数常含访问令牌，登记时统一去除 query/hash（#104）。
+        return `${url.origin}${url.pathname}`.replace(/\/$/, '')
+      } catch {
+        return ''
+      }
+    }
+
+    const submitDesign = async (): Promise<void> => {
+      setDesignBusy(true)
+      setDesignError(null)
+      setError(null)
+      try {
+        if (!designTitle.trim()) throw new Error('请填写设计稿标题')
+        if (!designUrl.trim() && designFiles.length === 0) {
+          throw new Error('请至少提供设计稿链接或上传导出素材（PNG/JPG/PDF/JSON）')
+        }
+        if (designUrl.trim() && !sanitizeDesignUrl(designUrl)) throw new Error('设计稿链接需为 http(s) 地址')
+        const platformLabel = designPlatform === 'figma' ? 'Figma' : designPlatform === 'lanhu' ? '蓝湖' : '其他设计平台'
+        if (designUrl.trim() && /[?&](token|access_token|sign|signature|code)=/i.test(designUrl)) {
+          setSourceHint('已自动去除链接中的查询参数，避免把访问令牌等敏感信息写入需求内容与日志。')
+        }
+        const paths: string[] = []
+        for (const file of designFiles) {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(String(reader.result ?? ''))
+            reader.onerror = () => reject(new Error('读取素材失败'))
+            reader.readAsDataURL(file)
+          })
+          const base64 = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : dataUrl
+          const uploaded = (await call('/qa/api/uploads', {
+            method: 'POST',
+            body: JSON.stringify({ fileName: file.name, content: base64, encoding: 'base64' }),
+          })) as { filePath: string }
+          paths.push(uploaded.filePath)
+        }
+        const safeUrl = sanitizeDesignUrl(designUrl)
+        const linked = designDocId.trim()
+        const data = (await call('/qa/api/docs', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: designTitle.trim().slice(0, 200),
+            content: [
+              `设计稿来源：${platformLabel}`,
+              `设计稿链接：${safeUrl || '（未提供，仅上传导出素材）'}`,
+              `版本 / 更新时间：${designVersion.trim() || '未标注'}`,
+              `关联需求文档：${linked || '（未关联）'}`,
+              `导出素材：${designFiles.map((file) => file.name).join('、') || '（未上传，仅登记链接）'}`,
+              `补充说明：${designNote.trim() || '（无）'}`,
+              '提示：设计稿链接不包含访问令牌；AI 解析需结合导出素材，无法读取的图层/交互会进入开放问题。',
+            ].join('\n'),
+            format: 'design',
+            sourceType: 'design',
+            designPlatform,
+            sourceFiles: [...(safeUrl ? [safeUrl] : []), ...paths],
+            sourceDocId: linked || null,
+          }),
+        })) as { item: DocItem }
+        setImportMessage(
+          designFiles.length > 0
+            ? `已登记设计稿 ${data.item.id}（${platformLabel}，导出素材 ${designFiles.length} 个）${linked ? `，已关联 ${linked}` : ''}。`
+            : `已登记设计稿链接 ${data.item.id}（${platformLabel}）；未上传导出素材，AI 无法读取需登录页面，建议补充 PNG/PDF 导出文件。`,
+        )
+        setDesignOpen(false)
+        setDesignTitle('')
+        setDesignUrl('')
+        setDesignVersion('')
+        setDesignNote('')
+        setDesignFiles([])
+        setDesignDocId('')
+        docs.reload()
+      } catch (err) {
+        setDesignError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setDesignBusy(false)
+      }
+    }
+
     const pickFile = async (file: File): Promise<void> => {
       setImportMessage(null)
       setPendingError(null)
@@ -519,6 +637,13 @@ export function createDocsSection(kit: ClientKit) {
           { className: 'qa-hint' },
           '需求文档保留原文与规范化章节（可追溯原文片段）；「功能需求」是拆解后的模块资产，两者不重复。未确认的规范化结果不会生成正式业务规则或测试点。支持 Markdown/TXT/JSON/YAML/DOCX 与 PDF 文本层；图片与外部链接以来源附件方式登记。',
         ),
+        h(
+          'div',
+          { className: 'qa-row' },
+          h('button', { className: 'qa-btn', onClick: () => { setDesignOpen(true); setDesignError(null) } }, '登记设计稿'),
+          h('button', { className: 'qa-btn', onClick: () => setExportOpen(true) }, '设计稿导出说明'),
+          h('span', { className: 'qa-hint' }, 'Figma / 蓝湖等设计稿：登记链接并上传导出素材（PNG/PDF/JSON），可关联到需求文档。'),
+        ),
         items.length > 0
           ? h(
               'table',
@@ -542,7 +667,9 @@ export function createDocsSection(kit: ClientKit) {
                           ? h('span', { className: 'qa-pill qa-pill-gray', style: { marginLeft: 6 } }, '图片')
                           : doc.sourceType === 'link'
                             ? h('span', { className: 'qa-pill qa-pill-gray', style: { marginLeft: 6 } }, '链接')
-                            : null,
+                            : doc.sourceType === 'design'
+                              ? h('span', { className: 'qa-pill qa-pill-gray', style: { marginLeft: 6 } }, doc.designPlatform === 'figma' ? 'Figma' : doc.designPlatform === 'lanhu' ? '蓝湖' : '设计稿')
+                              : null,
                       doc.isIteration ? h('span', { className: 'qa-pill qa-pill-amber', style: { marginLeft: 6 } }, '迭代') : null,
                       h('div', { className: 'qa-hint' }, doc.content ? `${doc.content.length} 字符` : '空内容'),
                     ),
@@ -583,6 +710,56 @@ export function createDocsSection(kit: ClientKit) {
             )
           : null,
       ),
+      designOpen
+        ? h(
+            QaModal,
+            {
+              title: '登记设计稿',
+              description: '登记 Figma / 蓝湖等设计稿链接与版本，并上传导出的 PNG/PDF/JSON 素材；可关联到已有需求文档，供 AI 规范化时读取。',
+              onClose: () => { if (!designBusy) setDesignOpen(false) },
+              footer: h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'flex-end' } },
+                h('button', { type: 'button', className: 'qa-btn', disabled: designBusy, onClick: () => setDesignOpen(false) }, '取消'),
+                h('button', { type: 'button', className: 'qa-btn qa-btn-primary', disabled: designBusy, onClick: () => { void submitDesign() } }, designBusy ? '保存中…' : '登记设计稿'),
+              ),
+            },
+            h(ErrorBanner, { error: designError }),
+            h(Field, { label: '设计平台' }, h('select', { value: designPlatform, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setDesignPlatform(event.target.value as 'figma' | 'lanhu' | 'other') }, h('option', { value: 'figma' }, 'Figma'), h('option', { value: 'lanhu' }, '蓝湖'), h('option', { value: 'other' }, '其他设计平台'))),
+            h(Field, { label: '设计稿标题' }, h('input', { value: designTitle, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDesignTitle(event.target.value), placeholder: '例如：登录页 V2 视觉稿', required: true })),
+            h(Field, { label: '设计稿链接（可选）' }, h('input', { value: designUrl, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDesignUrl(event.target.value), placeholder: 'https://www.figma.com/file/… 或 https://lanhuapp.com/…' })),
+            h(Field, { label: '版本 / 更新时间（可选）' }, h('input', { value: designVersion, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDesignVersion(event.target.value), placeholder: '例如：V2 / 2026-12-03' })),
+            h(Field, { label: '关联需求文档（可选）' }, h('select', { value: designDocId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setDesignDocId(event.target.value) }, h('option', { value: '' }, '不关联'), items.filter((item) => item.sourceType !== 'design').map((item) => h('option', { value: item.id }, `${item.id} ${item.title.slice(0, 24)}`)))),
+            h(Field, { label: '补充说明（可选）' }, h('textarea', { rows: 3, value: designNote, onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setDesignNote(event.target.value), placeholder: '例如：以 3.2 节登录失败锁定状态为准；蓝湖标注里有交互说明' })),
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+              h('div', { className: 'qa-row' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => designFileRef.current?.click() }, '选择导出素材'), h('span', { className: 'qa-hint' }, '支持 PNG/JPG/PDF/JSON，最多 6 个，单文件 ≤5MB')),
+              h('input', { ref: designFileRef, type: 'file', accept: '.png,.jpg,.jpeg,.pdf,.json', multiple: true, style: { display: 'none' }, onChange: (event: React.ChangeEvent<HTMLInputElement>) => { pickDesignFiles(event.target.files); if (designFileRef.current) designFileRef.current.value = '' } }),
+              designFiles.length > 0 ? h('div', { className: 'qa-hint' }, `已选素材：${designFiles.map((file) => file.name).join('、')}`) : null,
+              h('div', { className: 'qa-row' }, h('button', { type: 'button', className: 'qa-btn', onClick: () => setExportOpen(true) }, '查看导出说明')),
+            ),
+            h('p', { className: 'qa-hint' }, '提示：登记链接会自动去除查询参数（避免写入访问令牌）；本工具不抓取需要登录的设计页面，AI 仅能读取上传的导出素材。'),
+          )
+        : null,
+      exportOpen
+        ? h(
+            QaModal,
+            {
+              title: '设计稿导出说明',
+              description: '第一版不做平台 API 直连与 OAuth；请按以下步骤导出素材后上传，供 AI 结合需求整理。',
+              onClose: () => setExportOpen(false),
+              footer: h('div', { className: 'qa-row', style: { justifyContent: 'flex-end' } }, h('button', { type: 'button', className: 'qa-btn qa-btn-primary', onClick: () => setExportOpen(false) }, '知道了')),
+            },
+            h('ol', { style: { paddingLeft: 18, margin: 0, display: 'flex', flexDirection: 'column', gap: 6 } },
+              h('li', null, 'Figma：选中目标 Frame → 右侧 Export → 选择 PNG（2x）或 PDF → Export 下载。'),
+              h('li', null, 'Figma 标注：如团队使用标注插件（如 Anima、Figma Measure），可导出 JSON 标注文件一并上传。'),
+              h('li', null, '蓝湖：切到「标注」模式 → 下载切图（PNG）→ 在标注面板导出 JSON（如团队已开通）。'),
+              h('li', null, '上传时不要粘贴包含 token/签名的分享链接；工具会去除链接查询参数，仅保留域名与路径。'),
+              h('li', null, 'AI 规范化时会标注「来自设计稿」；缺失素材的内容会进入开放问题，不会生成空解析。'),
+            ),
+          )
+        : null,
       linkOpen
         ? h(
             QaModal,

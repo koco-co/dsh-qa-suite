@@ -3145,6 +3145,11 @@ export function apply(ctx: {
     if (method === 'POST' && path === '/qa/api/docs') {
       const input = docCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const designPlatform = input.data.designPlatform ?? null
+      if (input.data.sourceType === 'design' || input.data.format === 'design') {
+        if (!designPlatform) throw new HttpError(422, '登记设计稿时必须提供设计平台（figma/lanhu/other）')
+        if ((input.data.sourceFiles ?? []).length === 0) throw new HttpError(422, '设计稿需至少提供链接或导出素材文件；请上传 PNG/PDF/JSON 导出文件或登记设计稿链接')
+      }
       const at = nowIso()
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'doc')
       const doc: Doc = {
@@ -3157,6 +3162,7 @@ export function apply(ctx: {
         status: 'draft',
         sourceType: input.data.sourceType ?? 'paste',
         sourceFiles: input.data.sourceFiles ?? [],
+        designPlatform,
         normalized: {},
         normalizeStatus: 'draft',
         isIteration: input.data.isIteration ?? false,

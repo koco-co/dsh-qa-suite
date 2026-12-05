@@ -11,9 +11,10 @@ import { z } from 'zod'
 
 export const CREATED_BY = z.enum(['human', 'ai'])
 export const DOC_SOURCE = z.enum(['paste', 'file', 'openapi'])
-export const DOC_FORMAT = z.enum(['md', 'txt', 'json', 'yaml', 'docx', 'pdf', 'image', 'link'])
+export const DOC_FORMAT = z.enum(['md', 'txt', 'json', 'yaml', 'docx', 'pdf', 'image', 'link', 'design'])
 export const DOC_STATUS = z.enum(['draft', 'confirmed'])
-export const DOC_SOURCE_TYPE = z.enum(['file', 'paste', 'pdf', 'image', 'link'])
+export const DOC_SOURCE_TYPE = z.enum(['file', 'paste', 'pdf', 'image', 'link', 'design'])
+export const DOC_DESIGN_PLATFORM = z.enum(['figma', 'lanhu', 'other'])
 export const NORMALIZE_STATUS = z.enum(['draft', 'confirmed'])
 /** 需求文档规范化章节（内容 + 原文片段引用，禁止只存 AI 摘要）。 */
 export const DOC_NORMALIZED_KEYS = [
@@ -113,6 +114,8 @@ export const docSchema = z.object({
   sourceType: DOC_SOURCE_TYPE.default('file'),
   /** 来源文件绝对路径（上传/链接引用，便于追溯）。 */
   sourceFiles: z.array(z.string().max(500)).max(20).default([]),
+  /** 设计稿平台（#104，仅 sourceType=design 时写入）。 */
+  designPlatform: DOC_DESIGN_PLATFORM.nullable().optional(),
   /** 规范化结果：10 个固定章节，含原文片段引用。 */
   normalized: docNormalizedSchema.default({}),
   /** 规范化状态：草稿可编辑，确认后作为正式需求文档。 */
@@ -748,6 +751,7 @@ export const docCreate = z.object({
   source: DOC_SOURCE.optional(),
   sourceType: DOC_SOURCE_TYPE.optional(),
   sourceFiles: z.array(z.string().max(500)).max(20).optional(),
+  designPlatform: DOC_DESIGN_PLATFORM.optional(),
   isIteration: z.boolean().optional(),
   sourceDocId: z.string().regex(/^DOC-\d{3,}$/).nullable().optional(),
 })
@@ -759,6 +763,7 @@ export const docPatch = z.object({
   status: DOC_STATUS.optional(),
   sourceType: DOC_SOURCE_TYPE.optional(),
   sourceFiles: z.array(z.string().max(500)).max(20).optional(),
+  designPlatform: DOC_DESIGN_PLATFORM.optional(),
   isIteration: z.boolean().optional(),
   sourceDocId: z.string().regex(/^DOC-\d{3,}$/).nullable().optional(),
 })

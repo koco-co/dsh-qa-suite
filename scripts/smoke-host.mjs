@@ -2652,6 +2652,31 @@ expect(linkDoc.status === 201 && linkDoc.body.item.sourceType === 'link' && link
 
 console.log(`- #103: pdf=${pdfImported.body.item.id}（${String(pdfImported.body.item.content).length}字符） 图片=${imageDoc.body.item.id} 链接=${linkDoc.body.item.id}`)
 
+// v1.19 #104：设计稿来源登记（链接 + 导出素材 + 关联需求文档）
+const designDoc = await api('/qa/api/docs', {
+  method: 'POST',
+  body: JSON.stringify({
+    title: '设计稿冒烟：登录页 V2',
+    content: '设计稿来源：Figma\n关联需求文档：' + doc.body.item.id,
+    format: 'design',
+    sourceType: 'design',
+    designPlatform: 'figma',
+    sourceFiles: ['https://example.com/file/smoke-104', uploadedImage.body.filePath],
+    sourceDocId: doc.body.item.id,
+  }),
+})
+expect(designDoc.status === 201, `设计稿登记失败：${JSON.stringify(designDoc.body)}`)
+expect(designDoc.body.item.sourceType === 'design' && designDoc.body.item.designPlatform === 'figma', `设计稿元信息错误：${JSON.stringify(designDoc.body.item)}`)
+expect(designDoc.body.item.sourceDocId === doc.body.item.id && designDoc.body.item.sourceFiles.length === 2, `设计稿关联/素材错误：${JSON.stringify(designDoc.body.item)}`)
+const designMissingPlatform = await api('/qa/api/docs', { method: 'POST', body: JSON.stringify({ title: '缺平台设计稿', content: 'x', format: 'design', sourceType: 'design', sourceFiles: ['https://example.com/a'] }) })
+expect(designMissingPlatform.status === 422 && String(designMissingPlatform.body.error).includes('设计平台'), `缺设计平台应 422：${JSON.stringify(designMissingPlatform.body)}`)
+const designMissingMaterial = await api('/qa/api/docs', { method: 'POST', body: JSON.stringify({ title: '缺素材设计稿', content: 'x', format: 'design', sourceType: 'design', designPlatform: 'lanhu' }) })
+expect(designMissingMaterial.status === 422 && String(designMissingMaterial.body.error).includes('素材'), `缺导出素材应 422：${JSON.stringify(designMissingMaterial.body)}`)
+const designPatched = await api(`/qa/api/docs/${designDoc.body.item.id}`, { method: 'PATCH', body: JSON.stringify({ designPlatform: 'lanhu' }) })
+expect(designPatched.status === 200 && designPatched.body.item.designPlatform === 'lanhu', `设计平台更新失败：${JSON.stringify(designPatched.body)}`)
+
+console.log(`- #104: 设计稿=${designDoc.body.item.id} 平台=${designDoc.body.item.designPlatform} 关联=${designDoc.body.item.sourceDocId} 素材=${designDoc.body.item.sourceFiles.length}`)
+
 mediaServer.close()
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })

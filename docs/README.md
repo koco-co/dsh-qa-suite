@@ -18,6 +18,7 @@
 | [adr/README.md](adr/README.md) | 架构决策记录（ADR 索引与决策历史） | 持续维护 |
 | [reference/README.md](reference/README.md) | 外部参考资料索引（仅保留视频功能拆解） | 参考，不具约束力 |
 | [reference/case-file-formats.md](reference/case-file-formats.md) | 用例文件格式接入评估（XMind/XLSX 纯 JS 可行性、格式支持矩阵、导出引导与后续实施条件） | 现行结论（v1.19 #105） |
+| [reference/design-sources.md](reference/design-sources.md) | 设计稿接入说明（Figma/蓝湖链接与导出素材、安全与隐私、后续 API 接入条件） | 现行结论（v1.19 #104） |
 | [guide/usage.md](guide/usage.md) | 使用说明：安装与工作区、七个业务模块、AI 测试模式、数据安全与 FAQ（含分模块截图） | 现行（v1.18.0） |
 
 ## 目录规范

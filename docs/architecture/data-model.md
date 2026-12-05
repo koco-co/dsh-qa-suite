@@ -23,7 +23,7 @@
 | | `settings` | — | 工作台顶部模块与左侧子菜单显隐配置 |
 | | `auditlogs` | `AUD-` | 密钥轮换、备份恢复等敏感操作审计日志 |
 | | `smoke` | — | 安装与存储域自检记录 |
-| **功能测试** | `docs` | `DOC-` | 需求文档（`.md`/`.txt`/`.json`/`.yaml`/`.docx`/`.pdf`；图片与外部链接以来源附件登记，sourceType=file/paste/pdf/image/link）；含接入方式、来源文件、10 章节规范化结果与原文引用、规范化状态与版本（v1.19 #98/#103） |
+| **功能测试** | `docs` | `DOC-` | 需求文档（`.md`/`.txt`/`.json`/`.yaml`/`.docx`/`.pdf`；图片、外部链接与设计稿以来源附件登记，sourceType=file/paste/pdf/image/link/design；设计稿含 designPlatform 与关联需求文档（v1.19 #104）；含接入方式、来源文件、10 章节规范化结果与原文引用、规范化状态与版本（v1.19 #98/#103） |
 | | `functionmodules` | `MOD-` | 功能模块清单 |
 | | `businessrules` | `BR-` | 按模块沉淀的业务规则 |
 | | `testpoints` | `TP-` | 从需求与规则拆解的测试点 |
