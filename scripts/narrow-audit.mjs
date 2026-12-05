@@ -260,23 +260,27 @@ async function setViewport(width, height) {
 
 async function subnavState() {
   return page.evaluate(() => {
-    const toggle = document.querySelector('.qa-subnav-toggle')
-    if (toggle) {
-      const label = (toggle.getAttribute('aria-label') || toggle.getAttribute('title') || '').trim()
-      if (label.includes('展开')) return 'collapsed'
-      if (label.includes('收起')) return 'expanded'
-    }
+    // 新导航结构：展开态有完整子菜单（.qa-subnav），收起态由图标栏（.qa-subnav-rail）承接。
+    if (document.querySelector('.qa-subnav:not(.qa-subnav-rail)')) return 'expanded'
     return document.querySelector('.qa-subnav-rail') ? 'collapsed' : 'expanded'
   })
 }
 
 async function setSubnav(desired) {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
     const state = await subnavState()
     if (state === desired) return true
-    const toggle = page.locator('.qa-subnav-toggle').first()
-    if ((await toggle.count()) === 0) return false
-    await toggle.click({ timeout: 4000 }).catch(() => {})
+    const action =
+      desired === 'expanded'
+        ? page.locator('.qa-subnav-rail-btn[title="展开侧边栏"]').first()
+        : page.locator('.qa-subnav-toggle').first()
+    const button = (await action.count()) > 0
+      ? action
+      : desired === 'expanded'
+        ? page.locator('.qa-subnav-rail-btn').first()
+        : page.locator('.qa-subnav-rail-btn[title="收起导航"]').first()
+    if ((await button.count()) === 0) return false
+    await button.click({ timeout: 4000 }).catch(() => {})
     await sleep(480)
   }
   return (await subnavState()) === desired
