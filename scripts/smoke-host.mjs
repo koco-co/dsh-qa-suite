@@ -17,6 +17,8 @@ import { apply, cronNext, inject, name } from '../dist/host/index.js'
 const packageVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 
 const tables = new Map()
+/** #125：并发编号测试用来放大「读-改-写」窗口的模拟延迟，默认关闭。 */
+let projectWriteDelayMs = 0
 
 function tableOf(name) {
   if (!tables.has(name)) tables.set(name, new Map())
@@ -32,6 +34,11 @@ function tableOf(name) {
       return map.entries()
     },
     async put(key, value) {
+      // #125：模拟真实存储的写延迟。读立即返回、写延后，三个并发请求会读到同一个旧计数，
+      // 不串行化编号分配就会拿到重复编号；串行化后每次都读到上一次写入的值。
+      if (name === 'projects' && projectWriteDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, projectWriteDelayMs))
+      }
       map.set(key, value)
     },
     async delete(key) {
@@ -1935,6 +1942,40 @@ expect(interfaceDel.status === 200 && interfaceDel.body.ok === true, '删除接�
 const interfaceDelAgain = await api(`/qa/api/interfaces/${encodeURIComponent(delInterfaceId)}`, { method: 'DELETE' })
 expect(interfaceDelAgain.status === 404, '重复删除接口应返回 404')
 console.log('- v1.22: 删规则=ok 别名=ok 接口被引用=409 删接口=ok 跨工作区=404')
+
+// #125 并发导入：两次请求同时发出时，实体编号必须各自唯一，定义不能互相覆盖。
+const concurrentYaml = (tag) => `openapi: 3.0.0
+info: { title: 并发导入 ${tag}, version: '1.0' }
+paths:
+  /qa/api/concurrent-${tag}:
+    get: { summary: 并发导入 ${tag} }
+`
+projectWriteDelayMs = 25
+const [concurrentA, concurrentB, concurrentC] = await Promise.all([
+  api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: concurrentYaml('a') }) }),
+  api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: concurrentYaml('b') }) }),
+  api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: concurrentYaml('c') }) }),
+])
+for (const [label, result] of [['A', concurrentA], ['B', concurrentB], ['C', concurrentC]]) {
+  expect(result.status === 200 && result.body.imported === 1, `并发导入 ${label} 应新增 1 个接口：${JSON.stringify(result.body)}`)
+}
+const concurrentIds = [concurrentA, concurrentB, concurrentC].map((result) => result.body.items[0].id)
+console.log('DEBUG concurrentIds', concurrentIds.join(','))
+expect(new Set(concurrentIds).size === 3, `并发导入拿到重复编号：${concurrentIds.join(',')}`)
+const concurrentRecords = [concurrentA, concurrentB, concurrentC].map((result) => result.body.record.id)
+expect(new Set(concurrentRecords).size === 3, `并发导入记录编号重复：${concurrentRecords.join(',')}`)
+const afterConcurrent = await api('/qa/api/interfaces?limit=100')
+const concurrentPaths = ['/qa/api/concurrent-a', '/qa/api/concurrent-b', '/qa/api/concurrent-c']
+const concurrentRows = afterConcurrent.body.items.filter((item) => concurrentPaths.includes(item.path))
+expect(concurrentRows.length === 3, `并发导入后应有 3 份定义，实际 ${concurrentRows.length}`)
+const allInterfaceIds = afterConcurrent.body.items.map((item) => item.id)
+expect(new Set(allInterfaceIds).size === allInterfaceIds.length, '接口列表存在重复编号')
+for (const row of concurrentRows) {
+  const removed = await api(`/qa/api/interfaces/${encodeURIComponent(row.id)}`, { method: 'DELETE' })
+  expect(removed.status === 200, `清理并发导入接口失败：${row.id}`)
+}
+projectWriteDelayMs = 0
+console.log('- v1.25: 并发导入编号唯一=ok 三份定义都在=ok')
 
 const presetPatch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 const preset = presetRoster.find((item) => item.id === 'test-mode')

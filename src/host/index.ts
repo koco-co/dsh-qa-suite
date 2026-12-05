@@ -815,18 +815,50 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
   })
 }
 
-async function nextEntityId(domain: Domain, projectId: string, kind: CounterKind): Promise<string> {
-  const projects = domain.table<Project>('projects')
-  const project = await projects.get(projectId)
-  if (!project) throw new HttpError(404, `项目不存在：${projectId}`)
-  const value = nextCounter(project.counters[kind] ?? 0)
-  const updated: Project = {
-    ...project,
-    counters: { ...project.counters, [kind]: value },
-    updatedAt: nowIso(),
+/**
+ * #125：计数器是「读-改-写」，并发请求会读到同一个旧值、拿到同一个编号，后写覆盖先写。
+ * 同一项目的编号分配在这里串行排队；写回后再核对一次，发现被别的写入覆盖就重试。
+ */
+const counterQueues = new Map<string, Promise<void>>()
+
+async function withCounterLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = counterQueues.get(key) ?? Promise.resolve()
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const stored = previous.then(() => gate)
+  counterQueues.set(key, stored)
+  const cleanup = (): void => {
+    if (counterQueues.get(key) === stored) counterQueues.delete(key)
   }
-  await projects.put(project.id, updated)
-  return formatId(PREFIX[kind], value)
+  void stored.then(cleanup, cleanup)
+  await previous
+  try {
+    return await task()
+  } finally {
+    release()
+  }
+}
+
+async function nextEntityId(domain: Domain, projectId: string, kind: CounterKind): Promise<string> {
+  return withCounterLock(projectId, async () => {
+    const projects = domain.table<Project>('projects')
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const project = await projects.get(projectId)
+      if (!project) throw new HttpError(404, `项目不存在：${projectId}`)
+      const value = nextCounter(project.counters[kind] ?? 0)
+      const updated: Project = {
+        ...project,
+        counters: { ...project.counters, [kind]: value },
+        updatedAt: nowIso(),
+      }
+      await projects.put(project.id, updated)
+      const check = await projects.get(projectId)
+      if (check && check.counters[kind] === value) return formatId(PREFIX[kind], value)
+    }
+    throw new HttpError(409, `编号分配冲突，请重试：${kind}`)
+  })
 }
 
 const DEFECT_TRANSITIONS: Record<string, string[]> = {
