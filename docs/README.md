@@ -1,6 +1,6 @@
 # 文档索引
 
-> 状态：现行基准｜更新日期：2026-12-03｜适用版本：v1.17.0
+> 状态：现行基准｜更新日期：2026-12-05｜适用版本：v1.18.0
 
 本目录存放 `dsh-qa-suite` 的现行产品基准、架构文档、决策记录与参考资料。项目开发与交付标准工作流见根目录 [AGENTS.md](../AGENTS.md)。
 
@@ -16,6 +16,7 @@
 | [architecture/data-model.md](architecture/data-model.md) | 实体、字段、状态机与存储域映射 | 基准参考 |
 | [adr/README.md](adr/README.md) | 架构决策记录（ADR 索引与决策历史） | 持续维护 |
 | [reference/README.md](reference/README.md) | 外部参考资料索引（仅保留视频功能拆解） | 参考，不具约束力 |
+| [guide/usage.md](guide/usage.md) | 使用说明：安装与工作区、七个业务模块、AI 测试模式、数据安全与 FAQ（含分模块截图） | 现行（v1.18.0） |
 
 ## 目录规范
 

@@ -610,6 +610,30 @@ export const CSS_TEXT = `
 .qa-subnav-head-title { font-size:12px; font-weight:600; color:var(--dsw-alias-label-secondary,#70696b); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .qa-workspace-select .qa-select-wrap { min-width:156px; max-width:220px; }
 .qa-workspace-select .qa-select-trigger { height:32px; border-radius:10px; font-size:12.5px; }
+.qa-help-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--dsw-alias-label-secondary, #5c5c5c);
+  text-decoration: none;
+  flex: none;
+}
+.qa-help-link:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(6, 6, 6, 0.05));
+  color: var(--dsw-alias-label-primary, #161616);
+}
+.qa-help-link:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary, #4d6bfe);
+}
+.qa-workbench-top-compact .qa-help-link {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
 .qa-workspace-select .qa-select-menu { right:0; left:auto; }
 .qa-workspace-select .qa-select-menu { max-width:280px; }
 .qa-ws-row { position:relative; display:flex; align-items:center; }

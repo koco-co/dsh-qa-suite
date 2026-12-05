@@ -3849,6 +3849,28 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'qa-workbench-top-right' },
+            h(
+              'a',
+              {
+                className: 'qa-help-link',
+                href: 'https://github.com/koco-co/dsh-qa-suite/blob/main/docs/guide/usage.md',
+                target: '_blank',
+                rel: 'noreferrer',
+                title: '使用说明',
+                'aria-label': '使用说明',
+              },
+              h(
+                'svg',
+                { width: 18, height: 18, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': 'true' },
+                h('path', {
+                  d: 'M10 5.1C8.5 4.2 6.7 3.8 4 4v11.1c2.7-.2 4.5.2 6 1.1 1.5-.9 3.3-1.3 6-1.1V4c-2.7-.2-4.5.2-6 1.1z',
+                  stroke: 'currentColor',
+                  strokeWidth: 1.35,
+                  strokeLinejoin: 'round',
+                }),
+                h('path', { d: 'M10 5.1v11.1', stroke: 'currentColor', strokeWidth: 1.35, strokeLinecap: 'round' }),
+              ),
+            ),
             h(WorkspaceSwitcher, { workspaces: hostWorkspaces, compact: compactNav }),
           ),
         ),
