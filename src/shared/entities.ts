@@ -93,6 +93,7 @@ export const projectSchema = z.object({
     clar: z.number().int().nonnegative().default(0),
     /** 团队用例规范编号（#100）：CSPEC-### 由全局计数器分配。 */
     cspec: z.number().int().nonnegative().default(0),
+    csug: z.number().int().nonnegative().default(0),
     sql: z.number().int().nonnegative().default(0),
     pdata: z.number().int().nonnegative().default(0),
     pplan: z.number().int().nonnegative().default(0),
@@ -1425,6 +1426,44 @@ export type CaseSpecDraft = z.infer<typeof caseSpecDraftSchema>
 
 export type CaseSpec = z.infer<typeof caseSpecSchema>
 
+/** 用例规范建议状态（#106）：待处理 / 已接受 / 已忽略 / 失败可重试 / 跳过（人工已确认用例）。 */
+export const CASE_SPEC_SUGGESTION_STATUS = z.enum(['pending', 'accepted', 'ignored', 'failed', 'skipped'])
+
+/** 用例规范版本差异建议（批量重新生成的差异条目，不直接改写用例内容）。 */
+export const caseSpecSuggestionSchema = z.object({
+  id: z.string().regex(/^CSUG-\d{3,}$/),
+  projectId: z.string(),
+  specId: z.string().regex(/^CSPEC-\d{3,}$/),
+  specVersion: z.number().int().min(1),
+  caseId: z.string().regex(/^CASE-\d{3,}$/),
+  fromSpecId: z.string().regex(/^CSPEC-\d{3,}$/).nullable().default(null),
+  fromVersion: z.number().int().nonnegative().default(0),
+  status: CASE_SPEC_SUGGESTION_STATUS.default('pending'),
+  changes: z.array(z.object({
+    field: z.string().max(40),
+    label: z.string().max(40),
+    reason: z.string().max(2000),
+  })).min(1).max(20),
+  failureReason: z.string().max(500).default(''),
+  ...meta,
+})
+
+/** 批量重新生成请求（#106）：按模块 / 测试点 / 现有用例圈定范围，dryRun 仅预估影响。 */
+export const caseSpecRegenerateRequest = z.object({
+  scopeKind: z.enum(['module', 'testpoint', 'case']),
+  ids: z.array(z.string().trim().min(1).max(40)).min(1).max(200),
+  dryRun: z.boolean().default(false),
+  limit: z.number().int().min(1).max(100).default(50),
+})
+
+/** 用例规范建议批量处理（#106）：accept 仅更新用例规范来源；ignore 关闭建议。 */
+export const caseSpecSuggestionApply = z.object({
+  ids: z.array(z.string().regex(/^CSUG-\d{3,}$/)).min(1).max(100),
+  action: z.enum(['accept', 'ignore']),
+})
+
+export type CaseSpecSuggestion = z.infer<typeof caseSpecSuggestionSchema>
+
 export type Project = z.infer<typeof projectSchema>
 export type Doc = z.infer<typeof docSchema>
 export type TestPoint = z.infer<typeof testPointSchema>
@@ -1661,7 +1700,7 @@ export function formatId(
   prefix:
     | 'PROJ' | 'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN'
     | 'RUN' | 'BUG' | 'WEB' | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW'
-    | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'PCOLL' | 'AFLOW' | 'CSPEC',
+    | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'PCOLL' | 'AFLOW' | 'CSPEC' | 'CSUG',
   n: number): string {
   return `${prefix}-${String(n).padStart(ID_WIDTH, '0')}`
 }

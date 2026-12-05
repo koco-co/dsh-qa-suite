@@ -5,7 +5,7 @@
 ## 1. 存储域概况
 
 - **存储引擎**：DSH 内置 `storageDomain`（JSON `per-record` 布局，无外部数据库依赖）。
-- **域名与版本**：`qa_suite`，当前版本 **`20`**，向后兼容读取 `1..19`（定义见 [src/host/domain.ts](../../src/host/domain.ts)）。
+- **域名与版本**：`qa_suite`，当前版本 **`21`**，向后兼容读取 `1..20`（定义见 [src/host/domain.ts](../../src/host/domain.ts)）。
 - **契约校验**：全部实体 schema 由 [src/shared/entities.ts](../../src/shared/entities.ts) 使用 `zod` 统一定义，Host 读写与工具入参共享同一校验规则。
 
 ## 2. 工作区数据隔离
@@ -29,6 +29,7 @@
 | | `testpoints` | `TP-` | 从需求与规则拆解的测试点 |
 | | `cases` | `CASE-` | 功能 / 接口 / 节点流测试用例（支持回链 `interfaceId`/`scenarioId`；生成用例记录所应用规范 `caseSpecId`/`caseSpecVersion`，无团队规范时记为内置规范，v1.19 #102） |
 | | `casespecs` | `CSPEC-` | 团队用例规范（10 个字段级规则与样例；草稿确认后固化，新版本按谱系递增且旧版本保留，v1.19 #100） |
+| | `casespecsuggestions` | `CSUG-` | 规范版本差异建议（批量重新生成按目标版本与范围产出的字段级差异；接受仅更新用例的规范来源，不覆盖用例正文与人工确认用例，v1.19 #106） |
 | | `clarifications` | `CLAR-` | 需求待澄清事项 |
 | | `experiences` | `EXP-` | 可复用的测试经验沉淀 |
 | **接口自动化** | `interfaces` | `API-` | 接口资产（含请求体、内容类型与表单字段、参数及类型/必填、响应字段、断言与变量提取） |

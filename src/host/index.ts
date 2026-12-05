@@ -102,11 +102,15 @@ import {
   caseSpecFieldSet,
   caseSpecParseRequest,
   caseSpecPatch,
+  caseSpecRegenerateRequest,
+  caseSpecSuggestionApply,
   CASE_SPEC_FIELD_KEYS,
+  CASE_SPEC_SUGGESTION_STATUS,
   testPointCreate,
   testPointPatch,
   type BusinessRule,
   type CaseSpec,
+  type CaseSpecSuggestion,
   type Clarification,
   type Defect,
   type DependencyMappingRecord,
@@ -290,12 +294,12 @@ type DomainFacility = {
 type CounterKind =
   | 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
   | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow' | 'perf' | 'device' | 'app' | 'exp' | 'sql'
-  | 'pdata' | 'pplan' | 'pcoll' | 'aflow' | 'cspec'
+  | 'pdata' | 'pplan' | 'pcoll' | 'aflow' | 'cspec' | 'csug'
 
 const PREFIX: Record<
   CounterKind,
   'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'
-  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'PCOLL' | 'AFLOW' | 'CSPEC'
+  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'PCOLL' | 'AFLOW' | 'CSPEC' | 'CSUG'
 > = {
   doc: 'DOC',
   tp: 'TP',
@@ -324,6 +328,7 @@ const PREFIX: Record<
   pcoll: 'PCOLL',
   aflow: 'AFLOW',
   cspec: 'CSPEC',
+  csug: 'CSUG',
 }
 
 const nowIso = () => new Date().toISOString()
@@ -764,7 +769,7 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
     name: '演示项目',
     counters: {
       doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, pcoll: 0, aflow: 0, cspec: 0,
+      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, pcoll: 0, aflow: 0, cspec: 0, csug: 0,
     },
     createdAt: at,
     updatedAt: at,
@@ -2175,6 +2180,7 @@ export function apply(ctx: {
     const clarifications = store.table<Clarification>('clarifications')
     const defects = store.table<Defect>('defects')
     const caseSpecs = store.table<CaseSpec>('casespecs')
+    const caseSpecSuggestions = store.table<CaseSpecSuggestion>('casespecsuggestions')
     const smoke = store.table<{ id: string; at: string; note: string }>('smoke')
 
     const idMatch = (base: string): string | null => {
@@ -2335,6 +2341,10 @@ export function apply(ctx: {
           'GET|PATCH /qa/api/case-specs/:id',
           'POST /qa/api/case-specs/:id/confirm',
           'POST /qa/api/case-specs/parse',
+          'POST /qa/api/case-specs/:id/regenerate',
+          'GET /qa/api/case-spec-suggestions',
+          'POST /qa/api/case-spec-suggestions/apply',
+          'POST /qa/api/case-spec-suggestions/:id/retry',
           'POST /qa/api/newman/import',
           'GET|POST /qa/api/environments',
           'PATCH /qa/api/environments/:id',
@@ -2832,7 +2842,7 @@ export function apply(ctx: {
         name: input.data.name,
         counters: {
           doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
-          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, pcoll: 0, aflow: 0, cspec: 0,
+          scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, pcoll: 0, aflow: 0, cspec: 0, csug: 0,
         },
         createdAt: at,
         updatedAt: at,
@@ -3094,6 +3104,199 @@ export function apply(ctx: {
       if (existing.status !== 'draft') throw new HttpError(409, `用例规范 ${id} 已确认，无需重复确认`)
       const item: CaseSpec = { ...existing, status: 'confirmed', updatedAt: nowIso() }
       await caseSpecs.put(id, item)
+      send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'POST' && /^\/qa\/api\/case-specs\/[^/]+\/regenerate$/.test(path)) {
+      const id = decodeURIComponent(path.split('/')[4] ?? '')
+      const spec = await caseSpecs.get(id)
+      if (!spec) throw new HttpError(404, `用例规范不存在：${id}`)
+      if (spec.status !== 'confirmed') {
+        throw new HttpError(422, `用例规范 ${id} 尚未确认，不能作为批量重新生成的目标版本；请先确认后再执行`)
+      }
+      const input = caseSpecRegenerateRequest.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const scopeIds = new Set(input.data.ids)
+      const allCases = await collect(cases)
+      const allSpecs = await collect(caseSpecs)
+      const specById = new Map(allSpecs.map((item) => [item.id, item]))
+      const existingSuggestions = await collect(caseSpecSuggestions)
+      let scopeCases: TestCase[] = []
+      if (input.data.scopeKind === 'case') {
+        scopeCases = allCases.filter((item) => scopeIds.has(item.id))
+      } else if (input.data.scopeKind === 'module') {
+        scopeCases = allCases.filter((item) => item.moduleId !== null && scopeIds.has(item.moduleId))
+      } else {
+        scopeCases = allCases.filter((item) => item.testPointId !== null && scopeIds.has(item.testPointId))
+      }
+      scopeCases.sort((a, b) => a.id.localeCompare(b.id))
+      const limit = Math.min(input.data.limit, 100)
+      const selected = scopeCases.slice(0, limit)
+      const impact = {
+        scopeCount: scopeCases.length,
+        considering: selected.length,
+        skippedConfirmed: 0,
+        aligned: 0,
+        alreadySuggested: 0,
+        willCreate: 0,
+      }
+      const items: CaseSpecSuggestion[] = []
+      for (const testCase of selected) {
+        if (testCase.status === 'confirmed') {
+          impact.skippedConfirmed += 1
+          continue
+        }
+        const fromSpec = testCase.caseSpecId ? specById.get(testCase.caseSpecId) ?? null : null
+        const changes: CaseSpecSuggestion['changes'] = []
+        for (const key of CASE_SPEC_FIELD_KEYS) {
+          const before = fromSpec?.fields?.[key]
+          const after = spec.fields[key]
+          const beforeRule = (before?.rule ?? '').trim()
+          const afterRule = (after.rule ?? '').trim()
+          const parts: string[] = []
+          if (beforeRule !== afterRule) {
+            parts.push(`规则：${beforeRule || '（空）'} → ${afterRule || '（空）'}`)
+          }
+          if (Boolean(before?.required) !== Boolean(after.required)) {
+            parts.push(after.required ? '新规范要求必填' : '新规范取消必填')
+          }
+          if (parts.length > 0) {
+            changes.push({
+              field: key,
+              label: CASE_SPEC_FIELD_LABELS[key],
+              reason: parts.join('；').slice(0, 1800),
+            })
+          }
+        }
+        if (changes.length === 0) {
+          impact.aligned += 1
+          continue
+        }
+        const dup = existingSuggestions.find(
+          (item) => item.caseId === testCase.id && item.specId === spec.id && item.status === 'pending',
+        )
+        if (dup) {
+          impact.alreadySuggested += 1
+          if (items.length < 100) items.push(dup)
+          continue
+        }
+        impact.willCreate += 1
+        if (input.data.dryRun) continue
+        const at = nowIso()
+        const sid = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'csug')
+        const created: CaseSpecSuggestion = {
+          id: sid,
+          projectId: DEFAULT_PROJECT_ID,
+          specId: spec.id,
+          specVersion: spec.version,
+          caseId: testCase.id,
+          fromSpecId: testCase.caseSpecId,
+          fromVersion: testCase.caseSpecVersion,
+          status: 'pending',
+          changes,
+          failureReason: '',
+          createdAt: at,
+          updatedAt: at,
+          createdBy: 'human',
+        }
+        await caseSpecSuggestions.put(sid, created)
+        items.push(created)
+      }
+      send(res, 200, {
+        ok: true,
+        dryRun: input.data.dryRun,
+        spec: { id: spec.id, version: spec.version, title: spec.title },
+        impact,
+        items,
+      })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/case-spec-suggestions') {
+      const specId = url.searchParams.get('specId')
+      const status = url.searchParams.get('status')
+      let items = await collect(caseSpecSuggestions)
+      if (specId) items = items.filter((item) => item.specId === specId)
+      if (status) items = items.filter((item) => item.status === status)
+      items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      send(res, 200, { ok: true, items })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/case-spec-suggestions/apply') {
+      const input = caseSpecSuggestionApply.safeParse(await readJson(req))
+      if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const applied: string[] = []
+      const failed: Array<{ id: string; reason: string }> = []
+      for (const suggestionId of input.data.ids) {
+        const suggestion = await caseSpecSuggestions.get(suggestionId)
+        if (!suggestion) {
+          failed.push({ id: suggestionId, reason: '建议不存在' })
+          continue
+        }
+        if (suggestion.status !== 'pending' && suggestion.status !== 'failed') {
+          failed.push({ id: suggestionId, reason: `当前状态为 ${suggestion.status}，不可重复处理` })
+          continue
+        }
+        if (input.data.action === 'ignore') {
+          await caseSpecSuggestions.put(suggestionId, {
+            ...suggestion,
+            status: 'ignored',
+            updatedAt: nowIso(),
+          })
+          applied.push(suggestionId)
+          continue
+        }
+        const testCase = await cases.get(suggestion.caseId)
+        if (!testCase) {
+          await caseSpecSuggestions.put(suggestionId, {
+            ...suggestion,
+            status: 'failed',
+            failureReason: `用例不存在：${suggestion.caseId}，无法应用规范版本`,
+            updatedAt: nowIso(),
+          })
+          failed.push({ id: suggestionId, reason: `用例不存在：${suggestion.caseId}` })
+          continue
+        }
+        if (testCase.status === 'confirmed') {
+          await caseSpecSuggestions.put(suggestionId, {
+            ...suggestion,
+            status: 'skipped',
+            failureReason: '用例已人工确认，不覆盖；如需调整请先在用例详情中改为草稿',
+            updatedAt: nowIso(),
+          })
+          failed.push({ id: suggestionId, reason: '用例已人工确认，不覆盖' })
+          continue
+        }
+        const updated: TestCase = {
+          ...testCase,
+          caseSpecId: suggestion.specId,
+          caseSpecVersion: suggestion.specVersion,
+          updatedAt: nowIso(),
+        }
+        await cases.put(updated.id, updated)
+        await caseSpecSuggestions.put(suggestionId, {
+          ...suggestion,
+          status: 'accepted',
+          failureReason: '',
+          updatedAt: nowIso(),
+        })
+        applied.push(suggestionId)
+      }
+      send(res, 200, { ok: true, applied, failed })
+      return
+    }
+
+    if (method === 'POST' && /^\/qa\/api\/case-spec-suggestions\/[^/]+\/retry$/.test(path)) {
+      const id = decodeURIComponent(path.split('/')[4] ?? '')
+      const suggestion = await caseSpecSuggestions.get(id)
+      if (!suggestion) throw new HttpError(404, `规范建议不存在：${id}`)
+      if (suggestion.status !== 'failed') {
+        throw new HttpError(409, `规范建议 ${id} 当前状态为 ${suggestion.status}，只有失败项可以重试`)
+      }
+      const item: CaseSpecSuggestion = { ...suggestion, status: 'pending', failureReason: '', updatedAt: nowIso() }
+      await caseSpecSuggestions.put(id, item)
       send(res, 200, { ok: true, item })
       return
     }

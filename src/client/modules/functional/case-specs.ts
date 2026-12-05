@@ -59,6 +59,28 @@ interface DraftEvidence {
   excerpt: string
 }
 
+interface CaseSpecSuggestionItem {
+  id: string
+  specId: string
+  specVersion: number
+  caseId: string
+  fromSpecId: string | null
+  fromVersion: number
+  status: 'pending' | 'accepted' | 'ignored' | 'failed' | 'skipped'
+  changes: Array<{ field: string; label: string; reason: string }>
+  failureReason: string
+  updatedAt: string
+}
+
+interface RegenImpact {
+  scopeCount: number
+  considering: number
+  skippedConfirmed: number
+  aligned: number
+  alreadySuggested: number
+  willCreate: number
+}
+
 interface ParsedDraft {
   title: string
   notes: string
@@ -124,6 +146,20 @@ export function createCaseSpecsSection(kit: ClientKit) {
     const [importOpen, setImportOpen] = useState(false)
     const [importText, setImportText] = useState('')
     const [importError, setImportError] = useState<string | null>(null)
+    const [diffOpen, setDiffOpen] = useState(false)
+    const [diffBase, setDiffBase] = useState('')
+    const [diffTarget, setDiffTarget] = useState('')
+    const [regenOpen, setRegenOpen] = useState(false)
+    const [regenKind, setRegenKind] = useState<'module' | 'testpoint' | 'case'>('module')
+    const [regenTarget, setRegenTarget] = useState('')
+    const [regenIds, setRegenIds] = useState<string[]>([])
+    const [regenCaseText, setRegenCaseText] = useState('')
+    const [regenImpact, setRegenImpact] = useState<RegenImpact | null>(null)
+    const [regenBusy, setRegenBusy] = useState(false)
+    const [regenError, setRegenError] = useState<string | null>(null)
+    const suggestionsLoad = useLoad<{ items: CaseSpecSuggestionItem[] }>(() => call('/qa/api/case-spec-suggestions'), [])
+    const modulesLoad = useLoad<{ items: Array<{ id: string; name: string }> }>(() => call('/qa/api/function-modules'), [])
+    const testPointsLoad = useLoad<{ items: Array<{ id: string; title: string }> }>(() => call('/qa/api/testpoints'), [])
     const inputRef = React.useRef<HTMLInputElement | null>(null)
 
     const items = specs.data?.items ?? []
@@ -336,6 +372,114 @@ export function createCaseSpecsSection(kit: ClientKit) {
       }).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
     }
 
+    const suggestions = suggestionsLoad.data?.items ?? []
+    const confirmedItems = items.filter((item) => item.status === 'confirmed')
+
+    const applySuggestions = async (ids: string[], action: 'accept' | 'ignore'): Promise<void> => {
+      if (ids.length === 0) return
+      try {
+        const result = await call('/qa/api/case-spec-suggestions/apply', {
+          method: 'POST',
+          body: JSON.stringify({ ids, action }),
+        })
+        const applied = Array.isArray(result.applied) ? result.applied.length : 0
+        const failed = Array.isArray(result.failed) ? result.failed : []
+        setNotice(
+          failed.length === 0
+            ? `${action === 'accept' ? '已应用' : '已忽略'} ${applied} 条规范差异建议`
+            : `${action === 'accept' ? '已应用' : '已忽略'} ${applied} 条，${failed.length} 条未处理：${failed.map((row: { reason: string }) => row.reason).join('；')}`,
+        )
+        suggestionsLoad.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    }
+
+    const retrySuggestion = async (id: string): Promise<void> => {
+      try {
+        await call(`/qa/api/case-spec-suggestions/${encodeURIComponent(id)}/retry`, { method: 'POST', body: '{}' })
+        setNotice(`建议 ${id} 已重置为待处理，可重新接受`)
+        suggestionsLoad.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    }
+
+    const regenScopeIds = (): string[] => {
+      if (regenKind === 'case') {
+        return regenCaseText
+          .split(/[\s,，;；]+/)
+          .map((item) => item.trim())
+          .filter((item) => /^CASE-\d{3,}$/.test(item))
+      }
+      return regenIds
+    }
+
+    const previewRegen = async (): Promise<void> => {
+      setRegenError(null)
+      setRegenImpact(null)
+      if (!regenTarget) {
+        setRegenError('请选择目标规范版本')
+        return
+      }
+      const ids = regenScopeIds()
+      if (ids.length === 0) {
+        setRegenError(regenKind === 'case' ? '请输入至少一个 CASE 编号' : '请至少选择一个范围对象')
+        return
+      }
+      setRegenBusy(true)
+      try {
+        const result = await call(`/qa/api/case-specs/${encodeURIComponent(regenTarget)}/regenerate`, {
+          method: 'POST',
+          body: JSON.stringify({ scopeKind: regenKind, ids, dryRun: true, limit: 100 }),
+        })
+        setRegenImpact(result.impact as RegenImpact)
+      } catch (err) {
+        setRegenError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setRegenBusy(false)
+      }
+    }
+
+    const runRegen = async (): Promise<void> => {
+      if (!regenImpact || !regenTarget) return
+      setRegenBusy(true)
+      setRegenError(null)
+      try {
+        const result = await call(`/qa/api/case-specs/${encodeURIComponent(regenTarget)}/regenerate`, {
+          method: 'POST',
+          body: JSON.stringify({ scopeKind: regenKind, ids: regenScopeIds(), dryRun: false, limit: 100 }),
+        })
+        const impact = result.impact as RegenImpact
+        setNotice(
+          `已生成 ${impact.willCreate} 条规范差异建议（跳过人工确认用例 ${impact.skippedConfirmed} 条、无差异 ${impact.aligned} 条、已存在建议 ${impact.alreadySuggested} 条）；请逐条接受或忽略，接受只更新规范来源，不覆盖用例内容。`,
+        )
+        setRegenOpen(false)
+        setRegenImpact(null)
+        setRegenIds([])
+        setRegenCaseText('')
+        suggestionsLoad.reload()
+      } catch (err) {
+        setRegenError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setRegenBusy(false)
+      }
+    }
+
+    const diffRows = (() => {
+      const base = items.find((item) => item.id === diffBase)
+      const target = items.find((item) => item.id === diffTarget)
+      if (!base || !target) return []
+      return CASE_SPEC_FIELD_KEYS.flatMap((key) => {
+        const before = base.fields[key] ?? {}
+        const after = target.fields[key] ?? {}
+        const beforeText = `${before.rule ?? ''}${before.required ? '（必填）' : ''}`
+        const afterText = `${after.rule ?? ''}${after.required ? '（必填）' : ''}`
+        if (beforeText === afterText && (before.sample ?? '') === (after.sample ?? '')) return []
+        return [{ key, label: fieldLabel(key), before: beforeText || '（空）', after: afterText || '（空）', sample: [before.sample ?? '', after.sample ?? ''] as [string, string] }]
+      })
+    })()
+
     const confidenceText = (value: number | null | undefined): string =>
       typeof value === 'number' && Number.isFinite(value) ? `${Math.round(value * 100)}%` : '未评估'
     const lowConfidence = (value: number | null | undefined): boolean => typeof value === 'number' && value < 0.6
@@ -525,6 +669,96 @@ export function createCaseSpecsSection(kit: ClientKit) {
           )
         : null,
 
+      confirmedItems.length > 0 || suggestions.length > 0
+        ? h(
+            'div',
+            { className: 'qa-card' },
+            h('h3', { style: { marginTop: 0 } }, '版本对比与批量重新生成'),
+            h(
+              'p',
+              { className: 'qa-hint', style: { marginTop: 0 } },
+              '版本对比展示两个规范版本在 10 个字段上的规则差异；批量重新生成会按目标版本与范围产出差异建议，接受建议只更新用例的规范来源（caseSpecId / caseSpecVersion），不会改写用例正文；人工已确认的用例自动跳过。',
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 8 } },
+              h(Field, { label: '基准版本' }, h('select', { value: diffBase, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setDiffBase(event.target.value) }, h('option', { value: '' }, '请选择'), items.map((item) => h('option', { key: item.id, value: item.id }, `${item.id}（v${item.version} · ${item.status === 'confirmed' ? '已确认' : '草稿'}）`)))),
+              h(Field, { label: '目标版本' }, h('select', { value: diffTarget, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setDiffTarget(event.target.value) }, h('option', { value: '' }, '请选择'), items.map((item) => h('option', { key: item.id, value: item.id }, `${item.id}（v${item.version} · ${item.status === 'confirmed' ? '已确认' : '草稿'}）`)))),
+              h(QaButton, { onClick: () => setRegenOpen(true) }, '批量重新生成…'),
+            ),
+            diffRows.length > 0
+              ? h(
+                  'div',
+                  { style: { marginTop: 10 } },
+                  h('div', { className: 'qa-hint' }, `差异 ${diffRows.length} 项（${diffBase} → ${diffTarget}）`),
+                  diffRows.map((row) =>
+                    h(
+                      'div',
+                      { key: row.key, style: { padding: '8px 0', borderBottom: '0.5px solid var(--dsw-alias-border-l1, #e9e9e9)' } },
+                      h('strong', null, `${row.label}（${row.key}）`),
+                      h('div', { className: 'qa-hint', style: { marginTop: 2 } }, `基准：${row.before}`),
+                      h('div', { style: { marginTop: 2 } }, `目标：${row.after}`),
+                      row.sample[0] !== row.sample[1] ? h('div', { className: 'qa-hint' }, `样例：${row.sample[0] || '（空）'} → ${row.sample[1] || '（空）'}`) : null,
+                    ),
+                  ),
+                )
+              : diffBase && diffTarget
+                ? h('p', { className: 'qa-hint' }, '两个版本在 10 个字段上无差异。')
+                : null,
+          )
+        : null,
+
+      suggestions.length > 0
+        ? h(
+            'div',
+            { className: 'qa-card', style: { padding: 0, overflow: 'hidden' } },
+            h('h3', { style: { margin: 0, padding: '12px 16px' } }, `规范差异建议（${suggestions.length}）`),
+            h(
+              'div',
+              { className: 'qa-table-scroll' },
+              h(
+                'table',
+                { className: 'qa-table' },
+                h('thead', null, h('tr', null, ['建议编号', '用例', '目标规范', '差异数', '状态', '更新时间', '操作'].map((label) => h('th', { key: label }, label)))),
+                h(
+                  'tbody',
+                  null,
+                  suggestions.map((item) =>
+                    h(
+                      'tr',
+                      { key: item.id },
+                      h('td', null, h('span', { className: 'qa-code' }, item.id)),
+                      h('td', null, item.caseId),
+                      h('td', null, `${item.specId}（v${item.specVersion}）`),
+                      h('td', null, String(item.changes.length)),
+                      h(
+                        'td',
+                        null,
+                        h(
+                          'span',
+                          { className: item.status === 'pending' ? 'qa-pill qa-pill-amber' : item.status === 'accepted' ? 'qa-pill qa-pill-green' : 'qa-pill qa-pill-gray' },
+                          item.status === 'pending' ? '待处理' : item.status === 'accepted' ? '已接受' : item.status === 'ignored' ? '已忽略' : item.status === 'failed' ? '失败' : '已跳过',
+                        ),
+                        item.failureReason ? h('div', { className: 'qa-hint' }, item.failureReason) : null,
+                      ),
+                      h('td', null, formatDate(item.updatedAt)),
+                      h(
+                        'td',
+                        { className: 'qa-table-actions' },
+                        item.status === 'pending'
+                          ? h(QaButton, { size: 'sm', variant: 'primary', onClick: () => void applySuggestions([item.id], 'accept') }, '接受')
+                          : null,
+                        item.status === 'pending' ? h(QaButton, { size: 'sm', onClick: () => void applySuggestions([item.id], 'ignore') }, '忽略') : null,
+                        item.status === 'failed' ? h(QaButton, { size: 'sm', variant: 'primary', onClick: () => void retrySuggestion(item.id) }, '重试') : null,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : null,
+
       importOpen
         ? h(
             'div',
@@ -587,6 +821,57 @@ export function createCaseSpecsSection(kit: ClientKit) {
                   draft.evidence.map((row, index) => h('p', { key: index, className: 'qa-hint', style: { margin: '2px 0' } }, `${row.field ? `${fieldLabel(row.field)} · ` : ''}${row.file}：${row.excerpt}`)),
                 )
               : null,
+          )
+        : null,
+
+      regenOpen
+        ? h(
+            'div',
+            { className: 'qa-modal-mask' },
+            h(
+              'div',
+              { className: 'qa-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '批量重新生成规范差异建议', onClick: (event: React.MouseEvent) => event.stopPropagation() },
+              h('h3', null, '批量重新生成规范差异建议'),
+              h('p', { className: 'qa-hint' }, '选择目标规范版本与范围，先预览影响，再生成差异建议。只处理草稿用例；人工已确认用例不覆盖，失败项可在建议列表中重试。'),
+              h(Field, { label: '目标规范版本' }, h('select', { value: regenTarget, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { setRegenTarget(event.target.value); setRegenImpact(null) } }, h('option', { value: '' }, '请选择已确认版本'), confirmedItems.map((item) => h('option', { key: item.id, value: item.id }, `${item.id}（v${item.version}）${item.title}`)))),
+              h(Field, { label: '范围类型' }, h('select', { value: regenKind, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { setRegenKind(event.target.value as 'module' | 'testpoint' | 'case'); setRegenIds([]); setRegenImpact(null) } }, h('option', { value: 'module' }, '按模块'), h('option', { value: 'testpoint' }, '按测试点'), h('option', { value: 'case' }, '按现有用例（输入编号）'))),
+              regenKind === 'case'
+                ? h(Field, { label: '用例编号（逗号 / 空格分隔，最多 100 个）' }, h('textarea', { rows: 3, value: regenCaseText, placeholder: 'CASE-001, CASE-002', onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => { setRegenCaseText(event.target.value); setRegenImpact(null) } }))
+                : h(
+                    Field,
+                    { label: regenKind === 'module' ? '选择模块' : '选择测试点' },
+                    h(
+                      'div',
+                      { style: { maxHeight: 180, overflowY: 'auto', border: '0.5px solid var(--dsw-alias-border-l1, #e9e9e9)', borderRadius: 8, padding: 8 } },
+                      (regenKind === 'module' ? modulesLoad.data?.items ?? [] : testPointsLoad.data?.items ?? []).map((item) =>
+                        h(
+                          'label',
+                          { key: item.id, style: { display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0' } },
+                          h('input', {
+                            type: 'checkbox',
+                            checked: regenIds.includes(item.id),
+                            onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                              setRegenImpact(null)
+                              setRegenIds(event.target.checked ? [...regenIds, item.id] : regenIds.filter((id) => id !== item.id))
+                            },
+                          }),
+                          h('span', null, `${item.id} ${'name' in item ? (item as { name: string }).name : (item as { title: string }).title}`),
+                        ),
+                      ),
+                    ),
+                  ),
+              regenImpact
+                ? h('p', { className: 'qa-hint' }, `预估：范围 ${regenImpact.scopeCount} 条，纳入 ${regenImpact.considering} 条；将生成 ${regenImpact.willCreate} 条差异建议；跳过已确认 ${regenImpact.skippedConfirmed} 条；无差异 ${regenImpact.aligned} 条；已存在建议 ${regenImpact.alreadySuggested} 条。`)
+                : null,
+              regenError ? h('p', { className: 'qa-hint', style: { color: 'var(--dsw-alias-text-danger, #d64545)' } }, regenError) : null,
+              h(
+                'div',
+                { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 } },
+                h(QaButton, { onClick: () => { setRegenOpen(false); setRegenImpact(null); setRegenError(null) }, disabled: regenBusy }, '取消'),
+                h(QaButton, { onClick: () => void previewRegen(), disabled: regenBusy }, regenBusy ? '处理中…' : '预览影响'),
+                h(QaButton, { variant: 'primary', onClick: () => void runRegen(), disabled: regenBusy || !regenImpact }, '生成差异建议'),
+              ),
+            ),
           )
         : null,
 

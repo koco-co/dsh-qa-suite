@@ -415,6 +415,8 @@ expect(llmCalls[llmCalls.length - 1].system.includes('用例规范'), '用例规
 const specParseBad = await api('/qa/api/case-specs/parse', { method: 'POST', body: JSON.stringify({ files: [] }) })
 expect(specParseBad.status === 422, `空文件解析应 422，实际 ${specParseBad.status}`)
 
+
+
 // #102 生成用例应用团队用例规范：工具自动锁定已确认版本并写入用例
 const specCases = await registeredTools.get('qa_create_test_cases').execute(
   { caseSpecId: 'CSPEC-001', cases: [{ title: '验证规范来源盖章', priority: 'P2', steps: ['打开登录页', '输入错误密码并提交'] }] },
@@ -2678,9 +2680,60 @@ expect(designPatched.status === 200 && designPatched.body.item.designPlatform ==
 console.log(`- #104: 设计稿=${designDoc.body.item.id} 平台=${designDoc.body.item.designPlatform} 关联=${designDoc.body.item.sourceDocId} 素材=${designDoc.body.item.sourceFiles.length}`)
 
 mediaServer.close()
+// #106 规范版本差异与批量重新生成：dryRun 影响、差异建议、幂等、接受/忽略、已确认用例跳过、失败重试
+const specV2Confirmed = await api('/qa/api/case-specs/CSPEC-002/confirm', { method: 'POST', body: '{}' })
+expect(specV2Confirmed.status === 200 && specV2Confirmed.body.item.status === 'confirmed', '规范 v2 确认失败')
+const regenCreated = await registeredTools.get('qa_create_test_cases').execute(
+  { caseSpecId: 'CSPEC-001', cases: [{ title: '验证规范版本差异', priority: 'P2', steps: ['打开登录页'] }] },
+  undefined,
+)
+const regenCase = regenCreated.items[0]
+const regenDry = await api('/qa/api/case-specs/CSPEC-002/regenerate', { method: 'POST', body: JSON.stringify({ scopeKind: 'case', ids: [regenCase.id], dryRun: true }) })
+expect(regenDry.status === 200 && regenDry.body.dryRun === true, `规范重生成预估失败：${JSON.stringify(regenDry.body)}`)
+expect(regenDry.body.impact.considering === 1 && regenDry.body.impact.willCreate === 1, `规范重生成预估数量错误：${JSON.stringify(regenDry.body.impact)}`)
+const regen = await api('/qa/api/case-specs/CSPEC-002/regenerate', { method: 'POST', body: JSON.stringify({ scopeKind: 'case', ids: [regenCase.id] }) })
+expect(regen.status === 200 && regen.body.items.length === 1, `规范重生成失败：${JSON.stringify(regen.body)}`)
+const suggestion = regen.body.items[0]
+expect(suggestion.id === 'CSUG-001' && suggestion.status === 'pending' && suggestion.caseId === regenCase.id, '规范建议初始状态错误')
+expect(suggestion.fromSpecId === 'CSPEC-001' && suggestion.fromVersion === 1 && suggestion.specVersion === 2, '规范建议版本来源错误')
+expect(suggestion.changes.length >= 2 && suggestion.changes.some((c) => c.field === 'title'), '规范建议差异内容错误')
+const regenAgain = await api('/qa/api/case-specs/CSPEC-002/regenerate', { method: 'POST', body: JSON.stringify({ scopeKind: 'case', ids: [regenCase.id] }) })
+expect(regenAgain.status === 200 && regenAgain.body.impact.alreadySuggested === 1, '重复重生成应幂等复用 pending 建议')
+const applied = await api('/qa/api/case-spec-suggestions/apply', { method: 'POST', body: JSON.stringify({ ids: ['CSUG-001'], action: 'accept' }) })
+expect(applied.status === 200 && applied.body.applied.length === 1 && applied.body.failed.length === 0, `规范建议接受失败：${JSON.stringify(applied.body)}`)
+const caseListAfterAccept = await api('/qa/api/cases?limit=100')
+const caseAfterAccept = caseListAfterAccept.body.items.find((item) => item.id === regenCase.id)
+expect(caseAfterAccept && caseAfterAccept.caseSpecId === 'CSPEC-002' && caseAfterAccept.caseSpecVersion === 2, '接受建议后用例规范来源未更新')
+const sugList = await api('/qa/api/case-spec-suggestions?specId=CSPEC-002')
+expect(sugList.status === 200 && sugList.body.items.some((item) => item.id === 'CSUG-001' && item.status === 'accepted'), '规范建议列表状态错误')
+const ignoreCase = await registeredTools.get('qa_create_test_cases').execute({ caseSpecId: 'CSPEC-001', cases: [{ title: '验证忽略建议用例', steps: ['步骤'] }] }, undefined)
+const regenIgnore = await api('/qa/api/case-specs/CSPEC-002/regenerate', { method: 'POST', body: JSON.stringify({ scopeKind: 'case', ids: [ignoreCase.items[0].id] }) })
+expect(regenIgnore.status === 200 && regenIgnore.body.items.length === 1, '忽略用例重生成失败')
+const ignored = await api('/qa/api/case-spec-suggestions/apply', { method: 'POST', body: JSON.stringify({ ids: [regenIgnore.body.items[0].id], action: 'ignore' }) })
+expect(ignored.status === 200 && ignored.body.applied.length === 1, '规范建议忽略失败')
+const ignoredList = await api('/qa/api/case-spec-suggestions?status=ignored')
+expect(ignoredList.status === 200 && ignoredList.body.items.some((item) => item.id === regenIgnore.body.items[0].id), '忽略建议状态未落库')
+const confirmedCase = await registeredTools.get('qa_create_test_cases').execute({ caseSpecId: 'CSPEC-001', cases: [{ title: '验证已确认用例跳过', steps: ['步骤'] }] }, undefined)
+await api(`/qa/api/cases/${confirmedCase.items[0].id}`, { method: 'PATCH', body: JSON.stringify({ status: 'confirmed' }) })
+const regenConfirmed = await api('/qa/api/case-specs/CSPEC-002/regenerate', { method: 'POST', body: JSON.stringify({ scopeKind: 'case', ids: [confirmedCase.items[0].id] }) })
+expect(regenConfirmed.status === 200 && regenConfirmed.body.impact.skippedConfirmed === 1, '已确认用例应跳过重生成')
+const failedCase = await registeredTools.get('qa_create_test_cases').execute({ caseSpecId: 'CSPEC-001', cases: [{ title: '验证失败重试用例', steps: ['步骤'] }] }, undefined)
+const regenFail = await api('/qa/api/case-specs/CSPEC-002/regenerate', { method: 'POST', body: JSON.stringify({ scopeKind: 'case', ids: [failedCase.items[0].id] }) })
+const failSugId = regenFail.body.items[0].id
+await api(`/qa/api/cases/${failedCase.items[0].id}`, { method: 'DELETE' })
+const applyFail = await api('/qa/api/case-spec-suggestions/apply', { method: 'POST', body: JSON.stringify({ ids: [failSugId], action: 'accept' }) })
+expect(applyFail.status === 200 && applyFail.body.failed.length === 1, '用例不存在时应记录失败')
+const retried = await api(`/qa/api/case-spec-suggestions/${failSugId}/retry`, { method: 'POST', body: '{}' })
+expect(retried.status === 200 && retried.body.item.status === 'pending', '失败建议重试失败')
+const sugOtherWs = await api('/qa/api/case-spec-suggestions', { headers: { 'x-qa-workspace': 'WS-OTHER-106' } })
+expect(sugOtherWs.status === 200 && sugOtherWs.body.items.length === 0, '规范建议未按工作区隔离')
+console.log('- #106: 规范建议=差异检测/幂等/接受/忽略/跳过/重试 工作区隔离=ok')
+
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })
 expect(disposed === false, 'effect 未执行不应触发 dispose')
+
+
 
 console.log('host smoke ok')
 console.log(`- routes: ${['bootstrap', 'health', 'overview', 'docs', 'testpoints', 'cases', 'smoke', 'dependencies'].length} 组 API 通过`)
