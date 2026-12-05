@@ -1097,14 +1097,15 @@ export function apply(ctx: {
         variables.push(item)
         continue
       }
-      let masked = ''
+      // 只回传「是否已配置」这一个事实，绝不透出凭据内容（含 DSH 返回的 masked 前缀）。
+      let configured = false
       try {
         const info = await ctx.credentials?.describe(credentialName(env.id, item.key))
-        masked = info?.configured ? (info.masked ?? '已配置') : ''
+        configured = Boolean(info?.configured)
       } catch {
-        masked = ''
+        configured = false
       }
-      variables.push({ ...item, value: '', ...(masked ? { masked } : {}) } as Environment['variables'][number])
+      variables.push({ ...item, value: '', ...(configured ? { masked: '已配置' } : {}) } as Environment['variables'][number])
     }
     return { ...env, variables }
   }

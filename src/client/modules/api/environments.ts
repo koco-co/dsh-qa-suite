@@ -39,6 +39,8 @@ export function createEnvironmentsSection(kit: ClientKit) {
     const [draftVars, setDraftVars] = useState<EnvVarDraft[]>([])
     const [varSearch, setVarSearch] = useState('')
     const [showJson, setShowJson] = useState(false)
+    /** 已配置密钥默认只展示胶囊，点「重置」后才允许录入新值。 */
+    const [secretEditing, setSecretEditing] = useState<Record<number, boolean>>({})
     const [dirty, setDirty] = useState(false)
     const [detailErrors, setDetailErrors] = useState<Record<string, string>>({})
 
@@ -68,7 +70,19 @@ export function createEnvironmentsSection(kit: ClientKit) {
       setEditingName(false)
       setDirty(false)
       setDetailErrors({})
+      setSecretEditing({})
       setError(null)
+    }
+
+    /** 复制 {{变量名}} 引用，不暴露变量值本身。 */
+    const copyVarRef = async (key: string): Promise<void> => {
+      const reference = `{{${key.trim()}}}`
+      try {
+        await navigator.clipboard.writeText(reference)
+        setNotice(`已复制变量引用 ${reference}`)
+      } catch {
+        setNotice(`变量引用为 ${reference}，请手动复制`)
+      }
     }
 
     const openEnvDetail = (env: EnvItem): void => {
@@ -345,34 +359,79 @@ export function createEnvironmentsSection(kit: ClientKit) {
                         h(
                           'td',
                           null,
-                          h('input', {
-                            className: `qa-input${detailErrors[`val_${idx}`] ? ' qa-input-err' : ''}`,
-                            type: v.secret ? 'password' : 'text',
-                            value: v.value,
-                            placeholder: v.secret ? (v.masked ? `已配置（${v.masked}），留空不变` : '输入密钥值（仅存 DSH 凭据）') : '输入变量值',
-                            style: { width: '100%', boxSizing: 'border-box' },
-                            onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
-                              const val = e.target.value
-                              setDraftVars((prev) => prev.map((row, i) => (i === idx ? { ...row, value: val } : row)))
-                              setDirty(true)
-                              setDetailErrors((p) => ({ ...p, [`val_${idx}`]: '' }))
-                            },
-                          }),
+                          v.secret && v.masked && !secretEditing[idx]
+                            ? h(
+                                'div',
+                                { className: 'qa-row', style: { gap: 6, alignItems: 'center', flexWrap: 'wrap' } },
+                                h(
+                                  'span',
+                                  { className: 'qa-pill qa-pill-green', title: '密钥值仅保存于 DSH 凭据，界面不显示任何字符' },
+                                  '已配置',
+                                ),
+                                h(
+                                  QaButton,
+                                  {
+                                    size: 'sm',
+                                    onClick: () => {
+                                      setSecretEditing((prev) => ({ ...prev, [idx]: true }))
+                                      setDraftVars((prev) => prev.map((row, i) => (i === idx ? { ...row, value: '' } : row)))
+                                      setDetailErrors((prev) => ({ ...prev, [`val_${idx}`]: '' }))
+                                    },
+                                  },
+                                  '重置',
+                                ),
+                              )
+                            : h(
+                                'div',
+                                { className: 'qa-row', style: { gap: 6, alignItems: 'center', flexWrap: 'wrap' } },
+                                h('input', {
+                                  className: `qa-input${detailErrors[`val_${idx}`] ? ' qa-input-err' : ''}`,
+                                  type: v.secret ? 'password' : 'text',
+                                  value: v.value,
+                                  placeholder: v.secret ? (v.masked ? '输入新密钥值，留空则保持不变' : '输入密钥值（仅存 DSH 凭据）') : '输入变量值',
+                                  autoComplete: v.secret ? 'new-password' : 'off',
+                                  style: { flex: '1 1 150px', minWidth: 110, boxSizing: 'border-box' },
+                                  onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+                                    const val = e.target.value
+                                    setDraftVars((prev) => prev.map((row, i) => (i === idx ? { ...row, value: val } : row)))
+                                    setDirty(true)
+                                    setDetailErrors((p) => ({ ...p, [`val_${idx}`]: '' }))
+                                  },
+                                }),
+                                v.secret && v.masked
+                                  ? h(
+                                      QaButton,
+                                      {
+                                        size: 'sm',
+                                        onClick: () => {
+                                          setSecretEditing((prev) => ({ ...prev, [idx]: false }))
+                                          setDraftVars((prev) => prev.map((row, i) => (i === idx ? { ...row, value: '' } : row)))
+                                        },
+                                      },
+                                      '取消重置',
+                                    )
+                                  : null,
+                              ),
                           detailErrors[`val_${idx}`] ? h('div', { className: 'qa-field-err' }, detailErrors[`val_${idx}`]) : null,
                         ),
                         h(
                           'td',
                           null,
                           h(
-                            QaButton,
-                            {
-                              size: 'sm',
-                              onClick: () => {
-                                setDraftVars((prev) => prev.filter((_, i) => i !== idx))
-                                setDirty(true)
+                            'div',
+                            { className: 'qa-row', style: { gap: 6, flexWrap: 'wrap' } },
+                            h(QaButton, { size: 'sm', onClick: () => { void copyVarRef(v.key) } }, '复制变量引用'),
+                            h(
+                              QaButton,
+                              {
+                                size: 'sm',
+                                onClick: () => {
+                                  setDraftVars((prev) => prev.filter((_, i) => i !== idx))
+                                  setDirty(true)
+                                },
                               },
-                            },
-                            '移除变量',
+                              '移除变量',
+                            ),
                           ),
                         ),
                       ),
@@ -414,7 +473,7 @@ export function createEnvironmentsSection(kit: ClientKit) {
                       id: activeEnv.id,
                       name: draftName,
                       base_url: draftBaseUrl,
-                      variables: draftVars.map((v) => ({ key: v.key, type: v.secret ? 'secret' : 'text', value: v.secret ? (v.masked || '***') : v.value })),
+                      variables: draftVars.map((v) => ({ key: v.key, type: v.secret ? 'secret' : 'text', value: v.secret ? '***' : v.value })),
                     },
                     null,
                     2,

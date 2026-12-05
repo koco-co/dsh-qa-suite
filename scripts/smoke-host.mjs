@@ -1284,7 +1284,10 @@ const maskedList = await api('/qa/api/environments')
 const maskedVar = maskedList.body.items
   .find((item) => item.id === 'ENV-002')
   .variables.find((item) => item.key === 'secretToken')
-expect(maskedVar.value === '' && maskedVar.masked && maskedVar.masked.includes('••'), `密钥变量应掩码：${JSON.stringify(maskedVar)}`)
+expect(
+  maskedVar.value === '' && maskedVar.masked === '已配置' && JSON.stringify(maskedList.body).includes('sekret-123') === false,
+  `密钥变量只应回传「已配置」事实、不得含任何凭据字符：${JSON.stringify(maskedVar)}`,
+)
 expect(credentials.get('QA_SUITE_ENV_002_SECRETTOKEN') === 'sekret-123', '密钥未写入 DSH 凭证')
 
 const duplicateEnv = await api('/qa/api/environments', { method: 'POST', body: JSON.stringify({ name: '密钥环境', baseUrl: 'http://127.0.0.1:4173' }) })
