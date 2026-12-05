@@ -3780,6 +3780,7 @@ window.__ModuleLoader__.load({
       // 完整导航与图标栏都会挤占内容，改为顶栏「模块 / 子页面」两个选择器，内容区占满宿主宽度。
       // 选择器入口高 44px，保证触控目标；当前模块名与当前子页面名始终可见。
       const compactNav = moduleWidth > 0 && moduleWidth < 706
+      const tightTop = !compactNav && moduleWidth > 0 && moduleWidth < 960
       const [mobileNavOpen, setMobileNavOpen] = useState<'module' | 'page' | null>(null)
       const mobilePageLabel = currentPage ? t(currentPage.labelKey) : hasSubnav ? '选择子页面' : ''
       const mobileNavCaret = h(
@@ -3800,7 +3801,7 @@ window.__ModuleLoader__.load({
           'header',
           {
             ref: topRef,
-            className: `qa-workbench-top${compactNav ? ' qa-workbench-top-compact' : ''}${trafficInset > 0 ? ' qa-workbench-top-inset' : ''}`,
+            className: `qa-workbench-top${compactNav ? ' qa-workbench-top-compact' : ''}${tightTop ? ' qa-workbench-top-tight' : ''}${trafficInset > 0 ? ' qa-workbench-top-inset' : ''}`,
             style: trafficInset > 0 ? ({ '--qa-traffic-inset': `${trafficInset}px` } as React.CSSProperties) : undefined,
           },
           h(
@@ -3846,20 +3847,6 @@ window.__ModuleLoader__.load({
                     : null,
                 )
               : [
-                  hasSubnav && subnavCollapsed
-                    ? h(
-                        'button',
-                        {
-                          key: 'subnav-toggle',
-                          type: 'button',
-                          className: 'qa-subnav-toggle',
-                          onClick: toggleSubnav,
-                          title: '展开侧边栏',
-                          'aria-label': '展开侧边栏',
-                        },
-                        SidebarToggleIcon(true),
-                      )
-                    : null,
                   h(
                     'nav',
                     { key: 'topnav', className: 'qa-topnav', role: 'tablist', 'aria-label': t('navWorkbench') },
@@ -3907,14 +3894,14 @@ window.__ModuleLoader__.load({
                 h('path', { d: 'M10 5.1v11.1', stroke: 'currentColor', strokeWidth: 1.35, strokeLinecap: 'round' }),
               ),
             ),
-            h(WorkspaceSwitcher, { workspaces: hostWorkspaces, compact: compactNav }),
+            h(WorkspaceSwitcher, { workspaces: hostWorkspaces, compact: compactNav || tightTop }),
           ),
         ),
         h(
           'div',
           { className: 'qa-module-body' },
-          hasSubnav && !subnavCollapsed && !compactNav
-            ? railActive
+          hasSubnav && !compactNav
+            ? railActive || subnavCollapsed
               ? h(
                   'nav',
                   { className: 'qa-subnav qa-subnav-rail', 'aria-label': `${t(module.labelKey)}导航（图标）` },
@@ -3923,9 +3910,9 @@ window.__ModuleLoader__.load({
                     {
                       type: 'button',
                       className: 'qa-subnav-rail-btn',
-                      onClick: () => setSubnavRailOverride(true),
-                      title: '展开完整导航',
-                      'aria-label': '展开完整导航',
+                      onClick: subnavCollapsed ? toggleSubnav : () => setSubnavRailOverride(true),
+                      title: subnavCollapsed ? '展开侧边栏' : '展开完整导航',
+                      'aria-label': subnavCollapsed ? '展开侧边栏' : '展开完整导航',
                     },
                     SidebarToggleIcon(true),
                   ),
@@ -3964,7 +3951,9 @@ window.__ModuleLoader__.load({
                       ),
                     ),
                   ),
-                  h(
+                  subnavCollapsed
+                    ? null
+                    : h(
                     'button',
                     {
                       type: 'button',

@@ -607,7 +607,12 @@ export const CSS_TEXT = `
 }
 .qa-subnav-toggle:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.06)); color:var(--dsw-alias-label-primary,#161616); }
 .qa-subnav-toggle:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary,#d97757); outline-offset:1px; }
-.qa-subnav-head { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:0 4px 8px 8px; margin-bottom:4px; border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); }
+.qa-workbench-top { min-height:52px; align-items:center !important; -webkit-app-region:drag; }
+.qa-workbench-top button, .qa-workbench-top a, .qa-workbench-top nav, .qa-workbench-top input, .qa-workbench-top select, .qa-workbench-top .qa-workspace-select { -webkit-app-region:no-drag; }
+.qa-workbench-top-left { gap:10px; }
+.qa-workbench-top-tight .qa-topnav-item:not(.qa-topnav-item-active) .qa-topnav-label { display:none; }
+.qa-workbench-top-tight .qa-topnav-item:not(.qa-topnav-item-active) { padding:0 10px !important; }
+.qa-subnav-head { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:0 4px 8px 8px; min-height:30px; margin-bottom:4px; border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); }
 .qa-subnav-head-title { font-size:12px; font-weight:600; color:var(--dsw-alias-label-secondary,#70696b); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .qa-workspace-select .qa-select-wrap { min-width:156px; max-width:220px; }
 .qa-workspace-select .qa-select-trigger { height:32px; border-radius:10px; font-size:12.5px; }
@@ -1207,7 +1212,7 @@ export const CSS_TEXT = `
 .qa-content[data-qa-w="xs"] .qa-table-scroll > .qa-table.qa-table-fixed { min-width:720px; }
 
 /* 子菜单自动图标栏：模块宽度不足时只保留图标，hover/无障碍标签给出全称，把横向空间让给内容区 */
-.qa-subnav-rail { flex:0 0 auto; width:auto; min-width:52px; padding:10px 6px 14px !important; gap:6px !important; align-items:center; overflow:visible; }
+.qa-subnav-rail { flex:0 0 auto; padding-top:10px; width:auto; min-width:52px; padding:10px 6px 14px !important; gap:6px !important; align-items:center; overflow:visible; }
 .qa-subnav-rail .qa-subnav-rail-btn { display:inline-flex; align-items:center; justify-content:center; width:38px; height:32px; padding:0; border:0; border-radius:8px; background:transparent; color:var(--dsw-alias-label-secondary,#6b6b6b); cursor:pointer; }
 .qa-subnav-rail .qa-subnav-rail-btn:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.06)); color:var(--dsw-alias-label-primary,#161616); }
 .qa-subnav-rail .qa-subnav-rail-btn:focus-visible,

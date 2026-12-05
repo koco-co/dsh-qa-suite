@@ -45,15 +45,14 @@ export function createIconHelpers(h: typeof React.createElement) {
 
   /** 组件层：按钮（primary / 默认描边 / 危险），统一几何、图标与禁用态。 */
 
+  // 双箭头：与宿主自带的「侧栏」图标区分开。collapsed=true 表示当前已收起，点击展开（»）。
   const SidebarToggleIcon = (collapsed: boolean): JSX.Element =>
     h(
       'svg',
       { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
-      h('rect', { x: 1.75, y: 2.25, width: 12.5, height: 11.5, rx: 2.25, stroke: 'currentColor', strokeWidth: 1.3 }),
-      h('path', { d: 'M5.75 2.5v11', stroke: 'currentColor', strokeWidth: 1.3 }),
       collapsed
-        ? h('path', { d: 'M8.5 6.25L10.5 8L8.5 9.75', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round' })
-        : h('path', { d: 'M10.25 6.25L8.25 8L10.25 9.75', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        ? h('path', { d: 'M3.5 4.5L7 8L3.5 11.5M8.5 4.5L12 8L8.5 11.5', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })
+        : h('path', { d: 'M12.5 4.5L9 8L12.5 11.5M7.5 4.5L4 8L7.5 11.5', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' }),
     )
 
   const renderModuleIcon = (moduleId: string): JSX.Element => {
