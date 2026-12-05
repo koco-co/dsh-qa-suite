@@ -1673,6 +1673,67 @@ export function apply(ctx: {
   }
 
   /**
+   * #113 变量注入与请求校验：压测场景的 URL、请求头与请求体支持 {{变量}}，
+   * 变量值来自场景绑定的测试环境（密钥由 DSH credentials 在运行时解析，不落库）。
+   */
+  const PERF_HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+  const PERF_PLACEHOLDER_RE = /\{\{\s*([A-Za-z_][A-Za-z0-9_]{0,40})\s*\}\}/
+
+  /** 用环境变量替换 {{name}}；未定义的占位符原样保留（可能由压测数据集在引擎层替换）。 */
+  const applyEnvironmentVariables = (template: string, variables: Record<string, string>): string =>
+    template.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]{0,40})\s*\}\}/g, (raw, name: string) => (variables[name] === undefined ? raw : variables[name]))
+
+  /** 收集文本里仍未解析的占位符名称（去重，保持出现顺序）。 */
+  const collectUnresolvedPlaceholders = (texts: string[]): string[] => {
+    const names = new Set<string>()
+    for (const text of texts) {
+      for (const match of text.matchAll(/\{\{\s*([A-Za-z_][A-Za-z0-9_]{0,40})\s*\}\}/g)) names.add(match[1] as string)
+    }
+    return [...names]
+  }
+
+  /** 校验请求头（#113）：数量/名称/长度/换行；敏感头默认要求引用变量占位符，避免明文保存。 */
+  const validatePerfHeaders = (
+    headers: Record<string, string>,
+    options: { requirePlaceholderForSensitive?: boolean } = {},
+  ): void => {
+    const entries = Object.entries(headers)
+    if (entries.length > 30) throw new HttpError(422, '自定义请求头最多 30 个')
+    for (const [name, value] of entries) {
+      const key = name.trim()
+      if (!key) throw new HttpError(422, '请求头名称不能为空')
+      if (key.length > 100) throw new HttpError(422, '请求头名称不能超过 100 个字符')
+      if (!PERF_HEADER_NAME_RE.test(key)) throw new HttpError(422, `请求头名称不合法：${key}`)
+      if (value.length > 2000) throw new HttpError(422, `请求头 ${key} 的值不能超过 2000 个字符`)
+      if (/[\r\n]/.test(value)) throw new HttpError(422, `请求头 ${key} 的值不能包含换行符`)
+      if (options.requirePlaceholderForSensitive !== false && SENSITIVE_HEADERS.has(key.toLowerCase()) && !PERF_PLACEHOLDER_RE.test(value)) {
+        throw new HttpError(422, `敏感请求头 ${key} 需用变量占位符（如 {{token}}）引用环境变量，避免明文保存`)
+      }
+    }
+  }
+
+  /** 校验请求体（#113）：GET/HEAD 不允许带体；声明 JSON 时体必须是合法 JSON（占位符按 null 预校验）。 */
+  const validatePerfBody = (httpMethod: string, body: string | null, headers: Record<string, string>): void => {
+    if (!body || body.trim() === '') return
+    if (httpMethod === 'GET' || httpMethod === 'HEAD') throw new HttpError(422, `${httpMethod} 请求不能携带请求体`)
+    if (body.length > 200_000) throw new HttpError(422, '请求体不能超过 200000 个字符')
+    const contentType = (Object.entries(headers).find(([key]) => key.toLowerCase() === 'content-type')?.[1] ?? '').toLowerCase()
+    if (!contentType.includes('json')) return
+    try {
+      JSON.parse(body.replace(/\{\{\s*[A-Za-z_][A-Za-z0-9_]{0,40}\s*\}\}/g, 'null'))
+    } catch {
+      throw new HttpError(422, '请求体不是合法 JSON')
+    }
+  }
+
+  /** 场景绑定的变量注入环境必须存在（#113）。 */
+  const assertPerfEnvironment = async (environmentId: string | null | undefined): Promise<void> => {
+    if (!environmentId) return
+    const env = (await tableOf<Environment>('environments').get(environmentId)) ?? null
+    if (!env) throw new HttpError(422, `变量注入环境不存在：${environmentId}`)
+  }
+
+  /**
    * 执行一个压测场景并落 RUN 记录（v1.13 抽出）：手动压测路由与压测计划调度共用同一实现。
    * 场景绑定数据集时按行轮换替换 {{变量}}；每一行拼出的 URL 都会先做回环/白名单校验。
    */
@@ -1687,14 +1748,38 @@ export function apply(ctx: {
       if (!dataset) throw new HttpError(404, `压测数据集不存在：${scenario.datasetId}`)
       rows = dataset.rows
     }
+    // #113：绑定环境时把环境变量（密钥从 DSH credentials 解析）注入 URL、请求头与请求体；
+    // 未配置环境的存量场景 variables 为空，行为与 v1.13 完全一致。
+    const secrets: string[] = []
+    let variables: Record<string, string> = {}
+    if (scenario.environmentId) {
+      const stored = (await tableOf<Environment>('environments').get(scenario.environmentId)) ?? null
+      if (!stored) throw new HttpError(404, `压测场景绑定的环境不存在：${scenario.environmentId}`)
+      const env = await resolveEnvironment(stored)
+      variables = Object.fromEntries(env.variables.map((item) => [item.key, item.value]))
+      for (const item of env.variables) if (item.secret && item.value) secrets.push(item.value)
+    }
+    const url = applyEnvironmentVariables(scenario.url, variables)
+    const headers: Record<string, string> = {}
+    for (const [key, value] of Object.entries(scenario.headers)) headers[key] = applyEnvironmentVariables(value, variables)
+    const body = scenario.body ? applyEnvironmentVariables(scenario.body, variables) : null
+    // 执行前再校验一次结构：此时敏感头通常已由变量注入，不再要求占位符。
+    validatePerfHeaders(headers, { requirePlaceholderForSensitive: false })
+    validatePerfBody(scenario.method, body, headers)
+    if (rows.length === 0) {
+      const unresolved = collectUnresolvedPlaceholders([url, ...Object.values(headers), body ?? ''])
+      if (unresolved.length > 0) {
+        throw new HttpError(422, `变量未解析：${unresolved.join('、')}；请为场景绑定环境并补充变量，或绑定压测数据集提供取值`)
+      }
+    }
     const startedAt = nowIso()
     let outcome: { perf: PerfResult }
     try {
       outcome = await runPerf({
         method: scenario.method,
-        url: scenario.url,
-        headers: scenario.headers,
-        body: scenario.body,
+        url,
+        headers,
+        body,
         vus: scenario.vus,
         durationSec: scenario.durationSec,
         rows,
@@ -1702,21 +1787,27 @@ export function apply(ctx: {
     } catch (error) {
       throw new HttpError(422, error instanceof Error ? error.message : '压测执行失败')
     }
+    const perf: PerfResult = { ...outcome.perf, injectedHeaders: Object.keys(headers) }
+    if (secrets.length > 0) {
+      const errors: Record<string, number> = {}
+      for (const [key, count] of Object.entries(perf.errors)) errors[redactText(key, secrets) ?? key] = count
+      perf.errors = errors
+    }
     const finishedAt = nowIso()
     const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
-    const status: Run['status'] = outcome.perf.total === 0 ? 'error' : outcome.perf.failed === 0 ? 'passed' : 'failed'
+    const status: Run['status'] = perf.total === 0 ? 'error' : perf.failed === 0 ? 'passed' : 'failed'
     const run: Run = {
       id: runId,
       projectId: workspaceId,
       kind: 'perf',
       interfaceId: null,
-      environmentId: null,
+      environmentId: scenario.environmentId,
       dataRow: null,
       request: {
         method: scenario.method,
-        url: scenario.url,
-        headers: scenario.headers,
-        body: scenario.body,
+        url: redactText(url, secrets) ?? url,
+        headers: redactHeaders(headers, secrets),
+        body: redactText(body, secrets),
       },
       response: null,
       assertions: [],
@@ -1725,9 +1816,9 @@ export function apply(ctx: {
       artifacts: [],
       defectId: null,
       analysis: null,
-      perf: outcome.perf,
+      perf,
       status,
-      error: outcome.perf.total === 0 ? '压测未发出任何请求' : null,
+      error: perf.total === 0 ? '压测未发出任何请求' : null,
       startedAt,
       finishedAt,
       createdAt: startedAt,
@@ -1735,7 +1826,7 @@ export function apply(ctx: {
       createdBy: 'human',
     }
     await createScopedDomain(domain, workspaceId).table<Run>('runs').put(runId, run)
-    return { run, result: outcome.perf }
+    return { run, result: perf }
   }
 
   const runSuiteScenariosShared = async (
@@ -4889,19 +4980,26 @@ export function apply(ctx: {
         const dataset = (await tableOf<PerfDataset>('perfdatasets').get(input.data.datasetId)) ?? null
         if (!dataset) throw new HttpError(422, `压测数据集不存在：${input.data.datasetId}`)
       }
+      await assertPerfEnvironment(input.data.environmentId)
+      const scenarioMethod = input.data.method ?? 'GET'
+      const scenarioHeaders = input.data.headers ?? {}
+      const scenarioBody = input.data.body ?? null
+      validatePerfHeaders(scenarioHeaders)
+      validatePerfBody(scenarioMethod, scenarioBody, scenarioHeaders)
       const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'perf')
       const at = nowIso()
       const scenario: PerfScenario = {
         id,
         name: input.data.name,
         description: input.data.description ?? '',
-        method: input.data.method ?? 'GET',
+        method: scenarioMethod,
         url: input.data.url,
-        headers: input.data.headers ?? {},
-        body: input.data.body ?? null,
+        headers: scenarioHeaders,
+        body: scenarioBody,
         vus: input.data.vus ?? 5,
         durationSec: input.data.durationSec ?? 10,
         datasetId: input.data.datasetId ?? null,
+        environmentId: input.data.environmentId ?? null,
         status: input.data.status ?? 'confirmed',
         source: input.data.source ?? 'manual',
         meta: { createdAt: at, updatedAt: at, createdBy: (input.data.source ?? 'manual') === 'ai' ? 'ai' : 'human' },
@@ -4936,6 +5034,12 @@ export function apply(ctx: {
             const dataset = (await tableOf<PerfDataset>('perfdatasets').get(input.data.datasetId)) ?? null
             if (!dataset) throw new HttpError(422, `压测数据集不存在：${input.data.datasetId}`)
           }
+          await assertPerfEnvironment(input.data.environmentId)
+          const nextMethod = input.data.method ?? existing.method
+          const nextHeaders = input.data.headers ?? existing.headers
+          const nextBody = input.data.body !== undefined ? input.data.body : existing.body
+          validatePerfHeaders(nextHeaders)
+          validatePerfBody(nextMethod, nextBody, nextHeaders)
           const updated: PerfScenario = {
             ...existing,
             ...(input.data.description !== undefined ? { description: input.data.description } : {}),
@@ -4946,6 +5050,7 @@ export function apply(ctx: {
             ...(input.data.vus !== undefined ? { vus: input.data.vus } : {}),
             ...(input.data.durationSec !== undefined ? { durationSec: input.data.durationSec } : {}),
             ...(input.data.datasetId !== undefined ? { datasetId: input.data.datasetId } : {}),
+            ...(input.data.environmentId !== undefined ? { environmentId: input.data.environmentId } : {}),
             ...(input.data.status !== undefined ? { status: input.data.status } : {}),
             meta: { ...existing.meta, updatedAt: nowIso() },
           }

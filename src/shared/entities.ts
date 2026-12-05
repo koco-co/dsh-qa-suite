@@ -460,6 +460,8 @@ export const perfScenarioSchema = z.object({
   durationSec: z.number().int().min(1).max(120).default(10),
   /** 绑定的压测数据集（v1.13）：请求按数据行轮换替换 {{key}} 占位符。 */
   datasetId: z.string().regex(/^PDATA-\d{3,}$/).nullable().default(null),
+  /** 变量注入环境（#113）：请求头、请求体与 URL 中的 {{变量}} 从该环境解析，密钥变量运行时读取 DSH credentials。 */
+  environmentId: z.string().regex(/^ENV-\d{3,}$/).nullable().default(null),
   /** 场景状态（#83）：AI 生成的场景先落草稿，人工确认后才允许开始压测。 */
   status: z.enum(['draft', 'confirmed']).default('confirmed'),
   /** 场景来源（#83）：manual 为人工登记，ai 为 AI 生成。 */
@@ -476,6 +478,7 @@ export const perfScenarioCreate = z.object({
   vus: z.number().int().min(1).max(50).optional(),
   durationSec: z.number().int().min(1).max(120).optional(),
   datasetId: z.string().regex(/^PDATA-\d{3,}$/).nullable().optional(),
+  environmentId: z.string().regex(/^ENV-\d{3,}$/).nullable().optional(),
   status: z.enum(['draft', 'confirmed']).optional(),
   source: z.enum(['manual', 'ai']).optional(),
 })
@@ -489,6 +492,7 @@ export const perfScenarioPatch = z.object({
   vus: z.number().int().min(1).max(50).optional(),
   durationSec: z.number().int().min(1).max(120).optional(),
   datasetId: z.string().regex(/^PDATA-\d{3,}$/).nullable().optional(),
+  environmentId: z.string().regex(/^ENV-\d{3,}$/).nullable().optional(),
 })
 export type PerfScenario = z.infer<typeof perfScenarioSchema>
 
@@ -612,6 +616,8 @@ export const perfResultSchema = z.object({
   series: z.array(perfSeriesPointSchema).max(600).optional(),
   /** 本次压测使用的数据行数（v1.13，数据驱动压测）。 */
   datasetRows: z.number().int().nonnegative().optional(),
+  /** 本次请求实际注入的请求头名称（#113）：仅名称，值不回传，用于报告说明鉴权头已生效。 */
+  injectedHeaders: z.array(z.string().max(100)).max(50).optional(),
   /** 达到单次请求上限而提前结束（v1.17.x）：前端据此提示报告不完整。 */
   capped: z.boolean().optional(),
   /** 单次请求上限值，capped 为 true 时给出。 */

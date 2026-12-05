@@ -22,6 +22,8 @@ export interface PerfResultData {
   errors: Record<string, number>
   series?: Array<{ sec: number; total: number; success: number; failed: number; avgMs: number }>
   datasetRows?: number
+  /** 本次请求实际注入的请求头名称（#113）：只展示名称，值不回传。 */
+  injectedHeaders?: string[]
   /** 达到单次请求上限而提前结束。 */
   capped?: boolean
   capLimit?: number
@@ -39,10 +41,18 @@ interface RunRecord {
   perf?: PerfResultData | null
 }
 
+interface EnvVariableItem {
+  key: string
+  value: string
+  secret: boolean
+  masked?: string | null
+}
+
 interface EnvItem {
   id: string
   name: string
   baseUrl: string
+  variables?: EnvVariableItem[]
 }
 
 export function createPerfModule(kit: ClientKit) {
@@ -95,6 +105,8 @@ export function createPerfModule(kit: ClientKit) {
     vus: number
     durationSec: number
     datasetId: string | null
+    /** 变量注入环境（#113）：请求头、请求体与 URL 中的 {{变量}} 从该环境解析，旧场景缺省为 null。 */
+    environmentId?: string | null
     /** 场景状态与来源（#83）：旧数据可能缺省，按已确认 / 人工处理。 */
     status?: 'draft' | 'confirmed'
     source?: 'manual' | 'ai'
@@ -124,6 +136,16 @@ export function createPerfModule(kit: ClientKit) {
 
   /** 压测报告使用的默认 SLA（本机 HTTP 压测，v1.9 固定阈值）。 */
   const PERF_SLA = { p95Ms: 2000, p99Ms: 5000, errorRate: 0.01 }
+
+  /** #113：场景请求头命名与敏感头校验（与宿主侧保持一致，避免前端放过非法输入）。 */
+  const PERF_SENSITIVE_HEADERS = new Set(['authorization', 'cookie', 'set-cookie', 'token', 'x-api-key', 'x-qa-token'])
+  const PERF_HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+  const PERF_PLACEHOLDER_RE = /\{\{\s*[A-Za-z_][A-Za-z0-9_]{0,40}\s*\}\}/
+
+  interface PerfHeaderRow {
+    key: string
+    value: string
+  }
 
   /** 亚毫秒级延迟保留两位小数，避免 0.29ms 被四舍五入成 0ms 丢失精度。 */
   function formatLatency(ms: number): string {
@@ -170,7 +192,7 @@ export function createPerfModule(kit: ClientKit) {
         'div',
         { className: 'qa-panel-head' },
         h('h3', null, props.title ?? '压测报告'),
-        h('span', { className: 'qa-hint' }, (props.runId ? '运行 ' + props.runId + ' · ' : '') + '执行引擎：内置 HTTP · ' + result.vus + ' 并发 · ' + result.durationSec + 's' + (result.datasetRows ? ' · 数据行 ' + result.datasetRows : '')),
+        h('span', { className: 'qa-hint' }, (props.runId ? '运行 ' + props.runId + ' · ' : '') + '执行引擎：内置 HTTP · ' + result.vus + ' 并发 · ' + result.durationSec + 's' + (result.datasetRows ? ' · 数据行 ' + result.datasetRows : '') + (result.injectedHeaders && result.injectedHeaders.length > 0 ? ' · 已注入请求头 ' + result.injectedHeaders.join('、') : '')),
       ),
       result.capped
         ? h(
@@ -266,6 +288,7 @@ export function createPerfModule(kit: ClientKit) {
   function PerfScenariosPage(): JSX.Element {
     const list = useLoad<{ items: PerfScenarioItem[] }>(() => call('/qa/api/perf/scenarios'), [])
     const datasets = useLoad<{ items: PerfDatasetItem[] }>(() => call('/qa/api/perf/datasets'), [])
+    const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
     const [showForm, setShowForm] = useState(false)
     const [editingId, setEditingId] = useState<string | null>(null)
     const [name, setName] = useState('')
@@ -274,6 +297,11 @@ export function createPerfModule(kit: ClientKit) {
     const [durationSec, setDurationSec] = useState('10')
     const [description, setDescription] = useState('')
     const [datasetId, setDatasetId] = useState('')
+    /** #113：请求方法、请求头、请求体与变量注入环境。 */
+    const [method, setMethod] = useState('GET')
+    const [headersRows, setHeadersRows] = useState<PerfHeaderRow[]>([])
+    const [body, setBody] = useState('')
+    const [environmentId, setEnvironmentId] = useState('')
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
@@ -284,9 +312,17 @@ export function createPerfModule(kit: ClientKit) {
     const clearFieldError = (key: string): void => setFieldErrors((prev) => (prev[key] ? { ...prev, [key]: '' } : prev))
     const items = list.data?.items ?? []
     const datasetItems = datasets.data?.items ?? []
+    const envItems = envs.data?.items ?? []
     const opened = detailId ? items.find((item) => item.id === detailId) ?? null : null
     const openedResult = result && opened && result.scenarioId === opened.id ? result : null
     const datasetOf = (id: string | null): PerfDatasetItem | null => (id ? datasetItems.find((item) => item.id === id) ?? null : null)
+    const environmentOf = (id: string | null): EnvItem | null => (id ? envItems.find((item) => item.id === id) ?? null : null)
+    const environmentLabelOf = (scenario: PerfScenarioItem): string => {
+      const env = environmentOf(scenario.environmentId ?? null)
+      if (!env) return '未绑定'
+      const names = (env.variables ?? []).map((item) => item.key + (item.secret ? '（密钥）' : ''))
+      return env.id + ' · ' + env.name + (names.length > 0 ? '（变量：' + names.join('、') + '）' : '（无变量）')
+    }
 
     const openCreate = (): void => {
       setEditingId(null)
@@ -296,6 +332,10 @@ export function createPerfModule(kit: ClientKit) {
       setDurationSec('10')
       setDescription('')
       setDatasetId('')
+      setMethod('GET')
+      setHeadersRows([])
+      setBody('')
+      setEnvironmentId('')
       setError(null)
       setFieldErrors({})
       setShowForm(true)
@@ -309,6 +349,10 @@ export function createPerfModule(kit: ClientKit) {
       setDurationSec(String(scenario.durationSec))
       setDescription(scenario.description)
       setDatasetId(scenario.datasetId ?? '')
+      setMethod(scenario.method)
+      setHeadersRows(Object.entries(scenario.headers ?? {}).map(([key, value]) => ({ key, value })))
+      setBody(scenario.body ?? '')
+      setEnvironmentId(scenario.environmentId ?? '')
       setError(null)
       setFieldErrors({})
       setShowForm(true)
@@ -325,6 +369,61 @@ export function createPerfModule(kit: ClientKit) {
       const durationNumber = Number(durationSec)
       if (!Number.isInteger(vusNumber) || vusNumber < 1 || vusNumber > 50) nextErrors.vus = '并发需为 1-50 的整数'
       if (!Number.isInteger(durationNumber) || durationNumber < 1 || durationNumber > 120) nextErrors.durationSec = '时长需为 1-120 的整数'
+      // #113：请求头逐行校验（名称、重复、长度、换行；敏感头必须引用变量占位符）。
+      const headers: Record<string, string> = {}
+      const headerErrors: string[] = []
+      for (const row of headersRows) {
+        const key = row.key.trim()
+        if (!key && row.value.trim() === '') continue
+        if (!key) {
+          headerErrors.push('请填写请求头名称')
+          continue
+        }
+        if (key.length > 100) {
+          headerErrors.push('请求头名称不能超过 100 个字符')
+          continue
+        }
+        if (!PERF_HEADER_NAME_RE.test(key)) {
+          headerErrors.push('请求头名称不合法：' + key)
+          continue
+        }
+        if (row.value.length > 2000) {
+          headerErrors.push('请求头 ' + key + ' 的值不能超过 2000 个字符')
+          continue
+        }
+        if (/[\r\n]/.test(row.value)) {
+          headerErrors.push('请求头 ' + key + ' 的值不能包含换行符')
+          continue
+        }
+        if (headers[key] !== undefined) {
+          headerErrors.push('请求头重复：' + key)
+          continue
+        }
+        headers[key] = row.value
+      }
+      if (Object.keys(headers).length > 30) headerErrors.push('自定义请求头最多 30 个')
+      for (const [key, value] of Object.entries(headers)) {
+        if (PERF_SENSITIVE_HEADERS.has(key.toLowerCase()) && !PERF_PLACEHOLDER_RE.test(value)) {
+          headerErrors.push('敏感请求头 ' + key + ' 需用变量占位符（如 {{token}}）引用环境变量，避免明文保存')
+        }
+      }
+      if (headerErrors.length > 0) nextErrors.headers = headerErrors.join('；')
+      // #113：请求体校验（GET/HEAD 不允许带体；声明 JSON 时必须是合法 JSON，占位符按 null 预校验）。
+      const trimmedBody = body.trim()
+      if (trimmedBody !== '') {
+        if (method === 'GET' || method === 'HEAD') nextErrors.body = method + ' 请求不能携带请求体'
+        else if (body.length > 200000) nextErrors.body = '请求体不能超过 200000 个字符'
+        else {
+          const contentType = (Object.entries(headers).find(([key]) => key.toLowerCase() === 'content-type')?.[1] ?? '').toLowerCase()
+          if (contentType.includes('json')) {
+            try {
+              JSON.parse(body.replace(/\{\{\s*[A-Za-z_][A-Za-z0-9_]{0,40}\s*\}\}/g, 'null'))
+            } catch {
+              nextErrors.body = '请求体不是合法 JSON'
+            }
+          }
+        }
+      }
       if (Object.keys(nextErrors).length > 0) {
         setFieldErrors(nextErrors)
         return
@@ -333,9 +432,20 @@ export function createPerfModule(kit: ClientKit) {
       setBusy(true)
       setError(null)
       try {
-        const body = JSON.stringify({ name, url, vus: vusNumber, durationSec: durationNumber, description, datasetId: datasetId === '' ? null : datasetId })
-        if (editingId) await call('/qa/api/perf/scenarios/' + editingId, { method: 'PATCH', body })
-        else await call('/qa/api/perf/scenarios', { method: 'POST', body })
+        const payloadText = JSON.stringify({
+          name,
+          method,
+          url,
+          headers,
+          body: trimmedBody === '' ? null : body,
+          environmentId: environmentId === '' ? null : environmentId,
+          vus: vusNumber,
+          durationSec: durationNumber,
+          description,
+          datasetId: datasetId === '' ? null : datasetId,
+        })
+        if (editingId) await call('/qa/api/perf/scenarios/' + editingId, { method: 'PATCH', body: payloadText })
+        else await call('/qa/api/perf/scenarios', { method: 'POST', body: payloadText })
         setShowForm(false)
         list.reload()
       } catch (cause) {
@@ -460,7 +570,7 @@ export function createPerfModule(kit: ClientKit) {
       showForm
         ? h(QaModal, {
             title: editingId ? '编辑压测场景' : '新建压测场景',
-            description: '内置 HTTP 引擎对目标地址做固定并发压测；地址必须在回环或白名单内。绑定数据集后，请求会按行轮换替换 {{变量}}。',
+            description: '内置 HTTP 引擎对目标地址做固定并发压测；地址必须在回环或白名单内。可自定义请求头、请求体并绑定变量注入环境，{{变量}} 在运行时解析；绑定数据集后请求会按行轮换。',
             onClose: () => setShowForm(false),
             footer: h('div', { className: 'qa-row', style: { justifyContent: 'flex-end' } },
               h(QaButton, { onClick: () => setShowForm(false) }, '取消'),
@@ -477,14 +587,72 @@ export function createPerfModule(kit: ClientKit) {
               }),
               fieldErrors.name ? h('div', { className: 'qa-field-err' }, fieldErrors.name) : null,
             ),
-            h('label', null, '目标 URL（可用 {{变量}}）',
-              h('input', {
-                value: url,
-                className: fieldErrors.url ? 'qa-input-err' : undefined,
-                onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setUrl(event.target.value); clearFieldError('url') },
-                placeholder: 'http://127.0.0.1:4173/api/search?q={{keyword}}',
+            h('div', { className: 'qa-row', style: { gap: 12, alignItems: 'flex-start' } },
+              h('label', { style: { flex: '0 0 140px' } }, '请求方法',
+                h(QaSelect, {
+                  value: method,
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { setMethod(event.target.value); clearFieldError('body') },
+                },
+                  ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((item) => h('option', { key: item, value: item }, item)),
+                ),
+              ),
+              h('label', { style: { flex: '1 1 0' } }, '目标 URL（可用 {{变量}}）',
+                h('input', {
+                  value: url,
+                  className: fieldErrors.url ? 'qa-input-err' : undefined,
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setUrl(event.target.value); clearFieldError('url') },
+                  placeholder: 'http://127.0.0.1:4173/api/search?q={{keyword}}',
+                }),
+                fieldErrors.url ? h('div', { className: 'qa-field-err' }, fieldErrors.url) : null,
+              ),
+            ),
+            h('label', null, '变量注入环境（可选）',
+              h(QaSelect, { value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value) },
+                h('option', { value: '' }, '不使用环境变量（仅数据集或内置请求）'),
+                envItems.map((env) => h('option', { key: env.id, value: env.id }, env.id + ' · ' + env.name + (env.variables && env.variables.length > 0 ? '（变量：' + env.variables.map((item) => item.key).join('、') + '）' : '（无变量）'))),
+              ),
+              h('p', { className: 'qa-hint' }, '请求头、请求体与 URL 中的 {{变量}} 会从所选环境解析；密钥变量在运行时从 DSH 凭据读取，压测记录只保存占位符。'),
+            ),
+            h('div', { className: 'qa-field' },
+              h('div', { className: 'qa-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
+                h('span', null, '自定义请求头（可选）'),
+                h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => setHeadersRows((prev) => [...prev, { key: '', value: '' }]) }, '添加请求头'),
+              ),
+              headersRows.length === 0
+                ? h('p', { className: 'qa-hint' }, '例如 Authorization: Bearer {{token}}；敏感值必须使用变量占位符，避免明文保存。')
+                : null,
+              headersRows.map((row, index) => h('div', { key: index, className: 'qa-row', style: { gap: 8, marginTop: 6, flexWrap: 'nowrap' } },
+                h('input', {
+                  value: row.key,
+                  placeholder: 'Authorization',
+                  style: { flex: '0 0 200px' },
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                    setHeadersRows((prev) => prev.map((item, i) => (i === index ? { ...item, key: event.target.value } : item)))
+                    clearFieldError('headers')
+                  },
+                }),
+                h('input', {
+                  value: row.value,
+                  placeholder: 'Bearer {{token}}',
+                  style: { flex: '1 1 0' },
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                    setHeadersRows((prev) => prev.map((item, i) => (i === index ? { ...item, value: event.target.value } : item)))
+                    clearFieldError('headers')
+                  },
+                }),
+                h('button', { type: 'button', className: 'qa-btn qa-btn-sm qa-btn-danger', onClick: () => setHeadersRows((prev) => prev.filter((_, i) => i !== index)) }, '删除'),
+              )),
+              fieldErrors.headers ? h('div', { className: 'qa-field-err' }, fieldErrors.headers) : null,
+            ),
+            h('label', null, '请求体（POST/PUT/PATCH 等可用，支持 {{变量}}）',
+              h('textarea', {
+                rows: 4,
+                value: body,
+                className: fieldErrors.body ? 'qa-input-err' : undefined,
+                onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => { setBody(event.target.value); clearFieldError('body') },
+                placeholder: '{"product_id": "P-1"}',
               }),
-              fieldErrors.url ? h('div', { className: 'qa-field-err' }, fieldErrors.url) : null,
+              fieldErrors.body ? h('div', { className: 'qa-field-err' }, fieldErrors.body) : null,
             ),
             h('label', null, '压测数据集（可选）', h(QaSelect, { value: datasetId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setDatasetId(event.target.value) },
               h('option', { value: '' }, '不使用数据集（单 URL 固定压测）'),
@@ -524,8 +692,11 @@ export function createPerfModule(kit: ClientKit) {
               h(DrawerSection, { title: '场景定义' },
                 h('div', { className: 'qa-kv' }, h('span', null, '目标'), h('code', { className: 'qa-mono' }, opened.method + ' ' + opened.url)),
                 h('div', { className: 'qa-kv' }, h('span', null, '压测数据集'), h('span', null, datasetOf(opened.datasetId) ? datasetOf(opened.datasetId)?.id + ' · ' + datasetOf(opened.datasetId)?.name : '未绑定')),
-                h('div', { className: 'qa-kv' }, h('span', null, '请求头'), h('code', { className: 'qa-mono' }, Object.keys(opened.headers ?? {}).length > 0 ? JSON.stringify(opened.headers) : '无')),
-                h('div', { className: 'qa-kv' }, h('span', null, '请求体'), h('code', { className: 'qa-mono' }, opened.body ?? '无')),
+                h('div', { className: 'qa-kv' }, h('span', null, '变量环境'), h('span', null, environmentLabelOf(opened))),
+                h('div', { className: 'qa-kv' }, h('span', null, '请求头'), h('code', { className: 'qa-mono', style: { whiteSpace: 'pre-wrap' } }, Object.keys(opened.headers ?? {}).length > 0
+                  ? Object.entries(opened.headers ?? {}).map(([key, value]) => key + ': ' + (PERF_SENSITIVE_HEADERS.has(key.toLowerCase()) ? '***' : value)).join('\n')
+                  : '无')),
+                h('div', { className: 'qa-kv' }, h('span', null, '请求体'), h('code', { className: 'qa-mono', style: { whiteSpace: 'pre-wrap' } }, opened.body ?? '无')),
                 opened.description ? h('p', { className: 'qa-hint' }, opened.description) : null,
                 h('div', { className: 'qa-row' },
                   h(QaButton, { variant: 'primary', disabled: runningId !== null, onClick: () => { void start(opened) } }, runningId === opened.id ? '压测中…' : '开始压测'),

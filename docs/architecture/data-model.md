@@ -45,7 +45,7 @@
 | **APP 自动化** | `devices` | `DEV-` | 移动设备登记信息与 adb 探测状态 |
 | | `appscripts` | `APP-` | APP 自动化脚本资产 |
 | | `appflows` | `AFLOW-` | APP 公共流程片段 |
-| **性能测试** | `perfscenarios` | `PERF-` | HTTP 压测场景（并发、时长、SLA、数据集绑定） |
+| **性能测试** | `perfscenarios` | `PERF-` | HTTP 压测场景（请求方法、并发、时长、SLA、自定义请求头/请求体、数据集绑定与环境变量注入；敏感请求头只存 {{变量}} 占位符） |
 | | `perfdatasets` | `PDATA-` | 压测参数化数据集（JSON / CSV） |
 | | `perfplans` | `PPLAN-` | 压测定时计划 |
 | | `perfcollectors` | `PCOLL-` | Prometheus 兼容监控采集器与 PromQL 面板 |

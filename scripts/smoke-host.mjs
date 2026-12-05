@@ -297,6 +297,40 @@ const mediaServer = createServer((req, res) => {
 })
 await new Promise((resolve) => mediaServer.listen(0, '127.0.0.1', resolve))
 const mediaBase = `http://127.0.0.1:${mediaServer.address().port}`
+
+// #113 靶场：校验 Authorization 头与 JSON 请求体，用于压测场景自定义请求头/变量注入冒烟。
+let authHits = 0
+let authLastBody = ''
+const authServer = createServer((req, res) => {
+  const chunks = []
+  req.on('data', (chunk) => chunks.push(chunk))
+  req.on('end', () => {
+    authHits += 1
+    const raw = Buffer.concat(chunks).toString('utf8')
+    authLastBody = raw
+    const auth = String(req.headers.authorization ?? '')
+    let payload = null
+    try {
+      payload = JSON.parse(raw || '{}')
+    } catch {
+      payload = null
+    }
+    if (auth !== 'Bearer smoke-token-113') {
+      res.writeHead(401, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: 'unauthorized' }))
+      return
+    }
+    if (req.method === 'POST' && (!payload || typeof payload.product_id !== 'string')) {
+      res.writeHead(422, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: 'product_id required' }))
+      return
+    }
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: true, id: 'P-1' }))
+  })
+})
+await new Promise((resolve) => authServer.listen(0, '127.0.0.1', resolve))
+const authBase = `http://127.0.0.1:${authServer.address().port}`
 let token = ''
 
 const api = async (path, init = {}) => {
@@ -2188,6 +2222,72 @@ await api('/qa/api/perf/scenarios/PERF-002', { method: 'DELETE' })
 expect((await api('/qa/api/perf/scenarios')).body.items.length === 0, '压测场景清理失败')
 console.log(`- v1.13: 数据集=PDATA-001 行=2 数据驱动行数=${p13DataRun.body.result.datasetRows} 计划=PPLAN-001 立即执行=${p13PlanRun.body.run.id} 引用保护=409`)
 
+// #113：压测场景自定义请求头、请求体与环境变量注入
+const p113Env = await api('/qa/api/environments', {
+  method: 'POST',
+  body: JSON.stringify({
+    name: '压测鉴权环境',
+    baseUrl: authBase,
+    variables: [
+      { key: 'token', value: 'smoke-token-113', secret: true },
+      { key: 'productId', value: 'P-1', secret: false },
+    ],
+  }),
+})
+expect(p113Env.status === 201 && /^ENV-\d{3,}$/.test(p113Env.body.item.id), '#113 环境创建失败：' + JSON.stringify(p113Env.body).slice(0, 200))
+const p113EnvId = p113Env.body.item.id
+expect(p113Env.body.item.variables.find((item) => item.key === 'token').value === '', '#113 密钥变量不应明文返回')
+const p113Created = await api('/qa/api/perf/scenarios', {
+  method: 'POST',
+  body: JSON.stringify({
+    name: '鉴权下单压测',
+    method: 'POST',
+    url: authBase + '/api/cart/items',
+    headers: { Authorization: 'Bearer {{token}}', 'Content-Type': 'application/json' },
+    body: '{"product_id": "{{productId}}"}',
+    environmentId: p113EnvId,
+    vus: 2,
+    durationSec: 1,
+  }),
+})
+expect(p113Created.status === 201, '#113 场景创建失败：' + JSON.stringify(p113Created.body).slice(0, 300))
+const p113ScenarioId = p113Created.body.item.id
+expect(p113Created.body.item.headers.Authorization === 'Bearer {{token}}' && p113Created.body.item.environmentId === p113EnvId, '#113 场景未保存请求头/变量环境')
+const p113Run = await api('/qa/api/perf/scenarios/' + p113ScenarioId + '/run', { method: 'POST', body: JSON.stringify({}) })
+expect(p113Run.status === 200, '#113 鉴权压测执行失败：' + JSON.stringify(p113Run.body).slice(0, 400))
+expect(p113Run.body.run.status === 'passed' && p113Run.body.result.success > 0, '#113 鉴权压测应通过：' + JSON.stringify(p113Run.body.result).slice(0, 300))
+expect((p113Run.body.result.injectedHeaders ?? []).includes('Authorization'), '#113 报告应记录注入的请求头名称')
+expect(p113Run.body.run.environmentId === p113EnvId, '#113 运行记录应关联变量环境')
+expect(p113Run.body.run.request.headers.Authorization === '***', '#113 运行记录请求头应脱敏：' + JSON.stringify(p113Run.body.run.request.headers))
+expect(authHits > 0 && authLastBody.includes('P-1'), '#113 目标服务未收到解析后的请求体')
+const p113RunDetail = await api('/qa/api/runs/' + p113Run.body.run.id)
+expect(JSON.stringify(p113RunDetail.body).includes('smoke-token-113') === false, '#113 运行详情不应出现明文密钥')
+const p113ScenarioDetail = await api('/qa/api/perf/scenarios/' + p113ScenarioId)
+expect(p113ScenarioDetail.body.item.headers.Authorization === 'Bearer {{token}}', '#113 场景读取应保留变量占位符')
+const p113BadCases = [
+  { label: 'GET 带请求体', payload: { method: 'GET', url: authBase + '/health', body: '{"a":1}' } },
+  { label: '非法 JSON 请求体', payload: { method: 'POST', url: authBase + '/api/cart/items', headers: { 'Content-Type': 'application/json' }, body: 'not-json' } },
+  { label: '明文鉴权头', payload: { method: 'GET', url: authBase + '/health', headers: { Authorization: 'Bearer literal' } } },
+  { label: '非法请求头名', payload: { method: 'GET', url: authBase + '/health', headers: { 'Bad Header': 'x' } } },
+  { label: '环境不存在', payload: { method: 'GET', url: authBase + '/health', environmentId: 'ENV-999' } },
+]
+for (const p113Bad of p113BadCases) {
+  const p113Rejected = await api('/qa/api/perf/scenarios', { method: 'POST', body: JSON.stringify({ name: '非法场景', vus: 1, durationSec: 1, ...p113Bad.payload }) })
+  expect(p113Rejected.status === 422, '#113 非法场景（' + p113Bad.label + '）应 422，实际 ' + p113Rejected.status + '：' + JSON.stringify(p113Rejected.body).slice(0, 200))
+}
+const p113Unbound = await api('/qa/api/perf/scenarios', {
+  method: 'POST',
+  body: JSON.stringify({ name: '未绑定变量环境', method: 'GET', url: authBase + '/api/cart/{{token}}', vus: 1, durationSec: 1 }),
+})
+expect(p113Unbound.status === 201, '#113 未绑定变量环境场景应可创建：' + JSON.stringify(p113Unbound.body).slice(0, 200))
+const p113UnboundRun = await api('/qa/api/perf/scenarios/' + p113Unbound.body.item.id + '/run', { method: 'POST', body: JSON.stringify({}) })
+expect(p113UnboundRun.status === 422 && JSON.stringify(p113UnboundRun.body).includes('变量未解析'), '#113 未解析占位符应 422：' + JSON.stringify(p113UnboundRun.body).slice(0, 200))
+await api('/qa/api/perf/scenarios/' + p113Unbound.body.item.id, { method: 'DELETE' })
+await api('/qa/api/perf/scenarios/' + p113ScenarioId, { method: 'DELETE' })
+await api('/qa/api/environments/' + p113EnvId, { method: 'DELETE' })
+expect((await api('/qa/api/perf/scenarios')).body.items.length === 0, '#113 压测场景清理失败')
+console.log('- #113: 变量环境=' + p113EnvId + ' 鉴权压测=' + p113Run.body.run.status + ' 请求头=' + (p113Run.body.result.injectedHeaders || []).join('、') + ' 脱敏=ok 非法输入=422')
+
 
 const ledger = await api('/qa/api/defects/export')
 expect(ledger.status === 200 && ledger.body.count >= 1, '缺陷台账导出失败')
@@ -2696,6 +2796,7 @@ expect(designPatched.status === 200 && designPatched.body.item.designPlatform ==
 console.log(`- #104: 设计稿=${designDoc.body.item.id} 平台=${designDoc.body.item.designPlatform} 关联=${designDoc.body.item.sourceDocId} 素材=${designDoc.body.item.sourceFiles.length}`)
 
 mediaServer.close()
+authServer.close()
 // #106 规范版本差异与批量重新生成：dryRun 影响、差异建议、幂等、接受/忽略、已确认用例跳过、失败重试
 const specV2Confirmed = await api('/qa/api/case-specs/CSPEC-002/confirm', { method: 'POST', body: '{}' })
 expect(specV2Confirmed.status === 200 && specV2Confirmed.body.item.status === 'confirmed', '规范 v2 确认失败')

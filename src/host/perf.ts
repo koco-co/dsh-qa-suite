@@ -19,9 +19,18 @@ export interface PerfRequest {
   rows?: Array<Record<string, string>>
 }
 
-/** 用数据行替换模板里的 {{name}}；缺失的变量保留原样，便于发现配置问题。 */
-function applyRow(template: string, row: Record<string, string>): string {
-  return template.replace(/\{\{([A-Za-z_][A-Za-z0-9_]{0,40})\}\}/g, (raw, name: string) => (row[name] === undefined ? raw : row[name]))
+/**
+ * 用数据行替换模板里的 {{name}}；缺失的变量保留原样并记入 missing（#113），
+ * 由 runPerf 在执行前统一报错，避免发出带占位符的无效请求。
+ */
+function applyRow(template: string, row: Record<string, string>, missing?: Set<string>): string {
+  return template.replace(/\{\{([A-Za-z_][A-Za-z0-9_]{0,40})\}\}/g, (raw, name: string) => {
+    if (row[name] === undefined) {
+      missing?.add(name)
+      return raw
+    }
+    return row[name]
+  })
 }
 
 interface RequestVariant {
@@ -55,18 +64,23 @@ export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> 
   const rows = spec.rows ?? []
   // 每个数据行先做 URL 白名单校验，避免某一行拼出非回环地址后才在 worker 里失败。
   const variants: RequestVariant[] = []
+  const missing = new Set<string>()
   if (rows.length === 0) {
     variants.push({ target: assertUrlAllowed(spec.url).toString(), headers: spec.headers, body: spec.body ?? null })
   } else {
     for (const row of rows) {
       const headers: Record<string, string> = {}
-      for (const [key, value] of Object.entries(spec.headers)) headers[applyRow(key, row)] = applyRow(value, row)
+      for (const [key, value] of Object.entries(spec.headers)) headers[applyRow(key, row, missing)] = applyRow(value, row, missing)
       variants.push({
-        target: assertUrlAllowed(applyRow(spec.url, row)).toString(),
+        target: assertUrlAllowed(applyRow(spec.url, row, missing)).toString(),
         headers,
-        body: spec.body ? applyRow(spec.body, row) : null,
+        body: spec.body ? applyRow(spec.body, row, missing) : null,
       })
     }
+  }
+  // #113：数据行没提供的占位符不能带着 {{x}} 发出去，否则会得到无意义的 404/401 假结果。
+  if (missing.size > 0) {
+    throw new Error(`变量未解析：${[...missing].join('、')}；请在压测数据集的数据行中补充这些字段`)
   }
   const started = Date.now()
   // 逐秒分桶必须用同一时钟基准：started 是 epoch 毫秒，performance.now() 是进程内相对时间，混用会得到负秒数。
