@@ -7,6 +7,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { CASE_SPEC_FIELD_KEYS } from '../shared/entities.js'
 
 export interface QaToolWorkspace {
   id: string
@@ -52,6 +53,18 @@ const readOptionalString = (value: unknown): string | undefined =>
 const readArray = (value: unknown, field: string): unknown[] => {
   if (Array.isArray(value) && value.length > 0) return value
   throw new Error(`参数 ${field} 必须是非空数组`)
+}
+
+/** #112：团队规范覆盖字段（rule 或 sample 非空即视为覆盖），与宿主 coveredCaseSpecFields 口径一致。 */
+const coveredCaseSpecFields = (fields: unknown): string[] => {
+  const record = fields && typeof fields === 'object' ? (fields as Record<string, { rule?: unknown; sample?: unknown }>) : {}
+  return CASE_SPEC_FIELD_KEYS.filter((key) => {
+    const field = record[key]
+    if (!field || typeof field !== 'object') return false
+    const rule = typeof field.rule === 'string' ? field.rule.trim() : ''
+    const sample = typeof field.sample === 'string' ? field.sample.trim() : ''
+    return rule !== '' || sample !== ''
+  })
 }
 
 const readLimit = (value: unknown, fallback = 20): number => {
@@ -316,22 +329,25 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         // #102：生成用例默认应用当前工作区已确认的最新团队规范；显式指定时校验并锁定版本。
         let caseSpecId: string | null = null
         let caseSpecVersion = 0
+        let caseSpecCoveredFields: string[] = []
         const explicitSpecId = readOptionalString(args.caseSpecId)
         if (explicitSpecId) {
           const one = (await request(`/qa/api/case-specs/${encodeURIComponent(explicitSpecId)}`)) as {
-            item?: { status?: string; version?: number }
+            item?: { status?: string; version?: number; fields?: unknown }
           }
           if (one?.item?.status !== 'confirmed') throw new Error(`用例规范 ${explicitSpecId} 尚未确认，不能用于生成`)
           caseSpecId = explicitSpecId
           caseSpecVersion = Number(one.item?.version) || 0
+          caseSpecCoveredFields = coveredCaseSpecFields(one.item?.fields)
         } else {
           const specs = (await request('/qa/api/case-specs?status=confirmed')) as {
-            items?: Array<{ id?: unknown; version?: unknown }>
+            items?: Array<{ id?: unknown; version?: unknown; fields?: unknown }>
           }
           const latest = Array.isArray(specs?.items) ? specs.items[0] : null
           if (latest) {
             caseSpecId = String(latest.id)
             caseSpecVersion = Number(latest.version) || 0
+            caseSpecCoveredFields = coveredCaseSpecFields(latest.fields)
           }
         }
         const created: unknown[] = []
@@ -353,6 +369,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
               steps,
               caseSpecId,
               caseSpecVersion,
+              caseSpecCoveredFields,
             }),
           })
           created.push(body.item)

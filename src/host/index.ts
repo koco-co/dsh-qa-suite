@@ -1277,6 +1277,15 @@ export function apply(ctx: {
     return latest ? { spec: latest, from: 'latest' } : null
   }
 
+  /** #112：确定性推导团队规范实际覆盖的字段键（rule 或 sample 非空即视为覆盖），其余字段按内置规范兜底。 */
+  const coveredCaseSpecFields = (spec: CaseSpec | null | undefined): Array<(typeof CASE_SPEC_FIELD_KEYS)[number]> => {
+    if (!spec) return []
+    return CASE_SPEC_FIELD_KEYS.filter((key) => {
+      const field = spec.fields?.[key]
+      return Boolean(field && ((field.rule ?? '').trim() !== '' || (field.sample ?? '').trim() !== ''))
+    })
+  }
+
   const CASE_SPEC_FIELD_LABELS_LOCAL: Record<string, string> = {
     title: '标题',
     precondition: '前置条件',
@@ -1375,6 +1384,7 @@ export function apply(ctx: {
         scenarioId: null,
         caseSpecId: teamSpec?.spec.id ?? null,
         caseSpecVersion: teamSpec?.spec.version ?? 0,
+        caseSpecCoveredFields: coveredCaseSpecFields(teamSpec?.spec),
         title: item.title,
         kind: 'api',
         priority: item.priority ?? 'P2',
@@ -1465,6 +1475,7 @@ export function apply(ctx: {
         scenarioId: scenario.id,
         caseSpecId: teamSpec?.spec.id ?? null,
         caseSpecVersion: teamSpec?.spec.version ?? 0,
+        caseSpecCoveredFields: coveredCaseSpecFields(teamSpec?.spec),
         title: item.title,
         kind: 'api',
         priority: item.priority ?? 'P2',
@@ -3269,10 +3280,12 @@ export function apply(ctx: {
           failed.push({ id: suggestionId, reason: '用例已人工确认，不覆盖' })
           continue
         }
+        const targetSpec = await caseSpecs.get(suggestion.specId)
         const updated: TestCase = {
           ...testCase,
           caseSpecId: suggestion.specId,
           caseSpecVersion: suggestion.specVersion,
+          caseSpecCoveredFields: coveredCaseSpecFields(targetSpec),
           updatedAt: nowIso(),
         }
         await cases.put(updated.id, updated)
@@ -3602,6 +3615,7 @@ export function apply(ctx: {
         scenarioId: input.data.scenarioId ?? null,
         caseSpecId: input.data.caseSpecId ?? null,
         caseSpecVersion: input.data.caseSpecVersion ?? 0,
+        caseSpecCoveredFields: input.data.caseSpecCoveredFields ?? [],
         title: input.data.title,
         kind: input.data.kind ?? 'manual',
         priority: input.data.priority ?? 'P2',

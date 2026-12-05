@@ -377,8 +377,8 @@ expect(spec.status === 201 && spec.body.item.id === 'CSPEC-001', `用例规范�
 expect(spec.body.item.status === 'draft' && spec.body.item.version === 1 && spec.body.item.lineage === 'CSPEC-001', '用例规范初始版本错误')
 expect(spec.body.item.fields.title.required === true && spec.body.item.fields.title.rule === '以「验证」开头', '用例规范字段规则未保存')
 expect(spec.body.item.fields.steps.rule === '' && spec.body.item.fields.forbidden.required === false, '用例规范默认字段错误')
-const specPatched = await api('/qa/api/case-specs/CSPEC-001', { method: 'PATCH', body: JSON.stringify({ notes: '补充清理步骤要求', fields: { cleanup: { required: true, rule: '必须清理测试数据' } } }) })
-expect(specPatched.status === 200 && specPatched.body.item.fields.cleanup.required === true, '用例规范草稿编辑失败')
+const specPatched = await api('/qa/api/case-specs/CSPEC-001', { method: 'PATCH', body: JSON.stringify({ notes: '补充清理步骤要求', fields: { cleanup: { required: true, rule: '必须清理测试数据' }, expected: { rule: '断言返回 200 与约定字段' } } }) })
+expect(specPatched.status === 200 && specPatched.body.item.fields.cleanup.required === true && specPatched.body.item.fields.expected.rule === '断言返回 200 与约定字段', '用例规范草稿编辑失败')
 expect(specPatched.body.item.fields.title.sample === '验证登录成功', '用例规范编辑丢失既有字段')
 const specConfirmed = await api('/qa/api/case-specs/CSPEC-001/confirm', { method: 'POST', body: '{}' })
 expect(specConfirmed.status === 200 && specConfirmed.body.item.status === 'confirmed', '用例规范确认失败')
@@ -387,6 +387,8 @@ expect(specEditConfirmed.status === 409, `已确认规范应拒绝编辑，实�
 const specV2 = await api('/qa/api/case-specs', { method: 'POST', body: JSON.stringify({ title: '团队用例规范', lineage: 'CSPEC-001' }) })
 expect(specV2.status === 201 && specV2.body.item.id === 'CSPEC-002' && specV2.body.item.version === 2, `规范新版本创建失败：${JSON.stringify(specV2.body)}`)
 expect(specV2.body.item.status === 'draft', '规范新版本应为草稿')
+const specV2Patched = await api('/qa/api/case-specs/CSPEC-002', { method: 'PATCH', body: JSON.stringify({ fields: { title: { required: true, rule: '标题需包含业务域与验证点' } } }) })
+expect(specV2Patched.status === 200 && specV2Patched.body.item.fields.title.rule === '标题需包含业务域与验证点', `规范新版本草稿编辑失败：${JSON.stringify(specV2Patched.body)}`)
 const specList = await api('/qa/api/case-specs?lineage=CSPEC-001')
 expect(specList.status === 200 && specList.body.items.length === 2, '规范版本列表错误')
 const specOld = await api('/qa/api/case-specs/CSPEC-001')
@@ -423,8 +425,11 @@ const specCases = await registeredTools.get('qa_create_test_cases').execute(
   undefined,
 )
 expect(
-  specCases.items.length === 1 && specCases.items[0].caseSpecId === 'CSPEC-001' && specCases.items[0].caseSpecVersion === 1,
-  `工具生成的用例未应用团队规范：${JSON.stringify(specCases.items[0])}`,
+  specCases.items.length === 1 &&
+    specCases.items[0].caseSpecId === 'CSPEC-001' &&
+    specCases.items[0].caseSpecVersion === 1 &&
+    JSON.stringify(specCases.items[0].caseSpecCoveredFields) === JSON.stringify(['title', 'expected', 'cleanup']),
+  `工具生成的用例未应用团队规范或覆盖字段错误：${JSON.stringify(specCases.items[0])}`,
 )
 let draftSpecRejected = false
 try {
@@ -434,7 +439,12 @@ try {
 }
 expect(draftSpecRejected, '未确认规范不应可用于生成用例')
 const specCasesDefault = await registeredTools.get('qa_create_test_cases').execute({ cases: [{ title: '验证默认规范兜底', steps: ['步骤'] }] }, undefined)
-expect(specCasesDefault.items[0].caseSpecId === 'CSPEC-001' && specCasesDefault.items[0].caseSpecVersion === 1, '未显式指定时未使用已确认的最新规范')
+expect(
+  specCasesDefault.items[0].caseSpecId === 'CSPEC-001' &&
+    specCasesDefault.items[0].caseSpecVersion === 1 &&
+    JSON.stringify(specCasesDefault.items[0].caseSpecCoveredFields) === JSON.stringify(['title', 'expected', 'cleanup']),
+  '未显式指定时未使用已确认的最新规范',
+)
 console.log(`- #102: 规范生成用例=${specCases.items[0].id} 版本=${specCases.items[0].caseSpecVersion}`)
 
 console.log(`- #100: 用例规范=${spec.body.item.id} 版本=${specV2.body.item.version} 工作区隔离=ok`)
@@ -648,7 +658,8 @@ expect(
         item.testPointId === null &&
         item.kind === 'api' &&
         item.createdBy === 'ai' &&
-        item.steps.length >= 2,
+        item.steps.length >= 2 &&
+        JSON.stringify(item.caseSpecCoveredFields) === JSON.stringify(['title', 'expected', 'cleanup']),
     ) &&
     generate.body.model === 'fake/fake-model',
   `AI 生成用例失败：${JSON.stringify(generate.body)}`,
@@ -726,7 +737,12 @@ expect(
   scenarioGenerate.status === 201 &&
     scenarioGenerate.body.created.length === 2 &&
     scenarioGenerate.body.created.every(
-      (item) => item.scenarioId === 'SCN-001' && item.interfaceId === null && item.status === 'draft' && item.testPointId === null,
+      (item) =>
+        item.scenarioId === 'SCN-001' &&
+        item.interfaceId === null &&
+        item.status === 'draft' &&
+        item.testPointId === null &&
+        JSON.stringify(item.caseSpecCoveredFields) === JSON.stringify(['title', 'expected', 'cleanup']),
     ),
   `按场景生成用例失败：${JSON.stringify(scenarioGenerate.body)}`,
 )
@@ -2703,7 +2719,18 @@ const applied = await api('/qa/api/case-spec-suggestions/apply', { method: 'POST
 expect(applied.status === 200 && applied.body.applied.length === 1 && applied.body.failed.length === 0, `规范建议接受失败：${JSON.stringify(applied.body)}`)
 const caseListAfterAccept = await api('/qa/api/cases?limit=100')
 const caseAfterAccept = caseListAfterAccept.body.items.find((item) => item.id === regenCase.id)
-expect(caseAfterAccept && caseAfterAccept.caseSpecId === 'CSPEC-002' && caseAfterAccept.caseSpecVersion === 2, '接受建议后用例规范来源未更新')
+expect(
+  regenCase && JSON.stringify(regenCase.caseSpecCoveredFields) === JSON.stringify(['title', 'expected', 'cleanup']),
+  '规范重生成前用例覆盖字段错误',
+)
+expect(
+  caseAfterAccept && caseAfterAccept.caseSpecId === 'CSPEC-002' && caseAfterAccept.caseSpecVersion === 2,
+  '接受建议后用例规范来源未更新',
+)
+expect(
+  JSON.stringify(caseAfterAccept?.caseSpecCoveredFields) === JSON.stringify(['title']),
+  `接受建议后用例覆盖字段未更新：${JSON.stringify(caseAfterAccept?.caseSpecCoveredFields)}`,
+)
 const sugList = await api('/qa/api/case-spec-suggestions?specId=CSPEC-002')
 expect(sugList.status === 200 && sugList.body.items.some((item) => item.id === 'CSUG-001' && item.status === 'accepted'), '规范建议列表状态错误')
 const ignoreCase = await registeredTools.get('qa_create_test_cases').execute({ caseSpecId: 'CSPEC-001', cases: [{ title: '验证忽略建议用例', steps: ['步骤'] }] }, undefined)
@@ -2728,6 +2755,21 @@ expect(retried.status === 200 && retried.body.item.status === 'pending', '失败
 const sugOtherWs = await api('/qa/api/case-spec-suggestions', { headers: { 'x-qa-workspace': 'WS-OTHER-106' } })
 expect(sugOtherWs.status === 200 && sugOtherWs.body.items.length === 0, '规范建议未按工作区隔离')
 console.log('- #106: 规范建议=差异检测/幂等/接受/忽略/跳过/重试 工作区隔离=ok')
+
+// #112 用例记录并展示团队规范字段级覆盖来源
+const uncoveredCase = await api('/qa/api/cases', { method: 'POST', body: JSON.stringify({ title: '未应用团队规范的用例', steps: ['步骤'] }) })
+expect(
+  uncoveredCase.status === 201 && Array.isArray(uncoveredCase.body.item.caseSpecCoveredFields) && uncoveredCase.body.item.caseSpecCoveredFields.length === 0,
+  `无团队规范用例的覆盖字段应为空：${JSON.stringify(uncoveredCase.body)}`,
+)
+const badCoveredCase = await api('/qa/api/cases', { method: 'POST', body: JSON.stringify({ title: '非法覆盖字段用例', caseSpecCoveredFields: ['nope'] }) })
+expect(badCoveredCase.status === 422, `非法覆盖字段应 422，实际 ${badCoveredCase.status}`)
+const explicitCoveredCase = await api('/qa/api/cases', { method: 'POST', body: JSON.stringify({ title: '显式覆盖字段用例', caseSpecCoveredFields: ['title', 'expected'] }) })
+expect(
+  explicitCoveredCase.status === 201 && JSON.stringify(explicitCoveredCase.body.item.caseSpecCoveredFields) === JSON.stringify(['title', 'expected']),
+  `显式覆盖字段未按契约保存：${JSON.stringify(explicitCoveredCase.body)}`,
+)
+console.log('- #112: 覆盖字段=生成/工具/建议/直建 无规范兜底=ok 非法键=422')
 
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })

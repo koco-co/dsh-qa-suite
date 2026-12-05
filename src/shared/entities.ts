@@ -146,6 +146,9 @@ export const testPointSchema = z.object({
 
 export const CASE_REVIEW = z.enum(['pending', 'passed', 'rejected'])
 
+/** 规范覆盖的 10 个核心字段（标题、前置条件、操作步骤、预期结果、优先级、标签、模块归属、数据构造、清理步骤、禁止模式）。 */
+export const CASE_SPEC_FIELD_KEYS = ['title', 'precondition', 'steps', 'expected', 'priority', 'tags', 'module', 'dataSetup', 'cleanup', 'forbidden'] as const
+
 export const testCaseSchema = z.object({
   id: z.string().regex(/^CASE-\d{3,}$/),
   projectId: z.string(),
@@ -160,6 +163,8 @@ export const testCaseSchema = z.object({
   caseSpecId: z.string().regex(/^CSPEC-\d{3,}$/).nullable().default(null),
   /** 生成用例时应用的规范版本；0 表示使用内置规范。 */
   caseSpecVersion: z.number().int().nonnegative().default(0),
+  /** 生成用例时团队规范实际覆盖的字段键（CASE_SPEC_FIELD_KEYS 子集）；空数组表示未应用团队规范或全部回退内置规范（v1.19 #112）。 */
+  caseSpecCoveredFields: z.array(z.enum(CASE_SPEC_FIELD_KEYS)).max(CASE_SPEC_FIELD_KEYS.length).default([]),
   title: z.string().min(1).max(200),
   kind: CASE_KIND,
   priority: CASE_PRIORITY,
@@ -835,6 +840,8 @@ export const testCaseCreate = z.object({
   scenarioId: z.string().regex(/^SCN-\d{3,}$/).nullable().optional(),
   caseSpecId: z.string().regex(/^CSPEC-\d{3,}$/).nullable().optional(),
   caseSpecVersion: z.number().int().nonnegative().optional(),
+  /** 团队规范覆盖字段（可选透传；不传按空数组落库，v1.19 #112）。 */
+  caseSpecCoveredFields: z.array(z.enum(CASE_SPEC_FIELD_KEYS)).max(CASE_SPEC_FIELD_KEYS.length).optional(),
 })
 
 export const interfaceCreate = z.object({
@@ -1281,8 +1288,7 @@ export const sourceConfigPatch = z.object({
 
 export const CASE_SPEC_STATUS = z.enum(['draft', 'confirmed'])
 
-/** 规范覆盖的 10 个核心字段（标题、前置条件、操作步骤、预期结果、优先级、标签、模块归属、数据构造、清理步骤、禁止模式）。 */
-export const CASE_SPEC_FIELD_KEYS = ['title', 'precondition', 'steps', 'expected', 'priority', 'tags', 'module', 'dataSetup', 'cleanup', 'forbidden'] as const
+// 规范字段键 CASE_SPEC_FIELD_KEYS 定义在文件前部（testCaseSchema 需要引用它做枚举校验），此处不再重复声明。
 
 /** 用例规范字段的中文名（宿主提示词、前端表单与 AI 提示词共用）。 */
 export const CASE_SPEC_FIELD_LABELS: Record<(typeof CASE_SPEC_FIELD_KEYS)[number], string> = {

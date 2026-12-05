@@ -452,7 +452,7 @@ export function createCaseSpecsSection(kit: ClientKit) {
         })
         const impact = result.impact as RegenImpact
         setNotice(
-          `已生成 ${impact.willCreate} 条规范差异建议（跳过人工确认用例 ${impact.skippedConfirmed} 条、无差异 ${impact.aligned} 条、已存在建议 ${impact.alreadySuggested} 条）；请逐条接受或忽略，接受只更新规范来源，不覆盖用例内容。`,
+          `已生成 ${impact.willCreate} 条规范差异建议（跳过人工确认用例 ${impact.skippedConfirmed} 条、无差异 ${impact.aligned} 条、已存在建议 ${impact.alreadySuggested} 条）；请逐条接受或忽略，接受只更新规范来源与团队覆盖字段，不覆盖用例内容。`,
         )
         setRegenOpen(false)
         setRegenImpact(null)
@@ -677,7 +677,7 @@ export function createCaseSpecsSection(kit: ClientKit) {
             h(
               'p',
               { className: 'qa-hint', style: { marginTop: 0 } },
-              '版本对比展示两个规范版本在 10 个字段上的规则差异；批量重新生成会按目标版本与范围产出差异建议，接受建议只更新用例的规范来源（caseSpecId / caseSpecVersion），不会改写用例正文；人工已确认的用例自动跳过。',
+              '版本对比展示两个规范版本在 10 个字段上的规则差异；批量重新生成会按目标版本与范围产出差异建议，接受建议只更新用例的规范来源（caseSpecId / caseSpecVersion / caseSpecCoveredFields），不会改写用例正文；人工已确认的用例自动跳过。',
             ),
             h(
               'div',
