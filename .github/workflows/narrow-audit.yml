@@ -4,9 +4,11 @@ name: Narrow Screen Audit
 #
 # 该工作流需要一台已安装 DSH 并登记为 self-hosted runner（标签 dsh-qa）的机器，
 # 因为在 GitHub 托管 runner 上无法启动 `dsh qa-audit` 宿主。
-# - 手动触发：Actions → Narrow Screen Audit → Run workflow（可自定义视口宽度）。
+# - 启用门控：仓库未登记 self-hosted runner（#85）前，schedule/push 触发的巡检在 job 级按仓库变量
+#   QA_NARROW_AUDIT 跳过，避免 Actions 出现排队失败的红叉噪声；管理员登记 runner 并设置变量后自动恢复。
+# - 手动触发：Actions → Narrow Screen Audit → Run workflow（可自定义视口宽度），不受变量限制。
 # - 拉取请求：仓库变量 QA_NARROW_AUDIT=true，或 PR 打上 narrow-audit 标签时执行快速档。
-# - 定时巡检：每天 03:00（Asia/Taipei）全量 9 档，覆盖所有页面。
+# - 定时巡检：变量启用后每天 03:00（Asia/Taipei）全量 9 档，覆盖所有页面。
 # - 日常本地自检：pnpm audit:narrow:fast（1440/1024/900 三档，约 1 分钟）。
 
 on:
@@ -44,10 +46,9 @@ concurrency:
 jobs:
   audit:
     name: 窄屏巡检
+    # 未登记 runner 前默认跳过定时与 push 巡检；设置仓库变量 QA_NARROW_AUDIT=true 后自动恢复。
     if: |
       github.event_name == 'workflow_dispatch'
-      || github.event_name == 'schedule'
-      || github.event_name == 'push'
       || vars.QA_NARROW_AUDIT == 'true'
       || contains(github.event.pull_request.labels.*.name, 'narrow-audit')
     runs-on: [self-hosted, dsh-qa]

@@ -193,13 +193,13 @@ pnpm audit:narrow   # 9 档响应式辅助回归，不阻断
 
 `pnpm audit:narrow` 遍历 9 档视口（1440/1280/1024/960/900/860/820/768/700）× 全部模块页面，作为响应式补充检查。两者共用 `scripts/narrow-audit.mjs`，可选参数：`--presets`、`--base`、`--token`、`--host-log`、`--widths`、`--height`、`--shots`、`--json`。
 
-### 在 CI 中执行
+### 在 CI 中执行（待启用）
 
-`.github/workflows/narrow-audit.yml` 已接入窄屏巡检：需要一台安装 DSH 并登记为 self-hosted runner（标签 `dsh-qa`）的机器，工作流会自动 `pnpm build`、启动 `dsh qa-audit --port 7801`、按视口跑完全部页面并上传报告与截图（保留 7 天）。
+`.github/workflows/narrow-audit.yml` 已接入窄屏巡检，但**当前仓库尚未登记 self-hosted runner（见 #85），默认处于待启用状态**：任务在 job 级由仓库变量 `QA_NARROW_AUDIT` 门控，未设置变量时 `schedule` / `push` 触发的巡检会被合法跳过（skipped），不会产生排队失败记录；管理员登记 runner 并设置变量后自动恢复，无需再改工作流。工作流会 `pnpm build`、启动 `dsh qa-audit --port 7801`、按视口跑完全部页面并上传报告与截图（保留 7 天）。
 
-- 手动触发：Actions → Narrow Screen Audit → Run workflow，可自定义视口宽度（默认 `1440,1024,900` 快速档）。
+- 手动触发：Actions → Narrow Screen Audit → Run workflow，可自定义视口宽度（默认 `1440,1024,900` 快速档），不受变量限制（便于 runner 就绪前先在自备环境验证）。
 - 拉取请求：仓库变量 `QA_NARROW_AUDIT=true` 时对改动 `src/client/**` 的 PR 强制跑三档；未开启变量时给 PR 打 `narrow-audit` 标签同样会触发（按需门禁，避免未配置 runner 的仓库出现红叉）。
-- 定时巡检：每天 03:00（Asia/Taipei）全量 9 档跑完全部页面；`main` 上改动样式 / 表格组件 / 巡检脚本时也会自动触发。
+- 定时巡检：变量启用后每天 03:00（Asia/Taipei）全量 9 档跑完全部页面；`main` 上改动样式 / 表格组件 / 巡检脚本时也会自动触发。
 - 本地等价命令：`pnpm audit:narrow:fast`（三档视口，约 1 分钟）。
 
 接入为 PR 必过检查（需要仓库管理员，两步）：
