@@ -99,16 +99,34 @@ const listSchema = (itemName: string) =>
 export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: () => string | null }): QaToolDefinition[] {
   /** 单次工具调用所属工作区（并发安全：不同工具调用互不串扰）。 */
   const workspaceScope = new AsyncLocalStorage<QaToolWorkspace | null>()
+  /** #121：单次工具调用所属 AI 会话，用于把生成结果按会话汇总后回流页面。 */
+  const sessionScope = new AsyncLocalStorage<string>()
+
+  /** 尽力读取会话标识：优先 session.id，其次 header.id，最后用会话目录兜底。 */
+  const readSessionId = (exec: unknown): string => {
+    const session = (
+      exec as
+        | { agent?: { session?: { id?: unknown; sessionId?: unknown; header?: { id?: unknown; cwd?: unknown } } } }
+        | undefined
+    )?.agent?.session
+    if (typeof session?.id === 'string' && session.id.trim()) return session.id.trim()
+    if (typeof session?.sessionId === 'string' && session.sessionId.trim()) return session.sessionId.trim()
+    if (typeof session?.header?.id === 'string' && session.header.id.trim()) return session.header.id.trim()
+    const cwd = typeof session?.header?.cwd === 'string' ? session.header.cwd.trim() : ''
+    return cwd ? `cwd:${cwd}` : ''
+  }
 
   const request = async (path: string, init: RequestInit = {}): Promise<Record<string, unknown>> => {
     const origin = deps.getOrigin()
     if (!origin) throw new Error('QA API 尚未就绪（无法解析宿主 address）')
     const workspace = workspaceScope.getStore() ?? null
+    const sessionId = sessionScope.getStore() ?? ''
     const res = await fetch(`${origin}${path}`, {
       ...init,
       headers: {
         'content-type': 'application/json',
         'x-qa-token': deps.token,
+        ...(sessionId ? { 'x-qa-session': sessionId } : {}),
         ...(workspace?.id
           ? {
               'x-qa-workspace': workspace.id,
@@ -1349,7 +1367,8 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
       } catch {
         workspace = null
       }
-      return workspaceScope.run(workspace, () => definition.execute(args, exec))
+      const sessionId = readSessionId(exec)
+      return workspaceScope.run(workspace, () => sessionScope.run(sessionId, () => definition.execute(args, exec)))
     },
   }))
 }

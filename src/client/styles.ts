@@ -1415,6 +1415,9 @@ export const CSS_TEXT = `
 .qa-summary-row { display:flex; flex-direction:column; gap:6px; padding:10px 12px; border:.5px solid var(--dsw-alias-border-l1,#e9e9e9); border-radius:12px; background:var(--dsw-alias-bg-layer-1,#fafafa); }
 .qa-summary-row-head { display:flex; flex-direction:column; gap:2px; min-width:0; }
 .qa-summary-row-title { font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); overflow-wrap:anywhere; }
+/* 列表工具栏里的「只看待确认」勾选项，与下拉/按钮同一行时保持垂直居中 */
+.qa-check-inline { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--dsw-alias-label-secondary,#70696b); white-space:nowrap; cursor:pointer; }
+.qa-check-inline input { margin:0; }
 
 /* #94：极窄屏（≤360px）详情抽屉字段改为单列堆叠，标签在上、值在下，避免 5 字标签折行 */
 @media (max-width: 360px) {

@@ -147,6 +147,7 @@ import {
   type ExperienceRecord,
   type AuditLogRecord,
   type ImportRecord,
+  type GenerationRecord,
   type DbConnection,
   type SqlSnippet,
   type WebFlow,
@@ -2433,7 +2434,58 @@ export function apply(ctx: {
     const caseSpecs = store.table<CaseSpec>('casespecs')
     const caseSpecSuggestions = store.table<CaseSpecSuggestion>('casespecsuggestions')
     const importRecords = store.table<ImportRecord>('importrecords')
+    const generationRecords = store.table<GenerationRecord>('generationrecords')
     const smoke = store.table<{ id: string; at: string; note: string }>('smoke')
+
+    /**
+     * #121：记录本轮 AI 生成结果（按会话累积）。
+     * 只有携带 x-qa-session 的调用（即 qa_* 工具）才登记，页面手工新建不产生生成摘要。
+     */
+    const recordGenerated = async (
+      kind: 'rule' | 'point' | 'clarification',
+      ids: string[],
+    ): Promise<void> => {
+      const sessionId = String(req.headers['x-qa-session'] ?? '').trim()
+      if (!sessionId || ids.length === 0) return
+      const key = `GEN-${sessionId}`
+      const existing = (await generationRecords.get(key)) ?? null
+      const at = nowIso()
+      const merge = (current: string[]): string[] => Array.from(new Set([...current, ...ids]))
+      const record: GenerationRecord = existing
+        ? {
+            ...existing,
+            ruleIds: kind === 'rule' ? merge(existing.ruleIds) : existing.ruleIds,
+            pointIds: kind === 'point' ? merge(existing.pointIds) : existing.pointIds,
+            clarificationIds: kind === 'clarification' ? merge(existing.clarificationIds) : existing.clarificationIds,
+            updatedAt: at,
+          }
+        : {
+            id: key,
+            projectId: activeProjectId,
+            sessionId,
+            ruleIds: kind === 'rule' ? ids : [],
+            pointIds: kind === 'point' ? ids : [],
+            clarificationIds: kind === 'clarification' ? ids : [],
+            createdAt: at,
+            updatedAt: at,
+          }
+      await generationRecords.put(key, record)
+    }
+
+    /** 汇总一条生成记录里各类资产的最新状态，供页面横幅展示「待确认」实时值。 */
+    const describeGeneration = async (record: GenerationRecord): Promise<{ pending: { rules: number; points: number; clarifications: number }; total: number }> => {
+      const [ruleRows, pointRows, clarificationRows] = await Promise.all([
+        Promise.all(record.ruleIds.map((id) => businessRules.get(id))),
+        Promise.all(record.pointIds.map((id) => testpoints.get(id))),
+        Promise.all(record.clarificationIds.map((id) => clarifications.get(id))),
+      ])
+      const pending = {
+        rules: ruleRows.filter((item) => item && item.status === 'draft').length,
+        points: pointRows.filter((item) => item && item.status === 'draft').length,
+        clarifications: clarificationRows.filter((item) => item && item.status === 'open').length,
+      }
+      return { pending, total: record.ruleIds.length + record.pointIds.length + record.clarificationIds.length }
+    }
 
     const idMatch = (base: string): string | null => {
       if (!path.startsWith(`${base}/`)) return null
@@ -3263,6 +3315,7 @@ export function apply(ctx: {
         createdBy: 'human',
       }
       await businessRules.put(id, item)
+      await recordGenerated('rule', [id])
       send(res, 201, { ok: true, item })
       return
     }
@@ -3816,6 +3869,7 @@ export function apply(ctx: {
         createdBy: 'human',
       }
       await testpoints.put(id, tp)
+      await recordGenerated('point', [id])
       send(res, 201, { ok: true, item: tp })
       return
     }
@@ -6630,6 +6684,7 @@ export function apply(ctx: {
         createdBy: 'human',
       }
       await clarifications.put(id, item)
+      await recordGenerated('clarification', [id])
       send(res, 201, { ok: true, item })
       return
     }
@@ -6647,6 +6702,47 @@ export function apply(ctx: {
       const item: Clarification = { ...current, ...input.data, updatedAt: nowIso() }
       await clarifications.put(id, item)
       send(res, 200, { ok: true, item })
+      return
+    }
+
+    if (method === 'GET' && path === '/qa/api/generations/latest') {
+      // #121：页面横幅读取最近一次 AI 生成记录；待确认数量按资产当前状态实时统计，不写死。
+      const latest = (await collect(generationRecords)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? null
+      if (!latest) {
+        send(res, 200, { ok: true, record: null, pending: null, total: 0 })
+        return
+      }
+      const detail = await describeGeneration(latest)
+      send(res, 200, { ok: true, record: latest, pending: detail.pending, total: detail.total })
+      return
+    }
+
+    if (method === 'POST' && /^\/qa\/api\/generations\/[^/]+\/confirm$/.test(path)) {
+      const rawId = path.slice('/qa/api/generations/'.length, -'/confirm'.length)
+      const id = decodeURIComponent(rawId)
+      const record = (await generationRecords.get(id)) ?? null
+      if (!record) throw new HttpError(404, `生成记录不存在：${id}`)
+      let updated = 0
+      for (const ruleId of record.ruleIds) {
+        const item = await businessRules.get(ruleId)
+        if (!item || item.status !== 'draft') continue
+        await businessRules.put(ruleId, { ...item, status: 'confirmed', updatedAt: nowIso() })
+        updated += 1
+      }
+      for (const pointId of record.pointIds) {
+        const item = await testpoints.get(pointId)
+        if (!item || item.status !== 'draft') continue
+        await testpoints.put(pointId, { ...item, status: 'confirmed', updatedAt: nowIso() })
+        updated += 1
+      }
+      for (const clarificationId of record.clarificationIds) {
+        const item = await clarifications.get(clarificationId)
+        if (!item || item.status !== 'open') continue
+        await clarifications.put(clarificationId, { ...item, status: 'resolved', updatedAt: nowIso() })
+        updated += 1
+      }
+      const detail = await describeGeneration(record)
+      send(res, 200, { ok: true, updated, pending: detail.pending, record })
       return
     }
 

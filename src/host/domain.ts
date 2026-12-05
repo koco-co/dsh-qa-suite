@@ -30,6 +30,7 @@ import {
   experienceSchema,
   auditLogSchema,
   importRecordSchema,
+  generationRecordSchema,
   functionModuleSchema,
   interfaceSchema,
   planSchema,
@@ -92,6 +93,7 @@ export const domainSpec = {
   auditlogs: { valueSchema: auditLogSchema },
   dependencymaps: { valueSchema: dependencyMappingSchema },
   importrecords: { valueSchema: importRecordSchema },
+  generationrecords: { valueSchema: generationRecordSchema },
   smoke: { valueSchema: smokeSchema },
   },
 }

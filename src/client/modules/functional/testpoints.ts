@@ -5,6 +5,7 @@ import type React from 'react'
 import type { ClientKit } from '../../kit.js'
 import { CATEGORY_LABEL } from '../../workbench-config.js'
 import type { TpItem } from './types.js'
+import { createGenerationBanner } from '../../summary.js'
 
 export function createTestpointsSection(kit: ClientKit) {
   const {
@@ -20,11 +21,14 @@ export function createTestpointsSection(kit: ClientKit) {
     Field,
   } = kit
 
+  const { GenerationBanner } = createGenerationBanner(kit)
+
   function TestPointsTab(): JSX.Element {
     const list = useLoad<{ items: TpItem[] }>(() => call('/qa/api/testpoints'), [])
     const modules = useLoad<{ items: Array<{ id: string; name: string }> }>(() => call('/qa/api/function-modules'), [])
     const docs = useLoad<{ items: Array<{ id: string; title: string }> }>(() => call('/qa/api/docs'), [])
     const [picked, setPicked] = useState<Record<string, boolean>>({})
+    const [draftOnly, setDraftOnly] = useState(false)
     const bulkUpdate = async (status: 'confirmed' | 'deprecated'): Promise<void> => {
       const ids = Object.keys(picked).filter((id) => picked[id])
       if (ids.length === 0) return
@@ -81,21 +85,36 @@ export function createTestpointsSection(kit: ClientKit) {
       }
     }
 
-    const items = list.data?.items ?? []
+    const allItems = list.data?.items ?? []
+    const items = draftOnly ? allItems.filter((item) => item.status === 'draft') : allItems
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
       h(ErrorBanner, { error: list.error ?? error }),
+      h(GenerationBanner, {
+        kind: 'point',
+        onShowDrafts: () => setDraftOnly(true),
+        onConfirmed: () => {
+          setPicked({})
+          list.reload()
+        },
+      }),
       h(
         'div',
         { className: 'qa-panel' },
         h(
           'div',
           { className: 'qa-panel-head' },
-          h('h3', null, `测试点（${items.length}）`),
+          h('h3', null, `测试点（${items.length}${draftOnly ? `/${allItems.length}` : ''}）`),
           h(
             'div',
             { className: 'qa-row', style: { gap: 6 } },
+            h(
+              'label',
+              { className: 'qa-check-inline' },
+              h('input', { type: 'checkbox', checked: draftOnly, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDraftOnly(event.target.checked) }),
+              h('span', null, '只看待确认'),
+            ),
             Object.values(picked).some(Boolean) ? h('button', { className: 'qa-btn', onClick: () => { void bulkUpdate('confirmed') } }, `批量确认（${Object.values(picked).filter(Boolean).length}）`) : null,
             h('button', { className: `qa-btn${openForm ? '' : ' qa-btn-primary'}`, onClick: () => setOpenForm((v) => !v) }, openForm ? '收起' : '新建测试点'),
           ),

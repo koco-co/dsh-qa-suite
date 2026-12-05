@@ -4,6 +4,7 @@
 import type React from 'react'
 import type { ClientKit } from '../../kit.js'
 import type { CaseItem, FunctionModuleItem, BusinessRuleItem, ClarificationItem, TpItem } from './types.js'
+import { createGenerationBanner } from '../../summary.js'
 
 export function createQualitySection(kit: ClientKit) {
   const {
@@ -25,6 +26,8 @@ export function createQualitySection(kit: ClientKit) {
     StatCard,
     QaTableFrame,
   } = kit
+
+  const { GenerationBanner } = createGenerationBanner(kit)
 
   function ClarificationsPage(): JSX.Element {
     const list = useLoad<{ items: ClarificationItem[]; counts: { total: number; open: number } }>(() => call('/qa/api/clarifications'), [])
@@ -80,6 +83,11 @@ export function createQualitySection(kit: ClientKit) {
       'div',
       { className: 'qa-stack' },
       h(ErrorBanner, { error: list.error ?? error }),
+      h(GenerationBanner, {
+        kind: 'clarification',
+        onShowDrafts: () => setStatus('open'),
+        onConfirmed: () => list.reload(),
+      }),
       h(
         'div',
         { className: 'qa-grid' },

@@ -4,6 +4,7 @@
 import type React from 'react'
 import type { ClientKit } from '../../kit.js'
 import { STATUS_LABEL } from '../../workbench-config.js'
+import { createGenerationBanner } from '../../summary.js'
 import type { CaseItem, FunctionModuleItem, BusinessRuleItem } from './types.js'
 
 export function createModulesSection(kit: ClientKit) {
@@ -182,10 +183,13 @@ export function createModulesSection(kit: ClientKit) {
   }
 
   /** 业务规则：按功能模块归类的规则清单。 */
+  const { GenerationBanner } = createGenerationBanner(kit)
+
   function BusinessRulesPage(): JSX.Element {
     const list = useLoad<{ items: BusinessRuleItem[] }>(() => call('/qa/api/business-rules'), [])
     const modulesQuery = useLoad<{ items: FunctionModuleItem[] }>(() => call('/qa/api/function-modules'), [])
     const [moduleFilter, setModuleFilter] = useState('')
+    const [draftOnly, setDraftOnly] = useState(false)
     const [formOpen, setFormOpen] = useState(false)
     const [moduleId, setModuleId] = useState('')
     const [title, setTitle] = useState('')
@@ -199,7 +203,7 @@ export function createModulesSection(kit: ClientKit) {
       if (!id) return '未归类'
       return modules.find((item) => item.id === id)?.name ?? id
     }
-    const filtered = moduleFilter ? items.filter((item) => item.moduleId === moduleFilter) : items
+    const filtered = items.filter((item) => (!moduleFilter || item.moduleId === moduleFilter) && (!draftOnly || item.status === 'draft'))
     const confirmedCount = items.filter((item) => item.status === 'confirmed').length
     const coveredModules = new Set(items.map((item) => item.moduleId).filter((id): id is string => Boolean(id))).size
     const submit = async (event: React.FormEvent): Promise<void> => {
@@ -234,6 +238,14 @@ export function createModulesSection(kit: ClientKit) {
       'div',
       { className: 'qa-stack' },
       h(ErrorBanner, { error: list.error ?? modulesQuery.error ?? error }),
+      h(GenerationBanner, {
+        kind: 'rule',
+        onShowDrafts: () => {
+          setModuleFilter('')
+          setDraftOnly(true)
+        },
+        onConfirmed: () => list.reload(),
+      }),
       message ? h('div', { className: 'qa-hint' }, message) : null,
       h(
         'div',
@@ -257,6 +269,12 @@ export function createModulesSection(kit: ClientKit) {
               { className: 'qa-select', value: moduleFilter, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setModuleFilter(event.target.value), 'aria-label': '按功能模块筛选' },
               h('option', { value: '' }, '全部模块'),
               modules.map((module) => h('option', { key: module.id, value: module.id }, `${module.id} ${module.name}`)),
+            ),
+            h(
+              'label',
+              { className: 'qa-check-inline' },
+              h('input', { type: 'checkbox', checked: draftOnly, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDraftOnly(event.target.checked) }),
+              h('span', null, '只看待确认'),
             ),
             h('button', { className: `qa-btn${formOpen ? '' : ' qa-btn-primary'}`, onClick: () => { setFormOpen((value) => !value); setMessage(null) } }, formOpen ? '收起' : '+ 新建业务规则'),
           ),

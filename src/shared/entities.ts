@@ -1727,6 +1727,20 @@ export const importRecordSchema = z.object({
 
 export type ImportRecord = z.infer<typeof importRecordSchema>
 
+/** AI 需求整理生成记录：同一会话内累积本轮生成的规则/测试点/待澄清（#121）。 */
+export const generationRecordSchema = z.object({
+  id: z.string(),
+  projectId: z.string().default('default'),
+  sessionId: z.string().max(120).default(''),
+  ruleIds: z.array(z.string()).default([]),
+  pointIds: z.array(z.string()).default([]),
+  clarificationIds: z.array(z.string()).default([]),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+
+export type GenerationRecord = z.infer<typeof generationRecordSchema>
+
 export const ID_WIDTH = 3
 
 export function formatId(
