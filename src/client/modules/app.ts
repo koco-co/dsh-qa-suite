@@ -1112,6 +1112,38 @@ export function createAppModule(kit: ClientKit) {
     )
   }
 
+  /** #43：设备画面（adb screencap 轮询）与截图证据视图。 */
+  type AndroidScreenSource = 'emulator' | 'physical'
+  interface AndroidScreenFrameView {
+    available: true
+    serial: string
+    source: AndroidScreenSource
+    width: number
+    height: number
+    mimeType: string
+    imageBase64: string
+    capturedAt: string
+  }
+  interface AndroidScreenUnavailableView {
+    available: false
+    serial: string
+    source: AndroidScreenSource
+    reason: string
+    checkedAt: string
+  }
+  type AndroidScreenView = AndroidScreenFrameView | AndroidScreenUnavailableView
+  interface AndroidScreenshotView {
+    path: string
+    serial: string
+    source: AndroidScreenSource
+    width: number
+    height: number
+    capturedAt: string
+  }
+  interface AndroidEvidenceItem extends AndroidScreenshotView {
+    label: string
+  }
+
   /** 跨页动作：设备管理 →「在工作台使用」时携带当前设备 ID。 */
   interface WorkbenchDevicePayload {
     deviceId?: string
@@ -1120,8 +1152,9 @@ export function createAppModule(kit: ClientKit) {
   }
 
   /**
-   * 设备工作台（#34 / #36 v1，#111 扩展）：
-   * 提供已登记设备与运行中模拟器的选择、设备信息、登记状态同步与 adb 依赖说明；投屏、自由操控与视觉识别依赖 adb + scrcpy，待 v2 接入。
+   * 设备工作台（#34 / #36 v1，#111 / #43 扩展）：
+   * 提供已登记设备与运行中模拟器的选择、设备信息、登记状态同步；
+   * #43 起在「人工操作」中经 adb 截图轮询展示设备画面，支持点击、滑动、文本输入、按键与截图留证。
    */
   function AppDeviceWorkbenchPage(): JSX.Element {
     const list = useLoad<{ items: DeviceItem[] }>(() => call('/qa/api/devices'), [])
@@ -1135,6 +1168,13 @@ export function createAppModule(kit: ClientKit) {
     const [busy, setBusy] = useState(false)
     const [notice, setNotice] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
+    // #43：adb 画面轮询、输入与截图证据。
+    const [screen, setScreen] = useState<AndroidScreenView | null>(null)
+    const [screenError, setScreenError] = useState<string | null>(null)
+    const [actionBusy, setActionBusy] = useState(false)
+    const [inputText, setInputText] = useState('')
+    const [evidence, setEvidence] = useState<AndroidEvidenceItem[]>([])
+    const [drag, setDrag] = useState<{ startX: number; startY: number; pointerId: number } | null>(null)
 
     // 设备管理页点「在工作台使用」后跳转到这里，并携带 deviceId 选中对应设备；模拟器则携带 emulatorSerial。
     usePageAction<WorkbenchDevicePayload>('select-device', (payload) => {
@@ -1155,6 +1195,39 @@ export function createAppModule(kit: ClientKit) {
     const selectedStatusLabel = selected ? DEVICE_STATUS_LABEL[selected.status] ?? selected.status : selectedEmulator ? '模拟器 · ' + sessionLabel(selectedEmulator) : '未选择'
     const detected = detect?.devices ?? []
     const onlineCount = devices.filter((item) => item.status === 'online').length
+    // 画面序列号：优先运行中的模拟器，其次已登记且平台为 Android 的设备；iOS 与无序列号设备不提供画面。
+    const screenSerial = selectedEmulator?.serial ?? (selected?.platform === 'android' && selected.serial ? selected.serial : null)
+    const screenSourceLabel = screen?.source === 'emulator' ? '模拟器' : screen?.source === 'physical' ? '真机' : null
+
+    // 画面轮询（#43）：仅在「人工操作」且选中序列号时运行，离开标签页即停止；设备不可用时展示中文原因并自动重试。
+    useEffect(() => {
+      if (tab !== 'manual' || screenSerial === null) {
+        setScreen(null)
+        setScreenError(null)
+        return
+      }
+      let cancelled = false
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const tick = async (): Promise<void> => {
+        if (cancelled) return
+        try {
+          const data = (await call('/qa/api/android/screen?serial=' + encodeURIComponent(screenSerial))) as { screen: AndroidScreenView }
+          if (!cancelled) {
+            setScreen(data.screen)
+            setScreenError(null)
+          }
+        } catch (cause) {
+          if (!cancelled) setScreenError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          if (!cancelled) timer = setTimeout(() => { void tick() }, 1500)
+        }
+      }
+      void tick()
+      return () => {
+        cancelled = true
+        if (timer !== null) clearTimeout(timer)
+      }
+    }, [tab, screenSerial])
 
     const runDetect = async (): Promise<void> => {
       setBusy(true)
@@ -1177,7 +1250,7 @@ export function createAppModule(kit: ClientKit) {
         await call('/qa/api/devices/' + selected.id, { method: 'PATCH', body: JSON.stringify({ status }) })
         setNotice(
           status === 'online'
-            ? `已将「${selected.name}」的登记状态同步为在线。v1 的「连接设备」只同步平台登记状态，真机投屏与操控需 v2 接入 adb + scrcpy。`
+            ? `已将「${selected.name}」的登记状态同步为在线；选中后「人工操作」会按该序列号经 adb 尝试取画面。`
             : `已将「${selected.name}」的登记状态同步为离线。`,
         )
         list.reload()
@@ -1215,7 +1288,7 @@ export function createAppModule(kit: ClientKit) {
 
     const statusPanel = selectedEmulator
       ? selectedEmulator.state === 'online'
-        ? h('div', { className: 'qa-success' }, '模拟器已在线，adb 已连接，可参与后续脚本执行；投屏与触控需 v2 接入 adb + scrcpy 后开放。')
+        ? h('div', { className: 'qa-success' }, '模拟器已在线，adb 已连接；可在「人工操作」中查看实时画面、点击、滑动、输入文本与截屏留证。')
         : h(
             'div',
             { className: 'qa-alert-bar' },
@@ -1233,7 +1306,7 @@ export function createAppModule(kit: ClientKit) {
           )
       : selected
       ? selected.status === 'online'
-        ? h('div', { className: 'qa-success' }, '设备当前登记为在线。v1 尚未打通真机链路，投屏与操控待 v2 接入 adb + scrcpy 后开放。')
+        ? h('div', { className: 'qa-success' }, '设备登记为在线；「人工操作」会按该序列号经 adb 取画面，若设备实际未连接会给出具体原因。')
         : h(
             'div',
             { className: 'qa-alert-bar' },
@@ -1245,7 +1318,7 @@ export function createAppModule(kit: ClientKit) {
                 { className: 'qa-alert-text' },
                 selected.status === 'unauthorized'
                   ? `设备当前状态为「${selectedStatusLabel}」：手机尚未授权 USB 调试。请在设备上允许调试，回到「设备管理」重新检测后再使用工作台。`
-                  : `设备当前状态为「${selectedStatusLabel}」，暂时没有真机画面与操控能力。可点击「连接设备」把平台登记状态同步为在线；真机链路需 v2 接入 adb + scrcpy。`,
+                  : `设备当前状态为「${selectedStatusLabel}」。「人工操作」只会按序列号尝试 adb 画面，不会伪造设备状态或证据；可点击「连接设备」同步登记状态后重试。`,
               ),
             ),
           )
@@ -1371,6 +1444,187 @@ export function createAppModule(kit: ClientKit) {
         )
       : null
 
+    /** #43：把浏览器画面坐标换算为设备原始分辨率坐标。 */
+    const mapClientPoint = (clientX: number, clientY: number, rect: DOMRect, frame: AndroidScreenFrameView): { x: number; y: number } => {
+      const ratioX = rect.width > 0 ? Math.min(Math.max((clientX - rect.left) / rect.width, 0), 1) : 0
+      const ratioY = rect.height > 0 ? Math.min(Math.max((clientY - rect.top) / rect.height, 0), 1) : 0
+      return { x: Math.round(ratioX * frame.width), y: Math.round(ratioY * frame.height) }
+    }
+
+    /** #43：落盘一张设备截图并加入逐步证据，返回失败原因（成功为 null）。 */
+    const captureEvidence = async (label: string): Promise<string | null> => {
+      if (!screenSerial) return '未选择设备'
+      try {
+        const data = (await call('/qa/api/android/screenshot', { method: 'POST', body: JSON.stringify({ serial: screenSerial }) })) as { screenshot: AndroidScreenshotView }
+        setEvidence((items) => [{ ...data.screenshot, label }, ...items].slice(0, 30))
+        return null
+      } catch (cause) {
+        return cause instanceof Error ? cause.message : String(cause)
+      }
+    }
+
+    const sendInput = async (payload: Record<string, unknown>, label: string): Promise<boolean> => {
+      if (!screenSerial) {
+        setError('请先选择运行中的模拟器或在线设备。')
+        return false
+      }
+      setActionBusy(true)
+      setError(null)
+      setNotice(null)
+      try {
+        await call('/qa/api/android/input', { method: 'POST', body: JSON.stringify({ serial: screenSerial, ...payload }) })
+        const evidenceError = await captureEvidence(label)
+        setNotice(label + '已下发。' + (evidenceError ? '留证截图失败：' + evidenceError : '已自动保存证据截图。'))
+        return true
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+        return false
+      } finally {
+        setActionBusy(false)
+      }
+    }
+
+    const takeScreenshot = async (): Promise<void> => {
+      if (!screenSerial) {
+        setError('请先选择运行中的模拟器或在线设备。')
+        return
+      }
+      setActionBusy(true)
+      setError(null)
+      setNotice(null)
+      try {
+        const evidenceError = await captureEvidence('手动截屏')
+        setNotice(evidenceError ? '截图失败：' + evidenceError : '已保存设备截图，可在「逐步证据」查看路径与时间。')
+      } finally {
+        setActionBusy(false)
+      }
+    }
+
+    const sendText = async (): Promise<void> => {
+      if (!inputText.trim()) {
+        setError('请输入要发送到设备的文本。')
+        return
+      }
+      const text = inputText
+      if (await sendInput({ action: 'text', text }, '输入文本「' + text.slice(0, 20) + '」')) setInputText('')
+    }
+
+    const onScreenPointerDown = (event: React.PointerEvent<HTMLImageElement>): void => {
+      if (actionBusy || !screen || screen.available !== true) return
+      event.currentTarget.setPointerCapture(event.pointerId)
+      setDrag({ startX: event.clientX, startY: event.clientY, pointerId: event.pointerId })
+    }
+
+    const onScreenPointerUp = (event: React.PointerEvent<HTMLImageElement>): void => {
+      const start = drag
+      setDrag(null)
+      const frame = screen
+      if (!start || start.pointerId !== event.pointerId || !frame || frame.available !== true || actionBusy) return
+      const rect = event.currentTarget.getBoundingClientRect()
+      const end = mapClientPoint(event.clientX, event.clientY, rect, frame)
+      const distance = Math.hypot(event.clientX - start.startX, event.clientY - start.startY)
+      if (distance < 8) {
+        void sendInput({ action: 'tap', x: end.x, y: end.y }, '点击设备画面（' + end.x + ', ' + end.y + '）')
+        return
+      }
+      const origin = mapClientPoint(start.startX, start.startY, rect, frame)
+      void sendInput({ action: 'swipe', x1: origin.x, y1: origin.y, x2: end.x, y2: end.y, durationMs: 300 }, '滑动设备画面（' + origin.x + ', ' + origin.y + ' → ' + end.x + ', ' + end.y + '）')
+    }
+
+    const screenMeta = screen === null
+      ? null
+      : screen.available === true
+        ? screen.width + ' × ' + screen.height + ' · ' + (screenSourceLabel ?? '设备') + ' · 画面时间 ' + nowText(screen.capturedAt)
+        : '画面不可用 · ' + screen.reason
+
+    const manualTab = screenSerial === null
+      ? h(Empty, {
+          text: '当前设备没有可用的画面序列号',
+          hint: '请选择运行中的模拟器或已登记且平台为 Android 的在线设备；iOS 设备暂不支持 adb 投屏。',
+          action: h(QaNavButton, { moduleId: 'app', pageId: 'env-simulator', variant: 'primary' }, '去环境与模拟'),
+        })
+      : screen === null
+        ? h(Empty, { text: '正在连接设备画面…', hint: screenError ?? '首次获取画面可能需要 1–2 秒；设备离线时会给出具体原因并自动重试。' })
+        : screen.available === false
+          ? h(
+              'div',
+              { className: 'qa-stack' },
+              h(
+                'div',
+                { className: 'qa-alert-bar' },
+                h('div', { className: 'qa-alert-main' }, h('span', { className: 'qa-alert-text' }, screen.reason)),
+              ),
+              h('p', { className: 'qa-hint' }, '画面每 1.5 秒自动重试；也可点击上方「刷新设备」重新加载模拟器会话。'),
+            )
+          : h(
+              'div',
+              { className: 'qa-stack' },
+              h(
+                'div',
+                { className: 'qa-row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
+                h('span', { className: 'qa-hint' }, screenMeta),
+                h('span', { className: 'qa-badge ' + (screen.source === 'emulator' ? 'qa-badge-running' : 'qa-badge-draft') }, screenSourceLabel ?? '设备'),
+              ),
+              h('img', {
+                src: 'data:' + screen.mimeType + ';base64,' + screen.imageBase64,
+                alt: '设备实时画面',
+                draggable: false,
+                style: { width: '100%', maxWidth: 760, display: 'block', margin: '0 auto', borderRadius: 10, border: '0.5px solid var(--dsw-alias-border-l2, #dedede)', cursor: 'crosshair', touchAction: 'none', userSelect: 'none' },
+                onPointerDown: onScreenPointerDown,
+                onPointerUp: onScreenPointerUp,
+                onPointerCancel: () => setDrag(null),
+              }),
+              h('p', { className: 'qa-hint' }, '在画面上单击 = 点击，按住拖动 = 滑动；坐标按设备原始分辨率换算。每次操作后会自动落盘一张截图到「逐步证据」。'),
+              h(
+                'div',
+                { className: 'qa-row', style: { flexWrap: 'wrap', gap: 8 } },
+                h('input', {
+                  value: inputText,
+                  placeholder: '输入 ASCII 文本，回车发送（中文需设备安装 ADBKeyboard）',
+                  style: { flex: '1 1 260px' },
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => setInputText(event.target.value),
+                  onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) void sendText()
+                  },
+                }),
+                h(QaButton, { size: 'sm', disabled: actionBusy, onClick: () => { void sendText() } }, '发送文本'),
+              ),
+              h(
+                'div',
+                { className: 'qa-row', style: { flexWrap: 'wrap', gap: 8 } },
+                h(QaButton, { size: 'sm', disabled: actionBusy, onClick: () => { void sendInput({ action: 'key', key: 'back' }, '按键「设备返回键」') } }, '设备返回键'),
+                h(QaButton, { size: 'sm', disabled: actionBusy, onClick: () => { void sendInput({ action: 'key', key: 'home' }, '按键「设备主页键」') } }, '设备主页键'),
+                h(QaButton, { size: 'sm', disabled: actionBusy, onClick: () => { void sendInput({ action: 'key', key: 'recents' }, '按键「最近任务」') } }, '最近任务'),
+                h(QaButton, { size: 'sm', disabled: actionBusy, onClick: () => { void sendInput({ action: 'key', key: 'enter' }, '按键「回车」') } }, '回车'),
+                h(QaButton, { size: 'sm', disabled: actionBusy, onClick: () => { void takeScreenshot() } }, actionBusy ? '处理中…' : '截屏留证'),
+              ),
+            )
+
+    const evidenceTab = evidence.length === 0
+      ? h(Empty, { text: '暂无逐步证据', hint: '在「人工操作」中点击、滑动、输入或截屏后，会自动落盘设备截图并在此展示路径与时间；不伪造证据。' })
+      : h(
+          'div',
+          { className: 'qa-stack' },
+          evidence.map((item) => h(
+            'div',
+            { key: item.path, className: 'qa-card qa-stack' },
+            h(
+              'div',
+              { className: 'qa-row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
+              h('strong', null, item.label),
+              h(
+                'div',
+                { className: 'qa-row', style: { gap: 6 } },
+                h('span', { className: 'qa-badge ' + (item.source === 'emulator' ? 'qa-badge-running' : 'qa-badge-draft') }, item.source === 'emulator' ? '模拟器' : '真机'),
+                h('span', { className: 'qa-hint' }, item.width + ' × ' + item.height + ' · ' + nowText(item.capturedAt)),
+              ),
+            ),
+            h('div', { className: 'qa-hint' }, '序列号 ' + item.serial),
+            h('code', { className: 'qa-mono', style: { wordBreak: 'break-all' } }, item.path),
+          )),
+          h('p', { className: 'qa-hint' }, '证据截图保存在本机插件数据目录，可在宿主文件系统中直接查看；仅记录操作与画面，不包含设备内应用数据。'),
+        )
+
     const operationPanel = h(
       'div',
       { className: 'qa-panel' },
@@ -1378,7 +1632,7 @@ export function createAppModule(kit: ClientKit) {
         'div',
         { className: 'qa-panel-head' },
         h('h3', null, '操作区域'),
-        h('span', { className: 'qa-hint' }, '实验性 · 待接入 adb + scrcpy'),
+        h('span', { className: 'qa-hint' }, '实验性 · adb 截图轮询预览（约 1.5 秒一帧）'),
       ),
       h(
         'div',
@@ -1395,30 +1649,13 @@ export function createAppModule(kit: ClientKit) {
         'div',
         { style: { padding: '12px 16px' } },
         tab === 'manual'
-          ? h(
-              'div',
-              null,
-              h(Empty, {
-                text: '人工操作需接入真机镜像流',
-                hint: 'v1 不提供投屏与触控，也不会伪造画面；待 v2 接入 adb + scrcpy 后开放设备返回键、主页键、最近任务、截屏与打开应用。',
-              }),
-              h(
-                'div',
-                { className: 'qa-row', style: { justifyContent: 'center', paddingBottom: 4 } },
-                ['设备返回键', '设备主页键', '最近任务', '截屏'].map((label) =>
-                  h(QaButton, { key: label, size: 'sm', disabled: true, title: '需接入 adb + scrcpy 镜像流（v2）' }, label),
-                ),
-              ),
-            )
+          ? manualTab
           : tab === 'target'
             ? h(Empty, {
                 text: '目标执行尚未接入',
                 hint: 'v2 将支持按控件或文本定位并执行点击与输入；当前只保存设备与脚本资产，不生成执行结果。',
               })
-            : h(Empty, {
-                text: '暂无逐步证据',
-                hint: '真机执行接入后，每一步操作、截图与日志会按时间线展示；当前不伪造证据。',
-              }),
+            : evidenceTab,
       ),
     )
 
@@ -1429,7 +1666,7 @@ export function createAppModule(kit: ClientKit) {
       notice ? h('div', { className: 'qa-success' }, notice) : null,
       h(PageHead, {
         title: '设备工作台',
-        subtitle: '选择已登记设备或运行中的模拟器查看状态；投屏、自由操控与视觉识别需 v2 接入 adb + scrcpy。',
+        subtitle: '选择已登记设备或运行中的模拟器查看状态；「人工操作」提供 adb 截图轮询的设备画面、点击/滑动/文本输入与截图留证。',
         actions: h(
           'div',
           { className: 'qa-table-actions' },
@@ -1501,7 +1738,7 @@ export function createAppModule(kit: ClientKit) {
                 h(
                   'p',
                   { className: 'qa-hint', style: { padding: '0 16px 14px' } },
-                  '运行中的模拟器会以「模拟器 · 名称」出现在选择器中，属临时设备，可直接使用或「登记为资产」长期复用；「连接设备 / 断开设备」只同步已登记设备的平台状态，真机连接与投屏链路待 v2 接入 adb + scrcpy 后开放。',
+                  '运行中的模拟器会以「模拟器 · 名称」出现在选择器中，属临时设备，可直接使用或「登记为资产」长期复用；选中模拟器或在线设备后，「人工操作」会经插件自管 adb 轮询设备画面（约 1.5 秒一帧），支持点击、滑动、文本与按键，并在每次操作后自动截图留证。「连接设备 / 断开设备」只同步已登记设备的平台状态。',
                 ),
               ),
               infoPanel,

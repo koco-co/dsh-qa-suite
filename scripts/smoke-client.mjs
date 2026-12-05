@@ -598,7 +598,7 @@ for (const [pageId, expected] of [
 }
 
 // APP 环境与模拟（#108）：Android 工具链探测与 SDK 一键引导安装。
-for (const expected of ['运行环境能力', '安装运行环境', '安装指引', '检测结果', '/qa/api/android/toolchain', '/qa/api/android/sdk/bootstrap', '/qa/api/android/images', '/qa/api/android/avds', '/qa/api/android/device-profiles', '/qa/api/android/sessions']) {
+for (const expected of ['运行环境能力', '安装运行环境', '安装指引', '检测结果', '/qa/api/android/toolchain', '/qa/api/android/sdk/bootstrap', '/qa/api/android/images', '/qa/api/android/avds', '/qa/api/android/device-profiles', '/qa/api/android/sessions', '/qa/api/android/screen', '/qa/api/android/input', '/qa/api/android/screenshot', 'adb 截图轮询预览', '人工操作', '逐步证据', '截屏留证', '设备实时画面']) {
   assert(clientBundleText.includes(expected), `app toolchain UI is missing ${JSON.stringify(expected)}`)
 }
 const envSimulatorHtml = renderToStaticMarkup(

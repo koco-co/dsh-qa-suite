@@ -2472,6 +2472,30 @@ if (idleAvd && avdCatalog.sdkReady) {
 }
 console.log('- #111: 会话列表=ok 未知AVD启动=422 停止=404 未知任务=404' + (idleStopChecked ? ' 未运行停止=409' : ''))
 
+// #43：Android 设备投屏、触控与截图契约（adb 缺失或设备未连接时应返回可轮询空态，不伪造画面）
+const screenMissingSerial = await api('/qa/api/android/screen')
+expect(screenMissingSerial.status === 422, '#43 画面接口缺少 serial 应 422，实际 ' + screenMissingSerial.status)
+const screenBadSerial = await api('/qa/api/android/screen?serial=' + encodeURIComponent('bad/serial!'))
+expect(screenBadSerial.status === 422, '#43 画面接口非法序列号应 422，实际 ' + screenBadSerial.status)
+const screenUnknown = await api('/qa/api/android/screen?serial=emulator-99999')
+expect(screenUnknown.status === 200 && screenUnknown.body.screen && screenUnknown.body.screen.available === false, '#43 未知设备画面应返回可轮询空态：' + screenUnknown.status + ' ' + JSON.stringify(screenUnknown.body).slice(0, 300))
+expect(
+  typeof screenUnknown.body.screen.reason === 'string'
+    && screenUnknown.body.screen.reason.length > 0
+    && screenUnknown.body.screen.serial === 'emulator-99999'
+    && screenUnknown.body.screen.source === 'emulator',
+  '#43 空态缺少中文原因或字段异常：' + JSON.stringify(screenUnknown.body.screen).slice(0, 300),
+)
+const inputMissingSerial = await api('/qa/api/android/input', { method: 'POST', body: JSON.stringify({ action: 'tap', x: 1, y: 1 }) })
+expect(inputMissingSerial.status === 422, '#43 输入接口缺少 serial 应 422，实际 ' + inputMissingSerial.status)
+const inputBadAction = await api('/qa/api/android/input', { method: 'POST', body: JSON.stringify({ serial: 'emulator-99999', action: 'explode' }) })
+expect(inputBadAction.status === 422, '#43 不支持的输入操作应 422，实际 ' + inputBadAction.status)
+const screenshotUnknown = await api('/qa/api/android/screenshot', { method: 'POST', body: JSON.stringify({ serial: 'emulator-99999' }) })
+expect(screenshotUnknown.status === 409, '#43 未知设备截图应 409，实际 ' + screenshotUnknown.status)
+const screenshotMissingSerial = await api('/qa/api/android/screenshot', { method: 'POST', body: JSON.stringify({}) })
+expect(screenshotMissingSerial.status === 422, '#43 截图接口缺少 serial 应 422，实际 ' + screenshotMissingSerial.status)
+console.log('- #43: 画面缺参/非法序列号=422 未知设备空态=200 输入缺参/非法动作=422 截图未知设备=409 缺参=422')
+
 // v1.14：APP 公共流程 + 串行套件（kind=app 资产编排，执行依赖 Appium 返回 422）
 const aflowCreated = await api('/qa/api/appflows', {
   method: 'POST',

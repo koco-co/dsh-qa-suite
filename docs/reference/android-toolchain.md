@@ -6,7 +6,7 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 
 ## 1. 适用范围
 
-- 覆盖：JDK 探测与选择、Android SDK 根目录、`cmdline-tools`（`sdkmanager` / `avdmanager`）、`platform-tools`（`adb`）、`emulator`、`scrcpy`，系统镜像目录（稳定渠道）的浏览、下载安装、占用查看与删除（#109，第 5 节），虚拟设备（AVD）的创建、选择、改名与删除（#110，第 6 节），以及 AVD 的启动、停止、会话状态与孤儿进程处理（#111，第 7 节）。
+- 覆盖：JDK 探测与选择、Android SDK 根目录、`cmdline-tools`（`sdkmanager` / `avdmanager`）、`platform-tools`（`adb`）、`emulator`、`scrcpy`，系统镜像目录（稳定渠道）的浏览、下载安装、占用查看与删除（#109，第 5 节），虚拟设备（AVD）的创建、选择、改名与删除（#110，第 6 节），以及 AVD 的启动、停止、会话状态与孤儿进程处理（#111，第 7 节），设备工作台的 adb 截图轮询投屏、点击/滑动/文本/按键与截图留证（#43，第 8 节）。
 - 不覆盖：Android Studio 的完整安装、内置 JDK、真机投屏与触控（#43）。
 - 安装的 SDK 由插件自管于 `~/.cache/dsh-qa-suite/android-sdk`，不写入系统目录，也不需要 `sudo`。
 
@@ -72,6 +72,9 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 | `GET /qa/api/android/sessions/:name/log` | 返回该虚拟设备最新启动日志 `{ ok, path, tail }`（最多 200 行）；无日志返回 404 |
 | `POST /qa/api/android/avds/:name/start` | 启动虚拟设备，返回 `202 { ok, job }`（任务 kind 为 `avd-start`，阶段「准备中 → 等待开机 → 已连接」，可取消）；不存在 / 缺少 emulator 或 adb / 关联镜像未安装返回 422，已在运行或启动中返回 409 |
 | `POST /qa/api/android/avds/:name/stop` | 停止虚拟设备并清理 adb 会话，返回 `{ ok, result: { stopped, forced, serial } }`；未运行返回 409、不存在返回 404 |
+| `GET /qa/api/android/screen?serial=` | 设备画面（#43）：`{ ok, screen }`；可用时 `available:true` 并携带 PNG base64、宽高、来源与采集时间；设备未连接 / 未授权 / adb 缺失时仍返回 200 `available:false` 与中文原因，便于前端轮询；缺少 serial 或序列号非法返回 422 |
+| `POST /qa/api/android/input` | 设备输入（#43）：`{ serial, action }`；`tap` 需 `{ x, y }`，`swipe` 需 `{ x1, y1, x2, y2, durationMs? }`，`text` 需 `{ text }`（仅 ASCII 可见字符，中文等返回 422 并提示 ADBKeyboard），`key` 需 `{ key }`（back / home / recents / enter / delete / power / volume_up / volume_down）；设备不可用 409，参数越界 422 |
+| `POST /qa/api/android/screenshot` | 设备截图落盘（#43）：`{ serial }`，成功返回 `{ ok, screenshot: { path, serial, source, width, height, capturedAt } }`，PNG 写入 `~/.cache/dsh-qa-suite/artifacts/android/screenshots`（`QA_ARTIFACTS_DIR` 可覆盖）；设备不可用 409 |
 
 任务记录保存在宿主内存（最多 20 条，重启后过期），SDK 配置与许可时间持久化在全局 `settings` 表 key `android-toolchain` 中，随 DSH storageDomain 保存。
 
@@ -107,14 +110,26 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 - 运行中的模拟器会以「模拟器 · 名称」出现在「设备工作台」的设备选择器中，标注为临时设备（不计入设备资产），可一键「登记为资产」；`/qa/api/devices/detect` 的探测结果新增 `source`（`emulator` / `physical`），设备管理与工作台据此显示来源徽章。
 - 失败原因以中文返回：虚拟设备不存在（422）、缺少 emulator / adb（422）、关联系统镜像未安装（422）、已在运行（409）、启动中重复启动或停止（409）、端口冲突自动换端口后仍失败（失败任务 + 日志）。
 
-## 8. 安全边界
+## 8. 设备工作台：投屏、触控与截图
+
+设备工作台的「人工操作」页签把已连接模拟器或真机的画面拉进浏览器，用于人工排查与操作留证；它不替代 Appium 控件级自动化，也不伪造画面或证据：
+
+- 画面链路：页面按选中序列号每约 1.5 秒轮询 `GET /qa/api/android/screen?serial=`，宿主用插件自管 adb 执行 `adb -s <serial> exec-out screencap -p` 取 PNG，校验 PNG 签名与 IHDR 宽高后以 base64 返回。这是低帧率预览；scrcpy 高帧率镜像流不内置二进制，后续再评估。
+- 空态与重试：设备未连接、未授权或 adb 未安装时接口返回 HTTP 200 与 `available:false` 及中文原因，页面展示原因并自动重试，不会伪造画面。
+- 点击与滑动：页面把浏览器坐标按画面原始分辨率换算为设备坐标，单击发送 `tap`，按住拖动发送 `swipe`（默认 300 ms）；坐标限定 0–100000 整数。
+- 文本与按键：文本经 `adb shell input text` 下发，仅支持 ASCII 可见字符（空格按 adb 约定转义为 `%s`），中文等需要 IME 的输入返回 422 并在页面提示安装 ADBKeyboard；按键提供返回、主页、最近任务与回车，按白名单映射到 keyevent。
+- 截图留证：每次下发操作后页面自动调用 `POST /qa/api/android/screenshot` 落盘 PNG，在「逐步证据」中展示操作名称、序列号、来源、尺寸、截图时间与绝对路径；证据只记录操作与画面，不读取设备内应用数据。
+- 来源标注：序列号以 `emulator-` 开头或为 `IP:端口` 视为模拟器，其余为真机；iOS 设备不提供 adb 画面，页面给出说明。
+
+## 9. 安全边界
 
 - 不引入原生编译模块，全部通过子进程调用官方 `sdkmanager` 与系统 `unzip`/`ditto`。
 - 下载地址固定为 Google 官方域名，文件名与资源 ID 经白名单正则校验。
 - 不在仓库、日志或页面中出现密钥材料；Android SDK 安装本身不涉及凭据。
 - 取消与失败时清理半成品，避免留下不可用的 `cmdline-tools/latest`。
+- 设备输入接口对序列号、动作类型、坐标、文本长度与按键白名单逐项校验；截图仅写入本机插件数据目录，所有请求仍走 `127.0.0.1` + `X-QA-Token`。
 
-## 9. 故障排查
+## 10. 故障排查
 
 | 现象 | 处理 |
 |---|---|
@@ -127,5 +142,7 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 | 启动长期停在「等待开机」 | 打开该行「日志」查看 emulator 输出；确认系统镜像已安装、端口 5554 起未被占用，必要时重启 adb server 后重试 |
 | 停止后仍有 emulator 进程 | 状态列显示「孤儿进程」时点其「强制结束」；仍残留可在终端 `ps -ax | grep emulator` 后手动结束 |
 | 设备列表看不到运行中的模拟器 | 点面板「刷新」；确认 `adb devices` 中存在 `emulator-5554` 等序列号，必要时执行 `adb kill-server` 后重新启动 |
+| 设备工作台画面一直显示「正在连接设备画面…」 | 确认设备已连接且状态为「已连接」；点「刷新设备」后重试；画面不可用时页面会给出具体中文原因（未找到 adb / 设备未连接 / 未授权） |
+| 设备工作台提示「截图失败」或「无法输入」 | 确认 adb 可用且设备未息屏；文本输入仅支持 ASCII，中文需在设备安装 ADBKeyboard；必要时重启 adb server 后重试 |
 
 安装完成后 `~/.cache/dsh-qa-suite/android-sdk` 内应包含 `cmdline-tools/latest/bin/sdkmanager`、`platform-tools/adb` 与 `emulator/emulator`；`~/.cache/dsh-qa-suite/downloads` 存放下载的压缩包缓存。

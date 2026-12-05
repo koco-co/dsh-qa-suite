@@ -41,6 +41,13 @@ import {
   type AndroidSessionsService,
 } from './android/sessions.js'
 import {
+  AndroidRemoteError,
+  createAndroidRemoteService,
+  type AndroidInput,
+  type AndroidKeyName,
+  type AndroidRemoteService,
+} from './android/remote.js'
+import {
   newmanImportRequest,
   dependencyMappingCreate,
   bulkStatusRequest,
@@ -2221,6 +2228,17 @@ export function apply(ctx: {
     }
     return androidSessions
   }
+  /** Android 设备投屏 / 触控 / 截图（#43）：单链路复用插件自管 adb，截图落在 artifacts 目录。 */
+  let androidRemote: AndroidRemoteService | null = null
+  const getAndroidRemote = (): AndroidRemoteService => {
+    if (!androidRemote) {
+      androidRemote = createAndroidRemoteService({
+        probe: () => getAndroidToolchain().probe(),
+        screenshotDir: () => join(artifactsRoot(), 'android', 'screenshots'),
+      })
+    }
+    return androidRemote
+  }
   const ANDROID_DEFAULT_AVD_KEY = 'android-default-avd'
   const readAndroidDefaultAvd = async (workspaceId: string): Promise<string | null> => {
     if (!domain) return null
@@ -2269,6 +2287,7 @@ export function apply(ctx: {
       if (error instanceof AndroidImagesError) throw new HttpError(error.status, error.message)
       if (error instanceof AndroidAvdsError) throw new HttpError(error.status, error.message)
       if (error instanceof AndroidSessionsError) throw new HttpError(error.status, error.message)
+      if (error instanceof AndroidRemoteError) throw new HttpError(error.status, error.message)
       throw error
     }
   }
@@ -2646,6 +2665,9 @@ export function apply(ctx: {
           'POST /qa/api/android/avds/:name/stop',
           'GET /qa/api/android/sessions',
           'GET /qa/api/android/sessions/:name/log',
+          'GET /qa/api/android/screen',
+          'POST /qa/api/android/input',
+          'POST /qa/api/android/screenshot',
           'GET /qa/api/android/device-profiles',
           'GET /qa/api/android/jobs/:id',
           'POST /qa/api/android/jobs/:id/cancel',
@@ -5732,6 +5754,56 @@ export function apply(ctx: {
       }
       const result = await withAndroidToolchain(() => getAndroidSessions().stop(name))
       send(res, 200, { ok: true, result })
+      return
+    }
+
+    /* ---------------- Android 设备投屏、触控与截图（#43） ---------------- */
+
+    if (method === 'GET' && path === '/qa/api/android/screen') {
+      const serial = (url.searchParams.get('serial') ?? '').trim()
+      if (!serial) throw new HttpError(422, '缺少设备序列号 serial。')
+      const screen = await withAndroidToolchain(() => getAndroidRemote().screen(serial))
+      send(res, 200, { ok: true, screen })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/android/input') {
+      const body = (await readJson(req)) as Record<string, unknown>
+      if (!body || typeof body !== 'object') throw new HttpError(422, '请求体必须是 JSON 对象')
+      const serial = typeof body.serial === 'string' ? body.serial.trim() : ''
+      if (!serial) throw new HttpError(422, '缺少设备序列号 serial。')
+      const action = body.action
+      let input: AndroidInput
+      if (action === 'tap') {
+        input = { action, x: typeof body.x === 'number' ? body.x : Number.NaN, y: typeof body.y === 'number' ? body.y : Number.NaN }
+      } else if (action === 'swipe') {
+        input = {
+          action,
+          x1: typeof body.x1 === 'number' ? body.x1 : Number.NaN,
+          y1: typeof body.y1 === 'number' ? body.y1 : Number.NaN,
+          x2: typeof body.x2 === 'number' ? body.x2 : Number.NaN,
+          y2: typeof body.y2 === 'number' ? body.y2 : Number.NaN,
+          durationMs: typeof body.durationMs === 'number' ? body.durationMs : undefined,
+        }
+      } else if (action === 'text') {
+        input = { action, text: typeof body.text === 'string' ? body.text : '' }
+      } else if (action === 'key') {
+        input = { action, key: body.key as AndroidKeyName }
+      } else {
+        throw new HttpError(422, '不支持的输入操作，仅支持 tap / swipe / text / key。')
+      }
+      const result = await withAndroidToolchain(() => getAndroidRemote().input(serial, input))
+      send(res, 200, { ok: true, result })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/android/screenshot') {
+      const body = (await readJson(req)) as Record<string, unknown>
+      if (!body || typeof body !== 'object') throw new HttpError(422, '请求体必须是 JSON 对象')
+      const serial = typeof body.serial === 'string' ? body.serial.trim() : ''
+      if (!serial) throw new HttpError(422, '缺少设备序列号 serial。')
+      const screenshot = await withAndroidToolchain(() => getAndroidRemote().screenshot(serial))
+      send(res, 200, { ok: true, screenshot })
       return
     }
 
