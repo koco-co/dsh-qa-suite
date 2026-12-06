@@ -26,6 +26,8 @@ import { createFunctionalModule } from './modules/functional.js'
 import { createRunDetailSection } from './modules/run-detail.js'
 import { createRunsSection } from './modules/runs.js'
 import type { RunAnalysis, RunAssertion, RunRecord, RunStepResult } from './modules/run-types.js'
+import { createCommandPalette, type CommandPaletteItem } from './ui/command-palette.js'
+import { createToastSystem } from './ui/toast.js'
 
 interface QaModuleLoader {
   load(mod: { id: string; factory: (req: (id: string) => unknown) => unknown }): void
@@ -42,6 +44,8 @@ window.__ModuleLoader__.load({
   factory(req) {
     const React = req('react') as typeof import('react')
     const { useEffect, useState, useCallback } = React
+    const useIsomorphicLayoutEffect =
+      typeof document !== 'undefined' && typeof document.createElement === 'function' ? React.useLayoutEffect : useEffect
     const rawH = React.createElement
     // 全局表单包装：统一设置 noValidate 屏蔽浏览器原生校验气泡，并在提交时按 [required] 渲染输入框下方的行内红字。
     // 因此 JSX 里的 required 仅作为行内校验的锚点（同时保留无障碍语义），不会再触发原生气泡；
@@ -635,7 +639,7 @@ window.__ModuleLoader__.load({
         }
       }, [open])
       // 靠近滚动容器底部时向上展开，避免菜单被裁切。
-      React.useLayoutEffect(() => {
+      useIsomorphicLayoutEffect(() => {
         if (!open) {
           setPlacement('down')
           return
@@ -750,35 +754,10 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = useState(false)
       const [openUp, setOpenUp] = useState(false)
       const [query, setQuery] = useState('')
+      const [focusIdx, setFocusIdx] = useState(-1)
       const wrapRef = React.useRef<HTMLDivElement | null>(null)
       const currentValue = props.value !== undefined ? String(props.value) : props.defaultValue !== undefined ? String(props.defaultValue) : ''
       const selected = options.find((opt) => opt.value === currentValue) ?? options[0] ?? null
-
-      useEffect(() => {
-        if (!open) return
-        const onDocClick = (event: MouseEvent): void => {
-          if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false)
-        }
-        const onKey = (event: KeyboardEvent): void => {
-          if (event.key === 'Escape') setOpen(false)
-        }
-        document.addEventListener('mousedown', onDocClick)
-        document.addEventListener('keydown', onKey)
-        return () => {
-          document.removeEventListener('mousedown', onDocClick)
-          document.removeEventListener('keydown', onKey)
-        }
-      }, [open])
-
-      const toggle = (): void => {
-        if (props.disabled) return
-        if (!open && wrapRef.current && typeof window !== 'undefined') {
-          const rect = wrapRef.current.getBoundingClientRect()
-          setOpenUp(window.innerHeight - rect.bottom < 220 && rect.top > 220)
-        }
-        if (!open) setQuery('')
-        setOpen((prev) => !prev)
-      }
 
       const showSearch = props.searchable ?? options.length > 8
       const keyword = query.trim().toLowerCase()
@@ -794,6 +773,52 @@ window.__ModuleLoader__.load({
             currentTarget: { value: opt.value },
           } as unknown as React.ChangeEvent<HTMLSelectElement>)
         }
+      }
+
+      useEffect(() => {
+        if (!open) return
+        const onDocClick = (event: MouseEvent): void => {
+          if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false)
+        }
+        const onKey = (event: KeyboardEvent): void => {
+          if (event.key === 'Escape') {
+            setOpen(false)
+            return
+          }
+          if (event.key === 'ArrowDown') {
+            event.preventDefault()
+            setFocusIdx((prev) => (visibleOptions.length === 0 ? -1 : (prev + 1) % visibleOptions.length))
+            return
+          }
+          if (event.key === 'ArrowUp') {
+            event.preventDefault()
+            setFocusIdx((prev) => (visibleOptions.length === 0 ? -1 : (prev - 1 + visibleOptions.length) % visibleOptions.length))
+            return
+          }
+          if (event.key === 'Enter' && focusIdx >= 0 && visibleOptions[focusIdx]) {
+            event.preventDefault()
+            pick(visibleOptions[focusIdx])
+          }
+        }
+        document.addEventListener('mousedown', onDocClick)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('mousedown', onDocClick)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [open, focusIdx, visibleOptions])
+
+      const toggle = (): void => {
+        if (props.disabled) return
+        if (!open && wrapRef.current && typeof window !== 'undefined') {
+          const rect = wrapRef.current.getBoundingClientRect()
+          setOpenUp(window.innerHeight - rect.bottom < 220 && rect.top > 220)
+        }
+        if (!open) {
+          setQuery('')
+          setFocusIdx(Math.max(0, options.findIndex((opt) => opt.value === currentValue)))
+        }
+        setOpen((prev) => !prev)
       }
 
       return h(
@@ -840,6 +865,7 @@ window.__ModuleLoader__.load({
                 ? h('div', { className: 'qa-select-empty' }, '没有匹配的选项')
                 : visibleOptions.map((opt, idx) => {
                 const isSelected = opt.value === currentValue
+                const isFocused = idx === focusIdx
                 return h(
                   'button',
                   {
@@ -848,7 +874,8 @@ window.__ModuleLoader__.load({
                     role: 'option',
                     'aria-selected': isSelected,
                     disabled: opt.disabled,
-                    className: `qa-select-option${isSelected ? ' qa-select-option-active' : ''}`,
+                    className: `qa-select-option${isSelected ? ' qa-select-option-active' : ''}${isFocused ? ' qa-select-option-focused' : ''}`,
+                    onMouseEnter: () => setFocusIdx(idx),
                     onClick: () => pick(opt),
                   },
                   h('span', { className: 'qa-ellipsis' }, opt.label),
@@ -1676,6 +1703,23 @@ window.__ModuleLoader__.load({
       return aiSessionBridge(task)
     }
 
+    const { CommandPalette } = createCommandPalette({ React, h, useState, useEffect })
+    const { qaToast, QaToastHost } = createToastSystem({ h, useState, useEffect })
+
+    /** Shimmer 骨架屏：用于图表与面板加载态，避免显示空态时钟图标；保留屏幕阅读器「加载中…」文本。 */
+    function QaSkeleton(props: { rows?: number; label?: string }): JSX.Element {
+      const count = props.rows ?? 3
+      const widths = ['68%', '92%', '54%', '82%']
+      return h(
+        'div',
+        { className: 'qa-skeleton-wrap', role: 'status', 'aria-busy': 'true' },
+        h('span', { className: 'qa-sr-only' }, props.label ?? '加载中…'),
+        Array.from({ length: count }, (_, idx) =>
+          h('div', { key: idx, className: 'qa-skeleton-bar', style: { width: widths[idx % widths.length] } }),
+        ),
+      )
+    }
+
     /** 构造失败排查任务上下文：运行摘要、请求响应与失败断言明细。 */
     const {
       buildFailureTriageAiTask,
@@ -1687,6 +1731,10 @@ window.__ModuleLoader__.load({
       buildSourceAiTask,
       buildRequirementOrganizeTask,
       buildPerfAiTask,
+      buildCoverageGapAiTask,
+      buildScenarioDebugAiTask,
+      buildDependencyToScenarioAiTask,
+      buildDefectTriageAiTask,
     } = createPromptBuilders(call)
 
     function ErrorBanner({ error, action }: { error: string | null; action?: { label: string; moduleId: string; pageId: string } | null }): JSX.Element | null {
@@ -2539,7 +2587,7 @@ window.__ModuleLoader__.load({
         { className: 'qa-panel' },
         h('div', { className: 'qa-panel-head' }, h('h3', null, props.title), h('span', { className: 'qa-hint' }, '按开始日期统计')),
         loading
-          ? h(Empty, { text: '加载中…' })
+          ? h(QaSkeleton, { rows: 4, label: '加载中…' })
           : trendTotal === 0
             ? h(Empty, { text: props.emptyText })
             : h(
@@ -2595,7 +2643,7 @@ window.__ModuleLoader__.load({
         { className: 'qa-panel' },
         h('div', { className: 'qa-panel-head' }, h('h3', null, props.title), h('span', { className: 'qa-hint' }, '通过率 = 通过 ÷ (通过+失败)')),
         props.loading
-          ? h(Empty, { text: '加载中…' })
+          ? h(QaSkeleton, { rows: 3, label: '加载中…' })
           : total === 0
             ? h(Empty, { text: props.emptyText })
             : h(
@@ -2604,14 +2652,14 @@ window.__ModuleLoader__.load({
                 h(
                   'svg',
                   { width: 132, height: 132, viewBox: '0 0 132 132', role: 'img', 'aria-label': props.title },
-                  h('circle', { cx: 66, cy: 66, r: donutRadius, fill: 'none', stroke: '#eef0f3', strokeWidth: 14 }),
+                  h('circle', { cx: 66, cy: 66, r: donutRadius, fill: 'none', stroke: 'var(--dsw-alias-border-l1,#eef0f3)', strokeWidth: 14 }),
                   failed > 0
                     ? h('circle', {
                         cx: 66,
                         cy: 66,
                         r: donutRadius,
                         fill: 'none',
-                        stroke: '#ef4444',
+                        stroke: 'var(--dsw-alias-state-error-primary,#ef4444)',
                         strokeWidth: 14,
                         strokeDasharray: `${donutCircumference * failRatio} ${donutCircumference}`,
                         transform: 'rotate(-90 66 66)',
@@ -2623,14 +2671,14 @@ window.__ModuleLoader__.load({
                         cy: 66,
                         r: donutRadius,
                         fill: 'none',
-                        stroke: '#34a86b',
+                        stroke: 'var(--dsw-alias-state-success-primary,#34a86b)',
                         strokeWidth: 14,
                         strokeDasharray: `${donutCircumference * passRatio} ${donutCircumference}`,
                         transform: 'rotate(-90 66 66)',
                       })
                     : null,
-                  h('text', { x: 66, y: 64, textAnchor: 'middle', fontSize: 22, fontWeight: 600, fill: '#1f2328' }, String(total)),
-                  h('text', { x: 66, y: 82, textAnchor: 'middle', fontSize: 11, fill: '#6b7280' }, props.unitLabel ?? '已完成回放'),
+                  h('text', { x: 66, y: 64, textAnchor: 'middle', fontSize: 22, fontWeight: 600, fill: 'var(--dsw-alias-label-primary,#1f2328)' }, String(total)),
+                  h('text', { x: 66, y: 82, textAnchor: 'middle', fontSize: 11, fill: 'var(--dsw-alias-label-secondary,#6b7280)' }, props.unitLabel ?? '已完成回放'),
                 ),
                 h(
                   'div',
@@ -3943,7 +3991,7 @@ window.__ModuleLoader__.load({
       // macOS 桌面端：宿主侧边栏收起后页面贴到窗口左缘，红绿灯按钮会盖住顶部菜单，需要动态让出左侧空间。
       const topRef = React.useRef<HTMLElement | null>(null)
       const [trafficInset, setTrafficInset] = useState(0)
-      React.useLayoutEffect(() => {
+      useIsomorphicLayoutEffect(() => {
         const node = topRef.current
         if (!node || typeof window === 'undefined') return undefined
         const ua = window.navigator?.userAgent ?? ''
@@ -3974,6 +4022,171 @@ window.__ModuleLoader__.load({
       // 选择器入口高 44px，保证触控目标；当前模块名与当前子页面名始终可见。
       const compactNav = moduleWidth > 0 && moduleWidth < 706
       const tightTop = !compactNav && moduleWidth > 0 && moduleWidth < 760
+      const [cmdkOpen, setCmdkOpen] = useState(false)
+
+      useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent): void => {
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+            event.preventDefault()
+            setCmdkOpen((prev) => !prev)
+          }
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+      }, [])
+
+      const launchContextAi = (): void => {
+        const runTask = async () => {
+          try {
+            let task: AiSessionTask
+            if (module.id === 'testsuite') {
+              task =
+                currentPage?.id === 'coverage' || currentPage?.id === 'requirement-coverage' || currentPage?.id === 'traceability'
+                  ? await buildCoverageGapAiTask()
+                  : currentPage?.id === 'change-impact' || currentPage?.id === 'source'
+                    ? await buildSourceAiTask()
+                    : await buildRequirementOrganizeTask()
+            } else if (module.id === 'api') {
+              task =
+                currentPage?.id === 'cases'
+                  ? await buildScenarioAiTask('请根据当前接口资产编排或优化接口节点流')
+                  : currentPage?.id === 'dependency-graph'
+                    ? await buildDependencyToScenarioAiTask('请读取当前工作区接口依赖图谱并编排核心业务流')
+                    : await buildScenarioAiTask('请结合当前工作区已导入的接口定义，补全单接口断言、提取变量与核心业务流草稿')
+            } else if (module.id === 'web') {
+              task = buildWebScriptAiTask(0)
+            } else if (module.id === 'perf') {
+              task = currentPage?.id === 'records' ? await buildPerfAiTask() : buildPerfScenarioAiTask(0)
+            } else if (module.id === 'db') {
+              task = buildDbSqlAiTask(null, '')
+            } else if (module.id === 'defect') {
+              task = await buildDefectTriageAiTask({ id: '当前工作区', title: '缺陷台账分析与回归建议' })
+            } else {
+              task = await buildRequirementOrganizeTask()
+            }
+            await startTestModeAiTask(task)
+          } catch (error) {
+            qaToast.error(error instanceof Error ? error.message : '启动 AI 副驾失败')
+          }
+        }
+        void runTask()
+      }
+
+      const cmdkItems: CommandPaletteItem[] = cmdkOpen
+        ? [
+            {
+              id: 'ai:context',
+              group: 'ai',
+              label: `在「${t(module.labelKey)}」启动 AI 副驾`,
+              subtitle: '根据当前模块上下文自动注入技能与资产摘要',
+              keywords: 'ai copilot 副驾 智能',
+              badge: '当前上下文',
+              onSelect: launchContextAi,
+            },
+            {
+              id: 'ai:req',
+              group: 'ai',
+              label: 'AI 整理需求文档与测试点',
+              subtitle: 'qa-requirement-design · 拆解业务规则、测试点与待澄清',
+              keywords: '需求 规则 测试点 requirement',
+              badge: 'AI 技能',
+              onSelect: () => {
+                void buildRequirementOrganizeTask().then((task) => startTestModeAiTask(task))
+              },
+            },
+            {
+              id: 'ai:coverage',
+              group: 'ai',
+              label: 'AI 补全覆盖缺口（规则 / 测试点 / 用例）',
+              subtitle: 'qa-requirement-design · 扫描未覆盖项并按团队规范生成草稿',
+              keywords: '覆盖 缺口 用例 coverage gap',
+              badge: 'AI 技能',
+              onSelect: () => {
+                void buildCoverageGapAiTask().then((task) => startTestModeAiTask(task))
+              },
+            },
+            {
+              id: 'ai:api',
+              group: 'ai',
+              label: 'AI 生成接口测试与节点流编排',
+              subtitle: 'qa-api-case-orchestration · 串联接口依赖、提取变量与断言',
+              keywords: '接口 节点流 api scenario',
+              badge: 'AI 技能',
+              onSelect: () => {
+                void buildScenarioAiTask('请结合当前工作区接口资产编排节点流与断言草稿').then((task) => startTestModeAiTask(task))
+              },
+            },
+            {
+              id: 'ai:web',
+              group: 'ai',
+              label: 'AI 编写或修复 Playwright Web 脚本',
+              subtitle: 'qa-web-automation · 生成可执行脚本草稿并验证',
+              keywords: 'web playwright 脚本 自动化',
+              badge: 'AI 技能',
+              onSelect: () => {
+                void startTestModeAiTask(buildWebScriptAiTask(0))
+              },
+            },
+            {
+              id: 'ai:sql',
+              group: 'ai',
+              label: 'AI 编写只读 SQL 查询',
+              subtitle: 'qa-db-sql-assistant · 结合表结构生成只读 SQL 模板',
+              keywords: 'sql db 数据库 查询',
+              badge: 'AI 技能',
+              onSelect: () => {
+                void startTestModeAiTask(buildDbSqlAiTask(null, ''))
+              },
+            },
+            {
+              id: 'ai:perf',
+              group: 'ai',
+              label: 'AI 设计压测方案与性能分析',
+              subtitle: 'qa-perf-analysis · 评估 TPS/P95/SLA 阈值',
+              keywords: '性能 压测 perf sla',
+              badge: 'AI 技能',
+              onSelect: () => {
+                void buildPerfAiTask().then((task) => startTestModeAiTask(task))
+              },
+            },
+            ...topModules.flatMap((mod) =>
+              mod.groups.flatMap((grp) =>
+                grp.items
+                  .filter((p) => submenuVisible(settings, mod.id, p.id))
+                  .map((p) => ({
+                    id: `page:${mod.id}:${p.id}`,
+                    group: 'page' as const,
+                    label: t(p.labelKey),
+                    subtitle: `${t(mod.labelKey)}${grp.title ? ` / ${grp.title}` : ''}`,
+                    keywords: `${mod.id} ${p.id} ${t(mod.labelKey)} ${grp.title ?? ''}`,
+                    badge: t(mod.labelKey),
+                    onSelect: () => navigateWorkbench(mod.id, p.id),
+                  })),
+              ),
+            ),
+            ...hostWorkspaces.items.map((ws) => ({
+              id: `ws:${ws.workspaceId}`,
+              group: 'workspace' as const,
+              label: ws.title,
+              subtitle: ws.path || ws.workspaceId,
+              keywords: `workspace 工作区 ${ws.title}`,
+              badge: ws.workspaceId === hostWorkspaces.activeId ? '当前' : '切换',
+              onSelect: () => {
+                setActiveWorkspaceId(ws.workspaceId)
+                qaToast.info(`已切换工作区：${ws.title}`)
+              },
+            })),
+            {
+              id: 'act:sidebar',
+              group: 'action',
+              label: subnavCollapsed ? '展开左侧子菜单' : '收起左侧子菜单',
+              subtitle: '切换侧边栏与紧凑图标栏',
+              keywords: 'sidebar 侧边栏 折叠 展开',
+              onSelect: toggleSubnav,
+            },
+          ]
+        : []
+
       const [mobileNavOpen, setMobileNavOpen] = useState<'module' | 'page' | null>(null)
       const mobilePageLabel = currentPage ? t(currentPage.labelKey) : hasSubnav ? '选择子页面' : ''
       const mobileNavCaret = h(
@@ -3989,6 +4202,8 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'qa-module', ref: moduleRef },
+        h(CommandPalette, { open: cmdkOpen, items: cmdkItems, onClose: () => setCmdkOpen(false) }),
+        h(QaToastHost),
         h(QaConfirmHost),
         h(
           'header',
@@ -4070,6 +4285,42 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'qa-workbench-top-right' },
+            !compactNav && !tightTop && (moduleWidth === 0 || moduleWidth >= 960)
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'qa-ai-pill',
+                    onClick: launchContextAi,
+                    title: '结合当前模块上下文启动 AI 副驾',
+                  },
+                  h(
+                    'svg',
+                    { width: 13, height: 13, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                    h('path', {
+                      d: 'M8 1.5l1.6 4.4L14 7.5l-4.4 1.6L8 13.5l-1.6-4.4L2 7.5l4.4-1.6L8 1.5z',
+                      stroke: 'currentColor',
+                      strokeWidth: 1.4,
+                      strokeLinejoin: 'round',
+                    }),
+                  ),
+                  'AI 副驾',
+                )
+              : null,
+            !compactNav && !tightTop && (moduleWidth === 0 || moduleWidth >= 960)
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'qa-cmdk-trigger',
+                    onClick: () => setCmdkOpen(true),
+                    title: '打开命令面板（⌘K / Ctrl+K）',
+                    'aria-label': '打开命令面板',
+                  },
+                  '命令',
+                  h('kbd', { className: 'qa-kbd' }, '⌘K'),
+                )
+              : null,
             h(
               'a',
               {
