@@ -906,7 +906,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         const args = asRecord(rawArgs)
         const runId = readString(args.runId, 'runId')
         const body = await request(`/qa/api/runs/${encodeURIComponent(runId)}/analyze`, { method: 'POST' })
-        return body.analysis ?? body
+        return { analysis: body.analysis ?? body }
       },
     },
     {
@@ -1146,7 +1146,7 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
     },
     {
       name: 'qa_list_db_connections',
-      description: '列出平台已登记的数据库连接（SQLite 只读连接）。',
+      description: '列出平台已登记的数据库连接（SQLite / MySQL / PostgreSQL 只读连接）。',
       parameters: {
         type: 'object',
         properties: {},
@@ -1354,6 +1354,307 @@ export function buildQaTools(deps: Omit<QaToolDeps, 'getOrigin'> & { getOrigin: 
         return { ok: true, item: body.item }
       },
     },
+    {
+      name: 'qa_update_web_case',
+      description: '更新已有 Playwright Web 自动化脚本（用于修复失败定位器、补充断言或调整步骤）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          scriptId: { type: 'string', description: 'Web 脚本编号，例如 WEB-001' },
+          name: { type: 'string', description: '脚本名称（可选）' },
+          description: { type: 'string', description: '脚本说明（可选）' },
+          source: { type: 'string', description: '更新后的 Playwright 脚本源码（可选）' },
+          headless: { type: 'boolean', description: '是否无头执行（可选）' },
+        },
+        required: ['scriptId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const scriptId = readString(args.scriptId, 'scriptId')
+        const patch: Record<string, unknown> = {}
+        if (typeof args.name === 'string') patch.name = args.name
+        if (typeof args.description === 'string') patch.description = args.description
+        if (typeof args.source === 'string') patch.source = args.source
+        if (typeof args.headless === 'boolean') patch.headless = args.headless
+        const body = await request(`/qa/api/webscripts/${encodeURIComponent(scriptId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        })
+        return { ok: true, item: body.item }
+      },
+    },
+    {
+      name: 'qa_run_web_case',
+      description: '执行指定的 Playwright Web 自动化脚本并返回运行记录与截图/trace 产物列表（仅限回环目标；执行前须先向用户说明目标）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          scriptId: { type: 'string', description: 'Web 脚本编号，例如 WEB-001' },
+          environmentId: { type: 'string', description: '测试环境编号，例如 ENV-001（可选，未传时使用 baseUrl）' },
+          baseUrl: { type: 'string', description: '覆盖被测地址（仅回环，可选）' },
+          headless: { type: 'boolean', description: '是否无头执行（可选）' },
+        },
+        required: ['scriptId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const scriptId = readString(args.scriptId, 'scriptId')
+        const payload: Record<string, unknown> = {}
+        if (typeof args.environmentId === 'string' && args.environmentId.trim()) payload.environmentId = args.environmentId.trim()
+        if (typeof args.baseUrl === 'string' && args.baseUrl.trim()) payload.baseUrl = args.baseUrl.trim()
+        if (typeof args.headless === 'boolean') payload.headless = args.headless
+        const body = await request(`/qa/api/webscripts/${encodeURIComponent(scriptId)}/execute`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        })
+        return { ok: true, run: body.run, result: body.result }
+      },
+    },
+    {
+      name: 'qa_list_scenarios',
+      description: '列出接口节点流（多步骤编排场景，含编号、名称、步骤数、状态与夹具绑定）。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async () => {
+        const body = (await request('/qa/api/scenarios')) as { items?: unknown[] }
+        return { ok: true, items: Array.isArray(body.items) ? body.items : [] }
+      },
+    },
+    {
+      name: 'qa_create_scenario',
+      description: '创建接口节点流草稿（按顺序编排多个 API-* 请求步骤或 wait 步骤，支持步骤级请求头/请求体覆盖、断言与变量提取）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '节点流名称' },
+          description: { type: 'string', description: '业务流说明' },
+          fixtureId: { type: 'string', description: '可选前置/清理测试夹具编号（FIX-###）' },
+          steps: {
+            type: 'array',
+            description: '步骤数组：每项含 kind(request|wait)、name、interfaceId、body、headers、assertions、extracts、waitMs',
+            items: { type: 'object' },
+          },
+        },
+        required: ['name'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const body = await request('/qa/api/scenarios', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: readString(args.name, 'name'),
+            description: readOptionalString(args.description) ?? '',
+            ...(typeof args.fixtureId === 'string' && args.fixtureId.trim() ? { fixtureId: args.fixtureId.trim() } : {}),
+            steps: Array.isArray(args.steps) ? args.steps : [],
+          }),
+        })
+        return { ok: true, item: body.item }
+      },
+    },
+    {
+      name: 'qa_update_scenario',
+      description: '更新已有接口节点流的名称、说明、夹具或步骤编排。',
+      parameters: {
+        type: 'object',
+        properties: {
+          scenarioId: { type: 'string', description: '节点流编号，例如 SCN-001' },
+          name: { type: 'string', description: '新名称（可选）' },
+          description: { type: 'string', description: '新说明（可选）' },
+          fixtureId: { type: 'string', description: '夹具编号或空串解除绑定（可选）' },
+          steps: { type: 'array', description: '完整步骤数组（可选）', items: { type: 'object' } },
+        },
+        required: ['scenarioId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const scenarioId = readString(args.scenarioId, 'scenarioId')
+        const patch: Record<string, unknown> = {}
+        if (typeof args.name === 'string') patch.name = args.name
+        if (typeof args.description === 'string') patch.description = args.description
+        if (typeof args.fixtureId === 'string') patch.fixtureId = args.fixtureId.trim() || null
+        if (Array.isArray(args.steps)) patch.steps = args.steps
+        const body = await request(`/qa/api/scenarios/${encodeURIComponent(scenarioId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        })
+        return { ok: true, item: body.item }
+      },
+    },
+    {
+      name: 'qa_run_scenario',
+      description: '在指定测试环境执行接口节点流，支持 stopAfterStep 单步/断点调试；执行前须先征得用户同意。',
+      parameters: {
+        type: 'object',
+        properties: {
+          scenarioId: { type: 'string', description: '节点流编号，例如 SCN-001' },
+          environmentId: { type: 'string', description: '测试环境编号，例如 ENV-001' },
+          variables: { type: 'object', description: '覆盖变量键值对（可选）' },
+          stopAfterStep: { type: 'number', description: '仅执行到第 N 步（0-based，可选）' },
+        },
+        required: ['scenarioId', 'environmentId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const scenarioId = readString(args.scenarioId, 'scenarioId')
+        const payload: Record<string, unknown> = {
+          environmentId: readString(args.environmentId, 'environmentId'),
+        }
+        if (args.variables && typeof args.variables === 'object') payload.variables = args.variables
+        if (typeof args.stopAfterStep === 'number') payload.stopAfterStep = args.stopAfterStep
+        const body = await request(`/qa/api/scenarios/${encodeURIComponent(scenarioId)}/execute`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        })
+        return { ok: true, run: body.run, result: body.result }
+      },
+    },
+    {
+      name: 'qa_update_interface',
+      description: '更新已有接口定义的请求头、请求体、断言或变量提取规则（用于补全接口自动化配置）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          interfaceId: { type: 'string', description: '接口编号，例如 API-001' },
+          name: { type: 'string', description: '接口名称（可选）' },
+          summary: { type: 'string', description: '接口说明（可选）' },
+          headers: { type: 'object', description: '请求头对象（可选）' },
+          body: { type: 'string', description: '请求体 JSON/文本（可选）' },
+          assertions: { type: 'array', description: '断言规则数组（可选）', items: { type: 'object' } },
+          extracts: { type: 'array', description: '变量提取规则数组（可选）', items: { type: 'object' } },
+        },
+        required: ['interfaceId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const interfaceId = readString(args.interfaceId, 'interfaceId')
+        const patch: Record<string, unknown> = {}
+        if (typeof args.name === 'string') patch.name = args.name
+        if (typeof args.summary === 'string') patch.summary = args.summary
+        if (args.headers && typeof args.headers === 'object') patch.headers = args.headers
+        if (typeof args.body === 'string') patch.body = args.body
+        if (Array.isArray(args.assertions)) patch.assertions = args.assertions
+        if (Array.isArray(args.extracts)) patch.extracts = args.extracts
+        const body = await request(`/qa/api/interfaces/${encodeURIComponent(interfaceId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        })
+        return { ok: true, item: body.item }
+      },
+    },
+    {
+      name: 'qa_create_function_module',
+      description: '在当前工作区创建功能模块（MOD-###），用于归属业务规则、测试点与功能用例。',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '模块名称' },
+          description: { type: 'string', description: '模块职责说明（可选）' },
+        },
+        required: ['name'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const body = await request('/qa/api/function-modules', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: readString(args.name, 'name'),
+            description: readOptionalString(args.description) ?? '',
+          }),
+        })
+        return { ok: true, item: body.item }
+      },
+    },
+    {
+      name: 'qa_list_case_specs',
+      description: '列出当前工作区的团队用例规范（含生效中的默认规范字段定义），编写用例前可据此对齐团队格式。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      output: {
+        schema: listSchema('items'),
+        render: (_args, value) => textView(value),
+      },
+      execute: async () => {
+        const body = (await request('/qa/api/case-specs')) as { items?: unknown[] }
+        return { ok: true, items: Array.isArray(body.items) ? body.items : [] }
+      },
+    },
+    {
+      name: 'qa_save_doc_normalized_draft',
+      description: '直接将需求文档规范化结果写入文档草稿（background/goal/roles/scope/mainFlow/rules/exceptions/acceptance/openQuestions/sources），无需用户手工复制粘贴 JSON。',
+      parameters: {
+        type: 'object',
+        properties: {
+          docId: { type: 'string', description: '文档编号，例如 DOC-001' },
+          normalized: {
+            type: 'object',
+            description: '规范化章节对象，每个键的值为 { text: string, refs: string[] }',
+          },
+        },
+        required: ['docId', 'normalized'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: okSchema,
+        render: (_args, value) => textView(value),
+      },
+      execute: async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const docId = readString(args.docId, 'docId')
+        if (!args.normalized || typeof args.normalized !== 'object') {
+          throw new Error('normalized 必须是对象')
+        }
+        const body = await request(`/qa/api/docs/${encodeURIComponent(docId)}/normalize`, {
+          method: 'POST',
+          body: JSON.stringify({ normalized: args.normalized }),
+        })
+        return { ok: true, item: body.item }
+      },
+    },
   ]
 
   // 每次工具执行前解析会话所属测试工作区，并通过 AsyncLocalStorage 传给 request()，
@@ -1412,6 +1713,16 @@ export const QA_TOOL_NAMES = [
   'qa_create_perf_scenario',
   'qa_list_web_cases',
   'qa_create_web_case',
+  'qa_update_web_case',
+  'qa_run_web_case',
+  'qa_list_scenarios',
+  'qa_create_scenario',
+  'qa_update_scenario',
+  'qa_run_scenario',
+  'qa_update_interface',
+  'qa_create_function_module',
+  'qa_list_case_specs',
+  'qa_save_doc_normalized_draft',
 ] as const
 
 /** 在宿主 ctx 上注册全部 qa.* 工具；返回集合销毁函数。 */

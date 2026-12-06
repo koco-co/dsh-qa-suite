@@ -327,6 +327,104 @@ export function createPromptBuilders(call: (path: string, init?: RequestInit) =>
     }
   }
 
+  /** 构造「覆盖缺口 AI 补全」任务：针对未覆盖模块/规则直接生成测试点与用例草稿。 */
+  async function buildCoverageGapAiTask(summary: {
+    moduleName?: string
+    uncoveredRules?: string[]
+    uncoveredTestPoints?: string[]
+  } = {}): Promise<AiSessionTask> {
+    const contextLines = [
+      summary.moduleName ? `- 目标模块：${summary.moduleName}` : '- 范围：当前工作区全部未覆盖项',
+      summary.uncoveredRules && summary.uncoveredRules.length > 0
+        ? `- 缺少测试点的业务规则（${summary.uncoveredRules.length} 条）：${summary.uncoveredRules.slice(0, 12).join('；')}`
+        : '- 业务规则缺口：请先调用 qa_list_business_rules 与 qa_list_test_points 核对',
+      summary.uncoveredTestPoints && summary.uncoveredTestPoints.length > 0
+        ? `- 缺少用例的测试点（${summary.uncoveredTestPoints.length} 条）：${summary.uncoveredTestPoints.slice(0, 12).join('；')}`
+        : '- 测试点缺口：请核对未关联用例的已确认测试点',
+    ]
+    return {
+      title: '请补全当前项目的测试覆盖缺口（生成测试点与用例草稿）：',
+      skill: 'qa-requirement-design',
+      instruction: [
+        '请依据 `qa-requirement-design` 技能补全上述覆盖缺口：',
+        '',
+        '1. **对齐规范**：先调用 `qa_list_case_specs` 与现有测试点/用例列表，避免重复并遵循团队用例规范。',
+        '2. **补齐缺口**：为缺少测试点的业务规则补充测试点草稿，为缺少用例的测试点补充用例草稿（全部保持 draft）。',
+        '3. **总结覆盖**：列出新增的编号清单及仍需人工澄清的边界条件。',
+      ].join('\n'),
+      context: contextLines.join('\n'),
+    }
+  }
+
+  /** 构造「节点流失败排查与断言补全」任务。 */
+  async function buildScenarioDebugAiTask(
+    scenario: Record<string, any>,
+    failedStep?: Record<string, any> | null,
+  ): Promise<AiSessionTask> {
+    const steps = Array.isArray(scenario.steps) ? scenario.steps : []
+    const contextLines = [
+      `- 节点流：${String(scenario.id ?? '')} ${String(scenario.name ?? '')}（共 ${steps.length} 步）`,
+      failedStep
+        ? `- 失败步骤：${String(failedStep.nodeId ?? '')} ${String(failedStep.name ?? '')}（状态 ${String(failedStep.status ?? '')}，状态码 ${String(failedStep.statusCode ?? '—')}，错误：${String(failedStep.error ?? '断言未通过')}）`
+        : '- 目标：检查节点流步骤串联、变量提取与断言配置',
+    ]
+    return {
+      title: failedStep
+        ? `请排查节点流 ${String(scenario.id ?? '')} 第 ${String(failedStep.nodeId ?? '')} 步失败原因并给出修复方案：`
+        : `请审查并优化节点流 ${String(scenario.id ?? '')} 的步骤断言与变量提取：`,
+      skill: failedStep ? 'qa-failure-triage' : 'qa-api-case-orchestration',
+      instruction: [
+        failedStep
+          ? '请依据 `qa-failure-triage` 技能结合真实请求与响应证据定位失败原因：'
+          : '请依据 `qa-api-case-orchestration` 技能优化该节点流编排：',
+        '',
+        '1. **诊断定位**：检查前置变量提取、请求参数/请求体与断言期望是否匹配。',
+        '2. **直接修正建议**：若为编排/断言问题，可调用 `qa_update_scenario` 优化草稿；若为产品缺陷，可起草缺陷单。',
+        '3. **闭环验证**：获得确认后可调用 `qa_run_scenario` 复测验证。',
+      ].join('\n'),
+      context: contextLines.join('\n'),
+    }
+  }
+
+  /** 构造「从接口依赖链路生成节点流」任务。 */
+  async function buildDependencyToScenarioAiTask(chainSummary: string): Promise<AiSessionTask> {
+    return {
+      title: '请根据以下接口依赖链路自动编排一条可执行节点流草稿：',
+      skill: 'qa-api-case-orchestration',
+      instruction: [
+        '请依据 `qa-api-case-orchestration` 技能完成节点流编排：',
+        '',
+        '1. **核对接口**：调用 `qa_list_interfaces` 与 `qa_list_dependencies` 确认链路中每个接口的入参、响应字段与提取路径。',
+        '2. **生成节点流**：调用 `qa_create_scenario` 创建草稿，自动串联各步的 `extracts` 与 `{{变量}}` 注入，并补充核心断言。',
+        '3. **给出说明**：汇报节点流编号、变量传递路径与建议的测试数据。',
+      ].join('\n'),
+      context: chainSummary,
+    }
+  }
+
+  /** 构造「缺陷智能分析与回归建议」任务。 */
+  async function buildDefectTriageAiTask(defect: Record<string, any>): Promise<AiSessionTask> {
+    const contextLines = [
+      `- 缺陷：${String(defect.id ?? '')} ${String(defect.title ?? '')}（严重级 ${String(defect.severity ?? 'normal')}，状态 ${String(defect.status ?? 'open')}）`,
+      defect.runId ? `- 关联运行：${String(defect.runId)}` : '- 关联运行：无',
+      defect.expected ? `- 期望结果：${String(defect.expected)}` : '',
+      defect.actual ? `- 实际结果：${String(defect.actual)}` : '',
+      defect.description ? `- 详细描述：${String(defect.description).slice(0, 500)}` : '',
+    ].filter(Boolean)
+    return {
+      title: `请分析缺陷 ${String(defect.id ?? '')} 的根因线索并生成回归验证建议：`,
+      skill: 'qa-failure-triage',
+      instruction: [
+        '请依据 `qa-failure-triage` 技能分析上述缺陷：',
+        '',
+        '1. **证据核查**：若关联了运行记录，请先调用 `qa_get_run` 读取完整请求、响应与步骤日志。',
+        '2. **根因与影响面**：结合仓库源码分析可能触发该问题的代码路径与关联功能模块。',
+        '3. **回归补充**：给出最小复现步骤与建议补充的回归测试用例草稿。',
+      ].join('\n'),
+      context: contextLines.join('\n'),
+    }
+  }
+
   return {
     buildFailureTriageAiTask,
     buildDbSqlAiTask,
@@ -337,5 +435,9 @@ export function createPromptBuilders(call: (path: string, init?: RequestInit) =>
     buildSourceAiTask,
     buildRequirementOrganizeTask,
     buildPerfAiTask,
+    buildCoverageGapAiTask,
+    buildScenarioDebugAiTask,
+    buildDependencyToScenarioAiTask,
+    buildDefectTriageAiTask,
   }
 }
