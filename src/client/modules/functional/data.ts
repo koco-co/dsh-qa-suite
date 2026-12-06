@@ -410,7 +410,7 @@ export function createDataSection(kit: ClientKit) {
               items.map((item) =>
                 h(
                   'div',
-                  { key: item.id, className: 'qa-panel' },
+                  { key: item.id, className: 'qa-panel qa-stack', style: { padding: '14px 16px', gap: 8 } },
                   h('div', { className: 'qa-row', style: { justifyContent: 'space-between' } }, h('strong', null, `${item.id} ${item.title}`), h('button', { className: 'qa-btn qa-btn-danger qa-btn-sm', onClick: () => { void qaConfirm('删除经验 ' + item.id + '？删除后不可恢复。', { title: '删除经验沉淀' }).then((ok) => { if (ok) void remove(item.id) }) } }, '删除')),
                   item.tags.length > 0 ? h('div', { className: 'qa-hint' }, item.tags.join(' · ')) : null,
                   item.content ? h('pre', { className: 'qa-doc-editor' }, item.content) : null,

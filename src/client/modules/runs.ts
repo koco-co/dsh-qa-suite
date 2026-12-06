@@ -154,7 +154,7 @@ export function createRunsSection(kit: ClientKit) {
               result.run.assertions.length > 0
                 ? h('ul', { style: { margin: 0, paddingLeft: 18 } }, result.run.assertions.map((item, index) => h('li', { key: index, className: item.ok ? 'qa-hint' : 'qa-error' }, `${item.type}: ${item.message}`)))
                 : h('div', { className: 'qa-hint' }, '该接口暂无断言（接口编辑后补）。'),
-              result.run.response ? h('pre', { className: 'qa-mono', style: { maxHeight: 220, overflow: 'auto', background: '#fafbfc', padding: 10, borderRadius: 8 } }, result.run.response.bodyPreview.slice(0, 4000)) : null,
+              result.run.response ? h('pre', { className: 'qa-code', style: { maxHeight: 220 } }, result.run.response.bodyPreview.slice(0, 4000)) : null,
             ),
           )
         : null,

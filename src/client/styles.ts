@@ -35,6 +35,8 @@ export const CSS_TEXT = `
 .qa-ai-launcher { position:fixed; right:28px; bottom:28px; z-index:40; border-radius:999px; padding:10px 18px; box-shadow:0 6px 24px rgba(0,0,0,.18); }
 .qa-ai-answer { white-space:pre-wrap; background:var(--dsw-alias-card-fill-hover,#f7f9fc); border:1px solid var(--dsw-alias-border-l2,#e3e9f2); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.65; color:var(--dsw-alias-label-primary,#26303d); max-height:420px; overflow:auto; }
 .qa-doc-editor { display:flex; flex-direction:column; gap:10px; }
+pre.qa-doc-editor { display:block; margin:0; max-width:100%; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; font-family:inherit; font-size:13px; line-height:1.65; color:var(--dsw-alias-label-primary,#161616); }
+pre.qa-mono.qa-doc-editor { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; }
 .qa-doc-editor textarea { min-height:340px; font-family:inherit; }
 .qa-panel { border:1px solid var(--dsw-alias-border-l2,#e5e7eb); border-radius:10px; background:var(--dsw-alias-bg-base,#fff); overflow:hidden; }
 .qa-panel-head { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid var(--dsw-alias-border-l1,#eef0f3); gap:12px; }
