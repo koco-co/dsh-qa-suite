@@ -412,7 +412,7 @@ function failingAssertionEvidence(run: Run): Array<Record<string, unknown>> {
 function deriveDefectFromRun(
   run: Run,
   iface: Interface | null,
-): { title: string; expected: string; actual: string; steps: string[] } {
+): { title: string; description: string; expected: string; actual: string; steps: string[] } {
   const failed = failingAssertionEvidence(run)
   const first = failed[0] ?? null
   const target = iface ? `${iface.method} ${iface.path}` : run.request.method + ' ' + run.request.url
@@ -466,7 +466,17 @@ function deriveDefectFromRun(
     : run.kind === 'scenario'
       ? run.steps.map((step) => `N${step.index + 1} ${step.name} → ${step.status}${step.error ? `：${step.error}` : ''}`)
       : [`${run.request.method} ${run.request.url}`, `响应状态 ${status ?? '无'}，耗时 ${run.response?.ms ?? 0}ms`, run.error ? `错误：${run.error}` : failureStep]
-  return { title, expected, actual, steps }
+  const analysisLines: string[] = []
+  if (run.analysis) {
+    const causeMap: Record<string, string> = { case: '用例问题', env: '环境问题', product: '产品缺陷' }
+    analysisLines.push(`【AI 失败归因（${causeMap[run.analysis.cause] ?? run.analysis.cause}）】`)
+    if (run.analysis.summary) analysisLines.push(`结论：${run.analysis.summary}`)
+    if (run.analysis.rootCause) analysisLines.push(`根因：${run.analysis.rootCause}`)
+    if (run.analysis.evidence.length > 0) analysisLines.push(`证据：\n${run.analysis.evidence.map((e) => `- ${e}`).join('\n')}`)
+    if (run.analysis.suggestions.length > 0) analysisLines.push(`建议：\n${run.analysis.suggestions.map((s) => `- ${s}`).join('\n')}`)
+  }
+  const description = analysisLines.join('\n').slice(0, 4000)
+  return { title, description, expected, actual, steps }
 }
 
 /** 把任意值转成适合放进 Markdown/HTML 的文本。 */
@@ -1222,7 +1232,9 @@ async function normalizeScenarioSteps(
       kind: input.kind,
       interfaceId,
       waitMs: input.kind === 'wait' ? (input.waitMs ?? 0) : 0,
+      ...(input.kind === 'request' && input.headers ? { headers: input.headers } : {}),
       body: input.kind === 'request' ? (input.body ?? null) : null,
+      ...(input.continueOnError ? { continueOnError: true } : {}),
       assertions: input.assertions ?? [],
       extracts: input.extracts ?? [],
     })
@@ -1460,8 +1472,9 @@ export function apply(ctx: {
     if (!selection?.provider || !selection?.model) {
       throw new HttpError(503, '未配置默认模型，请先在 DSH 设置中选择模型后再试')
     }
-    const iface = run.interfaceId ? await domain.table<Interface>('interfaces').get(run.interfaceId) : null
-    const env = run.environmentId ? await domain.table<Environment>('environments').get(run.environmentId) : null
+    const scoped = createScopedDomain(domain, run.projectId || DEFAULT_PROJECT_ID)
+    const iface = run.interfaceId ? await scoped.table<Interface>('interfaces').get(run.interfaceId) : null
+    const env = run.environmentId ? await scoped.table<Environment>('environments').get(run.environmentId) : null
     const evidence = {
       runId: run.id,
       kind: run.kind,
@@ -1745,24 +1758,35 @@ export function apply(ctx: {
     return { created, model: `${selection.provider}/${selection.model}`, notes: data.notes ?? null }
   }
 
-  /** 合并节点流绑定的测试夹具步骤：夹具步骤在前（nodeId P1、P2…），失败即停。 */
-  const scenarioWithFixture = async (scenario: Scenario): Promise<Scenario> => {
-    if (!scenario.fixtureId || !domain) return scenario
-    const fixture = (await domain.table<Fixture>('fixtures').get(scenario.fixtureId)) ?? null
-    if (!fixture || fixture.steps.length === 0) return scenario
+  /** 合并节点流绑定的测试夹具步骤：前置步骤在前（P1…），后置清理步骤返回于 teardownSteps（T1…，在 finally 中执行）。 */
+  const scenarioWithFixture = async (
+    scenario: Scenario,
+    workspaceId: string = scenario.projectId || DEFAULT_PROJECT_ID,
+  ): Promise<{ scenario: Scenario; teardownSteps: ScenarioStep[] }> => {
+    if (!scenario.fixtureId || !domain) return { scenario, teardownSteps: [] }
+    const fixture = (await createScopedDomain(domain, workspaceId).table<Fixture>('fixtures').get(scenario.fixtureId)) ?? null
+    if (!fixture) return { scenario, teardownSteps: [] }
     const fixtureSteps: ScenarioStep[] = fixture.steps.map((step, index) => ({
       ...step,
       nodeId: `P${index + 1}`,
       name: step.name.startsWith('夹具') ? step.name : `夹具·${step.name}`,
     }))
-    return { ...scenario, steps: [...fixtureSteps, ...scenario.steps] }
+    const teardownSteps: ScenarioStep[] = (fixture.afterSteps ?? []).map((step, index) => ({
+      ...step,
+      nodeId: `T${index + 1}`,
+      name: step.name.startsWith('清理') ? step.name : `清理·${step.name}`,
+    }))
+    return {
+      scenario: fixtureSteps.length > 0 ? { ...scenario, steps: [...fixtureSteps, ...scenario.steps] } : scenario,
+      teardownSteps,
+    }
   }
 
   /** 同步执行一条节点流并落 Run 记录（场景执行与「生成并运行」共用，统一脱敏）。 */
   const executeScenarioAndRecord = async (
     scenario: Scenario,
     env: Environment,
-    input: { variables?: Record<string, string>; timeoutMs?: number; dataRow?: { name: string; index: number } },
+    input: { variables?: Record<string, string>; timeoutMs?: number; stopAfterStep?: number; dataRow?: { name: string; index: number } },
     workspaceId: string = DEFAULT_PROJECT_ID,
   ): Promise<{ run: Run; result: Awaited<ReturnType<typeof executeScenario>> }> => {
     if (!domain) throw new HttpError(503, '测试资产存储尚未就绪，请稍后重试')
@@ -1771,13 +1795,18 @@ export function apply(ctx: {
     const runTable = scoped.table<Run>('runs')
     const envSecrets = env.variables.filter((item) => item.secret).map((item) => item.value)
     const startedAt = nowIso()
-    const effective = await scenarioWithFixture(scenario)
+    const { scenario: effective, teardownSteps } = await scenarioWithFixture(scenario, workspaceId)
+    const prefixCount = effective.steps.length - scenario.steps.length
+    const adjustedStopAfter =
+      typeof input.stopAfterStep === 'number' ? input.stopAfterStep + prefixCount : undefined
     const outcome = await executeScenario({
       scenario: effective,
       environment: env,
       lookupInterface: (key) => Promise.resolve(interfaceTable.get(key)).then((v) => v ?? null),
       variables: input.variables,
       timeoutMs: input.timeoutMs,
+      teardownSteps,
+      stopAfterStep: adjustedStopAfter,
     })
     const finishedAt = nowIso()
     const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
@@ -2000,20 +2029,20 @@ export function apply(ctx: {
   const runPerfScenarioShared = async (
     scenario: PerfScenario,
     workspaceId: string = DEFAULT_PROJECT_ID,
+    signal?: AbortSignal,
   ): Promise<{ run: Run; result: PerfResult }> => {
     if (!domain) throw new HttpError(503, '测试资产存储尚未就绪')
+    const scoped = createScopedDomain(domain, workspaceId)
     let rows: Array<Record<string, string>> = []
     if (scenario.datasetId) {
-      const dataset = (await tableOf<PerfDataset>('perfdatasets').get(scenario.datasetId)) ?? null
+      const dataset = (await scoped.table<PerfDataset>('perfdatasets').get(scenario.datasetId)) ?? null
       if (!dataset) throw new HttpError(404, `压测数据集不存在：${scenario.datasetId}`)
       rows = dataset.rows
     }
-    // #113：绑定环境时把环境变量（密钥从 DSH credentials 解析）注入 URL、请求头与请求体；
-    // 未配置环境的存量场景 variables 为空，行为与 v1.13 完全一致。
     const secrets: string[] = []
     let variables: Record<string, string> = {}
     if (scenario.environmentId) {
-      const stored = (await tableOf<Environment>('environments').get(scenario.environmentId)) ?? null
+      const stored = (await scoped.table<Environment>('environments').get(scenario.environmentId)) ?? null
       if (!stored) throw new HttpError(404, `压测场景绑定的环境不存在：${scenario.environmentId}`)
       const env = await resolveEnvironment(stored)
       variables = Object.fromEntries(env.variables.map((item) => [item.key, item.value]))
@@ -2023,7 +2052,6 @@ export function apply(ctx: {
     const headers: Record<string, string> = {}
     for (const [key, value] of Object.entries(scenario.headers)) headers[key] = applyEnvironmentVariables(value, variables)
     const body = scenario.body ? applyEnvironmentVariables(scenario.body, variables) : null
-    // 执行前再校验一次结构：此时敏感头通常已由变量注入，不再要求占位符。
     validatePerfHeaders(headers, { requirePlaceholderForSensitive: false })
     validatePerfBody(scenario.method, body, headers)
     if (rows.length === 0) {
@@ -2033,17 +2061,20 @@ export function apply(ctx: {
       }
     }
     const startedAt = nowIso()
-    let outcome: { perf: PerfResult }
+    let outcome: { perf: PerfResult; canceled?: boolean }
     try {
-      outcome = await runPerf({
-        method: scenario.method,
-        url,
-        headers,
-        body,
-        vus: scenario.vus,
-        durationSec: scenario.durationSec,
-        rows,
-      })
+      outcome = await runPerf(
+        {
+          method: scenario.method,
+          url,
+          headers,
+          body,
+          vus: scenario.vus,
+          durationSec: scenario.durationSec,
+          rows,
+        },
+        signal,
+      )
     } catch (error) {
       throw new HttpError(422, error instanceof Error ? error.message : '压测执行失败')
     }
@@ -2056,7 +2087,24 @@ export function apply(ctx: {
     const artifactRoot = await resolveArtifactPaths(workspaceId)
       .then((paths) => paths.root)
       .catch(() => artifactsRoot())
-    const status: Run['status'] = perf.total === 0 ? 'error' : perf.failed === 0 ? 'passed' : 'failed'
+    const slaViolations: string[] = []
+    if (scenario.sla?.maxP95Ms !== undefined && perf.p95Ms > scenario.sla.maxP95Ms) {
+      slaViolations.push(`P95 延迟 ${perf.p95Ms}ms 超过 SLA 上限 ${scenario.sla.maxP95Ms}ms`)
+    }
+    if (scenario.sla?.maxErrorRate !== undefined && perf.errorRate > scenario.sla.maxErrorRate) {
+      slaViolations.push(`错误率 ${(perf.errorRate * 100).toFixed(2)}% 超过 SLA 上限 ${(scenario.sla.maxErrorRate * 100).toFixed(2)}%`)
+    }
+    const status: Run['status'] = outcome.canceled
+      ? 'canceled'
+      : perf.total === 0
+        ? 'error'
+        : slaViolations.length > 0
+          ? 'failed'
+          : scenario.sla
+            ? 'passed'
+            : perf.failed === 0
+              ? 'passed'
+              : 'failed'
     const run: Run = {
       id: runId,
       projectId: workspaceId,
@@ -2080,14 +2128,20 @@ export function apply(ctx: {
       analysis: null,
       perf,
       status,
-      error: perf.total === 0 ? '压测未发出任何请求' : null,
+      error: outcome.canceled
+        ? '压测已取消'
+        : perf.total === 0
+          ? '压测未发出任何请求'
+          : slaViolations.length > 0
+            ? slaViolations.join('；')
+            : null,
       startedAt,
       finishedAt,
       createdAt: startedAt,
       updatedAt: finishedAt,
       createdBy: 'human',
     }
-    await createScopedDomain(domain, workspaceId).table<Run>('runs').put(runId, run)
+    await scoped.table<Run>('runs').put(runId, run)
     try {
       await writeRunLog(artifactRoot, runId, run)
     } catch {
@@ -2188,15 +2242,16 @@ export function apply(ctx: {
       clearPlanTimer(plan.id)
       const nextAt = planNextRunAt(plan)
       if (!nextAt) return
-      const delay = Math.max(1_000, Math.min(nextAt.getTime() - Date.now(), MAX_PLAN_TIMER_DELAY))
+      const targetAtMs = nextAt.getTime()
+      const delay = Math.max(1_000, Math.min(targetAtMs - Date.now(), MAX_PLAN_TIMER_DELAY))
       const timer = setTimeout(() => {
-        void tickPlan(plan.id)
+        void tickPlan(plan.id, targetAtMs)
       }, delay)
       timer.unref?.()
       planTimers.set(plan.id, timer)
     }
 
-    const tickPlan = async (planId: string): Promise<void> => {
+    const tickPlan = async (planId: string, targetAtMs: number): Promise<void> => {
       planTimers.delete(planId)
       const plan = (await tableOf<Plan>('plans').get(planId)) ?? null
       if (!plan || !plan.enabled) return
@@ -2205,8 +2260,7 @@ export function apply(ctx: {
         await tableOf<Plan>('plans').put(planId, { ...plan, lastError: error, updatedAt: nowIso() })
         return
       }
-      const nextAt = planNextRunAt(plan)
-      if (nextAt && Date.now() + 2_000 < nextAt.getTime()) {
+      if (Date.now() + 2_000 < targetAtMs) {
         schedulePlan(plan)
         return
       }
@@ -2291,15 +2345,16 @@ export function apply(ctx: {
       clearPerfPlanTimer(plan.id)
       const nextAt = perfPlanNextRunAt(plan)
       if (!nextAt) return
-      const delay = Math.max(1_000, Math.min(nextAt.getTime() - Date.now(), MAX_PLAN_TIMER_DELAY))
+      const targetAtMs = nextAt.getTime()
+      const delay = Math.max(1_000, Math.min(targetAtMs - Date.now(), MAX_PLAN_TIMER_DELAY))
       const timer = setTimeout(() => {
-        void tickPerfPlan(plan.id)
+        void tickPerfPlan(plan.id, targetAtMs)
       }, delay)
       timer.unref?.()
       perfPlanTimers.set(plan.id, timer)
     }
 
-    const tickPerfPlan = async (planId: string): Promise<void> => {
+    const tickPerfPlan = async (planId: string, targetAtMs: number): Promise<void> => {
       perfPlanTimers.delete(planId)
       const plan = (await tableOf<PerfPlan>('perfplans').get(planId)) ?? null
       if (!plan || !plan.enabled) return
@@ -2308,8 +2363,7 @@ export function apply(ctx: {
         await tableOf<PerfPlan>('perfplans').put(planId, { ...plan, lastError: error, updatedAt: nowIso() })
         return
       }
-      const nextAt = perfPlanNextRunAt(plan)
-      if (nextAt && Date.now() + 2_000 < nextAt.getTime()) {
+      if (Date.now() + 2_000 < targetAtMs) {
         schedulePerfPlan(plan)
         return
       }
@@ -2396,6 +2450,7 @@ export function apply(ctx: {
     for (const controller of activeRuns.values()) controller.abort()
     activeRuns.clear()
     for (const planId of [...planTimers.keys()]) clearPlanTimer(planId)
+    for (const planId of [...perfPlanTimers.keys()]) clearPerfPlanTimer(planId)
     disposeTools?.()
     void domain?.close?.()
   })
@@ -2707,18 +2762,6 @@ export function apply(ctx: {
     const path = url.pathname.replace(/\/+$/, '') || '/'
     const method = req.method ?? 'GET'
 
-    if (path === '/qa/api/maintenance/consistency') {
-      if (method === 'GET') {
-        send(res, 200, { ok: true, last: lastConsistencyReport })
-        return
-      }
-      if (method === 'POST') {
-        const report = await runConsistencyAudit('manual')
-        send(res, 200, { ok: true, report })
-        return
-      }
-    }
-
     if (path === '/qa/api/health') {
       if (!isLoopback(req)) throw new HttpError(403, '仅允许本机访问')
       const storage = !domain
@@ -2817,6 +2860,18 @@ export function apply(ctx: {
     if (req.headers['x-qa-token'] !== token) throw new HttpError(401, '缺少或无效的本机令牌')
     await ready
     if (!domain) throw new HttpError(503, `存储域不可用：${openError?.message ?? '未知错误'}`)
+
+    if (path === '/qa/api/maintenance/consistency') {
+      if (method === 'GET') {
+        send(res, 200, { ok: true, last: lastConsistencyReport })
+        return
+      }
+      if (method === 'POST') {
+        const report = await runConsistencyAudit('manual')
+        send(res, 200, { ok: true, report })
+        return
+      }
+    }
     const activeProjectId = resolveActiveProjectId(req, url)
     const store = createScopedDomain(domain, activeProjectId)
     const tableOf = <T>(tableName: string): KvTable<T> => store.table<T>(tableName)
@@ -5188,7 +5243,10 @@ export function apply(ctx: {
           const startedAt = nowIso()
           try {
             await runs.put(runId, { ...stub, status: 'running', startedAt, updatedAt: startedAt })
-            const effective = await scenarioWithFixture(scenario)
+            const { scenario: effective, teardownSteps } = await scenarioWithFixture(scenario, activeProjectId)
+            const prefixCount = effective.steps.length - scenario.steps.length
+            const adjustedStopAfter =
+              typeof input.data.stopAfterStep === 'number' ? input.data.stopAfterStep + prefixCount : undefined
             const outcome = await executeScenario(
               {
                 scenario: effective,
@@ -5196,6 +5254,8 @@ export function apply(ctx: {
                 lookupInterface: (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null),
                 variables: input.data.variables,
                 timeoutMs: input.data.timeoutMs,
+                teardownSteps,
+                stopAfterStep: adjustedStopAfter,
               },
               controller.signal,
             )
@@ -5261,6 +5321,7 @@ export function apply(ctx: {
       const { run, result } = await executeScenarioAndRecord(scenario, env, {
         variables: input.data.variables,
         timeoutMs: input.data.timeoutMs,
+        stopAfterStep: input.data.stopAfterStep,
       }, activeProjectId)
       send(res, 200, { ok: true, run, result })
       return
@@ -5753,6 +5814,7 @@ export function apply(ctx: {
         environmentId: input.data.environmentId ?? null,
         status: input.data.status ?? 'confirmed',
         source: input.data.source ?? 'manual',
+        ...(input.data.sla ? { sla: input.data.sla } : {}),
         meta: { createdAt: at, updatedAt: at, createdBy: (input.data.source ?? 'manual') === 'ai' ? 'ai' : 'human' },
       }
       await tableOf<PerfScenario>('perfscenarios').put(id, scenario)
@@ -5803,6 +5865,7 @@ export function apply(ctx: {
             ...(input.data.datasetId !== undefined ? { datasetId: input.data.datasetId } : {}),
             ...(input.data.environmentId !== undefined ? { environmentId: input.data.environmentId } : {}),
             ...(input.data.status !== undefined ? { status: input.data.status } : {}),
+            ...(input.data.sla !== undefined ? (input.data.sla === null ? { sla: undefined } : { sla: input.data.sla }) : {}),
             meta: { ...existing.meta, updatedAt: nowIso() },
           }
           await table.put(scenarioId, updated)
@@ -5825,6 +5888,69 @@ export function apply(ctx: {
         const scenario = (await tableOf<PerfScenario>('perfscenarios').get(scenarioId)) ?? null
         if (!scenario) throw new HttpError(404, `压测场景不存在：${scenarioId}`)
         if (scenario.status === 'draft') throw new HttpError(409, `场景 ${scenarioId} 为草稿，确认后才能开始压测`)
+        if (url.searchParams.get('async') === '1') {
+          if (activeRuns.size >= MAX_ACTIVE_RUNS) {
+            throw new HttpError(429, `当前并发执行已达上限（${MAX_ACTIVE_RUNS}），请等待已有任务完成后再试`)
+          }
+          const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+          const createdAt = nowIso()
+          const artifactRoot = await resolveArtifactPaths(activeProjectId)
+            .then((paths) => paths.root)
+            .catch(() => artifactsRoot())
+          const stub: Run = {
+            id: runId,
+            projectId: activeProjectId,
+            kind: 'perf',
+            artifactsDir: artifactRoot,
+            interfaceId: null,
+            environmentId: scenario.environmentId,
+            dataRow: null,
+            request: { method: scenario.method, url: scenario.url, headers: {}, body: null },
+            response: null,
+            assertions: [],
+            extracted: {},
+            steps: [],
+            artifacts: [],
+            defectId: null,
+            analysis: null,
+            status: 'queued',
+            error: null,
+            startedAt: createdAt,
+            finishedAt: createdAt,
+            createdAt,
+            updatedAt: createdAt,
+            createdBy: 'human',
+          }
+          await runs.put(runId, stub)
+          const controller = new AbortController()
+          activeRuns.set(runId, controller)
+          send(res, 202, { ok: true, run: stub, async: true })
+          void (async () => {
+            const startedAt = nowIso()
+            try {
+              await runs.put(runId, { ...stub, status: 'running', startedAt, updatedAt: startedAt })
+              const executed = await runPerfScenarioShared(scenario, activeProjectId, controller.signal)
+              if (executed.run.id !== runId) {
+                await runs.delete?.(executed.run.id)
+              }
+              const finalRun: Run = { ...executed.run, id: runId, startedAt }
+              await runs.put(runId, finalRun)
+            } catch (error) {
+              const finishedAt = nowIso()
+              await runs.put(runId, {
+                ...stub,
+                status: controller.signal.aborted ? 'canceled' : 'error',
+                error: controller.signal.aborted ? '压测已取消' : errorText(error),
+                startedAt,
+                finishedAt,
+                updatedAt: finishedAt,
+              })
+            } finally {
+              activeRuns.delete(runId)
+            }
+          })()
+          return
+        }
         const executed = await runPerfScenarioShared(scenario, activeProjectId)
         send(res, 200, { ok: true, run: executed.run, result: executed.result })
         return
@@ -6989,6 +7115,7 @@ export function apply(ctx: {
       const input = fixtureCreate.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
       const steps = await normalizeScenarioSteps(input.data.steps ?? [], (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null))
+      const afterSteps = await normalizeScenarioSteps(input.data.afterSteps ?? [], (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null))
       const at = nowIso()
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'fixture')
       const item: Fixture = {
@@ -6999,6 +7126,7 @@ export function apply(ctx: {
         before: input.data.before ?? '',
         after: input.data.after ?? '',
         steps,
+        afterSteps,
         createdAt: at,
         updatedAt: at,
         createdBy: 'human',
@@ -7018,7 +7146,11 @@ export function apply(ctx: {
         input.data.steps === undefined
           ? current.steps
           : await normalizeScenarioSteps(input.data.steps, (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null))
-      const item: Fixture = { ...current, ...input.data, steps, updatedAt: nowIso() }
+      const afterSteps =
+        input.data.afterSteps === undefined
+          ? (current.afterSteps ?? [])
+          : await normalizeScenarioSteps(input.data.afterSteps, (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null))
+      const item: Fixture = { ...current, ...input.data, steps, afterSteps, updatedAt: nowIso() }
       await fixtures.put(id, item)
       send(res, 200, { ok: true, item })
       return
@@ -7500,7 +7632,7 @@ export function apply(ctx: {
         title: input.data.title?.trim() || derived?.title || '未命名缺陷',
         severity: input.data.severity ?? 'normal',
         status: 'open',
-        description: input.data.description ?? '',
+        description: input.data.description?.trim() ? input.data.description : (derived?.description ?? ''),
         expected: input.data.expected ?? derived?.expected ?? '',
         actual: input.data.actual ?? derived?.actual ?? '',
         steps: input.data.steps ?? derived?.steps ?? [],

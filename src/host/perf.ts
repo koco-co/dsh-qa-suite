@@ -61,7 +61,7 @@ interface SecondBucket {
   sumMs: number
 }
 
-export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> {
+export async function runPerf(spec: PerfRequest, signal?: AbortSignal): Promise<{ perf: PerfResult; canceled?: boolean }> {
   const rows = spec.rows ?? []
   // 每个数据行先做 URL 白名单校验，避免某一行拼出非回环地址后才在 worker 里失败。
   const variants: RequestVariant[] = []
@@ -111,16 +111,17 @@ export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> 
   }
 
   const worker = async (): Promise<void> => {
-    while (Date.now() < deadline && issued < MAX_TOTAL_REQUESTS) {
+    while (!signal?.aborted && Date.now() < deadline && issued < MAX_TOTAL_REQUESTS) {
       issued += 1
       const variant = variants[(issued - 1) % variants.length] as RequestVariant
       const begin = performance.now()
       try {
+        const timeoutSig = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
         const response = await fetch(variant.target, {
           method: spec.method,
           headers: variant.headers,
           body: variant.body && spec.method !== 'GET' && spec.method !== 'HEAD' ? variant.body : undefined,
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          signal: signal ? AbortSignal.any([timeoutSig, signal]) : timeoutSig,
         })
         await response.arrayBuffer()
         const elapsedMs = performance.now() - begin
@@ -132,6 +133,7 @@ export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> 
         }
         recordSample(elapsedMs, response.ok)
       } catch (error) {
+        if (signal?.aborted) break
         failed += 1
         recordError(humanizeHostError(error, { fallback: '请求失败' }))
         recordSample(performance.now() - begin, false)
@@ -141,7 +143,8 @@ export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> 
 
   await Promise.all(Array.from({ length: spec.vus }, () => worker()))
 
-  const capped = issued >= MAX_TOTAL_REQUESTS && Date.now() < deadline
+  const canceled = Boolean(signal?.aborted)
+  const capped = !canceled && issued >= MAX_TOTAL_REQUESTS && Date.now() < deadline
   const elapsed = Math.max(Date.now() - started, 1)
   const sorted = [...latencies].sort((a, b) => a - b)
   const total = success + failed
@@ -178,5 +181,6 @@ export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> 
       // 达到单次请求上限而提前结束时显式标记，前端在报告顶部提示避免误读为完整时长结果。
       ...(capped ? { capped: true, capLimit: MAX_TOTAL_REQUESTS } : {}),
     },
+    ...(canceled ? { canceled: true } : {}),
   }
 }

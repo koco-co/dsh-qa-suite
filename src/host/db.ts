@@ -96,11 +96,77 @@ function validateRemoteConfig(config: DbConnectConfig): {
   return { host, port, user, password: config.password ?? '', database }
 }
 
+/** 安全替换 SQL 中的 ? 占位符，自动跳过单/双引号字面量与单行/块注释。 */
+function replaceSqlPlaceholders(sql: string, replacer: () => string): string {
+  let out = ''
+  let i = 0
+  while (i < sql.length) {
+    const ch = sql[i]
+    const next = sql[i + 1]
+    if (ch === "'" || ch === '"') {
+      const quote = ch
+      out += ch
+      i += 1
+      while (i < sql.length) {
+        out += sql[i]
+        if (sql[i] === quote) {
+          if (sql[i + 1] === quote) {
+            out += sql[i + 1]
+            i += 2
+            continue
+          }
+          i += 1
+          break
+        }
+        i += 1
+      }
+      continue
+    }
+    if (ch === '-' && next === '-') {
+      while (i < sql.length && sql[i] !== '\n') {
+        out += sql[i]
+        i += 1
+      }
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      out += '/*'
+      i += 2
+      while (i < sql.length) {
+        if (sql[i] === '*' && sql[i + 1] === '/') {
+          out += '*/'
+          i += 2
+          break
+        }
+        out += sql[i]
+        i += 1
+      }
+      continue
+    }
+    if (ch === '?') {
+      out += replacer()
+      i += 1
+      continue
+    }
+    out += ch
+    i += 1
+  }
+  return out
+}
+
+/** 为无 LIMIT 的 SELECT 语句追加安全行数上限，防止大表查爆内存。 */
+function applySafeSelectLimit(sql: string, limit: number): string {
+  const trimmed = sql.trim().replace(/;+\s*$/, '')
+  if (!/^(select|with)\b/i.test(trimmed)) return sql
+  if (/\blimit\s+\d+/i.test(trimmed)) return sql
+  return `SELECT * FROM (${trimmed}) AS _qa_limited LIMIT ${limit}`
+}
+
 /** 将 SQLite 的 ? 占位符参数做安全字面量替换（sqlite3 CLI 不支持直接传 bind 数组）。 */
 function bindSqliteParams(sql: string, params?: unknown[]): string {
   if (!params || params.length === 0) return sql
   let index = 0
-  return sql.replace(/\?/g, () => {
+  return replaceSqlPlaceholders(sql, () => {
     if (index >= params.length) return '?'
     const val = params[index++]
     if (val === null || val === undefined) return 'NULL'
@@ -374,7 +440,8 @@ export async function runDbQuery(
   if (config.kind === 'mysql') {
     return withMysql(config, async (conn) => {
       await conn.query('SET SESSION TRANSACTION READ ONLY')
-      const [rows] = await conn.query(sql, params)
+      const safeSql = applySafeSelectLimit(sql, limit)
+      const [rows] = await conn.query(safeSql, params)
       const list = Array.isArray(rows) ? (rows as Array<Record<string, unknown>>) : []
       return {
         rows: list.slice(0, limit),
@@ -388,11 +455,11 @@ export async function runDbQuery(
   return withPg(config, async (client) => {
     await client.query('BEGIN TRANSACTION READ ONLY')
     try {
-      // 若用户输入 ? 占位符，兼容转换为 PostgreSQL $1/$2...
-      let pgSql = sql
-      if (params.length > 0 && !/\$\d+/.test(sql) && sql.includes('?')) {
+      // 若用户输入 ? 占位符，兼容转换为 PostgreSQL $1/$2...（跳过字面量与注释）
+      let pgSql = applySafeSelectLimit(sql, limit)
+      if (params.length > 0 && !/\$\d+/.test(pgSql) && pgSql.includes('?')) {
         let idx = 0
-        pgSql = sql.replace(/\?/g, () => `$${++idx}`)
+        pgSql = replaceSqlPlaceholders(pgSql, () => `$${++idx}`)
       }
       const res = await client.query(pgSql, params)
       const list = res.rows as Array<Record<string, unknown>>

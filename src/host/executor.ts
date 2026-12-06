@@ -191,11 +191,36 @@ const preview = (value: unknown): string => {
   return text.length > 300 ? `${text.slice(0, 300)}…` : text
 }
 
-const equals = (actual: unknown, expected: unknown): boolean => JSON.stringify(actual) === JSON.stringify(expected)
+const sharedAjv = new Ajv({ strict: false, allErrors: false })
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (typeof a !== typeof b || a === null || b === null) return false
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    return a.every((item, idx) => deepEqual(item, b[idx]))
+  }
+  if (typeof a === 'object' && typeof b === 'object') {
+    const keysA = Object.keys(a as Record<string, unknown>)
+    const keysB = Object.keys(b as Record<string, unknown>)
+    if (keysA.length !== keysB.length) return false
+    return keysA.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+  }
+  return false
+}
+
+function getHeaderCaseInsensitive(headers: Record<string, string> | undefined, name: string): string | undefined {
+  if (!headers) return undefined
+  const needle = name.toLowerCase()
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === needle) return v
+  }
+  return undefined
+}
 
 export function evaluateAssertions(
   assertions: Assertion[],
-  input: { status: number; ms: number; bodyText: string; bodyJson: unknown },
+  input: { status: number; ms: number; bodyText: string; bodyJson: unknown; responseHeaders?: Record<string, string> },
 ): AssertionOutcome[] {
   return assertions.map((assertion) => {
     const base = { type: assertion.type, expected: assertion.expected }
@@ -209,12 +234,96 @@ export function evaluateAssertions(
           if (!assertion.path) throw new Error('jsonpath 断言缺少 path')
           if (input.bodyJson === undefined) throw new Error('响应不是 JSON，无法做 jsonpath 断言')
           const actual = evalJsonPath(input.bodyJson, assertion.path)
-          const ok = equals(actual, assertion.expected)
+          const ok = deepEqual(actual, assertion.expected)
           return {
             ...base,
             ok,
             actual,
             message: ok ? `${assertion.path} 匹配` : `${assertion.path} 期望 ${preview(assertion.expected)}，实际 ${preview(actual)}`,
+          }
+        }
+        case 'not_equals': {
+          if (!assertion.path) throw new Error('not_equals 断言缺少 path')
+          if (input.bodyJson === undefined) throw new Error('响应不是 JSON，无法做 not_equals 断言')
+          const actual = evalJsonPath(input.bodyJson, assertion.path)
+          const ok = !deepEqual(actual, assertion.expected)
+          return {
+            ...base,
+            ok,
+            actual,
+            message: ok ? `${assertion.path} 不等于 ${preview(assertion.expected)}` : `${assertion.path} 意外等于 ${preview(assertion.expected)}`,
+          }
+        }
+        case 'exists': {
+          if (!assertion.path) throw new Error('exists 断言缺少 path')
+          if (input.bodyJson === undefined) throw new Error('响应不是 JSON，无法做 exists 断言')
+          const actual = evalJsonPath(input.bodyJson, assertion.path)
+          const wantExists = assertion.expected === undefined ? true : Boolean(assertion.expected)
+          const doesExist = actual !== undefined && actual !== null
+          const ok = doesExist === wantExists
+          return {
+            ...base,
+            ok,
+            actual: doesExist,
+            message: ok
+              ? `${assertion.path} ${wantExists ? '存在' : '不存在'}`
+              : `${assertion.path} 期望${wantExists ? '存在' : '不存在'}，实际${doesExist ? '存在' : '不存在'}`,
+          }
+        }
+        case 'gt':
+        case 'lt':
+        case 'gte':
+        case 'lte': {
+          if (!assertion.path) throw new Error(`${assertion.type} 断言缺少 path`)
+          if (input.bodyJson === undefined) throw new Error(`响应不是 JSON，无法做 ${assertion.type} 断言`)
+          const actual = evalJsonPath(input.bodyJson, assertion.path)
+          const actualNum = typeof actual === 'number' ? actual : Number(actual)
+          const expectedNum = Number(assertion.expected)
+          if (!Number.isFinite(actualNum) || !Number.isFinite(expectedNum)) {
+            return { ...base, ok: false, actual, message: `${assertion.path} 无法进行数值比较（实际 ${preview(actual)}）` }
+          }
+          const ok =
+            assertion.type === 'gt'
+              ? actualNum > expectedNum
+              : assertion.type === 'lt'
+                ? actualNum < expectedNum
+                : assertion.type === 'gte'
+                  ? actualNum >= expectedNum
+                  : actualNum <= expectedNum
+          const op = assertion.type === 'gt' ? '>' : assertion.type === 'lt' ? '<' : assertion.type === 'gte' ? '≥' : '≤'
+          return {
+            ...base,
+            ok,
+            actual: actualNum,
+            message: ok ? `${assertion.path} (${actualNum}) ${op} ${expectedNum}` : `${assertion.path} 实际 ${actualNum}，不满足 ${op} ${expectedNum}`,
+          }
+        }
+        case 'header': {
+          if (!assertion.path) throw new Error('header 断言缺少响应头名称（path）')
+          const actual = getHeaderCaseInsensitive(input.responseHeaders, assertion.path)
+          const expected = String(assertion.expected ?? '')
+          const ok = actual !== undefined && (expected === '' ? true : actual.includes(expected))
+          return {
+            ...base,
+            ok,
+            actual: actual ?? null,
+            message: ok
+              ? `响应头 ${assertion.path} 匹配`
+              : actual === undefined
+                ? `缺少响应头 ${assertion.path}`
+                : `响应头 ${assertion.path} 期望包含 ${expected}，实际 ${preview(actual)}`,
+          }
+        }
+        case 'regex': {
+          const pattern = String(assertion.expected ?? '')
+          const re = new RegExp(pattern)
+          const target = assertion.path && input.bodyJson !== undefined ? String(evalJsonPath(input.bodyJson, assertion.path) ?? '') : input.bodyText
+          const ok = re.test(target)
+          return {
+            ...base,
+            ok,
+            actual: ok ? pattern : preview(target),
+            message: ok ? `正则 /${pattern}/ 匹配` : `未匹配正则 /${pattern}/`,
           }
         }
         case 'contains': {
@@ -229,8 +338,7 @@ export function evaluateAssertions(
         }
         case 'schema': {
           if (input.bodyJson === undefined) throw new Error('响应不是 JSON，无法做 schema 断言')
-          const ajv = new Ajv({ strict: false, allErrors: false })
-          const validate = ajv.compile(assertion.expected as object)
+          const validate = sharedAjv.compile(assertion.expected as object)
           const ok = validate(input.bodyJson) === true
           return {
             ...base,
@@ -247,7 +355,10 @@ export function evaluateAssertions(
   })
 }
 
-export function applyExtracts(extracts: ExtractRule[], input: { bodyText: string; bodyJson: unknown }): Record<string, string> {
+export function applyExtracts(
+  extracts: ExtractRule[],
+  input: { bodyText: string; bodyJson: unknown; responseHeaders?: Record<string, string> },
+): Record<string, string> {
   const out: Record<string, string> = {}
   for (const rule of extracts) {
     try {
@@ -255,6 +366,8 @@ export function applyExtracts(extracts: ExtractRule[], input: { bodyText: string
       if (rule.from === 'jsonpath') {
         if (input.bodyJson === undefined) continue
         value = evalJsonPath(input.bodyJson, rule.expr)
+      } else if (rule.from === 'header') {
+        value = getHeaderCaseInsensitive(input.responseHeaders, rule.expr)
       } else {
         const match = new RegExp(rule.expr).exec(input.bodyText)
         if (match) value = match[1] ?? match[0]
@@ -386,8 +499,8 @@ export async function executeApi(spec: ExecRequest, signal?: AbortSignal): Promi
     bodyJson = undefined
   }
 
-  const assertions = status === null ? [] : evaluateAssertions(spec.assertions ?? [], { status, ms, bodyText, bodyJson })
-  const extracted = status === null ? {} : applyExtracts(spec.extracts ?? [], { bodyText, bodyJson })
+  const assertions = status === null ? [] : evaluateAssertions(spec.assertions ?? [], { status, ms, bodyText, bodyJson, responseHeaders })
+  const extracted = status === null ? {} : applyExtracts(spec.extracts ?? [], { bodyText, bodyJson, responseHeaders })
   const ok =
     error === null &&
     status !== null &&

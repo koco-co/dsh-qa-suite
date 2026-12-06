@@ -9,7 +9,7 @@
  * - 本执行器只负责计算，Run 记录由调用方（index）落库。
  */
 
-import type { Environment, Interface, RunStep, Scenario } from '../shared/entities.js'
+import type { Environment, ExtractRule, Interface, RunStep, Scenario, ScenarioStep } from '../shared/entities.js'
 import { executeApi } from './executor.js'
 import { joinUrl, substitutePathParams, substituteVars } from './http-util.js'
 
@@ -28,9 +28,39 @@ export interface ScenarioExecRequest {
   lookupInterface: (id: string) => Promise<Interface | null>
   variables?: Record<string, string>
   timeoutMs?: number
+  /** 可选后置清理步骤（来自测试夹具 afterSteps），无论主流程是否失败均在 finally 中执行。 */
+  teardownSteps?: ScenarioStep[]
+  /** 单步/断点调试：仅执行到第 stopAfterStep 步（0-based，含该步）。 */
+  stopAfterStep?: number
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve()
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve()
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function mergeExtracts(ifaceExtracts: ExtractRule[], stepExtracts: ExtractRule[]): ExtractRule[] {
+  if (stepExtracts.length === 0) return ifaceExtracts
+  if (ifaceExtracts.length === 0) return stepExtracts
+  const map = new Map<string, ExtractRule>()
+  for (const item of ifaceExtracts) map.set(item.name, item)
+  for (const item of stepExtracts) map.set(item.name, item)
+  return [...map.values()]
+}
 
 export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortSignal): Promise<ScenarioOutcome> {
   const { scenario, environment, lookupInterface } = spec
@@ -43,21 +73,21 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
   let error: string | null = null
   let totalMs = 0
 
-  for (let index = 0; index < scenario.steps.length; index += 1) {
-    if (signal?.aborted) {
-      status = 'canceled'
-      error = '执行已取消'
-      break
+  const mainLimit =
+    typeof spec.stopAfterStep === 'number' && spec.stopAfterStep >= 0
+      ? Math.min(scenario.steps.length, spec.stopAfterStep + 1)
+      : scenario.steps.length
+
+  const runSingleStep = async (step: ScenarioStep, index: number, isTeardown: boolean): Promise<{ ok: boolean; stepStatus: RunStep['status']; errMsg: string | null; aborted: boolean }> => {
+    if (!isTeardown && signal?.aborted) {
+      return { ok: false, stepStatus: 'error', errMsg: '执行已取消', aborted: true }
     }
-    const step = scenario.steps[index]
     if (step.kind === 'wait') {
       const waitMs = Math.min(step.waitMs, 10_000)
-      if (signal?.aborted) {
-        status = 'canceled'
-        error = '执行已取消'
-        break
+      await sleep(waitMs, isTeardown ? undefined : signal)
+      if (!isTeardown && signal?.aborted) {
+        return { ok: false, stepStatus: 'error', errMsg: '执行已取消', aborted: true }
       }
-      await sleep(waitMs)
       totalMs += waitMs
       steps.push({
         index,
@@ -71,13 +101,12 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
         extracted: {},
         error: null,
       })
-      continue
+      return { ok: true, stepStatus: 'passed', errMsg: null, aborted: false }
     }
 
     const iface = step.interfaceId ? await lookupInterface(step.interfaceId) : null
     if (!iface) {
-      status = 'error'
-      error = `第 ${index + 1} 步「${step.name}」失败：接口不存在：${step.interfaceId ?? '未选择'}`
+      const errMsg = `第 ${index + 1} 步「${step.name}」失败：接口不存在：${step.interfaceId ?? '未选择'}`
       steps.push({
         index,
         nodeId: step.nodeId,
@@ -88,9 +117,9 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
         ms: 0,
         assertions: [],
         extracted: {},
-        error,
+        error: errMsg,
       })
-      break
+      return { ok: false, stepStatus: 'error', errMsg, aborted: false }
     }
 
     let urlText: string
@@ -98,15 +127,13 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
     let body: string | null
     try {
       urlText = substitutePathParams(substituteVars(joinUrl(environment.baseUrl, iface.path), variables), variables)
-      headers = { ...iface.headers }
+      headers = { ...iface.headers, ...(step.headers ?? {}) }
       for (const key of Object.keys(headers)) headers[key] = substituteVars(headers[key], variables)
-      // 步骤级请求体优先于接口定义；空串视为未覆盖，沿用接口定义。
       const stepBody = step.body && step.body.trim() ? step.body : null
       const rawBody = stepBody ?? iface.body
       body = rawBody && rawBody.trim() ? substituteVars(rawBody, variables) : null
     } catch (err) {
-      status = 'error'
-      error = `第 ${index + 1} 步「${step.name}」失败：${err instanceof Error ? err.message : String(err)}`
+      const errMsg = `第 ${index + 1} 步「${step.name}」失败：${err instanceof Error ? err.message : String(err)}`
       steps.push({
         index,
         nodeId: step.nodeId,
@@ -117,9 +144,9 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
         ms: 0,
         assertions: [],
         extracted: {},
-        error,
+        error: errMsg,
       })
-      break
+      return { ok: false, stepStatus: 'error', errMsg, aborted: false }
     }
 
     const stepRequest = {
@@ -136,17 +163,15 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
       contentType: iface.contentType,
       formData: iface.formData,
       assertions: step.assertions.length > 0 ? step.assertions : iface.assertions,
-      extracts: step.extracts.length > 0 ? step.extracts : iface.extracts,
+      extracts: mergeExtracts(iface.extracts, step.extracts),
       timeoutMs: spec.timeoutMs,
-    }, signal)
+    }, isTeardown ? undefined : signal)
     const stepResponse = {
       status: outcome.status,
       headers: outcome.responseHeaders,
       bodyPreview: outcome.bodyPreview,
     }
-    if (signal?.aborted) {
-      status = 'canceled'
-      error = '执行已取消'
+    if (!isTeardown && signal?.aborted) {
       steps.push({
         index,
         nodeId: step.nodeId,
@@ -161,7 +186,7 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
         response: stepResponse,
         error: '执行已取消',
       })
-      break
+      return { ok: false, stepStatus: 'error', errMsg: '执行已取消', aborted: true }
     }
     totalMs += outcome.ms
     for (const [key, value] of Object.entries(outcome.extracted)) variables[key] = value
@@ -184,9 +209,36 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
     })
 
     if (!outcome.ok) {
-      status = stepStatus === 'error' ? 'error' : 'failed'
-      error = `第 ${index + 1} 步「${step.name}」失败：${outcome.error ?? '断言未通过'}`
-      break
+      return {
+        ok: false,
+        stepStatus,
+        errMsg: `第 ${index + 1} 步「${step.name}」失败：${outcome.error ?? '断言未通过'}`,
+        aborted: false,
+      }
+    }
+    return { ok: true, stepStatus: 'passed', errMsg: null, aborted: false }
+  }
+
+  try {
+    for (let index = 0; index < mainLimit; index += 1) {
+      const step = scenario.steps[index]
+      const res = await runSingleStep(step, index, false)
+      if (res.aborted) {
+        status = 'canceled'
+        error = '执行已取消'
+        break
+      }
+      if (!res.ok) {
+        status = res.stepStatus === 'error' ? 'error' : 'failed'
+        error = res.errMsg
+        if (!step.continueOnError) break
+      }
+    }
+  } finally {
+    const teardown = spec.teardownSteps ?? []
+    for (let i = 0; i < teardown.length; i += 1) {
+      const step = teardown[i]
+      await runSingleStep(step, steps.length, true)
     }
   }
 

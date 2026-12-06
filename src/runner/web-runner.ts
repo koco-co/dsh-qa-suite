@@ -23,6 +23,7 @@ export interface WebRunnerJob {
   headless: boolean
   timeoutMs: number
   outDir: string
+  variables?: Record<string, string>
 }
 
 export interface WebStepResult {
@@ -113,7 +114,14 @@ export async function runWebJob(job: WebRunnerJob): Promise<WebRunnerResult> {
     if (typeof entry !== 'function') {
       throw new Error('脚本必须是 default 导出的函数：export default async function ({ page, baseUrl, step, assert }) {…}')
     }
-    await (entry as (api: unknown) => Promise<void>)({ page, context, baseUrl: job.baseUrl, step, assert })
+    await (entry as (api: unknown) => Promise<void>)({
+      page,
+      context,
+      baseUrl: job.baseUrl,
+      variables: job.variables ?? {},
+      step,
+      assert,
+    })
 
     const finalShot = await capture(page, job.outDir, 'final')
     if (finalShot) artifacts.push(finalShot)

@@ -55,8 +55,22 @@ export const CASE_STATUS = z.enum(['draft', 'confirmed', 'deprecated'])
 export const HTTP_METHOD = z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
 export const INTERFACE_SOURCE = z.enum(['openapi', 'manual'])
 export const RUN_STATUS = z.enum(['queued', 'running', 'passed', 'failed', 'error', 'canceled'])
-export const ASSERTION_TYPE = z.enum(['status', 'jsonpath', 'contains', 'max_ms', 'schema'])
-export const EXTRACT_FROM = z.enum(['jsonpath', 'regex'])
+export const ASSERTION_TYPE = z.enum([
+  'status',
+  'jsonpath',
+  'contains',
+  'max_ms',
+  'schema',
+  'header',
+  'regex',
+  'exists',
+  'not_equals',
+  'gt',
+  'lt',
+  'gte',
+  'lte',
+])
+export const EXTRACT_FROM = z.enum(['jsonpath', 'regex', 'header'])
 export const RUN_STEP_KIND = z.enum(['request', 'wait', 'web'])
 
 const meta = {
@@ -395,13 +409,17 @@ export const environmentSchema = z.object({
 export const SCENARIO_STEP_KIND = z.enum(['request', 'wait'])
 
 export const scenarioStepSchema = z.object({
-  nodeId: z.string().regex(/^N\d{1,3}$/),
+  nodeId: z.string().regex(/^[NPT]\d{1,3}$/),
   name: z.string().min(1).max(120),
   kind: SCENARIO_STEP_KIND,
   interfaceId: z.string().regex(/^API-\d{3,}$/).nullable().default(null),
   waitMs: z.number().int().min(0).max(10_000).default(0),
+  /** 步骤级请求头覆盖（与接口定义合并，步骤优先，支持 {{变量}} 替换）。 */
+  headers: z.record(z.string(), z.string()).optional(),
   /** 步骤级请求体覆盖；为空时沿用接口定义，支持 {{变量}} 替换。 */
   body: z.string().max(200_000).nullable().default(null),
+  /** 步骤失败后是否继续执行后续步骤（默认 false，失败即停）。 */
+  continueOnError: z.boolean().optional(),
   assertions: z.array(assertionSchema).max(20).default([]),
   extracts: z.array(extractRuleSchema).max(20).default([]),
 })
@@ -538,6 +556,13 @@ export const perfScenarioSchema = z.object({
   status: z.enum(['draft', 'confirmed']).default('confirmed'),
   /** 场景来源（#83）：manual 为人工登记，ai 为 AI 生成。 */
   source: z.enum(['manual', 'ai']).default('manual'),
+  /** 可选 SLA 阈值（P95 延迟上限 / 错误率上限），用于压测运行自动判定通过/失败。 */
+  sla: z
+    .object({
+      maxP95Ms: z.number().positive().max(60_000).optional(),
+      maxErrorRate: z.number().min(0).max(1).optional(),
+    })
+    .optional(),
   meta: z.object({ createdAt: z.string(), updatedAt: z.string(), createdBy: z.enum(['human', 'ai']).default('human') }),
 })
 export const perfScenarioCreate = z.object({
@@ -553,6 +578,12 @@ export const perfScenarioCreate = z.object({
   environmentId: z.string().regex(/^ENV-\d{3,}$/).nullable().optional(),
   status: z.enum(['draft', 'confirmed']).optional(),
   source: z.enum(['manual', 'ai']).optional(),
+  sla: z
+    .object({
+      maxP95Ms: z.number().positive().max(60_000).optional(),
+      maxErrorRate: z.number().min(0).max(1).optional(),
+    })
+    .optional(),
 })
 export const perfScenarioPatch = z.object({
   status: z.enum(['draft', 'confirmed']).optional(),
@@ -565,6 +596,13 @@ export const perfScenarioPatch = z.object({
   durationSec: z.number().int().min(1).max(120).optional(),
   datasetId: z.string().regex(/^PDATA-\d{3,}$/).nullable().optional(),
   environmentId: z.string().regex(/^ENV-\d{3,}$/).nullable().optional(),
+  sla: z
+    .object({
+      maxP95Ms: z.number().positive().max(60_000).optional(),
+      maxErrorRate: z.number().min(0).max(1).optional(),
+    })
+    .nullable()
+    .optional(),
 })
 export type PerfScenario = z.infer<typeof perfScenarioSchema>
 
@@ -1149,8 +1187,12 @@ export const scenarioStepInput = z.object({
   kind: SCENARIO_STEP_KIND,
   interfaceId: z.string().regex(/^API-\d{3,}$/).nullable().optional(),
   waitMs: z.number().int().min(0).max(10_000).optional(),
+  /** 步骤级请求头覆盖（与接口定义合并，步骤优先）。 */
+  headers: z.record(z.string(), z.string()).optional(),
   /** 步骤级请求体覆盖；为空时沿用接口定义。 */
   body: z.string().max(200_000).nullable().optional(),
+  /** 步骤失败后是否继续执行后续步骤。 */
+  continueOnError: z.boolean().optional(),
   assertions: z.array(assertionSchema).max(20).optional(),
   extracts: z.array(extractRuleSchema).max(20).optional(),
 })
@@ -1175,6 +1217,8 @@ export const scenarioExecuteRequest = z.object({
   environmentId: z.string().regex(/^ENV-\d{3,}$/),
   variables: z.record(z.string(), z.string()).optional(),
   timeoutMs: z.number().int().min(1000).max(60_000).optional(),
+  /** 单步/断点调试：仅执行到第 stopAfterStep 步（0-based，含该步）。 */
+  stopAfterStep: z.number().int().min(0).max(30).optional(),
   /** 数据驱动：每个数据行执行一次节点流，variables 合并后覆盖环境变量。 */
   dataRows: z
     .array(z.object({ name: z.string().max(60).optional(), variables: z.record(z.string(), z.string()) }))
@@ -1594,6 +1638,8 @@ export const fixtureSchema = z.object({
   after: z.string().max(20_000).default(''),
   /** 可执行夹具步骤：节点流引用夹具时先串行执行（v1.2.5）。 */
   steps: z.array(scenarioStepSchema).max(15).default([]),
+  /** 可执行后置清理步骤：无论节点流成功或失败，结束后均在 finally 中执行（T1、T2…）。 */
+  afterSteps: z.array(scenarioStepSchema).max(15).default([]),
   ...meta,
 })
 
@@ -1603,6 +1649,7 @@ export const fixtureCreate = z.object({
   before: z.string().max(20_000).optional(),
   after: z.string().max(20_000).optional(),
   steps: z.array(scenarioStepInput).max(15).optional(),
+  afterSteps: z.array(scenarioStepInput).max(15).optional(),
 })
 
 export const fixturePatch = z.object({
@@ -1611,6 +1658,7 @@ export const fixturePatch = z.object({
   before: z.string().max(20_000).optional(),
   after: z.string().max(20_000).optional(),
   steps: z.array(scenarioStepInput).max(15).optional(),
+  afterSteps: z.array(scenarioStepInput).max(15).optional(),
 })
 
 export const SUITE_KIND = z.enum(['scenario', 'web', 'app'])
