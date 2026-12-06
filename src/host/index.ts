@@ -820,6 +820,97 @@ async function ensureDefaultProject(domain: Domain): Promise<void> {
 }
 
 /**
+ * 更名（dsh-qa-suite → dsh-testpilot）的存量数据修复，随宿主启动执行一次：
+ * 1. 记录里写死的绝对路径（仓库产物目录、缓存 SDK 目录等）把旧包名换成新包名；
+ * 2. 落系统临时目录的上传原件重启即失效，直接剔除这类悬空引用；
+ * 3. 环境密钥的 DSH credentials 引用键前缀由 QA_SUITE_ 迁到 TESTPILOT_。
+ * 路径修复用设置表里的标记位保证只扫一遍；凭据迁移本身幂等，每次启动校验。
+ */
+const RENAME_MIGRATION_KEY = 'migration-rename-testpilot'
+const LEGACY_BUNDLE_NAME = 'dsh-qa-suite'
+const CURRENT_BUNDLE_NAME = 'dsh-testpilot'
+const LEGACY_UPLOAD_DIRS = ['dsh-qa-suite-uploads', 'dsh-testpilot-uploads']
+const CREDENTIAL_PREFIX = 'TESTPILOT'
+const LEGACY_CREDENTIAL_PREFIX = 'QA_SUITE'
+
+/** 环境密钥在 DSH credentials 中的引用键：<前缀>_<环境编号>_<变量名>，统一大写并去掉非法字符。 */
+function credentialRef(prefix: string, environmentId: string, key: string): string {
+  return `${prefix}_${environmentId}_${key}`.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase()
+}
+
+interface CredentialFacility {
+  resolve(ref: string): Promise<{ value: string } | undefined>
+  describe(ref: string): Promise<{ configured: boolean }>
+  set(ref: string, value: string): Promise<void>
+  unset(ref: string): Promise<void>
+}
+
+function isDeadUploadPath(value: string): boolean {
+  if (!isAbsolute(value)) return false
+  const isUpload = LEGACY_UPLOAD_DIRS.some((dir) => value.includes(`${sep}${dir}${sep}`))
+  return isUpload && !existsSync(value)
+}
+
+function rewriteLegacyRecord(value: unknown, state: { changed: boolean }): unknown {
+  if (typeof value === 'string') {
+    if (!isAbsolute(value) || !value.includes(LEGACY_BUNDLE_NAME)) return value
+    state.changed = true
+    return value.split(LEGACY_BUNDLE_NAME).join(CURRENT_BUNDLE_NAME)
+  }
+  if (Array.isArray(value)) {
+    const next: unknown[] = []
+    for (const item of value) {
+      if (typeof item === 'string' && isDeadUploadPath(item)) {
+        state.changed = true
+        continue
+      }
+      next.push(rewriteLegacyRecord(item, state))
+    }
+    return next
+  }
+  if (value && typeof value === 'object') {
+    const next: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      next[key] = rewriteLegacyRecord(item, state)
+    }
+    return next
+  }
+  return value
+}
+
+async function migrateRenamedData(domain: Domain, credentials: CredentialFacility | undefined): Promise<void> {
+  const settings = domain.table<SettingsRow>('settings')
+  if (!(await settings.get(RENAME_MIGRATION_KEY))) {
+    for (const tableName of Object.keys(domainSpec.tables)) {
+      const table = domain.table<unknown>(tableName)
+      for await (const [key, record] of table.entries()) {
+        const state = { changed: false }
+        const next = rewriteLegacyRecord(record, state)
+        if (state.changed) await table.put(key, next)
+      }
+    }
+    await settings.put(RENAME_MIGRATION_KEY, { key: RENAME_MIGRATION_KEY, value: { at: nowIso() } })
+  }
+  if (!credentials) return
+  for await (const [, env] of domain.table<Environment>('environments').entries()) {
+    for (const variable of env.variables) {
+      if (!variable.secret) continue
+      const current = credentialRef(CREDENTIAL_PREFIX, env.id, variable.key)
+      const legacy = credentialRef(LEGACY_CREDENTIAL_PREFIX, env.id, variable.key)
+      if (current === legacy) continue
+      const already = await credentials.describe(current).catch(() => null)
+      if (already?.configured) continue
+      const previous = await credentials.describe(legacy).catch(() => null)
+      if (!previous?.configured) continue
+      const resolved = await credentials.resolve(legacy).catch(() => undefined)
+      if (!resolved?.value) continue
+      await credentials.set(current, resolved.value)
+      await credentials.unset(legacy).catch(() => {})
+    }
+  }
+}
+
+/**
  * #125：计数器是「读-改-写」，并发请求会读到同一个旧值、拿到同一个编号，后写覆盖先写。
  * 同一项目的编号分配在这里串行排队；写回后再核对一次，发现被别的写入覆盖就重试。
  */
@@ -1238,7 +1329,7 @@ export function apply(ctx: {
   /** 环境密钥：明文不进存储域，只存 DSH credentials 引用（F10）。 */
   const MAX_ACTIVE_RUNS = 3
   const credentialName = (environmentId: string, key: string): string =>
-    `TESTPILOT_${environmentId}_${key}`.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase()
+    credentialRef(CREDENTIAL_PREFIX, environmentId, key)
 
   const describeEnvironment = async (env: Environment): Promise<Environment> => {
     if (!env.variables.some((item) => item.secret)) return env
@@ -2262,6 +2353,7 @@ export function apply(ctx: {
     try {
       domain = await ctx.storageDomain.open(domainSpec)
       await ensureDefaultProject(domain)
+      await migrateRenamedData(domain, ctx.credentials)
       await startScheduler()
       void runConsistencyAudit('startup').catch(() => {})
       consistencyTimer = setInterval(() => {

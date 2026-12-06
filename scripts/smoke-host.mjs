@@ -273,6 +273,38 @@ const ctx = {
   effect() {},
 }
 
+// 更名迁移（dsh-qa-suite → dsh-testpilot）：预置带旧包名路径与旧凭据键的存量记录，
+// 启动时应当改写记录内绝对路径、剔除临时目录里的悬空上传引用，并把密钥搬到新凭据键。
+const legacyBundlePath = '/Users/poco/Projects/dsh-plugins/dsh-qa-suite/artifacts'
+const currentBundlePath = legacyBundlePath.replace('dsh-qa-suite', 'dsh-testpilot')
+const deadUploadPath = join(tmpdir(), 'dsh-qa-suite-uploads', 'missing-doc.md')
+await tableOf('docs').put('DOC-LEGACY-1', {
+  projectId: 'PROJ-LEGACY',
+  id: 'DOC-LEGACY-1',
+  title: '更名前的旧文档',
+  content: '',
+  format: 'text',
+  source: 'upload',
+  status: 'draft',
+  sourceFiles: [legacyBundlePath + '/上传原件.md', deadUploadPath],
+  version: 0,
+})
+await tableOf('settings').put('migration-probe', {
+  key: 'migration-probe',
+  value: { androidSdkRoot: '/Users/poco/.cache/dsh-qa-suite/android-sdk' },
+})
+await tableOf('environments').put('ENV-LEGACY-1', {
+  projectId: 'PROJ-LEGACY',
+  id: 'ENV-LEGACY-1',
+  name: '更名前的密钥环境',
+  baseUrl: 'http://127.0.0.1:4173',
+  variables: [{ key: 'token', value: '', secret: true }],
+  createdAt: '2026-12-01T00:00:00.000Z',
+  updatedAt: '2026-12-01T00:00:00.000Z',
+  createdBy: 'human',
+})
+credentials.set('QA_SUITE_ENV_LEGACY_1_TOKEN', 'legacy-secret')
+
 apply(ctx)
 
 if (name !== 'testpilot') throw new Error(`unexpected host name: ${name}`)
@@ -377,6 +409,27 @@ expect(
   Array.isArray(health.body.tools?.names) && health.body.tools.names.includes('qa_create_clarifications') && health.body.tools.names.includes('qa_list_clarifications'),
   `#99 工具未注册：${JSON.stringify(health.body.tools?.names ?? []).slice(0, 200)}`,
 )
+
+// 更名迁移断言：旧包名路径改写、悬空上传引用剔除、凭据键前缀迁移且不残留旧键。
+const migratedDoc = tables.get('docs').get('DOC-LEGACY-1')
+expect(
+  Array.isArray(migratedDoc?.sourceFiles) && migratedDoc.sourceFiles.length === 1 && migratedDoc.sourceFiles[0] === currentBundlePath + '/上传原件.md',
+  `更名迁移未改写文档路径：${JSON.stringify(migratedDoc?.sourceFiles)}`,
+)
+const migratedSetting = tables.get('settings').get('migration-probe')
+expect(
+  migratedSetting?.value?.androidSdkRoot === '/Users/poco/.cache/dsh-testpilot/android-sdk',
+  `更名迁移未改写设置路径：${JSON.stringify(migratedSetting?.value)}`,
+)
+expect(tables.get('settings').get('migration-rename-testpilot')?.value?.at, '更名迁移标记未写入')
+expect(
+  credentials.get('TESTPILOT_ENV_LEGACY_1_TOKEN') === 'legacy-secret' && !credentials.has('QA_SUITE_ENV_LEGACY_1_TOKEN'),
+  `凭据键未迁移：${JSON.stringify([...credentials.keys()])}`,
+)
+// 迁移断言完成后清掉种子，避免影响后续工作区计数断言。
+for (const [table, key] of [['docs', 'DOC-LEGACY-1'], ['settings', 'migration-probe'], ['environments', 'ENV-LEGACY-1']]) {
+  tables.get(table)?.delete(key)
+}
 
 const doc = await api('/qa/api/docs', { method: 'POST', body: JSON.stringify({ title: '演示 PRD', content: '登录需求…' }) })
 expect(doc.status === 201 && doc.body.item.id === 'DOC-001', `文档创建失败：${JSON.stringify(doc.body)}`)
