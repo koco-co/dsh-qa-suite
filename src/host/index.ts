@@ -2919,7 +2919,7 @@ export function apply(ctx: {
       }
       const run: Run = {
         id: runId,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         kind: 'debug',
         artifactsDir: artifactRoot,
         interfaceId: data.iface?.id ?? null,
@@ -3214,7 +3214,7 @@ export function apply(ctx: {
       const at = nowIso()
       const item: ExperienceRecord = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         title: input.data.title,
         content: input.data.content ?? '',
         tags: input.data.tags ?? [],
@@ -3636,7 +3636,7 @@ export function apply(ctx: {
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'mod')
       const item: FunctionModule = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         name,
         description: input.data.description ?? '',
         status: 'draft',
@@ -3683,7 +3683,7 @@ export function apply(ctx: {
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'br')
       const item: BusinessRule = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         moduleId: input.data.moduleId ?? null,
         title: input.data.title,
         content: input.data.content ?? '',
@@ -3748,7 +3748,7 @@ export function apply(ctx: {
       applyCaseSpecFieldPatch(fields, rawBody.fields)
       const item: CaseSpec = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         lineage,
         version,
         title: input.data.title,
@@ -3899,7 +3899,7 @@ export function apply(ctx: {
         const sid = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'csug')
         const created: CaseSpecSuggestion = {
           id: sid,
-          projectId: DEFAULT_PROJECT_ID,
+          projectId: activeProjectId,
           specId: spec.id,
           specVersion: spec.version,
           caseId: testCase.id,
@@ -4071,7 +4071,7 @@ export function apply(ctx: {
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'doc')
       const doc: Doc = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         title: input.data.title,
         content: input.data.content ?? '',
         format: input.data.format ?? 'md',
@@ -4149,7 +4149,7 @@ export function apply(ctx: {
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'doc')
       const doc: Doc = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         title,
         content,
         format,
@@ -4244,7 +4244,7 @@ export function apply(ctx: {
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'tp')
       const tp: TestPoint = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         docId: input.data.docId ?? null,
         moduleId: input.data.moduleId ?? null,
         title: input.data.title,
@@ -4714,7 +4714,7 @@ export function apply(ctx: {
       const at = nowIso()
       const scenario: Scenario = {
         id: scenarioId,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         name: `接口场景：${iface.name}`,
         description: `由「生成并运行」根据接口 ${iface.id} 自动创建，可继续编排为多步业务流程。`,
         fixtureId: null,
@@ -4821,7 +4821,7 @@ export function apply(ctx: {
         const at = nowIso()
         const run: Run = {
           id,
-          projectId: DEFAULT_PROJECT_ID,
+          projectId: activeProjectId,
           kind: 'debug',
           artifactsDir: null,
           interfaceId: null,
@@ -4893,7 +4893,7 @@ export function apply(ctx: {
       }
       const item: Environment = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         name: input.data.name,
         baseUrl: input.data.baseUrl,
         variables,
@@ -4991,7 +4991,7 @@ export function apply(ctx: {
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'scenario')
       const item: Scenario = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         name: input.data.name,
         description: input.data.description ?? '',
         fixtureId,
@@ -5526,7 +5526,7 @@ export function apply(ctx: {
       const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'sql')
       const snippet: SqlSnippet = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         name: input.data.name,
         description: input.data.description ?? '',
         connectionId: input.data.connectionId ?? null,
@@ -6058,7 +6058,7 @@ export function apply(ctx: {
       const at = nowIso()
       const collector: PerfCollector = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         name: input.data.name,
         description: input.data.description ?? '',
         baseUrl: input.data.baseUrl,
@@ -6837,7 +6837,7 @@ export function apply(ctx: {
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'fixture')
       const item: Fixture = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         name: input.data.name,
         description: input.data.description ?? '',
         before: input.data.before ?? '',
@@ -6903,7 +6903,7 @@ export function apply(ctx: {
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'suite')
       const item: Suite = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         name: input.data.name,
         description: input.data.description ?? '',
         kind: input.data.kind ?? 'scenario',
@@ -7005,7 +7005,7 @@ export function apply(ctx: {
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'plan')
       const item: Plan = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         name: input.data.name,
         suiteId: input.data.suiteId ?? null,
         environmentId: input.data.environmentId ?? null,
@@ -7339,7 +7339,7 @@ export function apply(ctx: {
       const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'bug')
       const item: Defect = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         runId,
         title: input.data.title?.trim() || derived?.title || '未命名缺陷',
         severity: input.data.severity ?? 'normal',
@@ -7414,7 +7414,7 @@ export function apply(ctx: {
       const at = nowIso()
       const item: WebScript = {
         id,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         name: input.data.name,
         description: input.data.description ?? '',
         source: input.data.source,
@@ -7507,7 +7507,7 @@ export function apply(ctx: {
         const controller = new AbortController()
         const stub: Run = {
           id: runId,
-          projectId: DEFAULT_PROJECT_ID,
+          projectId: activeProjectId,
           kind: 'web',
           artifactsDir: webArtifactRoot,
           interfaceId: null,
@@ -7621,7 +7621,7 @@ export function apply(ctx: {
       const finishedAt = nowIso()
       const run: Run = {
         id: runId,
-        projectId: DEFAULT_PROJECT_ID,
+        projectId: activeProjectId,
         kind: 'web',
         artifactsDir: webArtifactRoot,
         interfaceId: null,
