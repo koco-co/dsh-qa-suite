@@ -1177,7 +1177,7 @@ export function createWebModule(kit: ClientKit) {
       h(ErrorBanner, { error: scripts.error ?? runs.error }),
       h(
         'div',
-        { className: 'qa-grid', style: { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' } },
+        { className: 'qa-kpis' },
         h('div', { className: 'qa-card' }, h('h3', null, '自动化用例'), h('div', { className: 'qa-num' }, scriptItems.length)),
         h('div', { className: 'qa-card' }, h('h3', null, '已执行'), h('div', { className: 'qa-num' }, covered.length)),
         h('div', { className: 'qa-card' }, h('h3', null, '脚本覆盖率'), h('div', { className: 'qa-num' }, rate)),
@@ -1185,7 +1185,7 @@ export function createWebModule(kit: ClientKit) {
       ),
       h(
         'div',
-        { className: 'qa-grid', style: { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' } },
+        { className: 'qa-kpis' },
         h('div', { className: 'qa-card' }, h('h3', null, '已采集步骤'), h('div', { className: 'qa-num' }, stepTotal)),
         h('div', { className: 'qa-card' }, h('h3', null, '通过步骤'), h('div', { className: 'qa-num' }, stepPassed)),
         h('div', { className: 'qa-card' }, h('h3', null, '失败步骤'), h('div', { className: 'qa-num' }, stepTotal - stepPassed)),

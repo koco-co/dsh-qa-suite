@@ -434,9 +434,9 @@ pre.qa-mono.qa-doc-editor { font-family:ui-monospace, SFMono-Regular, Menlo, mon
 .qa-field label { font-size:13px; font-weight:500; color:var(--dsw-alias-label-primary,#161616); }
 .qa-form { background:var(--dsw-alias-bg-layer-1,#fafafa); border-top:.5px solid var(--dsw-alias-border-l2,#dedede); padding:16px 18px; border-radius:12px; }
 /* 卡片 / 面板：原生 radius-lg 16px + 发丝描边；KPI 数字 28/500 */
-.qa-card { border-radius:var(--dsw-radius-xl,20px); border:.5px solid var(--dsw-alias-settings-card-stroke,#00000029); background:var(--dsw-alias-bg-layer-2,#fff); padding:14px 16px; }
+.qa-card { border-radius:var(--dsw-radius-xl,20px); border:.5px solid var(--dsw-alias-settings-card-stroke,#00000029); background:var(--dsw-alias-bg-layer-2,#fff); padding:14px 16px; min-width:0; }
 .qa-card h3 { font-size:13px; font-weight:500; color:var(--dsw-alias-label-secondary,#70696b); margin-bottom:6px; }
-.qa-num { font-size:28px; font-weight:500; letter-spacing:-.02em; font-variant-numeric:tabular-nums; color:var(--dsw-alias-label-primary,#161616); }
+.qa-num { font-size:clamp(18px, 3vw, 28px); font-weight:500; letter-spacing:-.02em; font-variant-numeric:tabular-nums; color:var(--dsw-alias-label-primary,#161616); white-space:nowrap; }
 .qa-panel { border-radius:var(--dsw-radius-xl,20px); border:.5px solid var(--dsw-alias-settings-card-stroke,#00000029); background:var(--dsw-alias-bg-layer-2,#fff); }
 .qa-panel-head { padding:14px 18px; border-bottom:.5px solid var(--dsw-alias-border-l2,#dedede); }
 .qa-panel-head h3 { font-size:14px; font-weight:500; }
