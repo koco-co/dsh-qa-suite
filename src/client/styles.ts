@@ -575,7 +575,13 @@ export const CSS_TEXT = `
 .qa-topnav::-webkit-scrollbar { display:none; }
 .qa-workbench-top-inset { padding-left:var(--qa-traffic-inset) !important; }
 .qa-workbench-top-left { container-type:inline-size; container-name:qa-top; }
-@container qa-top (max-width: 820px) { .qa-topnav-item:not(.qa-topnav-item-active) .qa-topnav-label { display:none; } }
+@container qa-top (max-width: 820px) {
+  .qa-topnav-item { padding:0 7px !important; font-size:12.5px !important; gap:4px; }
+}
+@container qa-top (max-width: 640px) {
+  .qa-topnav-item:not(.qa-topnav-item-active) .qa-topnav-label { display:none; }
+  .qa-topnav-item-active { background:var(--dsw-alias-bg-layer-2,#fff); border:.5px solid var(--dsw-alias-border-l2,#dedede); }
+}
 .qa-topnav-item { white-space:nowrap; flex:0 0 auto; padding:0 10px !important; font-size:13.5px !important; }
 .qa-tree-parent { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 14px; border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); }
 .qa-tree-parent:last-child { border-bottom:0; }
@@ -618,7 +624,8 @@ export const CSS_TEXT = `
 .qa-workbench-top button, .qa-workbench-top a, .qa-workbench-top nav, .qa-workbench-top input, .qa-workbench-top select, .qa-workbench-top .qa-workspace-select { -webkit-app-region:no-drag; }
 .qa-workbench-top-left { gap:10px; }
 .qa-workbench-top-tight .qa-topnav-item:not(.qa-topnav-item-active) .qa-topnav-label { display:none; }
-.qa-workbench-top-tight .qa-topnav-item:not(.qa-topnav-item-active) { padding:0 10px !important; }
+.qa-workbench-top-tight .qa-topnav-item:not(.qa-topnav-item-active) { padding:0 9px !important; }
+.qa-workbench-top-tight .qa-topnav-item-active { background:var(--dsw-alias-bg-layer-2,#fff); border:.5px solid var(--dsw-alias-border-l2,#dedede); }
 .qa-subnav-head { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:0 4px 8px 8px; min-height:30px; margin-bottom:4px; border-bottom:.5px solid var(--dsw-alias-border-l1,#e9e9e9); }
 .qa-subnav-head-title { font-size:12px; font-weight:600; color:var(--dsw-alias-label-secondary,#70696b); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .qa-workspace-select .qa-select-wrap { min-width:156px; max-width:220px; }

@@ -3941,7 +3941,7 @@ window.__ModuleLoader__.load({
       // 完整导航与图标栏都会挤占内容，改为顶栏「模块 / 子页面」两个选择器，内容区占满宿主宽度。
       // 选择器入口高 44px，保证触控目标；当前模块名与当前子页面名始终可见。
       const compactNav = moduleWidth > 0 && moduleWidth < 706
-      const tightTop = !compactNav && moduleWidth > 0 && moduleWidth < 960
+      const tightTop = !compactNav && moduleWidth > 0 && moduleWidth < 760
       const [mobileNavOpen, setMobileNavOpen] = useState<'module' | 'page' | null>(null)
       const mobilePageLabel = currentPage ? t(currentPage.labelKey) : hasSubnav ? '选择子页面' : ''
       const mobileNavCaret = h(
@@ -4019,6 +4019,7 @@ window.__ModuleLoader__.load({
                           type: 'button',
                           role: 'tab',
                           'aria-selected': item.id === module.id,
+                          'aria-label': t(item.labelKey),
                           className: `qa-topnav-item${item.id === module.id ? ' qa-topnav-item-active' : ''}`,
                           title: t(item.labelKey),
                           onClick: () => setActiveModuleId(item.id),
