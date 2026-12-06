@@ -388,7 +388,7 @@ export function createAutomationSection(kit: ClientKit) {
     const runSuite = async (item: SuiteItem): Promise<void> => {
       const kind = kindOf(item)
       if (kind === 'app') {
-        setError('APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）；当前可在 APP 自动化模块维护套件与回归清单。')
+        setError('APP 串行套件自动执行需接入 Appium 与真机/模拟器，当前版本支持在 APP 自动化模块维护套件与回归清单。')
         return
       }
       const environmentId = envId || envItems[0]?.id || ''
@@ -461,7 +461,7 @@ export function createAutomationSection(kit: ClientKit) {
                   h(
                     'td',
                     null,
-                    h('button', { className: 'qa-btn qa-btn-sm', onClick: () => runSuite(item), disabled: busy || kindOf(item) === 'app', title: kindOf(item) === 'app' ? 'APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）' : undefined }, busy ? '执行中…' : '执行'),
+                    h('button', { className: 'qa-btn qa-btn-sm', onClick: () => runSuite(item), disabled: busy || kindOf(item) === 'app', title: kindOf(item) === 'app' ? 'APP 串行套件自动执行需接入 Appium 与真机/模拟器' : undefined }, busy ? '执行中…' : '执行'),
                     ' ',
                     h('button', { className: 'qa-btn qa-btn-sm', onClick: () => openEdit(item) }, '编辑'),
                   ),

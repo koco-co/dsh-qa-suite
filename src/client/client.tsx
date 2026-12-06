@@ -2702,52 +2702,7 @@ window.__ModuleLoader__.load({
     /** 已实现页面按 `<module>:<page>` 复用现有组件；其余走占位页。 */
     /* ---------------- v1.2：接口模块资产（规范/业务流程/夹具/套件/计划）与功能测试补齐 ---------------- */
 
-    interface ClarificationItem {
-      id: string
-      moduleId: string | null
-      title: string
-      detail: string
-      status: 'open' | 'resolved'
-      updatedAt: string
-    }
-
-    interface FixtureItem {
-      id: string
-      name: string
-      description: string
-      before: string
-      after: string
-      steps: ScenarioStepRecord[]
-      updatedAt: string
-    }
-
-    interface SuiteItem {
-      id: string
-      name: string
-      description: string
-      kind: 'scenario' | 'web' | 'app'
-      scenarioIds: string[]
-      webScriptIds: string[]
-      appScriptIds: string[]
-      updatedAt: string
-    }
-
-    interface PlanItem {
-      id: string
-      name: string
-      suiteId: string | null
-      environmentId: string | null
-      cron: string
-      enabled: boolean
-      lastRunId: string | null
-      lastRunAt: string | null
-      lastError: string | null
-      nextRunAt: string | null
-      scheduleError: string | null
-      updatedAt: string
-    }
-
-    /** 静态规范页：视频里「测试规范 / 公共规范 / 数据库设计」为文档型页面，v1.2 用固定条目落地。 */
+    /** 静态规范页：用于展示测试规范、公共规范与数据库设计约定。 */
     function StaticGuidePage(props: {
       title: string
       subtitle: string
@@ -3068,16 +3023,6 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /* ---------- Web 自动化（v1.5）：公共流程与状态 ---------- */
-
-    interface WebFlowItem {
-      id: string
-      name: string
-      description: string
-      content: string
-      meta: { createdAt: string; updatedAt: string }
-    }
-
     const {
       OverviewTab,
       DocsTab,
@@ -3285,8 +3230,6 @@ window.__ModuleLoader__.load({
       'db:connections': DbConnectionsPage,
       'db:schema': DbSchemaPage,
       'db:sql-query': DbQueryPage,
-      // 视频里存在、但依赖外部能力（adb/模拟器、Prometheus/JMeter、MySQL/PG）的页面：
-      // 统一渲染「规划中」说明页，给出推迟原因与当前替代能力，不给不可用的假入口。
       'db:shared-sql': DbSharedSqlPage,
       'app:device-workbench': AppDeviceWorkbenchPage,
       'app:env-simulator': AppEnvSimulatorPage,
@@ -3311,8 +3254,7 @@ window.__ModuleLoader__.load({
       checkedPlans: number
     }
 
-    /** 系统设置「测试一体化平台」：父子级树状折叠列表，父菜单批量控制子菜单，操作子菜单不影响父菜单。 */
-    /** 运行产物根目录（#122）：默认跟随当前工作区的 artifacts/，只允许工作区内路径（返修后）。 */
+    /** 运行产物根目录设置卡片：默认跟随当前工作区的 artifacts/，仅允许工作区内路径。 */
     function RunsArtifactsCard(): JSX.Element {
       const info = useLoad<{
         config: { artifactsDir: string }

@@ -2083,10 +2083,6 @@ export function createDbModule(kit: ClientKit) {
     )
   }
 
-  /* ---------- Web 自动化（v1.2.2）：测试概览 / 环境配置 / 覆盖率分析 ---------- */
-
-  /* ---------------- v1.6：性能测试（本机 HTTP 压测） ---------------- */
-
   return {
     DbConnectionsPage,
     DbSchemaPage,

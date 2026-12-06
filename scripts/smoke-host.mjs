@@ -1971,7 +1971,6 @@ for (const [label, result] of [['A', concurrentA], ['B', concurrentB], ['C', con
   expect(result.status === 200 && result.body.imported === 1, `并发导入 ${label} 应新增 1 个接口：${JSON.stringify(result.body)}`)
 }
 const concurrentIds = [concurrentA, concurrentB, concurrentC].map((result) => result.body.items[0].id)
-console.log('DEBUG concurrentIds', concurrentIds.join(','))
 expect(new Set(concurrentIds).size === 3, `并发导入拿到重复编号：${concurrentIds.join(',')}`)
 const concurrentRecords = [concurrentA, concurrentB, concurrentC].map((result) => result.body.record.id)
 expect(new Set(concurrentRecords).size === 3, `并发导入记录编号重复：${concurrentRecords.join(',')}`)

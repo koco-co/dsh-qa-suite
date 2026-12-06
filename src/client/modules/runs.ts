@@ -133,7 +133,7 @@ export function createRunsSection(kit: ClientKit) {
             h('span', { className: 'qa-hint', style: { alignSelf: 'flex-end', paddingBottom: 9 } }, interfaceId ? '执行会写入运行记录，可导出报告或做 AI 失败归因' : '第 1 步：先在上方选择接口；第 2 步：需要时选择环境；第 3 步：点执行'),
           ),
           h(Field, { label: '断言覆盖（JSON 数组，可选）' }, h('textarea', { value: assertText, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setAssertText(e.target.value), placeholder: '[{"type":"status","expected":200},{"type":"max_ms","expected":800}]' })),
-          h('div', { className: 'qa-hint' }, '接口的 path 会拼到环境 baseUrl 后；变量以 {{name}} 形式替换。断言类型：status / jsonpath / contains / max_ms / schema。执行结果写入运行记录。'),
+          h('div', { className: 'qa-hint' }, '接口路径会自动拼接到所选环境的基础地址后，支持通过 {{变量名}} 引用环境变量（断言支持状态码、JSONPath、包含文本、耗时上限与结构校验），执行结果将自动写入运行记录。'),
         ),
       ),
       result

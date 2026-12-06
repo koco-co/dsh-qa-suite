@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "AI QA Suite",
-    "description": "AI-powered QA workbench inside DSH: requirement → test point → case → API/Web run → report → defect.",
+    "description": "AI-powered integrated QA workbench inside DSH: functional design, API/Web/APP automation, performance testing, database queries, and defect tracking.",
     "detail": "docs/DETAIL.md"
   }
 }

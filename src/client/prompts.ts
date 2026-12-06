@@ -24,15 +24,13 @@ export function aiTaskPrompt(task: AiSessionTask): string {
   return parts.join('\n\n')
 }
 
-/** 新开「测试模式」会话并预填提示词草稿（不自动发送，由用户确认或补充后再发送）。 */
-
 export const DEFAULT_IMPORT_PROMPT = [
   '请依据 `qa-api-case-orchestration` 技能的导入流程处理上述文档，并在当前工作区完成接口登记，具体要求如下：',
   '',
   '1. **优先直接解析**：OpenAPI 3 与 Postman Collection 先调用 `qa_import_interfaces`（传入文档绝对路径）直接解析入库，以保留请求参数的必填与类型、响应字段、鉴权请求头占位与请求体示例。',
   '2. **增量补全**：仅对工具无法解析或文档中缺失的部分，再用 `qa_create_interfaces` 补登记；补登记时必须同时传入 body、params 与 responseFields，不要只登记名称与路径。',
   '3. **字段保留与安全**：不覆盖已人工编辑的字段；鉴权信息统一使用 {{QA_TOKEN}}、{{QA_API_KEY}} 等占位符，严禁写入真实令牌、口令或 Cookie。',
-  '4. **结果汇总**：登记完成后分类汇总新增、跳过与待确认的接口，并列出当前无法表达的字段（例如 multipart 文件上传、二进制响应），由我决定后续处理方式。',
+  '4. **结果汇总**：登记完成后分类汇总新增、跳过与待确认的接口，并列出文档中缺失示例或需人工确认的字段，由我决定后续处理方式。',
 ].join('\n')
 
 export function createPromptBuilders(call: (path: string, init?: RequestInit) => Promise<any>) {

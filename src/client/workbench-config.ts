@@ -272,7 +272,6 @@ export const MODULES: WorkbenchModuleDef[] = [
   {
     id: 'app',
     labelKey: 'navApp',
-    // 分组照视频：设备与环境 / 测试资产 / 回归与报告（视频 L60）。
     groups: [
       {
         eyebrow: 'DEVICES',
@@ -307,7 +306,6 @@ export const MODULES: WorkbenchModuleDef[] = [
   {
     id: 'perf',
     labelKey: 'navPerf',
-    // 分组照视频：测试概览 / 测试配置 / 执行与分析（视频 L65）。
     groups: [
       {
         eyebrow: 'WORKSPACE',

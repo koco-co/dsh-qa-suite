@@ -810,7 +810,7 @@ export function createAppModule(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-panel' },
-        h('div', { className: 'qa-panel-head' }, h('h3', null, '套件'), h('span', { className: 'qa-hint' }, `${items.length} 个套件 · 执行需 Appium（v2）`)),
+        h('div', { className: 'qa-panel-head' }, h('h3', null, '套件'), h('span', { className: 'qa-hint' }, `${items.length} 个套件 · 自动执行需接入 Appium`)),
         suites.loading
           ? h(Empty, { text: '加载中…' })
           : items.length === 0
@@ -848,8 +848,8 @@ export function createAppModule(kit: ClientKit) {
                             type: 'button',
                             className: 'qa-btn qa-btn-sm',
                             disabled: true,
-                            title: 'APP 串行套件自动执行处于实验阶段：依赖 Appium 与真机/模拟器，v2 开放',
-                            'aria-label': '执行 APP 串行套件（实验性，依赖 Appium 与真机/模拟器，v2 开放）',
+                            title: 'APP 串行套件自动执行处于实验阶段，需接入 Appium 与真机/模拟器后开放',
+                            'aria-label': '执行 APP 串行套件（需接入 Appium 与真机/模拟器后开放）',
                           }, '执行（实验性）'),
                         ),
                       ),
@@ -863,7 +863,7 @@ export function createAppModule(kit: ClientKit) {
             QaModal,
             {
               title: editing ? `编辑 ${editing}` : '新建 APP 串行套件',
-              description: '选择要串行执行的脚本；执行能力在 v2 接入 Appium 后开放。',
+              description: '选择要串行执行的脚本，当前用于编排与管理套件；自动执行将在接入 Appium 后开放。',
               onClose: () => setFormOpen(false),
             },
             h(
@@ -907,7 +907,7 @@ export function createAppModule(kit: ClientKit) {
       viewing
         ? h(
             Drawer,
-            { title: `${viewing.id} · ${viewing.name}`, subtitle: `${viewing.appScriptIds.length} 个脚本 · 执行依赖 Appium（v2）`, onClose: () => setViewing(null) },
+            { title: `${viewing.id} · ${viewing.name}`, subtitle: `${viewing.appScriptIds.length} 个脚本 · 自动执行需接入 Appium`, onClose: () => setViewing(null) },
             h(DrawerSection, { title: '脚本顺序' },
               viewing.appScriptIds.length === 0
                 ? h('p', { className: 'qa-hint' }, '这个套件还没有脚本。')
@@ -957,7 +957,7 @@ export function createAppModule(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-panel' },
-        h('div', { className: 'qa-panel-head' }, h('h3', null, '回归批次'), h('span', { className: 'qa-hint' }, '真机批量执行属 v2（Appium 依赖）')),
+        h('div', { className: 'qa-panel-head' }, h('h3', null, '回归批次'), h('span', { className: 'qa-hint' }, '真机批量执行将在接入 Appium 后开放')),
         batches.length === 0
           ? h(Empty, {
               text: '还没有可回归的 APP 批次',
@@ -967,7 +967,7 @@ export function createAppModule(kit: ClientKit) {
           : h(
               'table',
               { className: 'qa-table' },
-              h('thead', null, h('tr', null, h('th', null, '批次'), h('th', null, '名称'), h('th', null, '脚本数'), h('th', null, '在线设备'), h('th', null, '状态', h(QaInfoTip, { text: '真机执行接入 Appium 后回传批次状态（待执行 / 执行中 / 通过 / 失败 / 已取消）；当前尚未接入执行，状态列显示 —，不以「实验性」徽标冒充业务状态。' })), h('th', null, '操作'))),
+              h('thead', null, h('tr', null, h('th', null, '批次'), h('th', null, '名称'), h('th', null, '脚本数'), h('th', null, '在线设备'), h('th', null, '状态', h(QaInfoTip, { text: '接入 Appium 执行能力后，将在此回传批次状态（待执行 / 执行中 / 通过 / 失败 / 已取消）；未执行前显示 —。' })), h('th', null, '操作'))),
               h(
                 'tbody',
                 null,
@@ -986,7 +986,7 @@ export function createAppModule(kit: ClientKit) {
               ),
             ),
       ),
-      h('p', { className: 'qa-hint' }, '批量回归不生成假执行记录：真机执行接入 Appium 与在线设备后，这里会展示批次结果与通过率。'),
+      h('p', { className: 'qa-hint' }, '接入 Appium 与在线设备后，这里将展示各批次的实际执行结果与通过率。'),
     )
   }
 
@@ -1012,7 +1012,7 @@ export function createAppModule(kit: ClientKit) {
         { className: 'qa-kpis' },
         h(StatCard, { label: 'APP 脚本', value: String(scriptItems.length), hint: '已登记脚本资产' }),
         h(StatCard, { label: '串行套件', value: String(suiteItems.length), hint: '可编排执行批次' }),
-        h(StatCard, { label: '执行记录', value: '0', hint: '真机执行接入 Appium 后产生（v2）' }),
+        h(StatCard, { label: '执行记录', value: '0', hint: '接入 Appium 真机执行后产生' }),
       ),
       h(
         'div',
@@ -1033,7 +1033,7 @@ export function createAppModule(kit: ClientKit) {
           : h(
               'table',
               { className: 'qa-table' },
-              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '脚本'), h('th', null, '平台'), h('th', null, '所属套件'), h('th', null, '执行状态', h(QaInfoTip, { text: '状态回传待接入：真机执行接入 Appium 后，这里显示每次运行的通过 / 失败状态；当前显示 —，不再以「实验性」徽标占位。' })))),
+              h('thead', null, h('tr', null, h('th', null, '编号'), h('th', null, '脚本'), h('th', null, '平台'), h('th', null, '所属套件'), h('th', null, '执行状态', h(QaInfoTip, { text: '接入 Appium 执行能力后，这里将显示每次运行的通过或失败状态；未执行前显示 —。' })))),
               h('tbody', null, scriptItems.map((script) => {
                 const inSuites = suiteItems.filter((suite) => suite.appScriptIds.includes(script.id)).map((suite) => suite.id)
                 return h(
@@ -1601,7 +1601,7 @@ export function createAppModule(kit: ClientKit) {
             )
 
     const evidenceTab = evidence.length === 0
-      ? h(Empty, { text: '暂无逐步证据', hint: '在「人工操作」中点击、滑动、输入或截屏后，会自动落盘设备截图并在此展示路径与时间；不伪造证据。' })
+      ? h(Empty, { text: '暂无逐步证据', hint: '在「人工操作」中点击、滑动、输入或截屏后，系统会自动保存设备截图并在此展示路径与时间。' })
       : h(
           'div',
           { className: 'qa-stack' },
@@ -1653,7 +1653,7 @@ export function createAppModule(kit: ClientKit) {
           : tab === 'target'
             ? h(Empty, {
                 text: '目标执行尚未接入',
-                hint: 'v2 将支持按控件或文本定位并执行点击与输入；当前只保存设备与脚本资产，不生成执行结果。',
+                hint: '后续版本将支持按控件或文本定位并执行点击与输入；当前可先维护设备与脚本资产。',
               })
             : evidenceTab,
       ),

@@ -6936,7 +6936,7 @@ export function apply(ctx: {
       if (!suite) throw new HttpError(404, `测试套件不存在：${id}`)
       // APP 套件在执行能力接入前直接返回明确原因，不要求环境参数（避免误导为参数错误）。
       if (suite.kind === 'app') {
-        throw new HttpError(422, 'APP 串行套件执行依赖 Appium 与真机/模拟器（v2 推迟项）；当前可维护套件与回归清单。')
+        throw new HttpError(422, 'APP 串行套件自动执行需接入 Appium 与真机/模拟器，当前可维护套件与回归清单。')
       }
       const body = (await readJson(req)) as {
         environmentId?: unknown

@@ -620,10 +620,5 @@ export function createQualitySection(kit: ClientKit) {
   }
 
 
-  // ---------------------------------------------------------------------
-  // 功能测试（v1.9 对齐视频）：知识库 / 业务分析 / 变更影响 / 回归清单
-  // ---------------------------------------------------------------------
-
-
   return { ClarificationsPage, CoverageAuditPage, RequirementCoveragePage, TraceabilityPage }
 }

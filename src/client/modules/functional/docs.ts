@@ -747,7 +747,7 @@ export function createDocsSection(kit: ClientKit) {
             QaModal,
             {
               title: '设计稿导出说明',
-              description: '第一版不做平台 API 直连与 OAuth；请按以下步骤导出素材后上传，供 AI 结合需求整理。',
+              description: '当前暂不支持设计平台 API 直连，请按以下步骤导出素材后上传，供 AI 结合需求整理。',
               onClose: () => setExportOpen(false),
               footer: h('div', { className: 'qa-row', style: { justifyContent: 'flex-end' } }, h('button', { type: 'button', className: 'qa-btn qa-btn-primary', onClick: () => setExportOpen(false) }, '知道了')),
             },

@@ -1235,14 +1235,6 @@ export function createWebModule(kit: ClientKit) {
     )
   }
 
-  /** Web 模块推迟页：说明能力边界与后续版本，避免误导为已实现。 */
-  /**
-   * 推迟页：视频里有、当前版本因外部依赖未接入的页面统一用这个组件。
-   *
-   * 目的不是「藏起来」，而是明确告诉用户：为什么没做、现在能用什么替代、roadmap 登记在哪；
-   * 避免出现「点了没反应 / 空白占位」的观感。
-   */
-
   function WebFlowsPage(): JSX.Element {
     const list = useLoad<{ items: WebFlowItem[] }>(() => call('/qa/api/weflows'), [])
     const [open, setOpen] = useState(false)
@@ -1338,7 +1330,7 @@ export function createWebModule(kit: ClientKit) {
           h('h3', null, '公共流程与状态'),
           h('button', { type: 'button', className: 'qa-btn qa-btn-primary', onClick: startCreate }, '新建公共流程'),
         ),
-        h('p', { className: 'qa-hint' }, '登记可复用的登录 / 准备数据 / 清理步骤。', h(QaInfoTip, { text: 'v1.5 仅做资产登记与复制，执行时由用例脚本直接引用步骤内容。' })),
+        h('p', { className: 'qa-hint' }, '登记可复用的登录 / 准备数据 / 清理步骤。', h(QaInfoTip, { text: '用于沉淀公共流程片段并一键复制，执行时由用例脚本直接引用步骤内容。' })),
         items.length === 0
           ? h(Empty, { text: '还没有公共流程。把常用的登录/准备数据步骤沉淀到这里，避免每个脚本重复编写。' })
           : h(
@@ -1570,8 +1562,6 @@ export function createWebModule(kit: ClientKit) {
         : null,
     )
   }
-
-  /** 源码与版本：只读 Git 信息；AI 变更影响分析已独立到「变更影响」页（v1.9）。 */
 
   return {
     WebCasesPage,
