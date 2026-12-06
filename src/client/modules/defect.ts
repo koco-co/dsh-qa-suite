@@ -442,7 +442,7 @@ export function createDefectModule(kit: ClientKit) {
           h(
             'div',
             { className: 'qa-toolbar-actions' },
-            h('button', { className: 'qa-btn', onClick: exportLedger, disabled: busy || counts.total === 0 }, busy ? '导出中…' : '导出台账（Markdown）'),
+            h('button', { className: 'qa-btn', onClick: exportLedger, disabled: busy || counts.total === 0 }, busy ? '导出中…' : '导出缺陷（Markdown）'),
             h('button', { className: 'qa-btn qa-btn-primary', onClick: () => setCreating(true) }, '新建缺陷'),
           ),
         ),
