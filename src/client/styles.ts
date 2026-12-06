@@ -975,9 +975,11 @@ pre.qa-mono.qa-doc-editor { font-family:ui-monospace, SFMono-Regular, Menlo, mon
   display:flex; flex-direction:column; gap:18px; margin-bottom:16px;
 }
 .qa-qs-box-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.qa-qs-box-head > div { flex:1 1 auto; min-width:0; }
 .qa-qs-box-title { margin:0; font-size:15px; font-weight:600; color:var(--dsw-alias-label-primary,#161616); }
 .qa-qs-box-sub { margin:4px 0 0; font-size:12.5px; color:var(--dsw-alias-label-tertiary,#8c8c8c); }
 .qa-qs-box-toggle {
+  flex:0 0 auto; white-space:nowrap;
   border:0; background:transparent; cursor:pointer; font:inherit; font-size:13px; font-weight:500;
   color:var(--dsw-alias-state-business-primary,#d97757); padding:2px 6px; border-radius:6px;
 }
