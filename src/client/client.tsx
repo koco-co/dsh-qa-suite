@@ -456,8 +456,8 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 轮询未结束的运行：每 1.5s 拉取一次 run 详情，直到上层把 id 移出列表（终态）或超时。
-     * 轮询只在 useEffect 内启动，组件卸载/切换页面即清理。
+     * 实时追踪未结束的运行：优先通过 SSE（GET /qa/api/runs/:id/events）接收实时步骤与压测指标流，
+     * 不可用或断流时自动降级为 1.5s 轮询，直到上层把 id 移出列表（终态）或超时。
      */
     function useRunPolling<T extends RunRecord = RunRecord>(runIds: string[], onUpdate: (run: T) => void, options?: RunPollingOptions): void {
       const onUpdateRef = React.useRef(onUpdate)
@@ -476,33 +476,145 @@ window.__ModuleLoader__.load({
         let stopped = false
         const startedAt = Date.now()
         let timer: ReturnType<typeof setInterval> | null = null
-        const tick = async (): Promise<void> => {
-          if (!alive || stopped) return
-          if (Date.now() - startedAt >= timeoutMs) {
-            stopped = true
-            if (timer) clearInterval(timer)
-            onTimeoutRef.current?.()
-            return
-          }
-          for (const id of ids) {
-            try {
-              const data = await call(`/qa/api/runs/${encodeURIComponent(id)}`)
-              if (!alive || stopped) return
-              const item = data.item as T | undefined
-              if (item) onUpdateRef.current(item)
-            } catch (err) {
-              if (!alive || stopped) return
-              onErrorRef.current?.(err instanceof Error ? err.message : String(err))
+        let timeoutHandle: ReturnType<typeof setTimeout> | null = null
+        const sources = new Map<string, EventSource>()
+        const latestById = new Map<string, T>()
+        const fallbackIds = new Set<string>()
+
+        const startFallbackPoller = (): void => {
+          if (timer || !alive || stopped) return
+          const tick = async (): Promise<void> => {
+            if (!alive || stopped) return
+            if (Date.now() - startedAt >= timeoutMs) {
+              stopped = true
+              if (timer) clearInterval(timer)
+              onTimeoutRef.current?.()
+              return
+            }
+            for (const id of Array.from(fallbackIds)) {
+              try {
+                const data = await call(`/qa/api/runs/${encodeURIComponent(id)}`)
+                if (!alive || stopped) return
+                const item = data.item as T | undefined
+                if (item) {
+                  latestById.set(id, item)
+                  onUpdateRef.current(item)
+                }
+              } catch (err) {
+                if (!alive || stopped) return
+                onErrorRef.current?.(err instanceof Error ? err.message : String(err))
+              }
             }
           }
-        }
-        void tick()
-        timer = setInterval(() => {
           void tick()
-        }, intervalMs)
+          timer = setInterval(() => {
+            void tick()
+          }, intervalMs)
+        }
+
+        const connectSse = async (): Promise<void> => {
+          if (typeof EventSource === 'undefined') {
+            for (const id of ids) fallbackIds.add(id)
+            startFallbackPoller()
+            return
+          }
+          if (!cachedToken) {
+            try {
+              const boot = await fetch('/qa/api/bootstrap')
+              const data = await boot.json()
+              if (boot.ok && data?.token) cachedToken = data.token as string
+            } catch {
+              // 获取令牌失败则降级轮询
+            }
+          }
+          if (!alive || stopped) return
+          if (!cachedToken) {
+            for (const id of ids) fallbackIds.add(id)
+            startFallbackPoller()
+            return
+          }
+          const wsId = workspaceSnapshot.activeId || ''
+          for (const id of ids) {
+            const qs = new URLSearchParams({ token: cachedToken })
+            if (wsId) qs.set('workspaceId', wsId)
+            const es = new EventSource(`/qa/api/runs/${encodeURIComponent(id)}/events?${qs.toString()}`)
+            sources.set(id, es)
+            es.addEventListener('snapshot', (ev) => {
+              if (!alive || stopped) return
+              try {
+                const payload = JSON.parse((ev as MessageEvent).data) as { run?: T }
+                if (payload.run) {
+                  latestById.set(id, payload.run)
+                  onUpdateRef.current(payload.run)
+                }
+              } catch { /* ignore malformed */ }
+            })
+            es.addEventListener('step', (ev) => {
+              if (!alive || stopped) return
+              try {
+                const payload = JSON.parse((ev as MessageEvent).data) as { step?: NonNullable<RunRecord['steps']>[number] }
+                const prev = latestById.get(id)
+                if (prev && payload.step) {
+                  const steps = Array.isArray(prev.steps) ? [...prev.steps] : []
+                  const idx = steps.findIndex((s) => s.index === payload.step!.index)
+                  if (idx >= 0) steps[idx] = payload.step
+                  else steps.push(payload.step)
+                  const next = { ...prev, status: 'running', steps } as T
+                  latestById.set(id, next)
+                  onUpdateRef.current(next)
+                }
+              } catch { /* ignore */ }
+            })
+            es.addEventListener('perf', (ev) => {
+              if (!alive || stopped) return
+              try {
+                const payload = JSON.parse((ev as MessageEvent).data) as { perf?: Record<string, unknown> }
+                const prev = latestById.get(id)
+                if (prev && payload.perf) {
+                  const next = { ...prev, status: 'running', perf: { ...(prev as unknown as { perf?: Record<string, unknown> }).perf, ...payload.perf } } as T
+                  latestById.set(id, next)
+                  onUpdateRef.current(next)
+                }
+              } catch { /* ignore */ }
+            })
+            es.addEventListener('done', (ev) => {
+              if (!alive || stopped) return
+              try {
+                const payload = JSON.parse((ev as MessageEvent).data) as { run?: T }
+                if (payload.run) {
+                  latestById.set(id, payload.run)
+                  onUpdateRef.current(payload.run)
+                }
+              } catch { /* ignore */ }
+              es.close()
+              sources.delete(id)
+            })
+            es.onerror = () => {
+              es.close()
+              sources.delete(id)
+              if (!alive || stopped) return
+              fallbackIds.add(id)
+              startFallbackPoller()
+            }
+          }
+          timeoutHandle = setTimeout(() => {
+            if (!alive || stopped) return
+            stopped = true
+            for (const es of sources.values()) es.close()
+            sources.clear()
+            if (timer) clearInterval(timer)
+            onTimeoutRef.current?.()
+          }, timeoutMs)
+        }
+
+        void connectSse()
         return () => {
           alive = false
-          clearInterval(timer)
+          stopped = true
+          for (const es of sources.values()) es.close()
+          sources.clear()
+          if (timer) clearInterval(timer)
+          if (timeoutHandle) clearTimeout(timeoutHandle)
         }
       }, [idsKey, intervalMs, timeoutMs])
     }
@@ -4285,29 +4397,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'qa-workbench-top-right' },
-            !compactNav && !tightTop && (moduleWidth === 0 || moduleWidth >= 960)
-              ? h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'qa-ai-pill',
-                    onClick: launchContextAi,
-                    title: '结合当前模块上下文启动 AI 副驾',
-                  },
-                  h(
-                    'svg',
-                    { width: 13, height: 13, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
-                    h('path', {
-                      d: 'M8 1.5l1.6 4.4L14 7.5l-4.4 1.6L8 13.5l-1.6-4.4L2 7.5l4.4-1.6L8 1.5z',
-                      stroke: 'currentColor',
-                      strokeWidth: 1.4,
-                      strokeLinejoin: 'round',
-                    }),
-                  ),
-                  'AI 副驾',
-                )
-              : null,
-            !compactNav && !tightTop && (moduleWidth === 0 || moduleWidth >= 960)
+            !compactNav && !tightTop && (moduleWidth === 0 || moduleWidth >= 900)
               ? h(
                   'button',
                   {

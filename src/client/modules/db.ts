@@ -1446,6 +1446,94 @@ export function createDbModule(kit: ClientKit) {
     const tableRequestRef = React.useRef<{ connectionId: string; promise: Promise<void> } | null>(null)
     const [selectionRange, setSelectionRange] = useState<{ start: number; end: number }>({ start: 0, end: 0 })
     const [completion, setCompletion] = useState<SqlCompletionState | null>(null)
+    const [sidebarTab, setSidebarTab] = useState<'tables' | 'snippets'>('tables')
+    const [tableFilter, setTableFilter] = useState('')
+    const [sidebarTables, setSidebarTables] = useState<DbTableRow[]>([])
+    const [sidebarLoading, setSidebarLoading] = useState(false)
+    const [expandedTable, setExpandedTable] = useState<string | null>(null)
+    const [tableColumnsMap, setTableColumnsMap] = useState<Record<string, Array<{ name: string; type?: string }>>>({})
+
+    useEffect(() => {
+      if (!selectedId) {
+        setSidebarTables([])
+        setExpandedTable(null)
+        return
+      }
+      let alive = true
+      setSidebarLoading(true)
+      call(`/qa/api/db/connections/${selectedId}/tables`)
+        .then((data: { tables?: DbTableRow[] } | null) => {
+          if (!alive) return
+          const rows = Array.isArray(data?.tables) ? data.tables : []
+          setSidebarTables(rows)
+          tableCacheRef.current = { connectionId: selectedId, rows }
+        })
+        .catch(() => {
+          if (alive) setSidebarTables([])
+        })
+        .finally(() => {
+          if (alive) setSidebarLoading(false)
+        })
+      return () => { alive = false }
+    }, [selectedId])
+
+    const toggleExpandTable = async (row: DbTableRow): Promise<void> => {
+      const key = `${row.schema ?? ''}.${row.name}`
+      if (expandedTable === key) {
+        setExpandedTable(null)
+        return
+      }
+      setExpandedTable(key)
+      if (!selectedId || tableColumnsMap[key]) return
+      try {
+        const qs = row.schema ? `?schema=${encodeURIComponent(row.schema)}` : ''
+        const detail = (await call(`/qa/api/db/connections/${selectedId}/tables/${encodeURIComponent(row.name)}${qs}`)) as {
+          columns?: Array<{ name: string; type?: string }>
+        }
+        setTableColumnsMap((prev) => ({ ...prev, [key]: Array.isArray(detail?.columns) ? detail.columns : [] }))
+      } catch {
+        setTableColumnsMap((prev) => ({ ...prev, [key]: [] }))
+      }
+    }
+
+    const insertAtCursor = (text: string): void => {
+      const el = textareaRef.current
+      const start = el ? el.selectionStart : sql.length
+      const end = el ? el.selectionEnd : sql.length
+      const next = `${sql.slice(0, start)}${text}${sql.slice(end)}`
+      setSql(next)
+      setSqlError('')
+      if (el) {
+        requestAnimationFrame(() => {
+          el.focus()
+          const caret = start + text.length
+          el.setSelectionRange(caret, caret)
+        })
+      }
+    }
+
+    const downloadQueryResult = (format: 'json' | 'csv'): void => {
+      if (!result || result.rows.length === 0) return
+      let content = ''
+      let mime = 'application/json;charset=utf-8'
+      if (format === 'json') {
+        content = JSON.stringify(result.rows, null, 2)
+      } else {
+        mime = 'text/csv;charset=utf-8'
+        const esc = (v: unknown): string => {
+          const s = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)
+          return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+        }
+        content = [columns.map(esc).join(','), ...result.rows.map((r) => columns.map((c) => esc(r[c])).join(','))].join('\n')
+      }
+      const blob = new Blob([content], { type: mime })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `query-result-${Date.now()}.${format}`
+      a.click()
+      URL.revokeObjectURL(url)
+    }
     const selectionStart = Math.min(selectionRange.start, sql.length)
     const selectionEnd = Math.min(Math.max(selectionRange.end, selectionStart), sql.length)
     const selectedFragment = selectionEnd > selectionStart ? sql.slice(selectionStart, selectionEnd) : ''
@@ -1832,11 +1920,147 @@ export function createDbModule(kit: ClientKit) {
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [pendingAutoRun, connections.data])
 
+    const filteredSidebarTables = sidebarTables.filter((row) =>
+      !tableFilter.trim() || row.name.toLowerCase().includes(tableFilter.trim().toLowerCase()),
+    )
+
     return h(
       'div',
       { className: 'qa-stack' },
       h(ErrorBanner, { error: connections.error ?? snippets.error ?? error }),
       notice ? h('div', { className: 'qa-success' }, notice) : null,
+      h(
+        'div',
+        { className: 'qa-sql-workbench' },
+        h(
+          'aside',
+          { className: 'qa-sql-sidebar', 'aria-label': '数据库对象与公共 SQL' },
+          h(
+            'div',
+            { className: 'qa-sql-sidebar-tabs' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `qa-sql-sidebar-tab${sidebarTab === 'tables' ? ' is-active' : ''}`,
+                onClick: () => setSidebarTab('tables'),
+              },
+              `数据表（${sidebarTables.length}）`,
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `qa-sql-sidebar-tab${sidebarTab === 'snippets' ? ' is-active' : ''}`,
+                onClick: () => setSidebarTab('snippets'),
+              },
+              `公共 SQL（${(snippets.data?.items ?? []).length}）`,
+            ),
+          ),
+          sidebarTab === 'tables'
+            ? h(
+                React.Fragment,
+                null,
+                h('input', {
+                  className: 'qa-input',
+                  value: tableFilter,
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => setTableFilter(event.target.value),
+                  placeholder: '筛选表名…',
+                  style: { height: 30, fontSize: 12 },
+                }),
+                sidebarLoading
+                  ? h('div', { className: 'qa-hint', style: { padding: '6px 4px', margin: 0 } }, '正在读取表结构…')
+                  : filteredSidebarTables.length === 0
+                    ? h('div', { className: 'qa-hint', style: { padding: '6px 4px', margin: 0 } }, selectedId ? '暂无匹配数据表' : '请先选择数据库连接')
+                    : h(
+                        'div',
+                        { className: 'qa-sql-tree-list' },
+                        filteredSidebarTables.map((row) => {
+                          const key = `${row.schema ?? ''}.${row.name}`
+                          const isOpen = expandedTable === key
+                          const cols = tableColumnsMap[key]
+                          return h(
+                            'div',
+                            { key },
+                            h(
+                              'div',
+                              { style: { display: 'flex', alignItems: 'center', gap: 4 } },
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: `qa-sql-tree-item${isOpen ? ' is-open' : ''}`,
+                                  onClick: () => { void toggleExpandTable(row) },
+                                  title: `${row.schema ? `${row.schema}.` : ''}${row.name}`,
+                                },
+                                h('span', { className: 'qa-sql-tree-name' }, `${isOpen ? '▾ ' : '▸ '}${row.name}`),
+                              ),
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'qa-btn qa-btn-sm',
+                                  style: { padding: '2px 6px', fontSize: 11, flexShrink: 0 },
+                                  title: `填入 SELECT * FROM ${sqlTableInsertText(row)} LIMIT 20`,
+                                  onClick: () => {
+                                    setSql(`SELECT * FROM ${sqlTableInsertText(row)} LIMIT 20`)
+                                    setSqlError('')
+                                  },
+                                },
+                                '查前20',
+                              ),
+                            ),
+                            isOpen
+                              ? h(
+                                  'div',
+                                  { className: 'qa-sql-tree-cols' },
+                                  !cols
+                                    ? h('span', { className: 'qa-hint', style: { margin: 0, fontSize: 11 } }, '加载列…')
+                                    : cols.length === 0
+                                      ? h('span', { className: 'qa-hint', style: { margin: 0, fontSize: 11 } }, '无列信息')
+                                      : cols.map((col) =>
+                                          h(
+                                            'button',
+                                            {
+                                              key: col.name,
+                                              type: 'button',
+                                              className: 'qa-sql-tree-col',
+                                              title: `点击插入字段 ${col.name}`,
+                                              onClick: () => insertAtCursor(sqlIdentifierText(col.name, activeConn?.kind)),
+                                            },
+                                            h('span', { className: 'qa-sql-tree-name' }, col.name),
+                                            col.type ? h('span', { style: { fontSize: 10.5, opacity: 0.6, flexShrink: 0 } }, col.type) : null,
+                                          ),
+                                        ),
+                                )
+                              : null,
+                          )
+                        }),
+                      ),
+              )
+            : (snippets.data?.items ?? []).length === 0
+              ? h('div', { className: 'qa-hint', style: { padding: '6px 4px', margin: 0 } }, '暂无公共 SQL，可在右侧保存常用查询。')
+              : h(
+                  'div',
+                  { className: 'qa-sql-tree-list' },
+                  (snippets.data?.items ?? []).map((snip) =>
+                    h(
+                      'button',
+                      {
+                        key: snip.id,
+                        type: 'button',
+                        className: 'qa-sql-tree-item',
+                        onClick: () => loadSnippet(snip.id),
+                        title: snip.description || snip.name,
+                      },
+                      h('span', { className: 'qa-sql-tree-name' }, `${snip.id} · ${snip.name}`),
+                    ),
+                  ),
+                ),
+        ),
+        h(
+          'div',
+          { className: 'qa-sql-main' },
       h(
         'div',
         { className: 'qa-panel', style: { padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 } },
@@ -2026,11 +2250,21 @@ export function createDbModule(kit: ClientKit) {
               { className: 'qa-panel-head' },
               h('h3', null, '查询结果'),
               h(
-                'span',
-                { className: 'qa-hint' },
-                result.rowCount > result.rows.length
-                  ? `返回 ${result.rows.length} 行（共 ${result.rowCount} 行，仅展示前 ${result.rows.length} 行） · ${result.ms}ms`
-                  : `返回 ${result.rowCount} 行 · ${result.ms}ms`,
+                'div',
+                { className: 'qa-row', style: { alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                h(
+                  'span',
+                  { className: 'qa-hint', style: { margin: 0 } },
+                  result.rowCount > result.rows.length
+                    ? `返回 ${result.rows.length} 行（共 ${result.rowCount} 行，仅展示前 ${result.rows.length} 行） · ${result.ms}ms`
+                    : `返回 ${result.rowCount} 行 · ${result.ms}ms`,
+                ),
+                result.rows.length > 0
+                  ? h(QaButton, { size: 'sm', onClick: () => downloadQueryResult('csv') }, '导出 CSV')
+                  : null,
+                result.rows.length > 0
+                  ? h(QaButton, { size: 'sm', onClick: () => downloadQueryResult('json') }, '导出 JSON')
+                  : null,
               ),
             ),
             result.rows.length === 0
@@ -2042,7 +2276,13 @@ export function createDbModule(kit: ClientKit) {
                   h('tbody', null, result.rows.map((row, index) => h('tr', { key: index }, columns.map((column) => h('td', { key: column, className: 'qa-mono' }, renderDbValue(row[column])))))),
                 ),
           )
-        : null,
+        : h(
+            'div',
+            { className: 'qa-panel', style: { padding: '18px' } },
+            h(Empty, { text: '尚未执行查询', hint: '可点击左侧数据表的「查前20」或直接输入只读 SQL 后按 Cmd/Ctrl+Enter 运行。' }),
+          ),
+        ),
+      ),
       saveOpen
         ? h(
             QaModal,

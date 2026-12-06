@@ -1678,6 +1678,99 @@ export function createInterfacesSection(kit: ClientKit) {
       }
     }
 
+    /** 从 JSON 响应体提取叶子字段（最多 24 项），供一键生成断言或变量提取规则。 */
+    const extractJsonLeaves = (raw: string | undefined): Array<{ path: string; varName: string; value: unknown; display: string }> => {
+      if (!raw || !raw.trim()) return []
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(raw)
+      } catch {
+        return []
+      }
+      const out: Array<{ path: string; varName: string; value: unknown; display: string }> = []
+      const walk = (node: unknown, path: string, keyHint: string, depth: number): void => {
+        if (out.length >= 24 || depth > 5) return
+        if (node === null || typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean') {
+          if (path === '$') return
+          const safeVar = keyHint.replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, '_$1') || 'val'
+          const display = typeof node === 'string' ? `"${node.length > 48 ? `${node.slice(0, 48)}…` : node}"` : String(node)
+          out.push({ path, varName: safeVar, value: node, display })
+          return
+        }
+        if (Array.isArray(node)) {
+          if (node.length > 0) walk(node[0], `${path}[0]`, `${keyHint || 'item'}_0`, depth + 1)
+          return
+        }
+        if (typeof node === 'object') {
+          for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+            if (out.length >= 24) break
+            const seg = /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) ? `.${k}` : `["${k}"]`
+            walk(v, `${path}${seg}`, k, depth + 1)
+          }
+        }
+      }
+      walk(parsed, '$', '', 0)
+      return out
+    }
+
+    const [adoptNotice, setAdoptNotice] = useState<string | null>(null)
+    const [adoptingKey, setAdoptingKey] = useState<string | null>(null)
+
+    const adoptAssertionFromResponse = async (path: string, value: unknown): Promise<void> => {
+      if (!item) return
+      const key = `assert:${path}`
+      setAdoptingKey(key)
+      setAdoptNotice(null)
+      try {
+        const nextAssertions = [
+          ...(item.assertions ?? []),
+          { type: 'json_path' as const, path, expected: value },
+        ]
+        await call(`/qa/api/interfaces/${props.apiId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ assertions: nextAssertions }),
+        })
+        setAdoptNotice(`已添加断言：${path} == ${JSON.stringify(value)}`)
+        detail.reload()
+        props.onChanged()
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setAdoptingKey(null)
+      }
+    }
+
+    const adoptExtractFromResponse = async (path: string, varName: string): Promise<void> => {
+      if (!item) return
+      const key = `extract:${path}`
+      setAdoptingKey(key)
+      setAdoptNotice(null)
+      try {
+        const existingNames = new Set((item.extracts ?? []).map((e) => e.name))
+        let finalName = varName
+        let suffix = 2
+        while (existingNames.has(finalName)) {
+          finalName = `${varName}_${suffix}`
+          suffix += 1
+        }
+        const nextExtracts = [
+          ...(item.extracts ?? []),
+          { name: finalName, from: 'json_path' as const, path },
+        ]
+        await call(`/qa/api/interfaces/${props.apiId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ extracts: nextExtracts }),
+        })
+        setAdoptNotice(`已添加变量提取：{{${finalName}}} ← ${path}`)
+        detail.reload()
+        props.onChanged()
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setAdoptingKey(null)
+      }
+    }
+
     /** 校验并保存断言与变量提取：写入接口定义，调试、批量执行与节点流执行共用。 */
     const saveRules = async (): Promise<void> => {
       const validation = validateRules({ assertions: assertionDrafts, extracts: extractDrafts })
@@ -2103,7 +2196,13 @@ export function createInterfacesSection(kit: ClientKit) {
               { style: { display: tab === 'debug' ? undefined : 'none' } },
               h(
                 DrawerSection,
-                { title: '调试' },
+                { title: '调试工作台' },
+              h(
+                'div',
+                { className: 'qa-split-workbench' },
+                h(
+                  'div',
+                  { className: 'qa-split-pane' },
               h(
                 'div',
                 { className: 'qa-row', style: { alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
@@ -2251,6 +2350,10 @@ export function createInterfacesSection(kit: ClientKit) {
                     ),
                   )
                 : null,
+                ),
+                h(
+                  'div',
+                  { className: 'qa-split-pane qa-split-pane-resp' },
               running
                 ? h('div', { className: 'qa-exec-box qa-exec-running', ref: resultAnchorRef }, h('span', { className: 'qa-hint', style: { margin: 0 } }, '正在执行请求…'))
                 : null,
@@ -2269,36 +2372,96 @@ export function createInterfacesSection(kit: ClientKit) {
                   )
                 : null,
               !running && execResult
-                ? h(
-                    'div',
-                    { className: `qa-exec-box${execResult.status === 'passed' ? ' qa-exec-passed' : ' qa-exec-failed'}${execFlash ? ' qa-exec-flash' : ''}`, ref: resultAnchorRef },
-                    h(
+                ? (() => {
+                    const leaves = extractJsonLeaves(execResult.response?.bodyPreview)
+                    return h(
                       'div',
-                      { className: 'qa-row', style: { alignItems: 'center', gap: 8, justifyContent: 'space-between' } },
+                      { className: `qa-exec-box${execResult.status === 'passed' ? ' qa-exec-passed' : ' qa-exec-failed'}${execFlash ? ' qa-exec-flash' : ''}`, ref: resultAnchorRef },
                       h(
                         'div',
-                        { className: 'qa-row', style: { alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-                        h('span', { className: 'qa-mono' }, `${execResult.request.method} ${execResult.request.url}`),
-                        h('span', { className: 'qa-mono' }, `${execResult.response?.status ?? '—'} · ${execResult.response?.ms ?? 0}ms`),
-                        h(Badge, { status: execResult.status }),
+                        { className: 'qa-row', style: { alignItems: 'center', gap: 8, justifyContent: 'space-between' } },
+                        h(
+                          'div',
+                          { className: 'qa-row', style: { alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                          h('span', { className: 'qa-mono' }, `${execResult.request.method} ${execResult.request.url}`),
+                          h('span', { className: 'qa-mono' }, `${execResult.response?.status ?? '—'} · ${execResult.response?.ms ?? 0}ms`),
+                          h(Badge, { status: execResult.status }),
+                        ),
+                        execResult.status === 'passed'
+                          ? null
+                          : h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => { void copyExecError() } }, execCopied ? '已复制' : '复制错误'),
                       ),
-                      execResult.status === 'passed'
-                        ? null
-                        : h('button', { type: 'button', className: 'qa-btn qa-btn-sm', onClick: () => { void copyExecError() } }, execCopied ? '已复制' : '复制错误'),
-                    ),
-                    execResult.error ? h('div', { className: 'qa-error' }, execResult.error) : null,
-                    h(AssertionsTable, { items: execResult.assertions ?? [] }),
-                    h(
-                      'div',
-                      { className: 'qa-hint' },
-                      `提取变量：${Object.keys(execResult.extracted ?? {}).length > 0 ? Object.entries(execResult.extracted ?? {}).map(([key, value]) => `${key}=${value}`).join('，') : '无'}`,
-                    ),
-                    h('pre', { className: 'qa-code' }, execResult.response?.bodyPreview ? execResult.response.bodyPreview.slice(0, 4000) : '（空响应体）'),
-                  )
+                      execResult.error ? h('div', { className: 'qa-error' }, execResult.error) : null,
+                      adoptNotice ? h('div', { className: 'qa-hint', style: { color: 'var(--dsw-alias-state-success-primary, #16a34a)' } }, adoptNotice) : null,
+                      h(AssertionsTable, { items: execResult.assertions ?? [] }),
+                      h(
+                        'div',
+                        { className: 'qa-hint' },
+                        `提取变量：${Object.keys(execResult.extracted ?? {}).length > 0 ? Object.entries(execResult.extracted ?? {}).map(([key, value]) => `${key}=${value}`).join('，') : '无'}`,
+                      ),
+                      leaves.length > 0
+                        ? h(
+                            'div',
+                            { className: 'qa-resp-picks' },
+                            h(
+                              'div',
+                              { className: 'qa-resp-picks-head' },
+                              h('span', null, `响应字段速采（${leaves.length}）`),
+                              h('span', { className: 'qa-hint', style: { margin: 0, fontSize: 11 } }, '一键写入接口断言或变量提取'),
+                            ),
+                            h(
+                              'div',
+                              { className: 'qa-resp-picks-list' },
+                              leaves.map((leaf) =>
+                                h(
+                                  'div',
+                                  { key: leaf.path, className: 'qa-resp-pick-row' },
+                                  h(
+                                    'div',
+                                    { className: 'qa-resp-pick-meta', title: `${leaf.path} = ${leaf.display}` },
+                                    h('span', { className: 'qa-resp-pick-path' }, leaf.path),
+                                    h('span', { className: 'qa-resp-pick-val' }, leaf.display),
+                                  ),
+                                  h(
+                                    'div',
+                                    { className: 'qa-resp-pick-actions' },
+                                    h(
+                                      'button',
+                                      {
+                                        type: 'button',
+                                        className: 'qa-btn qa-btn-sm',
+                                        disabled: adoptingKey !== null,
+                                        title: `添加断言 ${leaf.path} == ${leaf.display}`,
+                                        onClick: () => { void adoptAssertionFromResponse(leaf.path, leaf.value) },
+                                      },
+                                      adoptingKey === `assert:${leaf.path}` ? '保存…' : '+ 断言',
+                                    ),
+                                    h(
+                                      'button',
+                                      {
+                                        type: 'button',
+                                        className: 'qa-btn qa-btn-sm',
+                                        disabled: adoptingKey !== null,
+                                        title: `提取为变量 {{${leaf.varName}}}`,
+                                        onClick: () => { void adoptExtractFromResponse(leaf.path, leaf.varName) },
+                                      },
+                                      adoptingKey === `extract:${leaf.path}` ? '保存…' : '+ 提取',
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          )
+                        : null,
+                      h('pre', { className: 'qa-code' }, execResult.response?.bodyPreview ? execResult.response.bodyPreview.slice(0, 4000) : '（空响应体）'),
+                    )
+                  })()
                 : null,
               !running && !execResult && !requestError
-                ? h('div', { className: 'qa-hint', ref: resultAnchorRef }, '选择环境后点击「执行」，结果会内联显示在这里。')
+                ? h('div', { className: 'qa-exec-box', ref: resultAnchorRef }, h('div', { className: 'qa-hint', style: { margin: 0 } }, '在左侧配置请求并点击「执行」，响应体、断言结果与一键字段采纳会实时显示在这里。'))
                 : null,
+                ),
+              ),
               ),
             ),
             h(
