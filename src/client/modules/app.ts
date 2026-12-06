@@ -258,7 +258,7 @@ export function createAppModule(kit: ClientKit) {
             ),
             h('p', { className: 'qa-hint', style: { padding: '0 16px' } }, detect.adb.available
               ? (detected.length === 0 ? '已找到 adb，但没有已连接且授权调试的设备。连接设备、开启 USB 调试或启动本机模拟器后可再次检查。' : '检测到 ' + detected.length + ' 台设备' + (detectedEmulatorCount > 0 ? '，其中 ' + detectedEmulatorCount + ' 台来自本机模拟器' : '') + '；点「登记为资产」可把设备写入平台。')
-              : (detect.hint ?? '未检测到本机 adb，请先安装 Android SDK platform-tools。')),
+              : (detect.hint ?? '未检测到本机 adb，请到「环境与模拟」点「安装运行环境」完成一键安装。')),
             detect.error ? h('p', { className: 'qa-error', style: { padding: '0 16px' } }, detect.error) : null,
             detected.length === 0
               ? null
@@ -1407,7 +1407,7 @@ export function createAppModule(kit: ClientKit) {
               ? detected.length === 0
                 ? '已找到 adb，但当前没有已连接且授权调试的设备。连接设备、开启 USB 调试或先启动本机模拟器后可再次检测。'
                 : `检测到 ${detected.length} 台设备${detected.some((device) => device.source === 'emulator') ? '（含本机模拟器）' : ''}；设备管理页可把识别到的设备登记为平台资产。`
-              : detect.hint ?? '未检测到本机 adb，请先安装 Android SDK platform-tools。',
+              : detect.hint ?? '未检测到本机 adb，请到「环境与模拟」点「安装运行环境」完成一键安装。',
           ),
           detect.error ? h('p', { className: 'qa-error', style: { padding: '0 24px' } }, detect.error) : null,
           detected.length === 0
