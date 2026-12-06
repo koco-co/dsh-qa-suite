@@ -967,13 +967,22 @@ expect(
 )
 const settingsPatch = await api('/qa/api/settings', {
   method: 'PATCH',
-  body: JSON.stringify({ modules: { web: true, functional: false }, submenus: { 'functional:overview': false } }),
+  body: JSON.stringify({ modules: { web: true, functional: false }, submenus: { 'testsuite:overview': false } }),
 })
 expect(
-  settingsPatch.body.settings.modules.functional === true &&
+  settingsPatch.status === 200 &&
+    settingsPatch.body.settings.modules.functional === true &&
     settingsPatch.body.settings.modules.web === true &&
-    settingsPatch.body.settings.submenus['functional:overview'] === false,
-  `设置更新错误：${JSON.stringify(settingsPatch.body.settings)}`,
+    settingsPatch.body.settings.submenus['testsuite:overview'] === false,
+  `设置更新错误：${JSON.stringify(settingsPatch.body)}`,
+)
+const settingsUnknownSubmenu = await api('/qa/api/settings', {
+  method: 'PATCH',
+  body: JSON.stringify({ submenus: { 'testsuite:quickstart': false } }),
+})
+expect(
+  settingsUnknownSubmenu.status === 422 && String(settingsUnknownSubmenu.body.error).includes('未知的子菜单键'),
+  `未知子菜单键应返回 422：${JSON.stringify(settingsUnknownSubmenu.body)}`,
 )
 
 // 测试工作区登记清单：初始未初始化，PUT 去重落库，空清单被拒，且不随工作区头隔离。
@@ -1361,13 +1370,17 @@ expect(bodyPatch.status === 200 && bodyPatch.body.item.body === definedBody, `�
 const bodyRead = await api('/qa/api/interfaces/API-007')
 expect(bodyRead.body.item.body === definedBody, '接口请求体未持久化')
 
+const redactedBody = '{"username":"demo","password":"***"}'
 const bodyRun = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: 'API-007', environmentId: 'ENV-002' }) })
 expect(
   bodyRun.body.run.status === 'passed' &&
-    bodyRun.body.run.request.body === definedBody &&
+    bodyRun.body.run.request.body === redactedBody &&
+    !JSON.stringify(bodyRun.body.run).includes('demo123') &&
+    !JSON.stringify(bodyRun.body.result).includes('demo123') &&
     bodyRun.body.run.response.status === 200 &&
-    bodyRun.body.run.response.bodyPreview.includes('"username":"demo"'),
-  `调试执行未携带接口请求体：${JSON.stringify(bodyRun.body.run)}`,
+    bodyRun.body.run.response.bodyPreview.includes('"username":"demo"') &&
+    bodyRun.body.run.response.bodyPreview.includes('"token":"***"'),
+  `调试执行未携带接口请求体或未脱敏：${JSON.stringify(bodyRun.body.run)}`,
 )
 
 const bodyScenario = await api('/qa/api/scenarios', {
@@ -1381,13 +1394,16 @@ const bodyScenarioRun = await api(`/qa/api/scenarios/${bodyScenario.body.item.id
 expect(
   bodyScenarioRun.status === 200 &&
     bodyScenarioRun.body.run.status === 'passed' &&
-    bodyScenarioRun.body.run.steps[0].request.body === definedBody &&
+    Boolean(bodyScenarioRun.body.run.artifactsDir) &&
+    bodyScenarioRun.body.run.steps[0].request.body === redactedBody &&
+    !JSON.stringify(bodyScenarioRun.body.run).includes('demo123') &&
     bodyScenarioRun.body.run.steps[0].response.status === 200 &&
-    bodyScenarioRun.body.run.steps[0].response.bodyPreview.includes('"username":"demo"'),
-  `节点流请求步骤未携带接口请求体：${JSON.stringify(bodyScenarioRun.body.run)}`,
+    bodyScenarioRun.body.run.steps[0].response.bodyPreview.includes('"username":"demo"') &&
+    bodyScenarioRun.body.run.steps[0].response.bodyPreview.includes('"token":"***"'),
+  `节点流请求步骤未携带接口请求体或未脱敏/未落盘：${JSON.stringify(bodyScenarioRun.body.run)}`,
 )
 
-const stepBodyOverride = '{\n  "username": "demo",\n  "password": "demo123"\n}'
+const stepBodyOverride = '{"username":"demo","password":"demo123","note":"override"}'
 const overrideScenario = await api('/qa/api/scenarios', {
   method: 'POST',
   body: JSON.stringify({
@@ -1406,8 +1422,9 @@ const overrideScenarioRun = await api(`/qa/api/scenarios/${overrideScenario.body
 expect(
   overrideScenarioRun.status === 200 &&
     overrideScenarioRun.body.run.status === 'passed' &&
-    overrideScenarioRun.body.run.steps[0].request.body === stepBodyOverride &&
-    overrideScenarioRun.body.run.steps[0].request.body !== definedBody,
+    overrideScenarioRun.body.run.steps[0].request.body.includes('"note":"override"') &&
+    overrideScenarioRun.body.run.steps[0].request.body.includes('"password":"***"') &&
+    !overrideScenarioRun.body.run.steps[0].request.body.includes('demo123'),
   `节点流步骤请求体未覆盖接口定义：${JSON.stringify(overrideScenarioRun.body.run)}`,
 )
 
