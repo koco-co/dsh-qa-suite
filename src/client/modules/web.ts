@@ -876,9 +876,70 @@ export function createWebModule(kit: ClientKit) {
     /** 取消后的即时终态，先更新行再等列表刷新。 */
     const [runOverrides, setRunOverrides] = useState<Record<string, RunRecord>>({})
     const [cancelError, setCancelError] = useState<string | null>(null)
+    const [selectedIds, setSelectedIds] = useState<string[]>([])
+    const [deleteTargetIds, setDeleteTargetIds] = useState<string[] | null>(null)
+    const [deleteArtifacts, setDeleteArtifacts] = useState(false)
+    const [deleteBusy, setDeleteBusy] = useState(false)
+    const [deleteError, setDeleteError] = useState<string | null>(null)
+    const [deleteMessage, setDeleteMessage] = useState<string | null>(null)
+    useEffect(() => {
+      if (!deleteMessage) return undefined
+      const timer = window.setTimeout(() => setDeleteMessage(null), 6000)
+      return () => window.clearTimeout(timer)
+    }, [deleteMessage])
     const runs = (runsQuery.data?.items ?? [])
       .filter((item) => item.kind === 'web')
       .map((item) => runOverrides[item.id] ?? item)
+    const deletableIds = runs.filter((item) => !isRunActive(item.status)).map((item) => item.id)
+    const deletableSet = new Set(deletableIds)
+    const validSelectedIds = selectedIds.filter((id) => deletableSet.has(id))
+    const allSelected = deletableIds.length > 0 && deletableIds.every((id) => validSelectedIds.includes(id))
+    const toggleRowSelect = (id: string, checked: boolean): void => {
+      setSelectedIds((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)))
+    }
+    const toggleAllSelect = (): void => {
+      setSelectedIds(allSelected ? [] : deletableIds)
+    }
+    const openDeleteConfirm = (ids: string[]): void => {
+      if (ids.length === 0) return
+      setDeleteError(null)
+      setDeleteArtifacts(false)
+      setDeleteTargetIds(ids)
+    }
+    const confirmDelete = async (): Promise<void> => {
+      if (!deleteTargetIds || deleteTargetIds.length === 0) return
+      setDeleteBusy(true)
+      setDeleteError(null)
+      try {
+        if (deleteTargetIds.length === 1) {
+          const id = deleteTargetIds[0]
+          const data = await call(`/qa/api/runs/${encodeURIComponent(id)}?deleteArtifacts=${deleteArtifacts ? '1' : '0'}`, { method: 'DELETE' })
+          setDeleteMessage(`已删除运行记录 ${id}${data.artifactsDeleted ? '（已同步清理产物目录）' : ''}`)
+          setSelectedIds((prev) => prev.filter((item) => item !== id))
+          if (detailId === id) setDetailId(null)
+        } else {
+          const data = await call('/qa/api/runs/batch-delete', {
+            method: 'POST',
+            body: JSON.stringify({ ids: deleteTargetIds, deleteArtifacts }),
+          })
+          const deletedCount = Array.isArray(data.deletedIds) ? data.deletedIds.length : 0
+          const skippedCount = Array.isArray(data.skipped) ? data.skipped.length : 0
+          const cleaned = Number(data.artifactsDeletedCount ?? 0)
+          setDeleteMessage(
+            `已删除 ${deletedCount} 条运行记录${cleaned > 0 ? `（清理 ${cleaned} 个产物目录）` : ''}${skippedCount > 0 ? `，跳过 ${skippedCount} 条` : ''}`,
+          )
+          const deletedSet = new Set<string>(Array.isArray(data.deletedIds) ? data.deletedIds : [])
+          setSelectedIds((prev) => prev.filter((id) => !deletedSet.has(id)))
+          if (detailId && deletedSet.has(detailId)) setDetailId(null)
+        }
+        setDeleteTargetIds(null)
+        runsQuery.reload()
+      } catch (err) {
+        setDeleteError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setDeleteBusy(false)
+      }
+    }
     const scripts = scriptsQuery.data?.items ?? []
     const settled = runs.filter((item) => item.status === 'passed' || item.status === 'failed' || item.status === 'error')
     const passed = settled.filter((item) => item.status === 'passed').length
@@ -917,7 +978,7 @@ export function createWebModule(kit: ClientKit) {
                 h(
                   'tr',
                   null,
-                  ['运行编号', '脚本', '状态', '耗时', '开始时间', '操作'].map((label) => h('th', { key: label }, label)),
+                  ['选择', '运行编号', '脚本', '状态', '耗时', '开始时间', '操作'].map((label) => h('th', { key: label }, label)),
                 ),
               ),
               h(
@@ -927,6 +988,17 @@ export function createWebModule(kit: ClientKit) {
                   h(
                     'tr',
                     { key: run.id },
+                    h(
+                      'td',
+                      null,
+                      h('input', {
+                        type: 'checkbox',
+                        'aria-label': `选择运行记录 ${run.id}`,
+                        disabled: isRunActive(run.status),
+                        checked: validSelectedIds.includes(run.id),
+                        onChange: (event: React.ChangeEvent<HTMLInputElement>) => toggleRowSelect(run.id, event.target.checked),
+                      }),
+                    ),
                     h('td', null, h('span', { className: 'qa-mono' }, run.id)),
                     h(
                       'td',
@@ -945,10 +1017,12 @@ export function createWebModule(kit: ClientKit) {
                         { className: 'qa-table-actions' },
                         h(
                           'button',
-                          { type: 'button', className: 'qa-link', onClick: () => setDetailId(run.id) },
+                          { type: 'button', className: 'qa-btn', onClick: () => setDetailId(run.id) },
                           '查看',
                         ),
-                        isRunActive(run.status) ? h(RunCancelButton, { runId: run.id, onCanceled: applyCanceled, onError: setCancelError }) : null,
+                        isRunActive(run.status)
+                          ? h(RunCancelButton, { runId: run.id, onCanceled: applyCanceled, onError: setCancelError })
+                          : h('button', { type: 'button', className: 'qa-btn qa-btn-danger', onClick: () => openDeleteConfirm([run.id]) }, '删除'),
                       ),
                     ),
                   ),
@@ -989,6 +1063,16 @@ export function createWebModule(kit: ClientKit) {
             { className: 'qa-table-actions' },
             runs.some((item) => isRunActive(item.status)) ? h('span', { className: 'qa-run-poll-note' }, '自动刷新中…') : null,
             h('span', { className: 'qa-hint' }, `共 ${runs.length} 条 · 支持后台执行与取消`),
+            deletableIds.length > 0
+              ? h('button', { type: 'button', className: 'qa-btn', onClick: toggleAllSelect }, allSelected ? '取消全选' : '全选')
+              : null,
+            validSelectedIds.length > 0
+              ? h(
+                  'button',
+                  { type: 'button', className: 'qa-btn qa-btn-danger', onClick: () => openDeleteConfirm(validSelectedIds) },
+                  `批量删除（${validSelectedIds.length}）`,
+                )
+              : null,
             h(
               'button',
               { className: 'qa-btn', onClick: () => { setPollNotice(null); runsQuery.reload() } },
@@ -997,8 +1081,42 @@ export function createWebModule(kit: ClientKit) {
           ),
         ),
         pollNotice ? h('div', { className: 'qa-hint', style: { padding: '0 16px 10px' } }, pollNotice) : null,
+        deleteMessage ? h('div', { className: 'qa-hint', style: { padding: '0 16px 10px' } }, deleteMessage) : null,
         table,
       ),
+      deleteTargetIds
+        ? h(
+            QaModal,
+            {
+              title: deleteTargetIds.length === 1 ? `删除运行记录 ${deleteTargetIds[0]}` : `批量删除 ${deleteTargetIds.length} 条运行记录`,
+              description: '删除后记录不可恢复；关联的缺陷记录会保留并自动解除运行关联。',
+              onClose: () => {
+                if (!deleteBusy) setDeleteTargetIds(null)
+              },
+              footer: h(
+                React.Fragment,
+                null,
+                h('button', { type: 'button', className: 'qa-btn', disabled: deleteBusy, onClick: () => setDeleteTargetIds(null) }, '取消'),
+                h('button', { type: 'button', className: 'qa-btn qa-btn-danger', disabled: deleteBusy, onClick: confirmDelete }, deleteBusy ? '删除中…' : '确认删除'),
+              ),
+            },
+            h(ErrorBanner, { error: deleteError }),
+            deleteTargetIds.length > 1
+              ? h('div', { className: 'qa-hint' }, `待删除：${deleteTargetIds.slice(0, 6).join('、')}${deleteTargetIds.length > 6 ? ` 等 ${deleteTargetIds.length} 条` : ''}`)
+              : null,
+            h(
+              'label',
+              { className: 'qa-row', style: { gap: 8, alignItems: 'center', cursor: 'pointer' } },
+              h('input', {
+                type: 'checkbox',
+                checked: deleteArtifacts,
+                disabled: deleteBusy,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDeleteArtifacts(event.target.checked),
+              }),
+              h('span', null, '同步删除磁盘上的运行产物目录（默认仅删除记录，保留本地截图、trace 与运行日志）'),
+            ),
+          )
+        : null,
       detailId ? h(WebRunDrawer, { runId: detailId, token, onClose: () => setDetailId(null) }) : null,
     )
   }

@@ -57,6 +57,7 @@ interface EnvItem {
 
 export function createPerfModule(kit: ClientKit) {
   const {
+    React,
     h,
     useState,
     useEffect,
@@ -1138,6 +1139,67 @@ export function createPerfModule(kit: ClientKit) {
     const [openId, setOpenId] = useState<string | null>(null)
     const opened = openId ? runs.find((run) => run.id === openId) ?? null : null
     const [refreshing, setRefreshing] = useState(false)
+    const [selectedIds, setSelectedIds] = useState<string[]>([])
+    const [deleteTargetIds, setDeleteTargetIds] = useState<string[] | null>(null)
+    const [deleteArtifacts, setDeleteArtifacts] = useState(false)
+    const [deleteBusy, setDeleteBusy] = useState(false)
+    const [deleteError, setDeleteError] = useState<string | null>(null)
+    const [deleteMessage, setDeleteMessage] = useState<string | null>(null)
+    useEffect(() => {
+      if (!deleteMessage) return undefined
+      const timer = window.setTimeout(() => setDeleteMessage(null), 6000)
+      return () => window.clearTimeout(timer)
+    }, [deleteMessage])
+    const deletableIds = runs.filter((run) => !isRunActive(run.status)).map((run) => run.id)
+    const deletableSet = new Set(deletableIds)
+    const validSelectedIds = selectedIds.filter((id) => deletableSet.has(id))
+    const allSelected = deletableIds.length > 0 && deletableIds.every((id) => validSelectedIds.includes(id))
+    const toggleRowSelect = (id: string, checked: boolean): void => {
+      setSelectedIds((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)))
+    }
+    const toggleAllSelect = (): void => {
+      setSelectedIds(allSelected ? [] : deletableIds)
+    }
+    const openDeleteConfirm = (ids: string[]): void => {
+      if (ids.length === 0) return
+      setDeleteError(null)
+      setDeleteArtifacts(false)
+      setDeleteTargetIds(ids)
+    }
+    const confirmDelete = async (): Promise<void> => {
+      if (!deleteTargetIds || deleteTargetIds.length === 0) return
+      setDeleteBusy(true)
+      setDeleteError(null)
+      try {
+        if (deleteTargetIds.length === 1) {
+          const id = deleteTargetIds[0]
+          const data = await call(`/qa/api/runs/${encodeURIComponent(id)}?deleteArtifacts=${deleteArtifacts ? '1' : '0'}`, { method: 'DELETE' })
+          setDeleteMessage(`已删除压测记录 ${id}${data.artifactsDeleted ? '（已同步清理产物目录）' : ''}`)
+          setSelectedIds((prev) => prev.filter((item) => item !== id))
+          if (openId === id) setOpenId(null)
+        } else {
+          const data = await call('/qa/api/runs/batch-delete', {
+            method: 'POST',
+            body: JSON.stringify({ ids: deleteTargetIds, deleteArtifacts }),
+          })
+          const deletedCount = Array.isArray(data.deletedIds) ? data.deletedIds.length : 0
+          const skippedCount = Array.isArray(data.skipped) ? data.skipped.length : 0
+          const cleaned = Number(data.artifactsDeletedCount ?? 0)
+          setDeleteMessage(
+            `已删除 ${deletedCount} 条压测记录${cleaned > 0 ? `（清理 ${cleaned} 个产物目录）` : ''}${skippedCount > 0 ? `，跳过 ${skippedCount} 条` : ''}`,
+          )
+          const deletedSet = new Set<string>(Array.isArray(data.deletedIds) ? data.deletedIds : [])
+          setSelectedIds((prev) => prev.filter((id) => !deletedSet.has(id)))
+          if (openId && deletedSet.has(openId)) setOpenId(null)
+        }
+        setDeleteTargetIds(null)
+        list.reload()
+      } catch (err) {
+        setDeleteError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setDeleteBusy(false)
+      }
+    }
     const refresh = (): void => {
       setRefreshing(true)
       list.reload()
@@ -1155,7 +1217,27 @@ export function createPerfModule(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-panel' },
-        h('div', { className: 'qa-panel-head' }, h('h3', null, '压测记录'), h('span', { className: 'qa-hint' }, runs.length + ' 条')),
+        h(
+          'div',
+          { className: 'qa-panel-head' },
+          h('h3', null, '压测记录'),
+          h(
+            'div',
+            { className: 'qa-table-actions' },
+            h('span', { className: 'qa-hint' }, runs.length + ' 条'),
+            deletableIds.length > 0
+              ? h('button', { type: 'button', className: 'qa-btn', onClick: toggleAllSelect }, allSelected ? '取消全选' : '全选')
+              : null,
+            validSelectedIds.length > 0
+              ? h(
+                  'button',
+                  { type: 'button', className: 'qa-btn qa-btn-danger', onClick: () => openDeleteConfirm(validSelectedIds) },
+                  `批量删除（${validSelectedIds.length}）`,
+                )
+              : null,
+          ),
+        ),
+        deleteMessage ? h('div', { className: 'qa-hint', style: { padding: '0 16px 10px' } }, deleteMessage) : null,
         list.loading
           ? h(Empty, { text: '加载中…' })
           : runs.length === 0
@@ -1163,18 +1245,73 @@ export function createPerfModule(kit: ClientKit) {
             : h(
                 'table',
                 { className: 'qa-table' },
-                h('thead', null, h('tr', null, h('th', null, '执行对象'), h('th', null, '引擎'), h('th', null, '状态'), h('th', null, '请求数'), h('th', null, 'P95'), h('th', null, '开始时间'), h('th', null, '操作'))),
+                h('thead', null, h('tr', null, h('th', null, '选择'), h('th', null, '执行对象'), h('th', null, '引擎'), h('th', null, '状态'), h('th', null, '请求数'), h('th', null, 'P95'), h('th', null, '开始时间'), h('th', null, '操作'))),
                 h('tbody', null, runs.map((run) => h('tr', { key: run.id },
+                  h(
+                    'td',
+                    null,
+                    h('input', {
+                      type: 'checkbox',
+                      'aria-label': `选择压测记录 ${run.id}`,
+                      disabled: isRunActive(run.status),
+                      checked: validSelectedIds.includes(run.id),
+                      onChange: (event: React.ChangeEvent<HTMLInputElement>) => toggleRowSelect(run.id, event.target.checked),
+                    }),
+                  ),
                   h('td', null, h('div', null, h('div', null, run.request.method + ' ' + run.request.url), h('div', { className: 'qa-mono qa-hint' }, run.id))),
                   h('td', null, '内置 HTTP'),
                   h('td', null, h(PerfRunBadge, { status: run.status })),
                   h('td', { className: 'qa-mono' }, run.perf ? String(run.perf.total) : '—'),
                   h('td', { className: 'qa-mono' }, run.perf ? formatLatency(run.perf.p95Ms) : '—'),
                   h('td', { className: 'qa-mono' }, nowText(run.startedAt)),
-                  h('td', null, h(QaButton, { size: 'sm', onClick: () => setOpenId(run.id) }, '查看报告')),
+                  h(
+                    'td',
+                    null,
+                    h(
+                      'div',
+                      { className: 'qa-table-actions' },
+                      h(QaButton, { size: 'sm', onClick: () => setOpenId(run.id) }, '查看报告'),
+                      isRunActive(run.status)
+                        ? null
+                        : h('button', { type: 'button', className: 'qa-btn qa-btn-danger', onClick: () => openDeleteConfirm([run.id]) }, '删除'),
+                    ),
+                  ),
                 ))),
               ),
       ),
+      deleteTargetIds
+        ? h(
+            QaModal,
+            {
+              title: deleteTargetIds.length === 1 ? `删除压测记录 ${deleteTargetIds[0]}` : `批量删除 ${deleteTargetIds.length} 条压测记录`,
+              description: '删除后记录不可恢复；关联的缺陷记录会保留并自动解除运行关联。',
+              onClose: () => {
+                if (!deleteBusy) setDeleteTargetIds(null)
+              },
+              footer: h(
+                React.Fragment,
+                null,
+                h('button', { type: 'button', className: 'qa-btn', disabled: deleteBusy, onClick: () => setDeleteTargetIds(null) }, '取消'),
+                h('button', { type: 'button', className: 'qa-btn qa-btn-danger', disabled: deleteBusy, onClick: confirmDelete }, deleteBusy ? '删除中…' : '确认删除'),
+              ),
+            },
+            h(ErrorBanner, { error: deleteError }),
+            deleteTargetIds.length > 1
+              ? h('div', { className: 'qa-hint' }, `待删除：${deleteTargetIds.slice(0, 6).join('、')}${deleteTargetIds.length > 6 ? ` 等 ${deleteTargetIds.length} 条` : ''}`)
+              : null,
+            h(
+              'label',
+              { className: 'qa-row', style: { gap: 8, alignItems: 'center', cursor: 'pointer' } },
+              h('input', {
+                type: 'checkbox',
+                checked: deleteArtifacts,
+                disabled: deleteBusy,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDeleteArtifacts(event.target.checked),
+              }),
+              h('span', null, '同步删除磁盘上的运行产物目录（默认仅删除记录，保留本地运行日志）'),
+            ),
+          )
+        : null,
       opened
         ? h(Drawer, { title: '压测报告', subtitle: opened.id + ' · ' + opened.request.method + ' ' + opened.request.url, wide: true, onClose: () => setOpenId(null) },
             opened.perf
