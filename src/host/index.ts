@@ -189,6 +189,7 @@ import { checkTargetUrl } from '../shared/target-url.js'
 import { domainSpec } from './domain.js'
 import { humanizeHostError } from './errors.js'
 import { assertUrlAllowed, executeApi } from './executor.js'
+import { SENSITIVE_HEADERS, redactAssertions, redactExtracted, redactHeaders, redactRunSteps, redactText, sanitizeRun } from './redact.js'
 import { stringify as toYaml } from 'yaml'
 import { runPerf } from './perf.js'
 import { buildDependencyGraph } from './dependency.js'
@@ -1278,57 +1279,7 @@ export function apply(ctx: {
     return { ...env, variables }
   }
 
-  const SENSITIVE_HEADERS = new Set(['authorization', 'cookie', 'set-cookie', 'token', 'x-api-key', 'x-qa-token'])
-  const redactText = (value: string | null | undefined, secrets: string[]): string | null => {
-    if (value === null || value === undefined) return null
-    let text = value
-    for (const secret of secrets) if (secret) text = text.split(secret).join('***')
-    return text
-  }
-  const redactHeaders = (headers: Record<string, string>, secrets: string[]): Record<string, string> => {
-    const out: Record<string, string> = {}
-    for (const [key, value] of Object.entries(headers)) {
-      out[key] = SENSITIVE_HEADERS.has(key.toLowerCase()) ? '***' : (redactText(value, secrets) ?? value)
-    }
-    return out
-  }
-
-  const redactUnknown = (value: unknown, secrets: string[]): unknown =>
-    typeof value === 'string' ? (redactText(value, secrets) ?? value) : value
-
-  const redactRunSteps = (steps: RunStep[], secrets: string[]): RunStep[] =>
-    steps.map((step) => ({
-      ...step,
-      error: redactText(step.error, secrets),
-      assertions: step.assertions.map((assertion) => ({
-        ...assertion,
-        expected: redactUnknown(assertion.expected, secrets),
-        actual: redactUnknown(assertion.actual, secrets),
-        message: redactText(assertion.message, secrets) ?? assertion.message,
-      })),
-      extracted: Object.fromEntries(
-        Object.entries(step.extracted).map(([key, value]) => [key, redactText(value, secrets) ?? value]),
-      ),
-      ...(step.request
-        ? {
-            request: {
-              method: step.request.method,
-              url: redactText(step.request.url, secrets) ?? step.request.url,
-              headers: redactHeaders(step.request.headers ?? {}, secrets),
-              body: redactText(step.request.body ?? null, secrets),
-            },
-          }
-        : {}),
-      ...(step.response
-        ? {
-            response: {
-              status: step.response.status,
-              headers: redactHeaders(step.response.headers ?? {}, secrets),
-              bodyPreview: redactText(step.response.bodyPreview ?? '', secrets) ?? '',
-            },
-          }
-        : {}),
-    }))
+  // 敏感头、口令、JWT 与环境变量密钥统一由 ./redact.ts 脱敏。
 
   const presetState: { state: 'pending' | 'ok' | 'error' | 'skipped'; error: string | null } = {
     state: 'pending',
@@ -2000,11 +1951,9 @@ export function apply(ctx: {
       throw new HttpError(422, error instanceof Error ? error.message : '压测执行失败')
     }
     const perf: PerfResult = { ...outcome.perf, injectedHeaders: Object.keys(headers) }
-    if (secrets.length > 0) {
-      const errors: Record<string, number> = {}
-      for (const [key, count] of Object.entries(perf.errors)) errors[redactText(key, secrets) ?? key] = count
-      perf.errors = errors
-    }
+    const redactedPerfErrors: Record<string, number> = {}
+    for (const [key, count] of Object.entries(perf.errors)) redactedPerfErrors[redactText(key, secrets) ?? key] = count
+    perf.errors = redactedPerfErrors
     const finishedAt = nowIso()
     const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
     const status: Run['status'] = perf.total === 0 ? 'error' : perf.failed === 0 ? 'passed' : 'failed'
@@ -2936,10 +2885,8 @@ export function apply(ctx: {
           outcome.status === null
             ? null
             : { status: outcome.status, ms: outcome.ms, bodyPreview: redactText(outcome.bodyPreview, secrets) ?? '' },
-        assertions: outcome.assertions,
-        extracted: Object.fromEntries(
-          Object.entries(outcome.extracted).map(([key, value]) => [key, redactText(value, secrets) ?? value]),
-        ),
+        assertions: redactAssertions(outcome.assertions, secrets),
+        extracted: redactExtracted(outcome.extracted, secrets),
         steps: [],
         artifacts,
         defectId: null,
@@ -2953,13 +2900,20 @@ export function apply(ctx: {
         createdBy: 'human',
       }
       await runs.put(runId, run)
-      // #122：运行记录同步写入工作区产物目录（runs/<runId>/run.json），目录不可写时不影响运行结果。
       try {
-        await writeRunLog(artifactRoot, runId, { ...run, projectId: activeProjectId })
+        await writeRunLog(artifactRoot, runId, run)
       } catch {
         /* 产物目录不可写时保持运行结果可用 */
       }
-      return { run, outcome }
+      const safeOutcome = {
+        ...outcome,
+        responseHeaders: redactHeaders(outcome.responseHeaders, secrets),
+        bodyPreview: redactText(outcome.bodyPreview, secrets) ?? '',
+        assertions: run.assertions,
+        extracted: run.extracted,
+        error: run.error,
+      }
+      return { run, outcome: safeOutcome }
     }
 
     if (method === 'GET' && path === '/qa/api') {
@@ -5140,9 +5094,7 @@ export function apply(ctx: {
               ...stub,
               status: outcome.status,
               error: redactText(outcome.error, envSecrets),
-              extracted: Object.fromEntries(
-                Object.entries(outcome.extracted).map(([key, value]) => [key, redactText(value, envSecrets) ?? value]),
-              ),
+              extracted: redactExtracted(outcome.extracted, envSecrets),
               steps: redactRunSteps(outcome.steps, envSecrets),
               startedAt,
               finishedAt,
@@ -6648,6 +6600,7 @@ export function apply(ctx: {
         .filter((item) => !status || item.status === status)
         .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
         .slice(0, limit)
+        .map((item) => sanitizeRun(item))
       send(res, 200, { ok: true, items })
       return
     }
@@ -6729,15 +6682,16 @@ export function apply(ctx: {
       const id = idMatch('/qa/api/runs') as string
       const item = await runs.get(id)
       if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
-      send(res, 200, { ok: true, item })
+      send(res, 200, { ok: true, item: sanitizeRun(item) })
       return
     }
 
     const reportMatch = /^\/qa\/api\/runs\/(RUN-\d{3,})\/report$/.exec(path)
     if (method === 'GET' && reportMatch) {
       const id = reportMatch[1]
-      const item = await runs.get(id)
-      if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
+      const rawItem = await runs.get(id)
+      if (!rawItem) throw new HttpError(404, `运行记录不存在：${id}`)
+      const item = sanitizeRun(rawItem)
       const requested = (url.searchParams.get('format') ?? 'md').toLowerCase()
       const linked = item.defectId ? ((await defects.get(item.defectId)) ?? null) : null
       const webScript = item.kind === 'web' ? ((await webscripts.get(item.request.url.replace(/^web:\/\//, ''))) ?? null) : null
@@ -7551,7 +7505,7 @@ export function apply(ctx: {
             })
             const finishedAt = nowIso()
             const status = controller.signal.aborted ? 'canceled' : outcome.status
-            await runs.put(runId, {
+            const finalRun: Run = {
               ...stub,
               steps: outcome.steps.map((step, index) => ({
                 index,
@@ -7563,7 +7517,7 @@ export function apply(ctx: {
                 ms: step.ms,
                 assertions: [],
                 extracted: {},
-                error: step.error,
+                error: redactText(step.error, webSecrets),
               })),
               artifacts: outcome.artifacts,
               status,
@@ -7571,23 +7525,17 @@ export function apply(ctx: {
               startedAt,
               finishedAt,
               updatedAt: finishedAt,
-            })
+            }
+            await runs.put(runId, finalRun)
             await webscripts.put(script.id, { ...script, lastRunId: runId, updatedAt: finishedAt })
-            await writeRunLog(webArtifactRoot, runId, {
-              ...stub,
-              projectId: activeProjectId,
-              artifacts: outcome.artifacts,
-              status,
-              error: outcome.error,
-              startedAt,
-              finishedAt,
-            }).catch(() => undefined)
+            await writeRunLog(webArtifactRoot, runId, finalRun).catch(() => undefined)
           } catch (error) {
             const finishedAt = nowIso()
+            const errMsg = controller.signal.aborted ? '执行已取消' : redactText(humanizeHostError(error, { fallback: 'Web 脚本执行异常' }), webSecrets)
             await runs.put(runId, {
               ...stub,
               status: controller.signal.aborted ? 'canceled' : 'error',
-              error: controller.signal.aborted ? '执行已取消' : error instanceof Error ? error.message : String(error),
+              error: errMsg,
               startedAt,
               finishedAt,
               updatedAt: finishedAt,
@@ -7642,7 +7590,7 @@ export function apply(ctx: {
           ms: step.ms,
           assertions: [],
           extracted: {},
-          error: step.error,
+          error: redactText(step.error, webSecrets),
         })),
         artifacts: outcome.artifacts,
         defectId: null,
