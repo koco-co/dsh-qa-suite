@@ -919,9 +919,22 @@ for (const expected of [
   '已在后台开始执行',
   '每 1.5 秒刷新状态',
   '每 2 秒自动刷新，可取消',
+  // SSE 事件流与新工作台回归断言
+  '/events?',
+  'new EventSource(',
+  'qa-split-workbench',
+  '+ 断言',
+  '+ 提取',
+  'qa-sql-workbench',
+  'qa-sql-sidebar',
+  '导出 CSV',
+  '导出 JSON',
+  '查前20',
 ]) {
   assert(clientBundleText.includes(expected), `run-center async/cancel UI is missing ${JSON.stringify(expected)}`)
 }
+assert(!clientBundleText.includes('qa-ai-pill'), 'removed topbar AI copilot pill class should not appear in client bundle')
+assert(!mainHtml.includes('AI 副驾'), 'removed topbar AI copilot button should not render in main shell')
 
 console.log('client smoke ok')
 console.log(`module id: ${captured.id}`)

@@ -3378,6 +3378,63 @@ const batchDelEmpty = await api('/qa/api/runs/batch-delete', { method: 'POST', b
 expect(batchDelEmpty.status === 422, `空批量删除应返回 422，实际 ${batchDelEmpty.status}`)
 console.log('- #144: 运行记录删除=仅删记录/同步清产物/批量删除/404/422=ok')
 
+// SSE 实时事件流（GET /qa/api/runs/:id/events）：鉴权、404、已终态快照+关闭、异步节点流实时推送
+const parseSseEvents = (raw) => {
+  const events = []
+  for (const block of raw.split(/\n\n+/)) {
+    const trimmed = block.trim()
+    if (!trimmed || trimmed.startsWith(':')) continue
+    let event = 'message'
+    const dataLines = []
+    for (const line of trimmed.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim()
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+    }
+    if (dataLines.length > 0) {
+      events.push({ event, data: JSON.parse(dataLines.join('\n')) })
+    }
+  }
+  return events
+}
+const sseNoToken = await fetch(`${base}/qa/api/runs/${scenarioRun.body.run.id}/events`)
+expect(sseNoToken.status === 401, `SSE 无令牌应返回 401，实际 ${sseNoToken.status}`)
+const sseMissing = await fetch(`${base}/qa/api/runs/RUN-999999/events?token=${encodeURIComponent(token)}`)
+expect(sseMissing.status === 404, `SSE 不存在的运行应返回 404，实际 ${sseMissing.status}`)
+const sseDoneRes = await fetch(`${base}/qa/api/runs/${scenarioRun.body.run.id}/events?token=${encodeURIComponent(token)}`)
+expect(
+  sseDoneRes.status === 200 && String(sseDoneRes.headers.get('content-type') ?? '').includes('text/event-stream'),
+  `SSE 终态响应头异常：status=${sseDoneRes.status} ct=${sseDoneRes.headers.get('content-type')}`,
+)
+const sseDoneEvents = parseSseEvents(await sseDoneRes.text())
+expect(
+  sseDoneEvents.some((e) => e.event === 'snapshot' && e.data.run?.id === scenarioRun.body.run.id) &&
+    sseDoneEvents.some((e) => e.event === 'done' && e.data.run?.status === 'passed'),
+  `SSE 终态流应包含 snapshot 与 done：${JSON.stringify(sseDoneEvents.map((e) => e.event))}`,
+)
+const sseAsyncStart = await api(`/qa/api/scenarios/${scenario.body.item.id}/execute?async=1`, {
+  method: 'POST',
+  body: JSON.stringify({ environmentId: env.body.item.id }),
+})
+expect(sseAsyncStart.status === 202 && sseAsyncStart.body.run?.id, `异步场景触发失败：${JSON.stringify(sseAsyncStart.body)}`)
+const sseLiveRes = await fetch(`${base}/qa/api/runs/${sseAsyncStart.body.run.id}/events`, {
+  headers: { 'x-qa-token': token },
+})
+expect(
+  sseLiveRes.status === 200 && String(sseLiveRes.headers.get('content-type') ?? '').includes('text/event-stream'),
+  `SSE 实时流连接失败：status=${sseLiveRes.status}`,
+)
+const sseLiveEvents = parseSseEvents(await sseLiveRes.text())
+const sseLiveDone = sseLiveEvents.find((e) => e.event === 'done')
+expect(
+  sseLiveEvents.some((e) => e.event === 'snapshot') &&
+    sseLiveDone &&
+    (sseLiveDone.data.run?.status === 'passed' || sseLiveDone.data.run?.status === 'failed') &&
+    Array.isArray(sseLiveDone.data.run?.steps) &&
+    sseLiveDone.data.run.steps.length > 0,
+  `SSE 异步场景流事件异常：${JSON.stringify(sseLiveEvents.map((e) => e.event))}`,
+)
+console.log(`- sse: 鉴权=401 缺失=404 终态=${sseDoneEvents.map((e) => e.event).join('→')} 异步=${sseLiveEvents.map((e) => e.event).join('→')}`)
+
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })
 expect(disposed === false, 'effect 未执行不应触发 dispose')
