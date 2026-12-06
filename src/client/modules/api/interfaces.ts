@@ -98,6 +98,7 @@ export function createInterfacesSection(kit: ClientKit) {
   const {
     React,
     h,
+    useRef,
     useState,
     useEffect,
     call,
@@ -197,6 +198,7 @@ export function createInterfacesSection(kit: ClientKit) {
     const [runningId, setRunningId] = useState<string | null>(null)
     const [importTab, setImportTab] = useState<'paste' | 'file' | 'url'>('paste')
     const [importUrl, setImportUrl] = useState('')
+    const importUrlRef = useRef(null) as React.MutableRefObject<HTMLInputElement | null>
     const [fileName, setFileName] = useState('')
     const runs = useLoad<{ items: RunItem[] }>(() => call('/qa/api/runs?limit=100'), [])
     const cases = useLoad<{ items: Array<{ id: string; title: string; interfaceId?: string | null; scenarioId?: string | null }> }>(() => call('/qa/api/cases'), [])
@@ -383,8 +385,21 @@ export function createInterfacesSection(kit: ClientKit) {
       setImportUrlError('')
       setImportFileError('')
       if (importTab === 'url') {
-        if (!importUrl.trim()) {
+        const trimmedUrl = importUrl.trim()
+        if (!trimmedUrl) {
           setImportUrlError('请填写在线文档地址')
+          importUrlRef.current?.focus()
+          return
+        }
+        let parsedUrl: URL | null = null
+        try {
+          parsedUrl = new URL(trimmedUrl)
+        } catch {
+          parsedUrl = null
+        }
+        if (!parsedUrl || (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') || !parsedUrl.hostname) {
+          setImportUrlError('请输入合法的文档地址，需以 http:// 或 https:// 开头')
+          importUrlRef.current?.focus()
           return
         }
       } else {
@@ -748,6 +763,7 @@ export function createInterfacesSection(kit: ClientKit) {
                       { className: 'qa-field' },
                       h('label', null, '在线文档地址'),
                       h('input', {
+                        ref: importUrlRef,
                         className: `qa-input${importUrlError ? ' qa-input-err' : ''}`,
                         value: importUrl,
                         onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setImportUrl(event.target.value); if (importUrlError) setImportUrlError('') },
