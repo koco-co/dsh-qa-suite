@@ -6317,7 +6317,9 @@ export function apply(ctx: {
       if (!body || typeof body !== 'object') throw new HttpError(422, '请求体必须是 JSON 对象')
       const serial = typeof body.serial === 'string' ? body.serial.trim() : ''
       if (!serial) throw new HttpError(422, '缺少设备序列号 serial。')
-      const screenshot = await withAndroidToolchain(() => getAndroidRemote().screenshot(serial))
+      const { root } = await resolveArtifactPaths(activeProjectId)
+      const screenshotDir = await probeWritableDir(join(root, 'android', 'screenshots'))
+      const screenshot = await withAndroidToolchain(() => getAndroidRemote().screenshot(serial, { screenshotDir }))
       send(res, 200, { ok: true, screenshot })
       return
     }

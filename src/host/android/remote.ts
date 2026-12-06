@@ -127,7 +127,7 @@ export interface AndroidRemoteServiceOptions {
 
 export interface AndroidRemoteService {
   screen(serial: string): Promise<AndroidScreenResult>
-  screenshot(serial: string): Promise<AndroidScreenshotResult>
+  screenshot(serial: string, options?: { screenshotDir?: string }): Promise<AndroidScreenshotResult>
   input(serial: string, input: AndroidInput): Promise<AndroidInputResult>
 }
 
@@ -305,16 +305,20 @@ export function createAndroidRemoteService(options: AndroidRemoteServiceOptions)
     }
   }
 
-  async function screenshot(serialInput: string): Promise<AndroidScreenshotResult> {
+  async function screenshot(serialInput: string, options?: { screenshotDir?: string }): Promise<AndroidScreenshotResult> {
     const device = await resolveDevice(serialInput)
     if (!device.ready) throw new AndroidRemoteError(409, device.reason ?? '设备不可用')
     const { png, width, height } = await capturePng(device)
-    const dir = resolveScreenshotDir()
-    await mkdir(dir, { recursive: true }).catch(() => undefined)
+    const dir = options?.screenshotDir?.trim() || resolveScreenshotDir()
     const stamp = now().toISOString().replace(/[:.]/g, '-')
     const safeSerial = device.serial.replace(/[^A-Za-z0-9._-]/g, '_')
     const path = join(dir, safeSerial + '-' + stamp + '.png')
-    await writeFile(path, png)
+    try {
+      await mkdir(dir, { recursive: true })
+      await writeFile(path, png)
+    } catch {
+      throw new AndroidRemoteError(500, `保存设备截图失败，目录不可写：${dir}`)
+    }
     return { path, serial: device.serial, source: device.source, width, height, capturedAt: now().toISOString() }
   }
 
