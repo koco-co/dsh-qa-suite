@@ -64,7 +64,7 @@ const FILE_RE = /^[A-Za-z0-9._\-\/]+$/
 
 /** 旧版全局产物目录（不读环境变量）：历史运行记录继续从这里只读兼容（#122）。 */
 export function legacyArtifactsRoot(): string {
-  return join(homedir(), '.cache', 'dsh-qa-suite', 'artifacts')
+  return join(homedir(), '.cache', 'dsh-testpilot', 'artifacts')
 }
 
 /** 全局产物目录：`QA_ARTIFACTS_DIR` 覆盖，否则旧版缓存目录。 */

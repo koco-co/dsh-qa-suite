@@ -14,7 +14,7 @@ import { humanizeHostError } from './errors.js'
 const execFileAsync = promisify(execFile)
 
 /** 允许用环境变量覆盖 sqlite3 路径（默认取 PATH 里的 sqlite3）。 */
-const SQLITE_BIN = process.env.QA_SUITE_SQLITE3?.trim() || 'sqlite3'
+const SQLITE_BIN = process.env.TESTPILOT_SQLITE3?.trim() || 'sqlite3'
 
 export const MAX_QUERY_ROWS = 200
 const MAX_OUTPUT_BYTES = 8_000_000

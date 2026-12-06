@@ -108,7 +108,7 @@ export function createDataSection(kit: ClientKit) {
     function download(): void {
       if (!backup.data) return
       downloadFile(
-        `dsh-qa-suite-backup-${new Date().toISOString().slice(0, 10)}.json`,
+        `dsh-testpilot-backup-${new Date().toISOString().slice(0, 10)}.json`,
         JSON.stringify(backup.data, null, 2),
         'application/json',
       )

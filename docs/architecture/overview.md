@@ -4,14 +4,14 @@
 
 ## 1. 整体形态
 
-`dsh-qa-suite` 是一个 **DeepSeek Harness（DSH）单包双面（Host + Web Client）bundle 插件**，不引入独立外部服务端，构建产物统一输出至 `dist/`：
+`dsh-testpilot` 是一个 **DeepSeek Harness（DSH）单包双面（Host + Web Client）bundle 插件**，不引入独立外部服务端，构建产物统一输出至 `dist/`：
 
 ```text
 DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
 ┌──────────────────────────────────┐          ┌──────────────────────────────────┐
 │ dist/host/index.js               │  HTTP    │ dist/client/client.js (IIFE)     │
-│  ├─ storageDomain (qa_suite v22) │ ◄──────► │  ├─ 单入口「测试一体化平台」主面板     │
-│  ├─ 127.0.0.1 /qa/api/* + Token  │ loopback │  ├─ 系统设置「测试一体化平台」菜单配置 │
+│  ├─ storageDomain (testpilot v22) │ ◄──────► │  ├─ 单入口「TestPilot」主面板     │
+│  ├─ 127.0.0.1 /qa/api/* + Token  │ loopback │  ├─ 系统设置「TestPilot」菜单配置 │
 │  ├─ 37 个 qa_* 宿主工具           │          │  ├─ 工作区切换与数据隔离请求头     │
 │  ├─ 接口/节点流/压测/DB 执行器    │          │  └─ 测试模式新会话桥接             │
 │  └─ 子进程 Web Runner 调度        │          └──────────────────────────────────┘
@@ -31,8 +31,8 @@ DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
 ## 2. 分层与模块职责
 
 ### 2.1 Host 侧（`src/host/`）
-- `index.ts`：插件主入口，负责打开 `qa_suite` 存储域、挂载 `/qa/api/*` 本机路由、按请求头实现工作区数据隔离（`createScopedDomain`）、注册 37 个 `qa_*` 工具与 cron 调度器。
-- `domain.ts`：`qa_suite` 存储域 schema 定义（v22，35 张表，JSON per-record）。
+- `index.ts`：插件主入口，负责打开 `testpilot` 存储域、挂载 `/qa/api/*` 本机路由、按请求头实现工作区数据隔离（`createScopedDomain`）、注册 37 个 `qa_*` 工具与 cron 调度器。
+- `domain.ts`：`testpilot` 存储域 schema 定义（v22，35 张表，JSON per-record）。
 - `preset-agent.ts`：配合 `cordis.patch.yml` 的 `preset-test-mode` 声明，注入测试模式专属工作流指导。
 - `tools.ts`：37 个 `qa_*` 工具实现，统一经宿主校验与编号，AI 写入资产强制落草稿态。
 - `executor.ts` / `scenario.ts` / `http-util.ts`：接口调试、5 种断言、变量提取、节点流串行编排与数据驱动执行。

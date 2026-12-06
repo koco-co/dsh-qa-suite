@@ -48,7 +48,7 @@
                 # dsh-doc：DSH 自身用法与插件/预设/工具开发参考
                 - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
                 # 本插件的 7 个测试领域 skill
-                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-qa-suite/package.json')), 'skills')
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-testpilot/package.json')), 'skills')
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
           - id: command-goal
@@ -141,6 +141,6 @@
             disabled: !!js "!ctx.get('profileContext')"
           # 测试领域系统提示词 + 技能索引（技能本体由上方 skill-filesystem 加载）
           - id: qa-preset-agent
-            name: dsh-qa-suite/preset-agent
-    - id: qa-suite
-      name: 'dsh-qa-suite'
+            name: dsh-testpilot/preset-agent
+    - id: testpilot
+      name: 'dsh-testpilot'

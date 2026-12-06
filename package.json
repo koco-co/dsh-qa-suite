@@ -1,8 +1,8 @@
 {
-  "name": "dsh-qa-suite",
+  "name": "dsh-testpilot",
   "version": "1.18.0",
   "private": true,
-  "description": "AI-powered integrated QA platform as a DeepSeek Harness plugin (host + web client bundle).",
+  "description": "TestPilot — AI test copilot as a DeepSeek Harness plugin (host + web client bundle).",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",

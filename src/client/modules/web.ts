@@ -1,5 +1,5 @@
 /**
- * dsh-qa-suite Web 自动化模块（概览、覆盖率、自动化用例、业务流程、测试套件与测试报告）。
+ * dsh-testpilot Web 自动化模块（概览、覆盖率、自动化用例、业务流程、测试套件与测试报告）。
  */
 import type React from 'react'
 import type { ClientKit } from '../kit.js'

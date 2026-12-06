@@ -19,7 +19,7 @@ import type { AndroidToolchainInfo } from './toolchain.js'
 
 export const ANDROID_SCREEN_TIMEOUT_MS = 10_000
 export const ANDROID_SCREEN_MAX_BYTES = 16 * 1024 * 1024
-const ANDROID_SCREEN_DIR = join(homedir(), '.cache', 'dsh-qa-suite', 'android', 'screenshots')
+const ANDROID_SCREEN_DIR = join(homedir(), '.cache', 'dsh-testpilot', 'android', 'screenshots')
 
 const ANDROID_SERIAL_PATTERN = /^(?:emulator-\d{1,5}|\d{1,3}(?:\.\d{1,3}){3}:\d{1,5}|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$/
 const IP_PORT_PATTERN = /^\d{1,3}(?:\.\d{1,3}){3}:\d{1,5}$/
@@ -120,7 +120,7 @@ export interface AndroidInputResult {
 
 export interface AndroidRemoteServiceOptions {
   probe: () => Promise<AndroidToolchainInfo>
-  /** 截图落盘目录；默认 ~/.cache/dsh-qa-suite/android/screenshots，宿主可注入 artifacts 目录。 */
+  /** 截图落盘目录；默认 ~/.cache/dsh-testpilot/android/screenshots，宿主可注入 artifacts 目录。 */
   screenshotDir?: string | (() => string)
   now?: () => Date
 }

@@ -481,7 +481,7 @@ export function createAndroidAvdsService(options: AndroidAvdsServiceOptions): An
       upsertIniValue(config, 'disk.dataPartition.size', String(diskGb * 1024 * 1024 * 1024))
       upsertIniValue(config, 'AvdId', name)
       await writeFile(configPath, serializeIni(config), 'utf8')
-      const marker = { createdBy: 'dsh-qa-suite', version: 1, createdAt: now().toISOString(), imageId, deviceProfile }
+      const marker = { createdBy: 'dsh-testpilot', version: 1, createdAt: now().toISOString(), imageId, deviceProfile }
       await writeFile(join(dirPath, AVD_MARKER_FILE), JSON.stringify(marker, null, 2) + '\n', 'utf8')
     } catch (error) {
       await cleanupAvd(name)

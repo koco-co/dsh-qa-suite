@@ -19,8 +19,8 @@ import { delimiter, dirname, isAbsolute, join, resolve as resolvePath } from 'no
 export const ANDROID_TOOLCHAIN_SETTINGS_KEY = 'android-toolchain'
 
 /** 插件自管 SDK 根目录（不污染用户已有的 Android Studio SDK）。 */
-export const ANDROID_MANAGED_SDK_ROOT = join(homedir(), '.cache', 'dsh-qa-suite', 'android-sdk')
-const ANDROID_DOWNLOAD_DIR = join(homedir(), '.cache', 'dsh-qa-suite', 'downloads')
+export const ANDROID_MANAGED_SDK_ROOT = join(homedir(), '.cache', 'dsh-testpilot', 'android-sdk')
+const ANDROID_DOWNLOAD_DIR = join(homedir(), '.cache', 'dsh-testpilot', 'downloads')
 const COMMAND_LINE_TOOLS_BASE = 'https://dl.google.com/android/repository/'
 const COMMAND_LINE_TOOLS_REPOSITORY = 'https://dl.google.com/android/repository/repository2-3.xml'
 /** 仓库清单解析失败时的兜底文件名（2026-12 可用，会随 repository2-3.xml 更新）。 */

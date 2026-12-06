@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "AI QA Suite",
-    "description": "AI-powered integrated QA workbench inside DSH: functional design, API/Web/APP automation, performance testing, database queries, and defect tracking.",
+    "title": "TestPilot",
+    "description": "AI test copilot inside DSH: requirement analysis, functional/API/Web/APP automation, performance testing, read-only database checks and defect closure, with human approval at every step.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -1,5 +1,5 @@
 /**
- * qa-suite 共享实体、输入契约与编号规则（host/client 单一来源）。
+ * testpilot 共享实体、输入契约与编号规则（host/client 单一来源）。
  *
  * 规则（docs/architecture/data-model.md）：
  * - AI 产出先 draft，人工确认后生效（ADR-0011）。

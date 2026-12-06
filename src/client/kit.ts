@@ -1,5 +1,5 @@
 /**
- * dsh-qa-suite Web Client 模块共享上下文类型（供 src/client/modules/* 强类型注入）。
+ * dsh-testpilot Web Client 模块共享上下文类型（供 src/client/modules/* 强类型注入）。
  */
 import type React from 'react'
 

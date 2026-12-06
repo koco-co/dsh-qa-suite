@@ -3,7 +3,7 @@
  *
  * 预设本身由本 bundle 的 `cordis.patch.yml` 声明（`preset-test-mode`），宿主
  * `@deepseek-ai/dsh-agent-preset` 通过 EntryOptions.name 解析
- * `dsh-qa-suite/preset-agent` 加载，仅在用户选择「测试模式」时挂载到当前
+ * `dsh-testpilot/preset-agent` 加载，仅在用户选择「测试模式」时挂载到当前
  * agent scope：注入测试工作流系统提示词（systemPrompt）。
  *
  * 7 个领域 Skill 不再由本模块手工扫描注册，而是由 preset 声明中的

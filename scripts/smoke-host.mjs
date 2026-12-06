@@ -275,7 +275,7 @@ const ctx = {
 
 apply(ctx)
 
-if (name !== 'qa-suite') throw new Error(`unexpected host name: ${name}`)
+if (name !== 'testpilot') throw new Error(`unexpected host name: ${name}`)
 if (!route || route.kind !== 'prefix' || route.path !== '/qa/api') throw new Error('route not registered correctly')
 
 const server = createServer((req, res) => {
@@ -642,7 +642,7 @@ const jsonpathApi = await api('/qa/api/interfaces', {
     assertions: [
       { type: 'status', expected: 200 },
       { type: 'jsonpath', path: '$.storage.state', expected: 'open' },
-      { type: 'contains', expected: 'qa_suite' },
+      { type: 'contains', expected: 'testpilot' },
       { type: 'max_ms', expected: 5000 },
       { type: 'schema', expected: { type: 'object', required: ['ok', 'storage'] } },
     ],
@@ -652,7 +652,7 @@ const jsonpathApi = await api('/qa/api/interfaces', {
 expect(jsonpathApi.status === 201 && jsonpathApi.body.item.id === 'API-005', '五种断言接口创建失败')
 const jp = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: 'API-005', environmentId: 'ENV-001' }) })
 expect(jp.body.run.status === 'passed' && jp.body.result.assertions.every((item) => item.ok), `5 种断言应全部通过：${JSON.stringify(jp.body.result)}`)
-expect(jp.body.run.extracted.domain === 'qa_suite' && jp.body.run.extracted.name === 'qa-suite', `变量提取错误：${JSON.stringify(jp.body.run.extracted)}`)
+expect(jp.body.run.extracted.domain === 'testpilot' && jp.body.run.extracted.name === 'testpilot', `变量提取错误：${JSON.stringify(jp.body.run.extracted)}`)
 
 const targetSpec = readFileSync(new URL('../examples/target/openapi.json', import.meta.url), 'utf8')
 const targetImport = await api('/qa/api/interfaces/import', { method: 'POST', body: JSON.stringify({ content: targetSpec }) })
@@ -767,7 +767,7 @@ expect(
     scenarioRun.body.run.steps[0].statusCode === 200,
   `节点流逐节点结果错误：${JSON.stringify(scenarioRun.body.run.steps)}`,
 )
-expect(scenarioRun.body.run.extracted.domain === 'qa_suite', `节点流变量传递错误：${JSON.stringify(scenarioRun.body.run.extracted)}`)
+expect(scenarioRun.body.run.extracted.domain === 'testpilot', `节点流变量传递错误：${JSON.stringify(scenarioRun.body.run.extracted)}`)
 
 // 单步明细：request / response 必须完整落库，供运行详情抽屉的「请求详情 / 响应详情」标签展示。
 const healthStep = scenarioRun.body.run.steps[0]
@@ -1328,7 +1328,7 @@ expect(
   maskedVar.value === '' && maskedVar.masked === '已配置' && JSON.stringify(maskedList.body).includes('sekret-123') === false,
   `密钥变量只应回传「已配置」事实、不得含任何凭据字符：${JSON.stringify(maskedVar)}`,
 )
-expect(credentials.get('QA_SUITE_ENV_002_SECRETTOKEN') === 'sekret-123', '密钥未写入 DSH 凭证')
+expect(credentials.get('TESTPILOT_ENV_002_SECRETTOKEN') === 'sekret-123', '密钥未写入 DSH 凭证')
 
 const duplicateEnv = await api('/qa/api/environments', { method: 'POST', body: JSON.stringify({ name: '密钥环境', baseUrl: 'http://127.0.0.1:4173' }) })
 expect(duplicateEnv.status === 422 && String(duplicateEnv.body.error).includes('同名'), `重名环境应 422：${JSON.stringify(duplicateEnv.body)}`)
@@ -1351,7 +1351,7 @@ expect(
     JSON.stringify(secretRun.body.run).includes('sekret-123') === false,
   `密钥执行/脱敏错误：${JSON.stringify(secretRun.body.run)}`,
 )
-credentials.delete('QA_SUITE_ENV_002_SECRETTOKEN')
+credentials.delete('TESTPILOT_ENV_002_SECRETTOKEN')
 const missingSecret = await api('/qa/api/execute', {
   method: 'POST',
   body: JSON.stringify({ environmentId: 'ENV-002', url: 'http://127.0.0.1:4173/health' }),
@@ -1360,7 +1360,7 @@ expect(
   missingSecret.status === 422 && String(missingSecret.body.error).includes('密钥未配置'),
   `缺密钥应 422：${JSON.stringify(missingSecret.body)}`,
 )
-credentials.set('QA_SUITE_ENV_002_SECRETTOKEN', 'sekret-123')
+credentials.set('TESTPILOT_ENV_002_SECRETTOKEN', 'sekret-123')
 
 /* ---------- 接口请求体：PATCH 保存、调试执行与节点流请求步骤 ---------- */
 
@@ -2045,7 +2045,7 @@ expect(preset, '测试模式 preset roster 缺失')
 expect(
   presetPatch.includes('id: preset-test-mode') &&
     presetPatch.includes('id: test-mode') &&
-    presetPatch.includes("name: dsh-qa-suite/preset-agent") &&
+    presetPatch.includes("name: dsh-testpilot/preset-agent") &&
     presetPatch.includes("name: '@deepseek-ai/dsh-tool-bash'") &&
     presetPatch.includes("name: '@deepseek-ai/dsh-skill-filesystem'") &&
     presetPatch.includes("name: '@deepseek-ai/dsh-tool-web'"),
@@ -2266,12 +2266,12 @@ expect(dataDrivenEmpty.status === 422, `空数据行应 422，实际 ${dataDrive
 console.log(`- v1.3: 数据驱动=${dataDriven.body.summary.passed}/${dataDriven.body.summary.total} 运行=${dataDriven.body.rows[0].runId}`)
 
 // v1.4：数据库测试（本机 SQLite 只读）
-const sqliteFile = join(tmpdir(), `qa-suite-smoke-${Date.now()}.db`)
+const sqliteFile = join(tmpdir(), `testpilot-smoke-${Date.now()}.db`)
 execFileSync('sqlite3', [
   sqliteFile,
   "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, role TEXT); INSERT INTO users (name, role) VALUES ('alice','admin'),('bob','member'); CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, total REAL); INSERT INTO orders (user_id, total) VALUES (1, 9.9);",
 ])
-const notSqliteFile = join(tmpdir(), `qa-suite-smoke-not-sqlite-${Date.now()}.bin`)
+const notSqliteFile = join(tmpdir(), `testpilot-smoke-not-sqlite-${Date.now()}.bin`)
 writeFileSync(notSqliteFile, 'this is not a sqlite database file, just some text content for the smoke test.')
 
 const dbCreated = await api('/qa/api/db/connections', {
@@ -2334,7 +2334,7 @@ const dbNotSqlite = await api('/qa/api/db/connections', {
 expect(dbNotSqlite.status === 422, `非 SQLite 文件应 422，实际 ${dbNotSqlite.status}`)
 const dbMissing = await api('/qa/api/db/connections', {
   method: 'POST',
-  body: JSON.stringify({ name: '不存在', path: '/tmp/qa-suite-missing-db.sqlite' }),
+  body: JSON.stringify({ name: '不存在', path: '/tmp/testpilot-missing-db.sqlite' }),
 })
 expect(dbMissing.status === 422, `不存在的文件应 422，实际 ${dbMissing.status}`)
 console.log(`- v1.4: 数据库表=${dbTables.body.tables.length} 查询行=${dbQuery.body.rows.length} 写操作拒绝=yes`)
@@ -2910,7 +2910,7 @@ const sourceBaseline = await api('/qa/api/source/baseline', { method: 'POST' })
 expect(sourceBaseline.status === 200 && /^[0-9a-f]{7,40}$/.test(sourceBaseline.body.baseline), `保存源码基线失败：${JSON.stringify(sourceBaseline.body)}`)
 const sourceOverviewAfterBaseline = await api('/qa/api/source/overview')
 expect(sourceOverviewAfterBaseline.body.baseline === sourceBaseline.body.baseline && String(sourceOverviewAfterBaseline.body.range).includes('..HEAD'), '源码概览未回显基线范围')
-const sourceConfigBad = await api('/qa/api/source/config', { method: 'PATCH', body: JSON.stringify({ sourceDir: '/tmp/qa-suite-not-a-repo' }) })
+const sourceConfigBad = await api('/qa/api/source/config', { method: 'PATCH', body: JSON.stringify({ sourceDir: '/tmp/testpilot-not-a-repo' }) })
 expect(sourceConfigBad.status === 422, `非法源码目录应 422：${sourceConfigBad.status}`)
 const sourceConfigOk = await api('/qa/api/source/config', { method: 'PATCH', body: JSON.stringify({ sourceDir: process.cwd() }) })
 expect(sourceConfigOk.status === 200 && sourceConfigOk.body.sourceDir === process.cwd(), `保存源码目录失败：${JSON.stringify(sourceConfigOk.body)}`)

@@ -1,5 +1,5 @@
 /**
- * dsh-qa-suite APP 自动化模块（设备管理、脚本、业务流程、套件、回归、报告、覆盖率与快速开始）。
+ * dsh-testpilot APP 自动化模块（设备管理、脚本、业务流程、套件、回归、报告、覆盖率与快速开始）。
  */
 import type React from 'react'
 import type { ClientKit } from '../kit.js'
@@ -3275,7 +3275,7 @@ export function createAppModule(kit: ClientKit) {
               h(
                 DrawerSection,
                 { title: '第 2 步：复用已有 Android SDK（可选）' },
-                h('p', { className: 'qa-hint' }, '若本机已通过 Android Studio 安装 SDK，插件会自动复用（优先检测 ~/Library/Android/sdk）；也可通过环境变量 QA_ANDROID_SDK_ROOT、ANDROID_HOME 或 ANDROID_SDK_ROOT 指定 SDK 根目录后重启宿主。插件自管目录为 ~/.cache/dsh-qa-suite/android-sdk。'),
+                h('p', { className: 'qa-hint' }, '若本机已通过 Android Studio 安装 SDK，插件会自动复用（优先检测 ~/Library/Android/sdk）；也可通过环境变量 QA_ANDROID_SDK_ROOT、ANDROID_HOME 或 ANDROID_SDK_ROOT 指定 SDK 根目录后重启宿主。插件自管目录为 ~/.cache/dsh-testpilot/android-sdk。'),
               ),
               h(
                 DrawerSection,

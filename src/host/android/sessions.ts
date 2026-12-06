@@ -18,7 +18,7 @@ import { delimiter, join } from 'node:path'
 import { ANDROID_AVD_NAME_PATTERN, type AndroidAvd } from './avds.js'
 import type { AndroidToolchainInfo } from './toolchain.js'
 
-export const ANDROID_LOG_DIR = join(homedir(), '.cache', 'dsh-qa-suite', 'android', 'logs')
+export const ANDROID_LOG_DIR = join(homedir(), '.cache', 'dsh-testpilot', 'android', 'logs')
 export const ANDROID_BOOT_TIMEOUT_MS = 180_000
 export const ANDROID_STOP_TIMEOUT_MS = 20_000
 export const ANDROID_SESSION_POLL_MS = 1_000

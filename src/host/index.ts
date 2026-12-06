@@ -1,8 +1,8 @@
 /**
- * dsh-qa-suite host 入口（版本号读取 package.json，不在此维护）。
+ * dsh-testpilot host 入口（版本号读取 package.json，不在此维护）。
  *
  * 职责：
- * - 打开 qa_suite 存储域（storageDomain v19，按工作区隔离 JSON per-record）；
+ * - 打开 testpilot 存储域（storageDomain v19，按工作区隔离 JSON per-record）；
  * - 向 Web GUI 暴露本机 API（/qa/api/*，仅监听 127.0.0.1 + 本机令牌校验）；
  * - 提供接口/节点流/Web/压测执行器、多引擎只读数据库查询、文档上传落盘与 35 个 qa_* 工具。
  *
@@ -196,9 +196,9 @@ import { buildDependencyGraph } from './dependency.js'
 import { parseNewmanReport } from './newman.js'
 import { readGitDiff, readGitOverview, readHeadRef } from './source.js'
 
-/** 代码分析的仓库目录：默认插件仓库根（linked 安装时指向源仓库），可用 QA_SUITE_REPO_DIR 覆盖。 */
+/** 代码分析的仓库目录：默认插件仓库根（linked 安装时指向源仓库），可用 TESTPILOT_REPO_DIR 覆盖。 */
 function repoDir(): string {
-  const configured = process.env.QA_SUITE_REPO_DIR?.trim()
+  const configured = process.env.TESTPILOT_REPO_DIR?.trim()
   if (configured) return configured
   return pluginRoot()
 }
@@ -303,7 +303,7 @@ const PLUGIN_VERSION: string = (() => {
   }
 })()
 
-export const name = 'qa-suite'
+export const name = 'testpilot'
 export const inject = [
   'webServer',
   'storageDomain',
@@ -675,7 +675,7 @@ function buildRunsReport(
     .filter((run) => run.status === 'failed' || run.status === 'error' || run.status === 'canceled')
     .slice(0, 10)
     .map((run) => ({ id: run.id, kind: run.kind, status: run.status, url: run.request.url, startedAt: run.startedAt, defectId: run.defectId ?? null, error: run.error ?? null }))
-  const report = { reportVersion: 1, generatedAt, days, generatedFor: 'qa-suite runs summary', stats: { total: inWindow.length, finished, passRate, byStatus, byKind }, daily, failures }
+  const report = { reportVersion: 1, generatedAt, days, generatedFor: 'testpilot runs summary', stats: { total: inWindow.length, finished, passRate, byStatus, byKind }, daily, failures }
   if (opts.format === 'json') {
     return { format: 'json', filename: `runs-summary-${generatedAt.slice(0, 10)}.json`, contentType: 'application/json; charset=utf-8', content: JSON.stringify(report, null, 2) }
   }
@@ -747,8 +747,8 @@ function applyCaseSpecFieldPatch(
 function resolveActiveProjectId(req: IncomingMessage, url: URL): string {
   const rawId = String(req.headers['x-qa-workspace'] ?? url.searchParams.get('workspaceId') ?? '').trim()
   const rawName = decodeURIComponent(String(req.headers['x-qa-workspace-name'] ?? '').trim())
-  // 历史演示数据（projectId = default）归属到默认/主工作区（dsh-qa-suite）；其余工作区按 workspaceId 严格隔离。
-  if (!rawId || rawId === DEFAULT_PROJECT_ID || rawName === 'dsh-qa-suite') return DEFAULT_PROJECT_ID
+  // 历史演示数据（projectId = default）归属到默认/主工作区（dsh-testpilot）；其余工作区按 workspaceId 严格隔离。
+  if (!rawId || rawId === DEFAULT_PROJECT_ID || rawName === 'dsh-testpilot') return DEFAULT_PROJECT_ID
   return rawId
 }
 
@@ -857,7 +857,7 @@ const ID_TABLES = Object.keys(domainSpec.tables)
 function counterStateFile(): string {
   const custom = process.env.QA_COUNTER_FILE?.trim()
   if (custom) return resolve(custom)
-  return join(homedir(), '.cache', 'dsh-qa-suite', 'counters.json')
+  return join(homedir(), '.cache', 'dsh-testpilot', 'counters.json')
 }
 
 type CounterState = Partial<Record<CounterKind, number>>
@@ -1238,7 +1238,7 @@ export function apply(ctx: {
   /** 环境密钥：明文不进存储域，只存 DSH credentials 引用（F10）。 */
   const MAX_ACTIVE_RUNS = 3
   const credentialName = (environmentId: string, key: string): string =>
-    `QA_SUITE_${environmentId}_${key}`.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase()
+    `TESTPILOT_${environmentId}_${key}`.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase()
 
   const describeEnvironment = async (env: Environment): Promise<Environment> => {
     if (!env.variables.some((item) => item.secret)) return env
@@ -1345,12 +1345,12 @@ export function apply(ctx: {
         }
       } catch (error) {
         const raw = error instanceof Error ? error.message : String(error)
-        console.warn('[dsh-qa-suite] llm stream error:', raw)
+        console.warn('[dsh-testpilot] llm stream error:', raw)
         throw new HttpError(502, formatLlmFailure(raw))
       }
       if (!finish || (finish.kind !== 'stop' && finish.kind !== 'tool-calls')) {
         const raw = finish?.failure?.message ?? finish?.kind ?? '未收到完成事件'
-        console.warn('[dsh-qa-suite] llm finish failure:', raw)
+        console.warn('[dsh-testpilot] llm finish failure:', raw)
         throw new HttpError(502, formatLlmFailure(raw))
       }
       const parsed = options.schema.safeParse(extractJsonObject(text))
@@ -2278,7 +2278,7 @@ export function apply(ctx: {
     }
     try {
       // 预设由本 bundle 的 cordis.patch.yml 声明，宿主只校验是否已进入注册表。
-      // 声明可能在 qa-suite 之后才完成挂载，因此短暂重试几次。
+      // 声明可能在 testpilot 之后才完成挂载，因此短暂重试几次。
       let declared: { id: string; broken?: string } | undefined
       for (let attempt = 0; attempt < 20 && !declared; attempt += 1) {
         const roster = await ctx.agentPresets.list()
@@ -2287,7 +2287,7 @@ export function apply(ctx: {
       }
       if (!declared) {
         presetState.state = 'error'
-        presetState.error = '未找到 test-mode 预设声明，请重新安装或升级 dsh-qa-suite bundle'
+        presetState.error = '未找到 test-mode 预设声明，请重新安装或升级 dsh-testpilot bundle'
       } else if (declared.broken) {
         presetState.state = 'error'
         presetState.error = declared.broken
@@ -3366,14 +3366,14 @@ export function apply(ctx: {
             const reason = chunk.reason as { kind?: string; failure?: { message?: string } } | undefined
             if (reason && reason.kind !== 'stop' && reason.kind !== 'tool-calls') {
               const raw = reason.failure?.message ?? reason.kind ?? '未知原因'
-              console.warn('[dsh-qa-suite] ai chat finish failure:', raw)
+              console.warn('[dsh-testpilot] ai chat finish failure:', raw)
               failure = formatLlmFailure(raw)
             }
           }
         }
       } catch (error) {
         const raw = error instanceof Error ? error.message : String(error)
-        console.warn('[dsh-qa-suite] ai chat stream error:', raw)
+        console.warn('[dsh-testpilot] ai chat stream error:', raw)
         throw new HttpError(502, formatLlmFailure(raw))
       }
       if (failure) throw new HttpError(502, failure)
@@ -4381,7 +4381,7 @@ export function apply(ctx: {
       try {
         uploadDir = await prepareArtifactDir(uploadRoot, 'uploads')
       } catch {
-        uploadDir = join(tmpdir(), 'dsh-qa-suite-uploads')
+        uploadDir = join(tmpdir(), 'dsh-testpilot-uploads')
         await mkdir(uploadDir, { recursive: true, mode: 0o700 })
       }
       const filePath = join(uploadDir, `${Date.now()}-${randomBytes(4).toString('hex')}-${safeName}`)
@@ -5259,7 +5259,7 @@ export function apply(ctx: {
       return connection
     }
 
-      const dbCredentialName = (id: string): string => `qa_suite.db.${id}.password`
+      const dbCredentialName = (id: string): string => `testpilot.db.${id}.password`
       const toConnectConfig = async (connection: DbConnection, overridePassword?: string): Promise<DbConnectConfig> => {
         let password = overridePassword ?? ''
         if (!overridePassword && connection.passwordCredentialKey) {

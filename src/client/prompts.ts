@@ -1,5 +1,5 @@
 /**
- * dsh-qa-suite 测试模式 AI 会话预填提示词构造器（规范中文书面语 + 明确技能名）。
+ * dsh-testpilot 测试模式 AI 会话预填提示词构造器（规范中文书面语 + 明确技能名）。
  */
 
 export interface AiSessionTask {

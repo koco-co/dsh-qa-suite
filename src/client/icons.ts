@@ -1,5 +1,5 @@
 /**
- * dsh-qa-suite Web Client SVG 图标工厂（按钮图标、顶部模块图标、左侧子菜单精确语义图标）。
+ * dsh-testpilot Web Client SVG 图标工厂（按钮图标、顶部模块图标、左侧子菜单精确语义图标）。
  */
 import type React from 'react'
 

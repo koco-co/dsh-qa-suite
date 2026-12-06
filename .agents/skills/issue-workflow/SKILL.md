@@ -188,7 +188,7 @@ v1.18.0 / 工作区 crapi-e2e / Chrome 1440×900
 ```bash
 gh api graphql -f query='
 query {
-  repository(owner: "koco-co", name: "dsh-qa-suite") {
+  repository(owner: "koco-co", name: "dsh-testpilot") {
     issueTypes(first: 10) { nodes { id name } }
   }
 }'

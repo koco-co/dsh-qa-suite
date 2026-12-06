@@ -106,7 +106,7 @@ page.on('request', (request) => {
 const hasPanel = async () => (await page.locator('.qa-content').count()) > 0
 
 async function enterPlatform() {
-  const direct = page.locator('button').filter({ hasText: '测试一体化平台' }).first()
+  const direct = page.locator('button').filter({ hasText: 'TestPilot' }).first()
   if ((await direct.count()) > 0) {
     await direct.click({ timeout: 8000 }).catch(() => {})
     await sleep(1400)
@@ -116,7 +116,7 @@ async function enterPlatform() {
   if ((await more.count()) > 0) {
     await more.click().catch(() => {})
     await sleep(700)
-    const item = page.getByText('测试一体化平台', { exact: true }).last()
+    const item = page.getByText('TestPilot', { exact: true }).last()
     if ((await item.count()) > 0) {
       await item.click().catch(() => {})
       await sleep(1600)
@@ -164,7 +164,7 @@ async function recoverPanel(reason) {
   return hasPanel()
 }
 
-if (!(await boot())) fail('未能进入「测试一体化平台」面板：请确认宿主已启动且 token 正确')
+if (!(await boot())) fail('未能进入「TestPilot」面板：请确认宿主已启动且 token 正确')
 
 /** 顶部模块按钮数量与各模块下的子菜单条目（在 1600 宽下枚举，保证标签与顺序稳定）。 */
 const moduleCount = await page.locator('button.qa-topnav-item').count()

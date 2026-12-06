@@ -1,5 +1,5 @@
 /**
- * dsh-qa-suite 接口自动化模块的本地视图类型。
+ * dsh-testpilot 接口自动化模块的本地视图类型。
  */
 import type { ScenarioStepRecord } from '../scenario.js'
 

@@ -56,7 +56,7 @@ UI 走查与验收以**收起侧边栏后的可用内容区**为准，固定两�
   - 工作区切换器同步收为 44px 图标按钮，避免两个选择器被挤出屏幕；不保留任何图标轨道，也不依赖 hover。
   - 706px 阈值 = `xs` 内容档上限 640px + 图标栏宽 65px + 1px 边框：低于该宽度时，图标栏会把内容区压进 `xs` 档，属于「还不如不要子菜单」的区间。
 - **`706px–800px`（图标栏档）**：子菜单收成 65px 图标栏（每项带 `title`/`aria-label`，顶部「展开完整导航」入口以 `subnavRailOverride` 强制保持到下次收起或模块变宽）；`≥820px` 恢复完整导航，800–820 之间滞回保持，避免窗口拖动时抖动。
-- 手动收起状态仍持久化在 `localStorage` 的 `dsh-qa-suite:subnav-collapsed`；移动导航档下「收起/展开」开关不出现，但该偏好保留，宽度回到桌面档后继续生效。
+- 手动收起状态仍持久化在 `localStorage` 的 `dsh-testpilot:subnav-collapsed`；移动导航档下「收起/展开」开关不出现，但该偏好保留，宽度回到桌面档后继续生效。
 
 ## 3. 宽表格
 
@@ -65,7 +65,7 @@ UI 走查与验收以**收起侧边栏后的可用内容区**为准，固定两�
 - `qa-table-scroll` 负责横向滚动，表格 `min-width` 在窄档降为 680px（固定列宽表 720px）；
 - 首列吸附：`position:sticky; left:0`，横向滚动时编号/名称列保持可见；
 - 表格外框宽度 < 640px（约等于内容区 < 696px：内容区宽度减去左右内边距 56px）时，低优先级列可折叠，并提供「显示全部列 / 精简低优先级列」切换。
-- 「显示全部列」的选择持久化到 `localStorage`：键带版本前缀 `dsh-qa-suite:table-cols-all:v2:`，优先使用页面传入的 `tableId`（`id:<tableId>`）区分同页多表，未提供时退回表头签名（`sig:<hash>`）；列结构或键格式变更时旧键自然失效。偏好生效时切换按钮旁显示 `i` 气泡说明，可在「系统设置 → 测试一体化平台 → 表格列显示偏好」一键恢复默认列显示（同时清理 v1 旧键）；存储不可用时退化为仅当前会话生效。
+- 「显示全部列」的选择持久化到 `localStorage`：键带版本前缀 `dsh-testpilot:table-cols-all:v2:`，优先使用页面传入的 `tableId`（`id:<tableId>`）区分同页多表，未提供时退回表头签名（`sig:<hash>`）；列结构或键格式变更时旧键自然失效。偏好生效时切换按钮旁显示 `i` 气泡说明，可在「系统设置 → TestPilot → 表格列显示偏好」一键恢复默认列显示（同时清理 v1 旧键）；存储不可用时退化为仅当前会话生效。
 
 可折叠列按以下**优先级**判定（`QaTableFrame`）：
 
@@ -207,7 +207,7 @@ pnpm audit:narrow   # 9 档响应式辅助回归，不阻断
 1. 在巡检机器上登记 self-hosted runner（标签 `dsh-qa`），仓库需已安装 DSH 并 `pnpm install` 过：
 
    ```bash
-   gh api --method POST repos/koco-co/dsh-qa-suite/actions/runners/registration-token --jq .token
+   gh api --method POST repos/koco-co/dsh-testpilot/actions/runners/registration-token --jq .token
    # 用上一步 token 配置 runner（URL 与 token 由 GitHub 页面「Settings → Actions → Runners → New self-hosted runner」给出）
    ```
 
@@ -215,7 +215,7 @@ pnpm audit:narrow   # 9 档响应式辅助回归，不阻断
 
    ```bash
    gh variable set QA_NARROW_AUDIT --body true
-   gh api --method PUT repos/koco-co/dsh-qa-suite/branches/main/protection      --input - <<'JSON'
+   gh api --method PUT repos/koco-co/dsh-testpilot/branches/main/protection      --input - <<'JSON'
    { "required_status_checks": { "strict": false, "contexts": ["窄屏巡检"] },
      "enforce_admins": false,
      "required_pull_request_reviews": null,

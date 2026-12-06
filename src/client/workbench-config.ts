@@ -1,5 +1,5 @@
 /**
- * dsh-qa-suite 平台导航配置、状态标签映射、菜单显隐默认设置与错误跳转路由。
+ * dsh-testpilot 平台导航配置、状态标签映射、菜单显隐默认设置与错误跳转路由。
  */
 
 export const STATUS_LABEL: Record<string, string> = {

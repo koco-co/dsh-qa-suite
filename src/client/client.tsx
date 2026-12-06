@@ -1,5 +1,5 @@
 /**
- * qa-suite client：DSH Web GUI 内的「测试一体化平台」单入口。
+ * testpilot client：DSH Web GUI 内的「TestPilot」单入口。
  *
  * 单文件产物：ModuleLoader factory 内 require('react')，不打包 React。
  * IA：左侧栏只注册一个入口；主面板顶部为模块菜单（功能测试 / 接口自动化 /
@@ -38,7 +38,7 @@ declare global {
 }
 
 window.__ModuleLoader__.load({
-  id: 'dsh-qa-suite',
+  id: 'dsh-testpilot',
   factory(req) {
     const React = req('react') as typeof import('react')
     const { useEffect, useState, useCallback } = React
@@ -217,10 +217,10 @@ window.__ModuleLoader__.load({
       workspaceSnapshot = reconcileWorkspaceSnapshot({ ...workspaceSnapshot, registered: data.workspaceIds as string[] })
       notifyWorkspaceListeners()
     }
-    /** 首次升级时清单为空：自动迁入 dsh-qa-suite（找不到则取第一个），避免页面空白。 */
+    /** 首次升级时清单为空：自动迁入 dsh-testpilot（找不到则取第一个），避免页面空白。 */
     async function seedWorkspaceRegistryIfNeeded(): Promise<void> {
       if (workspaceRegistryState !== 'uninitialized' || workspaceSnapshot.items.length === 0) return
-      const preferred = workspaceSnapshot.items.find((item) => item.title === 'dsh-qa-suite') ?? workspaceSnapshot.items[0]
+      const preferred = workspaceSnapshot.items.find((item) => item.title === 'dsh-testpilot') ?? workspaceSnapshot.items[0]
       workspaceRegistryState = 'ready'
       try {
         await saveWorkspaceRegistry([preferred.workspaceId])
@@ -240,7 +240,7 @@ window.__ModuleLoader__.load({
           await seedWorkspaceRegistryIfNeeded()
         }
       } catch (error) {
-        console.error('[dsh-qa-suite] workspace registry unavailable:', error)
+        console.error('[dsh-testpilot] workspace registry unavailable:', error)
       }
     }
     function useHostWorkspaces(): {
@@ -278,7 +278,7 @@ window.__ModuleLoader__.load({
         },
       }
     }
-    /** 跨面板共享的平台菜单开关状态：DSH 系统设置「测试一体化平台」与主面板实时同步。 */
+    /** 跨面板共享的平台菜单开关状态：DSH 系统设置「TestPilot」与主面板实时同步。 */
     let sharedSettingsSnap: { data: WorkspaceSettingsData | null; flash: string | null; error: string | null } = {
       data: null,
       flash: null,
@@ -1135,7 +1135,7 @@ window.__ModuleLoader__.load({
         try {
           await removeWorkspace(item.workspaceId)
         } catch (err) {
-          console.error('[dsh-qa-suite] remove workspace failed:', err)
+          console.error('[dsh-testpilot] remove workspace failed:', err)
         }
       }
 
@@ -1148,7 +1148,7 @@ window.__ModuleLoader__.load({
         try {
           await removeWorkspace(id)
         } catch (err) {
-          console.error('[dsh-qa-suite] remove stale workspace failed:', err)
+          console.error('[dsh-testpilot] remove stale workspace failed:', err)
         }
       }
 
@@ -2442,7 +2442,7 @@ window.__ModuleLoader__.load({
     }
 
     // ---------------------------------------------------------------------
-    // 统一平台 IA：左侧栏只保留一个入口「测试一体化平台」
+    // 统一平台 IA：左侧栏只保留一个入口「TestPilot」
     // 主面板 = 顶部模块菜单（含设置） + 模块标题区 + 左侧子菜单（随模块切换）
     // 模块/子菜单显隐由 /qa/api/settings 持久化（testsuite↔functional、api 锁定开启）
     // ---------------------------------------------------------------------
@@ -3514,7 +3514,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-            h('span', { style: { fontSize: 15, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, '测试一体化平台'),
+            h('span', { style: { fontSize: 15, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, 'TestPilot'),
             versionText ? h('span', { className: 'qa-badge qa-badge-deprecated' }, versionText) : null,
             h('span', { className: 'qa-exp-badge' }, '实验性'),
           ),
@@ -3682,7 +3682,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** DSH 系统设置「测试一体化平台」挂载入口：独立加载并实时与主面板同步。 */
+    /** DSH 系统设置「TestPilot」挂载入口：独立加载并实时与主面板同步。 */
     function SystemSettingsSection(props: { t: (key: string) => string }): JSX.Element {
       const [snap, setSnap] = useState(sharedSettingsSnap)
       const query = useLoad<{ settings: WorkspaceSettingsData }>(() => call('/qa/api/settings'), [])
@@ -3860,7 +3860,7 @@ window.__ModuleLoader__.load({
       const PageComponent = module.settings || module.blank || !currentPage ? null : PAGE_RENDERERS[renderKey] ?? PlaceholderPage
       const [subnavCollapsed, setSubnavCollapsed] = useState<boolean>(() => {
         try {
-          return typeof window !== 'undefined' && window.localStorage?.getItem('dsh-qa-suite:subnav-collapsed') === '1'
+          return typeof window !== 'undefined' && window.localStorage?.getItem('dsh-testpilot:subnav-collapsed') === '1'
         } catch {
           return false
         }
@@ -3870,7 +3870,7 @@ window.__ModuleLoader__.load({
         if (!next) setSubnavRailOverride(true)
         setSubnavCollapsed(next)
         try {
-          if (typeof window !== 'undefined') window.localStorage?.setItem('dsh-qa-suite:subnav-collapsed', next ? '1' : '0')
+          if (typeof window !== 'undefined') window.localStorage?.setItem('dsh-testpilot:subnav-collapsed', next ? '1' : '0')
         } catch {
           // ignore storage errors
         }
@@ -4074,7 +4074,7 @@ window.__ModuleLoader__.load({
               'a',
               {
                 className: 'qa-help-link',
-                href: 'https://github.com/koco-co/dsh-qa-suite/blob/main/docs/guide/usage.md',
+                href: 'https://github.com/koco-co/dsh-testpilot/blob/main/docs/guide/usage.md',
                 target: '_blank',
                 rel: 'noreferrer',
                 title: '使用说明',
@@ -4301,7 +4301,7 @@ window.__ModuleLoader__.load({
                           ),
                       h(PageComponent, { key: workspacePageKey }),
                     )
-                  : h(Empty, { text: '该模块下没有可见的子菜单，请在系统设置「测试一体化平台」中开启。' }),
+                  : h(Empty, { text: '该模块下没有可见的子菜单，请在系统设置「TestPilot」中开启。' }),
           ),
           compactNav && mobileNavOpen === 'module'
             ? h(
@@ -4419,8 +4419,8 @@ window.__ModuleLoader__.load({
       apply(ctx: any): void {
         try {
           ensureStyle(document)
-          ctx.effect(() => ctx.locale.register('qa-suite', dictionaries))
-          const t = ctx.locale.bind('qa-suite')
+          ctx.effect(() => ctx.locale.register('testpilot', dictionaries))
+          const t = ctx.locale.bind('testpilot')
           // AI 会话联动：宿主提供 uiWorkspace / sessions 时，点击 AI 按钮可新开「测试模式」会话
           // 并自动预填提示词草稿（不自动发送，由用户确认或补充后再发送）。
           const ctxAny = ctx as any
@@ -4443,7 +4443,7 @@ window.__ModuleLoader__.load({
                       }))
                       return 'test-mode-draft'
                     } catch (error) {
-                      console.warn('[dsh-qa-suite] startSession failed, fallback to explicit create:', error)
+                      console.warn('[dsh-testpilot] startSession failed, fallback to explicit create:', error)
                     }
                   }
                   const sessionId = await sessions.create({
@@ -4455,7 +4455,7 @@ window.__ModuleLoader__.load({
                 }
               } catch (error) {
                 aiSessionBridge = null
-                console.error('[dsh-qa-suite] ai session bridge unavailable:', error)
+                console.error('[dsh-testpilot] ai session bridge unavailable:', error)
               }
               return () => {
                 aiSessionBridge = null
@@ -4500,24 +4500,24 @@ window.__ModuleLoader__.load({
             // register：声明尚未建立会抛 "slot is not declared" 并拖垮整条 boot 链。
             // 官方写法：slots.inject(slotKey, () => disposer) —— 槽位被声明时才注册。
             track(ctx.slots.inject('main', () =>
-              ctx.slots.register({ name: 'main', key: 'qa-workbench', locale: 'qa-suite' }, MainPanel),
+              ctx.slots.register({ name: 'main', key: 'qa-workbench', locale: 'testpilot' }, MainPanel),
             ))
             track(ctx.slots.inject('sidebar.panellist', () =>
               ctx.slots.register(
-                { name: 'sidebar.panellist', id: 'qa-workbench', order: -70, locale: 'qa-suite', label: () => t('navWorkbench') },
+                { name: 'sidebar.panellist', id: 'qa-workbench', order: -70, locale: 'testpilot', label: () => t('navWorkbench') },
                 WorkbenchIcon,
               ),
             ))
             const SettingsPanel = (): JSX.Element => h(SystemSettingsSection, { t })
             track(ctx.slots.inject('settings.section', () =>
               ctx.slots.register(
-                { name: 'settings.section', id: 'qa-workbench-settings', order: 60, locale: 'qa-suite', label: () => t('navWorkbench') },
+                { name: 'settings.section', id: 'qa-workbench-settings', order: 60, locale: 'testpilot', label: () => t('navWorkbench') },
                 SettingsPanel,
               ),
             ))
             track(ctx.slots.inject('settings.section.icon', () =>
               ctx.slots.register(
-                { name: 'settings.section.icon', id: 'qa-workbench-settings', order: 60, locale: 'qa-suite' },
+                { name: 'settings.section.icon', id: 'qa-workbench-settings', order: 60, locale: 'testpilot' },
                 WorkbenchIcon,
               ),
             ))
@@ -4528,7 +4528,7 @@ window.__ModuleLoader__.load({
         } catch (error) {
           // 任何 client factory 抛错都会拖垮整个 app（factory 在 boot path 上执行），
           // 这里降级本插件并留下诊断信息，而不是让 DSH 整页白屏。
-          console.error('[dsh-qa-suite] client apply failed:', error)
+          console.error('[dsh-testpilot] client apply failed:', error)
         }
       },
     }

@@ -1,5 +1,5 @@
 /**
- * dsh-qa-suite 性能测试模块（场景、数据集、定时计划、压测记录、概览、监控采集器）。
+ * dsh-testpilot 性能测试模块（场景、数据集、定时计划、压测记录、概览、监控采集器）。
  */
 import type React from 'react'
 import type { ClientKit } from '../kit.js'

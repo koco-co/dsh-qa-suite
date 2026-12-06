@@ -1,5 +1,5 @@
 /**
- * qa_suite 存储域定义（host 侧唯一真相，M1）。
+ * testpilot 存储域定义（host 侧唯一真相，M1）。
  *
  * 表与 docs/architecture/data-model.md §5 一一对应；M0 的 smoke 表保留用于
  * 安装/存储自检。域版本 10：新增测试夹具/测试套件/执行计划/待澄清事项四张表，
@@ -55,7 +55,7 @@ export const settingSchema = z.object({
 })
 
 export const domainSpec = {
-  name: 'qa_suite',
+  name: 'testpilot',
   version: 22,
   compatibleVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
   layout: 'per-record' as const,

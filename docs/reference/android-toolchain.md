@@ -8,7 +8,7 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 
 - 覆盖：JDK 探测与选择、Android SDK 根目录、`cmdline-tools`（`sdkmanager` / `avdmanager`）、`platform-tools`（`adb`）、`emulator`、`scrcpy`，系统镜像目录（稳定渠道）的浏览、下载安装、占用查看与删除（#109，第 5 节），虚拟设备（AVD）的创建、选择、改名与删除（#110，第 6 节），以及 AVD 的启动、停止、会话状态与孤儿进程处理（#111，第 7 节），设备工作台的 adb 截图轮询投屏、点击/滑动/文本/按键与截图留证（#43，第 8 节）。
 - 不覆盖：Android Studio 的完整安装、内置 JDK、高帧率 scrcpy 实时镜像流与 Appium 控件级自动执行。
-- 安装的 SDK 由插件自管于 `~/.cache/dsh-qa-suite/android-sdk`，不写入系统目录，也不需要 `sudo`。
+- 安装的 SDK 由插件自管于 `~/.cache/dsh-testpilot/android-sdk`，不写入系统目录，也不需要 `sudo`。
 
 ## 2. 探测顺序
 
@@ -29,7 +29,7 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 3. `ANDROID_SDK_ROOT`
 4. 插件设置中保存的 `androidSdkRoot`
 5. `~/Library/Android/sdk`（Android Studio 默认位置）
-6. 插件自管目录 `~/.cache/dsh-qa-suite/android-sdk`
+6. 插件自管目录 `~/.cache/dsh-testpilot/android-sdk`
 
 优先选择已含 `cmdline-tools/*/bin/sdkmanager` 的目录；否则选择已存在的目录；都不存在时由插件自管目录承接。探测结果会标注来源（环境变量 / 插件设置 / Android Studio / 插件自管），安装完成后仍显示「插件自管」。
 
@@ -74,7 +74,7 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 | `POST /qa/api/android/avds/:name/stop` | 停止虚拟设备并清理 adb 会话，返回 `{ ok, result: { stopped, forced, serial } }`；未运行返回 409、不存在返回 404 |
 | `GET /qa/api/android/screen?serial=` | 设备画面（#43）：`{ ok, screen }`；可用时 `available:true` 并携带 PNG base64、宽高、来源与采集时间；设备未连接 / 未授权 / adb 缺失时仍返回 200 `available:false` 与中文原因，便于前端轮询；缺少 serial 或序列号非法返回 422 |
 | `POST /qa/api/android/input` | 设备输入（#43）：`{ serial, action }`；`tap` 需 `{ x, y }`，`swipe` 需 `{ x1, y1, x2, y2, durationMs? }`，`text` 需 `{ text }`（仅 ASCII 可见字符，中文等返回 422 并提示 ADBKeyboard），`key` 需 `{ key }`（back / home / recents / enter / delete / power / volume_up / volume_down）；设备不可用 409，参数越界 422 |
-| `POST /qa/api/android/screenshot` | 设备截图落盘（#43）：`{ serial }`，成功返回 `{ ok, screenshot: { path, serial, source, width, height, capturedAt } }`，PNG 写入 `~/.cache/dsh-qa-suite/artifacts/android/screenshots`（`QA_ARTIFACTS_DIR` 可覆盖）；设备不可用 409 |
+| `POST /qa/api/android/screenshot` | 设备截图落盘（#43）：`{ serial }`，成功返回 `{ ok, screenshot: { path, serial, source, width, height, capturedAt } }`，PNG 写入 `~/.cache/dsh-testpilot/artifacts/android/screenshots`（`QA_ARTIFACTS_DIR` 可覆盖）；设备不可用 409 |
 
 任务记录保存在宿主内存（最多 20 条，重启后过期），SDK 配置与许可时间持久化在全局 `settings` 表 key `android-toolchain` 中，随 DSH storageDomain 保存。
 
@@ -102,7 +102,7 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 
 「虚拟设备」面板的每一行都提供「启动 / 停止 / 日志」入口，启动过程以宿主任务呈现阶段、百分比与日志，可随时取消：
 
-- 启动命令固定为 `emulator -avd <name> -port <port> -netdelay none -netspeed full -no-snapshot-save`，以独立会话（detached）拉起，stdout/stderr 写入 `~/.cache/dsh-qa-suite/android/logs/<name>-<时间戳>.log`；不要求图形窗口存在，也不会复用快照造成状态污染。
+- 启动命令固定为 `emulator -avd <name> -port <port> -netdelay none -netspeed full -no-snapshot-save`，以独立会话（detached）拉起，stdout/stderr 写入 `~/.cache/dsh-testpilot/android/logs/<name>-<时间戳>.log`；不要求图形窗口存在，也不会复用快照造成状态污染。
 - 端口默认从 `5554` 起按偶数为该设备分配，跳过已被 `adb devices` 占用的序列号（最多尝试 4 个候选），避免多开模拟器时端口冲突。
 - 就绪判定：每秒执行 `adb -s emulator-<port> shell getprop sys.boot_completed`，读回 `1` 视为开机完成；任务阶段为「准备中 → 等待开机 → 已连接」，百分比 10% → 95% → 100%，整体上限 180 秒；超时或进程提前退出则任务失败并返回日志尾部。
 - 状态合并：`GET /qa/api/android/sessions` 同时读取 `ps` 中的 `emulator -avd <name>` 进程与 `adb devices`，给出 `booting` / `online` / `offline` / `orphan` 四种状态。进程存活但 adb 无记录标记为「孤儿进程」（可强制结束，避免残留进程占住端口）；adb 有记录但进程缺失也会补一条便于排查。
@@ -145,4 +145,4 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 | 设备工作台画面一直显示「正在连接设备画面…」 | 确认设备已连接且状态为「已连接」；点「刷新设备」后重试；画面不可用时页面会给出具体中文原因（未找到 adb / 设备未连接 / 未授权） |
 | 设备工作台提示「截图失败」或「无法输入」 | 确认 adb 可用且设备未息屏；文本输入仅支持 ASCII，中文需在设备安装 ADBKeyboard；必要时重启 adb server 后重试 |
 
-安装完成后 `~/.cache/dsh-qa-suite/android-sdk` 内应包含 `cmdline-tools/latest/bin/sdkmanager`、`platform-tools/adb` 与 `emulator/emulator`；`~/.cache/dsh-qa-suite/downloads` 存放下载的压缩包缓存。
+安装完成后 `~/.cache/dsh-testpilot/android-sdk` 内应包含 `cmdline-tools/latest/bin/sdkmanager`、`platform-tools/adb` 与 `emulator/emulator`；`~/.cache/dsh-testpilot/downloads` 存放下载的压缩包缓存。

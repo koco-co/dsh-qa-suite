@@ -1,10 +1,10 @@
 /**
- * dsh-qa-suite Web Client 中英文文案字典。
+ * dsh-testpilot Web Client 中英文文案字典。
  */
 
 export const dictionaries = {
   zh: {
-    navWorkbench: '测试一体化平台',
+    navWorkbench: 'TestPilot',
     navTestsuite: '功能测试',
     navApi: '接口自动化',
     navWeb: 'Web 自动化',

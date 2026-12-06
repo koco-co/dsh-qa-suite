@@ -45,8 +45,8 @@ export const TABLE_FOLD_MAX_WIDTH = 640
 /** 无操作列的宽表（≥ 该列数）在 xs 档同样降级为卡片列表，避免横向滚动里逐字挤压。 */
 export const TABLE_CARD_MIN_COLUMNS = 5
 /** 列表「显示全部列」的偏好持久化前缀：带版本号，列结构或键格式变更时自动失效。 */
-export const COLUMN_PREF_PREFIX = 'dsh-qa-suite:table-cols-all:v2:'
-const LEGACY_COLUMN_PREF_PREFIX = 'dsh-qa-suite:table-cols-all:'
+export const COLUMN_PREF_PREFIX = 'dsh-testpilot:table-cols-all:v2:'
+const LEGACY_COLUMN_PREF_PREFIX = 'dsh-testpilot:table-cols-all:'
 
 function columnsSignature(headers: string[]): string {
   let hash = 5381
@@ -307,7 +307,7 @@ export function createTableFrame(
           ),
           InfoTip
             ? h(InfoTip, {
-                text: '列显示偏好已按页面与表格分别记住，可在「系统设置 → 测试一体化平台」恢复默认列显示。',
+                text: '列显示偏好已按页面与表格分别记住，可在「系统设置 → TestPilot」恢复默认列显示。',
                 label: '列显示偏好说明',
               })
             : null,
