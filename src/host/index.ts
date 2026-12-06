@@ -1690,20 +1690,21 @@ export function apply(ctx: {
     })
     const finishedAt = nowIso()
     const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+    const artifactRoot = await resolveArtifactPaths(workspaceId)
+      .then((paths) => paths.root)
+      .catch(() => artifactsRoot())
     const run: Run = {
       id: runId,
       projectId: workspaceId,
       kind: 'scenario',
-      artifactsDir: null,
+      artifactsDir: artifactRoot,
       interfaceId: null,
       environmentId: env.id,
       dataRow: input.dataRow ?? null,
       request: { method: 'GET', url: `scenario://${scenario.id}`, headers: {}, body: null },
       response: null,
       assertions: [],
-      extracted: Object.fromEntries(
-        Object.entries(outcome.extracted).map(([key, value]) => [key, redactText(value, envSecrets) ?? value]),
-      ),
+      extracted: redactExtracted(outcome.extracted, envSecrets),
       steps: redactRunSteps(outcome.steps, envSecrets),
       artifacts: [],
       defectId: null,
@@ -1717,6 +1718,11 @@ export function apply(ctx: {
       createdBy: 'human',
     }
     await runTable.put(runId, run)
+    try {
+      await writeRunLog(artifactRoot, runId, run)
+    } catch {
+      /* 产物目录不可写时保持运行结果可用 */
+    }
     return {
       run,
       result: {
@@ -1956,12 +1962,15 @@ export function apply(ctx: {
     perf.errors = redactedPerfErrors
     const finishedAt = nowIso()
     const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+    const artifactRoot = await resolveArtifactPaths(workspaceId)
+      .then((paths) => paths.root)
+      .catch(() => artifactsRoot())
     const status: Run['status'] = perf.total === 0 ? 'error' : perf.failed === 0 ? 'passed' : 'failed'
     const run: Run = {
       id: runId,
       projectId: workspaceId,
       kind: 'perf',
-      artifactsDir: null,
+      artifactsDir: artifactRoot,
       interfaceId: null,
       environmentId: scenario.environmentId,
       dataRow: null,
@@ -1988,6 +1997,11 @@ export function apply(ctx: {
       createdBy: 'human',
     }
     await createScopedDomain(domain, workspaceId).table<Run>('runs').put(runId, run)
+    try {
+      await writeRunLog(artifactRoot, runId, run)
+    } catch {
+      /* 产物目录不可写时保持运行结果可用 */
+    }
     return { run, result: perf }
   }
 
@@ -5046,13 +5060,16 @@ export function apply(ctx: {
           throw new HttpError(429, `当前并发执行已达上限（${MAX_ACTIVE_RUNS}），请稍后重试`)
         }
         const runId = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'run')
+        const scenarioArtifactRoot = await resolveArtifactPaths(activeProjectId)
+          .then((paths) => paths.root)
+          .catch(() => artifactsRoot())
         const createdAt = nowIso()
         const controller = new AbortController()
         const stub: Run = {
           id: runId,
           projectId: activeProjectId,
           kind: 'scenario',
-          artifactsDir: null,
+          artifactsDir: scenarioArtifactRoot,
           interfaceId: null,
           environmentId: env.id,
           request: { method: 'GET', url: `scenario://${scenario.id}`, headers: {}, body: null },
@@ -5090,7 +5107,7 @@ export function apply(ctx: {
               controller.signal,
             )
             const finishedAt = nowIso()
-            await runs.put(runId, {
+            const finalRun: Run = {
               ...stub,
               status: outcome.status,
               error: redactText(outcome.error, envSecrets),
@@ -5099,17 +5116,23 @@ export function apply(ctx: {
               startedAt,
               finishedAt,
               updatedAt: finishedAt,
-            })
+            }
+            await runs.put(runId, finalRun)
+            await writeRunLog(scenarioArtifactRoot, runId, finalRun).catch(() => undefined)
           } catch (error) {
             const finishedAt = nowIso()
-            await runs.put(runId, {
+            const failedRun: Run = {
               ...stub,
               status: controller.signal.aborted ? 'canceled' : 'error',
-              error: controller.signal.aborted ? '执行已取消' : error instanceof Error ? error.message : String(error),
+              error: controller.signal.aborted
+                ? '执行已取消'
+                : redactText(humanizeHostError(error, { fallback: '节点流执行异常' }), envSecrets),
               startedAt,
               finishedAt,
               updatedAt: finishedAt,
-            })
+            }
+            await runs.put(runId, failedRun)
+            await writeRunLog(scenarioArtifactRoot, runId, failedRun).catch(() => undefined)
           } finally {
             activeRuns.delete(runId)
           }
@@ -7532,14 +7555,16 @@ export function apply(ctx: {
           } catch (error) {
             const finishedAt = nowIso()
             const errMsg = controller.signal.aborted ? '执行已取消' : redactText(humanizeHostError(error, { fallback: 'Web 脚本执行异常' }), webSecrets)
-            await runs.put(runId, {
+            const failedRun: Run = {
               ...stub,
               status: controller.signal.aborted ? 'canceled' : 'error',
               error: errMsg,
               startedAt,
               finishedAt,
               updatedAt: finishedAt,
-            })
+            }
+            await runs.put(runId, failedRun)
+            await writeRunLog(webArtifactRoot, runId, failedRun).catch(() => undefined)
           } finally {
             activeRuns.delete(runId)
           }
