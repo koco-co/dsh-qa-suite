@@ -57,6 +57,8 @@ import {
   clarificationPatch,
   fixtureCreate,
   fixturePatch,
+  KNOWN_WORKSPACE_MODULE_KEY_SET,
+  KNOWN_WORKSPACE_SUBMENU_KEY_SET,
   planCreate,
   planPatch,
   suiteCreate,
@@ -1009,12 +1011,15 @@ async function getWorkspaceSettings(domain: Domain): Promise<WorkspaceSettings> 
     if (untouched) storedModules = { ...storedModules, ...Object.fromEntries(NON_LOCKED_MODULES.map((key) => [key, true])) }
     await saveWorkspaceSettings(domain, { modules: storedModules, submenus: base.submenus })
   }
-  const modules: Record<string, boolean> = { ...DEFAULT_WORKSPACE_MODULES, ...storedModules }
+  const modules: Record<string, boolean> = { ...DEFAULT_WORKSPACE_MODULES }
+  for (const [key, value] of Object.entries(storedModules)) {
+    if (KNOWN_WORKSPACE_MODULE_KEY_SET.has(key)) modules[key] = value
+  }
   for (const locked of LOCKED_MODULES) modules[locked] = true
-  // 归一化输出：子菜单默认可见，只保留显式关闭（false）项，避免历史 true 键累积污染契约（RI-settings-01）。
+  // 归一化输出：子菜单默认可见，只保留合法且显式关闭（false）项，过滤历史未知键与冗余 true 键。
   const submenus: Record<string, boolean> = {}
   for (const [key, value] of Object.entries(base.submenus)) {
-    if (value === false) submenus[key] = false
+    if (value === false && KNOWN_WORKSPACE_SUBMENU_KEY_SET.has(key)) submenus[key] = false
   }
   return { modules, submenus }
 }
@@ -3570,6 +3575,14 @@ export function apply(ctx: {
     if (method === 'PATCH' && path === '/qa/api/settings') {
       const input = workspaceSettingsPatch.safeParse(await readJson(req))
       if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+      const unknownModules = Object.keys(input.data.modules ?? {}).filter((key) => !KNOWN_WORKSPACE_MODULE_KEY_SET.has(key))
+      if (unknownModules.length > 0) {
+        throw new HttpError(422, `未知的模块键：${unknownModules.join('、')}`)
+      }
+      const unknownSubmenus = Object.keys(input.data.submenus ?? {}).filter((key) => !KNOWN_WORKSPACE_SUBMENU_KEY_SET.has(key))
+      if (unknownSubmenus.length > 0) {
+        throw new HttpError(422, `未知的子菜单键：${unknownSubmenus.join('、')}`)
+      }
       const current = await getWorkspaceSettings(domain)
       // 应用补丁：null 表示删除该键、回退默认（子菜单默认可见、模块默认开启）。
       const modules: Record<string, boolean> = { ...current.modules }
