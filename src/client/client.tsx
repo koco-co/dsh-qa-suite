@@ -11,11 +11,10 @@
 import { STYLE_ID, CSS_TEXT } from './styles.js'
 import { dictionaries } from './locale.js'
 import { createIconHelpers } from './icons.js'
-import { createTableFrame, resetColumnPrefs } from './table.js'
+import { createTableFrame } from './table.js'
 import { type AiSessionTask, aiTaskPrompt, DEFAULT_IMPORT_PROMPT, createPromptBuilders } from './prompts.js'
 import { STATUS_LABEL, RUN_STATUS_CLASS, statusMeta, runStatusLabel, isRunActive, RUN_STATUS_FILTERS, SOURCE_LABEL, CATEGORY_LABEL, KIND_LABEL, resolveErrorAction, DEFAULT_SETTINGS, moduleHostKey, normalizeSettings, submenuKey, submenuVisible, MODULES, type WorkbenchPageDef, type WorkbenchInitialView, type WorkbenchGroupDef, type WorkbenchModuleDef, type WorkspaceSettingsData } from './workbench-config.js'
 import { createDefectModule } from './modules/defect.js'
-import { stripStepNumber } from './step-text.js'
 import { createDbModule, type DbConnectionItem } from './modules/db.js'
 import { createScenarioModule, emptyStepDraft, stepDraftPayload, WAIT_MAX_MS, type StepDraft, type ScenarioStepRecord, type ScenarioRecord, type ScenarioRunStep, type ScenarioRunRecord, type ScenarioResultData } from './modules/scenario.js'
 import { createPerfModule, type PerfResultData } from './modules/perf.js'
@@ -28,6 +27,9 @@ import { createRunsSection } from './modules/runs.js'
 import type { RunAnalysis, RunAssertion, RunRecord, RunStepResult } from './modules/run-types.js'
 import { createCommandPalette, type CommandPaletteItem } from './ui/command-palette.js'
 import { createToastSystem } from './ui/toast.js'
+import { createRunDrawerSection } from './ui/run-drawer.js'
+import { createGuidesSection } from './modules/guides.js'
+import { createSettingsSection } from './modules/settings.js'
 
 interface QaModuleLoader {
   load(mod: { id: string; factory: (req: (id: string) => unknown) => unknown }): void
@@ -1973,30 +1975,6 @@ window.__ModuleLoader__.load({
       return h(React.Fragment, null, h('dt', null, props.label), h('dd', null, props.children))
     }
 
-    /** 断言明细表：类型 / 预期 / 实际 / 结果。 */
-    function AssertionsTable({ items }: { items: RunAssertion[] }): JSX.Element {
-      if (items.length === 0) return h(Empty, { text: '本次运行没有断言。' })
-      return h(
-        'table',
-        { className: 'qa-table' },
-        h('thead', null, h('tr', null, h('th', null, '类型'), h('th', null, '预期'), h('th', null, '实际'), h('th', null, '结果'))),
-        h(
-          'tbody',
-          null,
-          items.map((item, index) =>
-            h(
-              'tr',
-              { key: index },
-              h('td', null, h('span', { className: 'qa-mono' }, item.type), item.message ? h('div', { className: 'qa-hint' }, item.message) : null),
-              h('td', { className: 'qa-mono qa-break' }, jsonText(item.expected)),
-              h('td', { className: 'qa-mono qa-break' }, jsonText(item.actual)),
-              h('td', null, h('span', { className: item.ok ? 'qa-pass' : 'qa-fail' }, item.ok ? '通过' : '失败')),
-            ),
-          ),
-        ),
-      )
-    }
-
     interface OverviewData {
       project: { id: string; key: string; name: string } | null
       counts: {
@@ -2155,136 +2133,6 @@ window.__ModuleLoader__.load({
       buildFailureTriageAiTask,
       downloadFile,
     })
-    /** 缺陷区：一键创建；已有缺陷时按 run.defectId 拉取状态并做合法流转。 */
-    function DefectSection(props: { run: RunRecord; onChange: (run: RunRecord) => void }): JSX.Element {
-      const run = props.run
-      const defectId = run.defectId ?? null
-      const [defect, setDefect] = useState<DefectRecord | null>(null)
-      const [loading, setLoading] = useState(false)
-      const [busy, setBusy] = useState(false)
-      const [error, setError] = useState<string | null>(null)
-
-      useEffect(() => {
-        if (!defectId) {
-          setDefect(null)
-          return
-        }
-        let alive = true
-        // 切换到另一条缺陷时丢弃旧缓存，同一编号（如一键创建后回填）则直接复用。
-        setDefect((prev) => (prev && prev.id === defectId ? prev : null))
-        setLoading(true)
-        call('/qa/api/defects?limit=100')
-          .then((data: { items?: DefectRecord[] }) => {
-            if (!alive) return
-            setDefect((data.items ?? []).find((item) => item.id === defectId) ?? null)
-          })
-          .catch((err: unknown) => {
-            if (alive) setError(err instanceof Error ? err.message : String(err))
-          })
-          .finally(() => {
-            if (alive) setLoading(false)
-          })
-        return () => {
-          alive = false
-        }
-      }, [defectId])
-
-      const createDefect = async (): Promise<void> => {
-        setBusy(true)
-        setError(null)
-        try {
-          const data = await call('/qa/api/defects', { method: 'POST', body: JSON.stringify({ runId: run.id }) })
-          setDefect(data.item as DefectRecord)
-          props.onChange((data.run as RunRecord | undefined) ?? { ...run, defectId: data.item.id as string })
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err)
-          const existing = /BUG-\d{3,}/.exec(message)
-          if (existing) {
-            // host 幂等保护：该运行已关联缺陷，回填已有编号并提示。
-            setError('该运行已关联缺陷')
-            props.onChange({ ...run, defectId: existing[0] })
-          } else {
-            setError(message)
-          }
-        } finally {
-          setBusy(false)
-        }
-      }
-
-      const moveDefect = async (next: DefectStatus): Promise<void> => {
-        if (!defect) return
-        setBusy(true)
-        setError(null)
-        try {
-          const data = await call(`/qa/api/defects/${encodeURIComponent(defect.id)}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ status: next }),
-          })
-          setDefect(data.item as DefectRecord)
-        } catch (err) {
-          setError(err instanceof Error ? err.message : String(err))
-        } finally {
-          setBusy(false)
-        }
-      }
-
-      if (!defectId) {
-        return h(
-          DrawerSection,
-          { title: '缺陷' },
-          h('div', { className: 'qa-hint' }, '把本次失败转为缺陷：标题、期望、实际与复现步骤由运行证据自动生成。'),
-          h(ErrorBanner, { error }),
-          h(
-            'div',
-            { className: 'qa-defect-actions' },
-            h('button', { className: 'qa-btn qa-btn-primary', disabled: busy, onClick: createDefect }, busy ? '创建中…' : '一键创建缺陷'),
-          ),
-        )
-      }
-
-      const actions = defect ? DEFECT_ACTIONS[defect.status] ?? [] : []
-      return h(
-        DrawerSection,
-        { title: '缺陷' },
-        h(ErrorBanner, { error }),
-        h(
-          'div',
-          { className: 'qa-defect-head' },
-          h('span', { className: 'qa-defect-id' }, defect?.id ?? defectId),
-          defect ? h(DefectStatusBadge, { status: defect.status }) : h('span', { className: 'qa-hint' }, loading ? '加载中…' : '状态未知'),
-        ),
-        defect
-          ? h(
-              React.Fragment,
-              null,
-              h('p', { className: 'qa-defect-title' }, defect.title),
-              h(
-                'dl',
-                { className: 'qa-defect-fields' },
-                h('dt', null, '期望'),
-                h('dd', { className: 'qa-mono qa-break' }, defect.expected || '—'),
-                h('dt', null, '实际'),
-                h('dd', { className: 'qa-mono qa-break' }, defect.actual || '—'),
-              ),
-              (defect.steps ?? []).length > 0
-                ? h('ol', { className: 'qa-defect-steps' }, (defect.steps ?? []).map((step, index) => h('li', { key: index }, stripStepNumber(step))))
-                : null,
-              h('div', { className: 'qa-defect-meta' }, `关联运行 ${defect.runId ?? run.id} · 更新于 ${nowText(defect.updatedAt)}`),
-            )
-          : null,
-        actions.length > 0
-          ? h(
-              'div',
-              { className: 'qa-defect-actions' },
-              actions.map((action) => h('button', { key: action.next, className: 'qa-btn', disabled: busy, onClick: () => moveDefect(action.next) }, action.label)),
-            )
-          : defect
-            ? h('div', { className: 'qa-analysis-muted' }, '缺陷已关闭，状态不可再变更。')
-            : null,
-      )
-    }
-
-    /** 运行记录详情抽屉：请求 / 响应 / 断言明细 / 提取变量 / 错误 + AI 失败归因 + 缺陷闭环。 */
     /** 触发浏览器下载（运行报告导出：Markdown / JSON / HTML）。 */
     function downloadFile(filename: string, content: string | Blob, mime: string): void {
       const blob = content instanceof Blob ? content : new Blob([content], { type: mime })
@@ -2298,308 +2146,38 @@ window.__ModuleLoader__.load({
       URL.revokeObjectURL(url)
     }
 
-    /** 运行产物目录（#122）：展示本次运行的实际落盘位置，并提供「打开产物目录」。 */
-    function RunArtifactsLocation(props: { runId: string }): JSX.Element {
-      const info = useLoad<{ dir: string; exists: boolean; legacy: boolean; root: string; pinned?: boolean }>(
-        () => call(`/qa/api/runs/${encodeURIComponent(props.runId)}/artifacts`),
-        [props.runId],
-      )
-      const [busy, setBusy] = useState(false)
-      const [message, setMessage] = useState<string | null>(null)
-      const openDir = async (): Promise<void> => {
-        setBusy(true)
-        setMessage(null)
-        try {
-          const data = await call(`/qa/api/runs/${encodeURIComponent(props.runId)}/reveal`, { method: 'POST' })
-          setMessage(`已在文件管理器中打开：${String(data?.dir ?? '')}`)
-        } catch (error) {
-          setMessage(error instanceof Error ? error.message : String(error))
-        } finally {
-          setBusy(false)
-        }
-      }
-      const dir = info.data?.dir ?? ''
-      const legacy = Boolean(info.data?.legacy)
-      const pinned = Boolean(info.data?.pinned)
-      return h(
-        'div',
-        { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-        dir
-          ? h(
-              'div',
-              { className: 'qa-hint', style: { margin: 0, wordBreak: 'break-all' } },
-              `产物目录：${dir}`,
-              legacy ? '（旧版缓存目录，只读兼容）' : pinned ? '（运行记录中固化的目录）' : '',
-            )
-          : null,
-        h(
-          'div',
-          { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-          h(
-            QaButton,
-            {
-              size: 'sm',
-              disabled: busy || info.data?.exists === false,
-              onClick: () => {
-                void openDir()
-              },
-            },
-            busy ? '打开中…' : '打开产物目录',
-          ),
-          info.data && info.data.exists === false
-            ? h('span', { className: 'qa-hint', style: { margin: 0 } }, '该运行还没有产物目录（旧记录未落盘）。')
-            : null,
-        ),
-        message ? h('div', { className: 'qa-hint', style: { margin: 0 } }, message) : null,
-      )
-    }
-
-    function RunDrawer(props: { runId: string; onClose: () => void; onRunChange?: () => void }): JSX.Element {
-      const detail = useLoad<{ item: RunRecord }>(() => call(`/qa/api/runs/${props.runId}`), [props.runId])
-      const serverRun = detail.data?.item ?? null
-      /** 本地副本：归因 / 建缺陷 / 缺陷流转后立即刷新抽屉内容。 */
-      const [localRun, setLocalRun] = useState<RunRecord | null>(null)
-      const [deleteModalOpen, setDeleteModalOpen] = useState(false)
-      const [deleteArtifacts, setDeleteArtifacts] = useState(false)
-      const [deleteBusy, setDeleteBusy] = useState(false)
-      const [deleteError, setDeleteError] = useState<string | null>(null)
-      // 抽屉复用到另一条运行记录时先丢弃上一条的本地副本，避免展示旧数据。
-      useEffect(() => {
-        setLocalRun(null)
-        setDeleteModalOpen(false)
-        setDeleteArtifacts(false)
-        setDeleteError(null)
-      }, [props.runId])
-      useEffect(() => {
-        if (serverRun) setLocalRun(serverRun)
-      }, [serverRun])
-      const run = localRun ?? serverRun
-      const extracted = run?.extracted ?? {}
-      const applyRun = (next: RunRecord): void => {
-        setLocalRun(next)
-        props.onRunChange?.()
-      }
-      const runSteps = run?.steps ?? []
-      /** 节点流 / Web 用例的断言在步骤里，聚合后与单接口运行的断言同表展示。 */
-      const stepAssertions = runSteps.flatMap((step) => (step.assertions ?? []).map((assertion) => ({ ...assertion, message: `[${step.nodeId}] ${assertion.message ?? ''}` })))
-      const allAssertions = (run?.assertions ?? []).length > 0 ? run?.assertions ?? [] : stepAssertions
-      const kindLabel = run?.kind === 'scenario' ? '节点流' : run?.kind === 'web' ? 'Web 用例' : run?.kind === 'perf' ? '性能压测' : '接口调试'
-      return h(
-        Drawer,
-        {
-          title: run ? `运行详情 ${run.id}` : `运行详情 ${props.runId}`,
-          subtitle: run ? `${run.request.method} ${run.request.url}` : undefined,
-          wide: true,
-          headerExtra: run ? h(Badge, { status: run.status }) : null,
-          onClose: props.onClose,
-        },
-        h(ErrorBanner, { error: detail.error }),
-        !run
-          ? h(Empty, { text: detail.loading ? '加载中…' : '加载不到运行记录。' })
-          : h(
-              React.Fragment,
-              null,
-              h(
-                DrawerSection,
-                { title: '请求信息' },
-                h(
-                  'dl',
-                  { className: 'qa-kv' },
-                  h(Kv, { label: '类型' }, kindLabel),
-                  h(Kv, { label: '方法' }, h('span', { className: 'qa-mono' }, run.request.method)),
-                  h(Kv, { label: '请求地址' }, h('span', { className: 'qa-mono qa-break' }, run.request.url)),
-                  h(Kv, { label: '请求头' }, h('pre', { className: 'qa-code' }, JSON.stringify(run.request.headers ?? {}, null, 2))),
-                  h(Kv, { label: '请求体' }, run.request.body ? h('pre', { className: 'qa-code' }, run.request.body) : '无'),
-                ),
-              ),
-              runSteps.length > 0
-                ? h(
-                    DrawerSection,
-                    { title: `执行步骤（${runSteps.length}）` },
-                    h(
-                      'table',
-                      { className: 'qa-table' },
-                      h('thead', null, h('tr', null, h('th', null, '步骤'), h('th', null, '名称'), h('th', null, '类型'), h('th', null, '状态'), h('th', null, '状态码'), h('th', null, '耗时'), h('th', null, '错误'))),
-                      h(
-                        'tbody',
-                        null,
-                        runSteps.map((step) =>
-                          h(
-                            'tr',
-                            { key: `${step.index}-${step.nodeId}` },
-                            h('td', { className: 'qa-mono' }, step.nodeId),
-                            h('td', null, step.name),
-                            h('td', null, step.kind === 'web' ? 'Web 动作' : step.kind === 'wait' ? '等待' : '接口调用'),
-                            h('td', null, h(Badge, { status: step.status })),
-                            h('td', { className: 'qa-mono' }, step.statusCode === null ? '—' : String(step.statusCode)),
-                            h('td', { className: 'qa-mono' }, `${step.ms}ms`),
-                            h('td', null, step.error ?? '—'),
-                          ),
-                        ),
-                      ),
-                    ),
-                  )
-                : h(
-                    DrawerSection,
-                    { title: '响应信息' },
-                    run.response
-                      ? h(
-                          React.Fragment,
-                          null,
-                          h(
-                            'div',
-                            { className: 'qa-row', style: { gap: 18, alignItems: 'center' } },
-                            h('span', { className: 'qa-hint' }, '状态码 ', h('span', { className: 'qa-mono' }, run.response.status ?? '—')),
-                            h('span', { className: 'qa-hint' }, '耗时 ', h('span', { className: 'qa-mono' }, `${run.response.ms}ms`)),
-                          ),
-                          h('pre', { className: 'qa-code' }, run.response.bodyPreview ? run.response.bodyPreview.slice(0, 8000) : '（空响应体）'),
-                        )
-                      : h(Empty, { text: run.perf ? '性能压测不记录单次响应，统计见下方。' : '没有收到响应（请求失败）。' }),
-                  ),
-              h(
-                DrawerSection,
-                { title: '执行证据（截图 / trace / 运行日志）' },
-                h(RunArtifactsLocation, { runId: run.id }),
-                run.artifacts && run.artifacts.length > 0
-                  ? run.artifacts.map((artifact) =>
-                      h(
-                        'div',
-                        { key: artifact, className: 'qa-row', style: { gap: 10, alignItems: 'center' } },
-                        h('span', { className: 'qa-mono' }, artifact),
-                        h(
-                          'a',
-                          {
-                            className: 'qa-link',
-                            href: `/qa/api/artifacts/${encodeURIComponent(run.id)}/${artifact
-                              .split('/')
-                              .filter((part) => part.length > 0)
-                              .map((part) => encodeURIComponent(part))
-                              .join('/')}?token=${encodeURIComponent(cachedToken ?? '')}`,
-                            download: artifact.split('/').pop(),
-                          },
-                          '下载',
-                        ),
-                      ),
-                    )
-                  : h('div', { className: 'qa-hint', style: { margin: 0 } }, '本次运行没有截图或响应产物，运行日志见上方目录。'),
-              ),
-              run.perf
-                ? h(
-                    DrawerSection,
-                    { title: '压测统计' },
-                    h(
-                      'dl',
-                      { className: 'qa-kv' },
-                      h(Kv, { label: '请求数' }, String(run.perf.total)),
-                      h(Kv, { label: '成功率' }, `${run.perf.total > 0 ? (((run.perf.total - run.perf.failed) / run.perf.total) * 100).toFixed(1) : '0.0'}%`),
-                      h(Kv, { label: '平均耗时' }, `${run.perf.avgMs}ms`),
-                      h(Kv, { label: 'P95' }, `${run.perf.p95Ms}ms`),
-                      h(Kv, { label: 'RPS' }, String(run.perf.rps)),
-                    ),
-                  )
-                : null,
-              h(DrawerSection, { title: `断言明细${allAssertions.length > 0 ? `（${allAssertions.length}）` : ''}` }, h(AssertionsTable, { items: allAssertions })),
-              h(
-                DrawerSection,
-                { title: '提取变量' },
-                Object.keys(extracted).length > 0
-                  ? h(
-                      'dl',
-                      { className: 'qa-kv' },
-                      Object.entries(extracted).map(([key, value]) => h(Kv, { key, label: key }, h('span', { className: 'qa-mono' }, value))),
-                    )
-                  : h('div', { className: 'qa-hint' }, '本次运行没有提取变量。'),
-              ),
-              run.error ? h(DrawerSection, { title: '错误信息' }, h('div', { className: 'qa-error' }, run.error)) : null,
-              h(AnalysisSection, { run, onChange: applyRun }),
-              h(DefectSection, { run, onChange: applyRun }),
-              h(ReportExportSection, { run }),
-              h(
-                DrawerSection,
-                { title: '记录维护' },
-                h(
-                  'div',
-                  { className: 'qa-row', style: { gap: 10, alignItems: 'center', flexWrap: 'wrap' } },
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'qa-btn qa-btn-danger',
-                      disabled: isRunActive(run.status),
-                      title: isRunActive(run.status) ? '运行尚未结束，请先取消后再删除' : '删除当前运行记录',
-                      onClick: () => {
-                        setDeleteError(null)
-                        setDeleteArtifacts(false)
-                        setDeleteModalOpen(true)
-                      },
-                    },
-                    '删除运行记录',
-                  ),
-                  h(
-                    'span',
-                    { className: 'qa-hint' },
-                    isRunActive(run.status)
-                      ? '运行中记录需先取消后才能删除。'
-                      : '默认仅删除记录，可在确认弹窗内选择是否同步清理磁盘产物目录；关联缺陷不会被删除。',
-                  ),
-                ),
-              ),
-              h('div', { className: 'qa-hint' }, `开始于 ${nowText(run.startedAt)}${run.finishedAt ? ` · 结束于 ${nowText(run.finishedAt)}` : ''}`),
-              deleteModalOpen
-                ? h(
-                    QaModal,
-                    {
-                      title: `删除运行记录 ${run.id}`,
-                      description: '删除后该运行记录不可恢复；若关联了缺陷，缺陷记录会保留并自动解除关联。',
-                      onClose: () => {
-                        if (!deleteBusy) setDeleteModalOpen(false)
-                      },
-                      footer: h(
-                        React.Fragment,
-                        null,
-                        h('button', { type: 'button', className: 'qa-btn', disabled: deleteBusy, onClick: () => setDeleteModalOpen(false) }, '取消'),
-                        h(
-                          'button',
-                          {
-                            type: 'button',
-                            className: 'qa-btn qa-btn-danger',
-                            disabled: deleteBusy,
-                            onClick: async () => {
-                              setDeleteBusy(true)
-                              setDeleteError(null)
-                              try {
-                                await call(`/qa/api/runs/${encodeURIComponent(run.id)}?deleteArtifacts=${deleteArtifacts ? '1' : '0'}`, { method: 'DELETE' })
-                                setDeleteModalOpen(false)
-                                props.onRunChange?.()
-                                props.onClose()
-                              } catch (err) {
-                                setDeleteError(err instanceof Error ? err.message : String(err))
-                              } finally {
-                                setDeleteBusy(false)
-                              }
-                            },
-                          },
-                          deleteBusy ? '删除中…' : '确认删除',
-                        ),
-                      ),
-                    },
-                    h(ErrorBanner, { error: deleteError }),
-                    h(
-                      'label',
-                      { className: 'qa-row', style: { gap: 8, alignItems: 'center', cursor: 'pointer' } },
-                      h('input', {
-                        type: 'checkbox',
-                        checked: deleteArtifacts,
-                        disabled: deleteBusy,
-                        onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDeleteArtifacts(event.target.checked),
-                      }),
-                      h('span', null, '同步删除磁盘上的运行产物目录（默认仅删除记录，保留本地截图、trace 与运行日志）'),
-                    ),
-                  )
-                : null,
-            ),
-      )
-    }
+    const { AssertionsTable, DefectSection, RunDrawer } = createRunDrawerSection({
+      React,
+      h,
+      useState,
+      useEffect,
+      useCallback,
+      call,
+      useLoad,
+      useAutoRefresh,
+      usePageAction,
+      requestPageAction,
+      navigateWorkbench,
+      startTestModeAiTask,
+      qaConfirm,
+      downloadFile,
+      nowText,
+      formatMs: (ms) => formatMs(ms),
+      jsonText,
+      getCachedToken: () => cachedToken,
+      Drawer,
+      DrawerSection,
+      Kv,
+      Empty,
+      Badge,
+      QaButton,
+      QaModal,
+      ErrorBanner,
+      AnalysisSection,
+      ReportExportSection,
+      DefectStatusBadge,
+      DEFECT_ACTIONS,
+    })
 
     // ---------------------------------------------------------------------
     // 统一平台 IA：左侧栏只保留一个入口「TestPilot」
@@ -2952,104 +2530,39 @@ window.__ModuleLoader__.load({
     /** 已实现页面按 `<module>:<page>` 复用现有组件；其余走占位页。 */
     /* ---------------- v1.2：接口模块资产（规范/业务流程/夹具/套件/计划）与功能测试补齐 ---------------- */
 
-    /** 静态规范页：用于展示测试规范、公共规范与数据库设计约定。 */
-    function StaticGuidePage(props: {
-      title: string
-      subtitle: string
-      sections: Array<{ heading: string; items: string[] }>
-      links?: Array<{ label: string; moduleId: string; pageId: string }>
-    }): JSX.Element {
-      return h(
-        'div',
-        { className: 'qa-stack', style: { gap: 16 } },
-        h(
-          'div',
-          { className: 'qa-panel' },
-          h(
-            'div',
-            { className: 'qa-panel-head' },
-            h('h3', null, props.title, h(QaInfoTip, { text: props.subtitle })),
-            props.links && props.links.length > 0
-              ? h(
-                  'div',
-                  { className: 'qa-row' },
-                  props.links.map((link) => h(QaNavButton, { key: `${link.moduleId}:${link.pageId}`, moduleId: link.moduleId, pageId: link.pageId, size: 'sm' }, link.label)),
-                )
-              : null,
-          ),
-          h(
-            'div',
-            { style: { padding: '18px 20px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: 14 } },
-            props.sections.map((section, idx) =>
-              h(
-                'div',
-                {
-                  key: section.heading,
-                  style: {
-                    border: '.5px solid var(--dsw-alias-border-l2,#e5e7eb)',
-                    borderRadius: 14,
-                    background: 'var(--dsw-alias-bg-layer-1,#fafafa)',
-                    padding: '16px 18px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                  },
-                },
-                h(
-                  'div',
-                  { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-                  h('span', { className: 'qa-qs-step-badge' }, String(idx + 1)),
-                  h('h4', { style: { margin: 0, fontSize: 14, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, section.heading),
-                ),
-                h(
-                  'ul',
-                  { style: { margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13, lineHeight: 1.7, color: 'var(--dsw-alias-label-secondary,#555)' } },
-                  section.items.map((item, index) => h('li', { key: index }, item)),
-                ),
-              ),
-            ),
-          ),
-        ),
-      )
-    }
-
-    function ApiStandardsPage(): JSX.Element {
-      return h(StaticGuidePage, {
-        title: '测试规范',
-        subtitle: '接口自动化的命名、断言与安全约定',
-        sections: [
-          { heading: '命名与结构', items: ['接口名称用「动词 + 业务对象」，如「创建订单」；', '接口按 tags 归入模块，模块名与功能模块保持一致；', '节点流按业务动作命名，如「下单主流程」「取消订单」。'] },
-          { heading: '断言约定', items: ['成功用例至少断言 HTTP 状态码与一个业务字段；', '失败用例必须断言错误码/错误信息，不依赖纯状态码；', '抽取变量用于后续步骤时，用 JSONPath 从响应读取，禁止硬编码。'] },
-          { heading: '执行与安全', items: ['只允许执行回环地址或白名单环境，默认仅本机；', '环境密钥用凭据引用，执行记录自动脱敏；', '批量与写操作有并发上限（3）与二次确认。'] },
-        ],
-        links: [{ label: '去接口管理', moduleId: 'api', pageId: 'interfaces' }, { label: '去测试用例', moduleId: 'api', pageId: 'cases' }],
-      })
-    }
-
-    function TSuiteStandardsPage(): JSX.Element {
-      return h(StaticGuidePage, {
-        title: '公共规范',
-        subtitle: '测试设计、评审与追溯的统一约定',
-        sections: [
-          { heading: '需求与规则', items: ['每个业务规则必须能追溯到功能需求与测试点；', '规则编号 BR-xxx 与需求段号在描述中互相引用；', '歧义点先登记待澄清事项，澄清后再补用例。'] },
-          { heading: '测试设计', items: ['功能模块 → 业务规则 → 测试点 → 测试用例四级追溯；', '优先级 P0 覆盖主流程，P1 覆盖边界，P2/P3 覆盖异常组合；', 'AI 生成内容一律先草稿，人工评审通过后生效。'] },
-          { heading: '评审与效率', items: ['用例状态：草稿 → 已就绪 → 弃用；评审结论独立记录；', '覆盖审计按模块查看规则/测试点/用例的缺口与草稿比例。'] },
-        ],
-        links: [{ label: '去功能需求', moduleId: 'testsuite', pageId: 'function-modules' }, { label: '去测试点', moduleId: 'testsuite', pageId: 'testpoints' }],
-      })
-    }
-
-    function DbDesignPage(): JSX.Element {
-      return h(StaticGuidePage, {
-        title: '数据库设计',
-        subtitle: '数据库测试的数据准备、字段映射与只读查询约定。',
-        sections: [
-          { heading: '表结构映射', items: ['在「数据库连接」登记测试库后，按表建立字段映射与断言模板；', '表名/字段名变更必须同步更新映射与受影响接口。'] },
-          { heading: '断言约定', items: ['查询默认只读，禁止 UPDATE/DELETE（写操作仅限显式授权）；', '断言结果只保存字段级差异，敏感字段需脱敏；', '批量造数通过夹具登记，不直接写业务库。'] },
-        ],
-        links: [{ label: '去数据库连接', moduleId: 'db', pageId: 'connections' }],
-      })
-    }
+    const {
+      ApiStandardsPage,
+      TSuiteStandardsPage,
+      DbDesignPage,
+      PlannedPage,
+      DbQuickstartPage,
+      DefectQuickstartPage,
+    } = createGuidesSection({
+      React,
+      h,
+      useState,
+      useEffect,
+      useCallback,
+      call,
+      useLoad,
+      useAutoRefresh,
+      usePageAction,
+      requestPageAction,
+      navigateWorkbench,
+      startTestModeAiTask,
+      qaConfirm,
+      downloadFile,
+      nowText,
+      formatMs,
+      buildDbSqlAiTask,
+      QaInfoTip,
+      QaNavButton,
+      QaButton,
+      PageHead,
+      ErrorBanner,
+      QuickStartGrid,
+      StatCard,
+    })
 
     /** 业务流程：从节点流（测试用例页）派生视图，按视频提供只读清单与步骤预览。 */
     const { DbConnectionsPage, DbSchemaPage, DbQueryPage, DbSharedSqlPage } = createDbModule({
@@ -3239,40 +2752,6 @@ window.__ModuleLoader__.load({
       buildWebScriptAiTask,
     })
 
-    function PlannedPage(props: {
-      title: string
-      reason: string
-      now: string[]
-      links?: Array<{ label: string; moduleId: string; pageId: string }>
-    }): JSX.Element {
-      return h(
-        'div',
-        { className: 'qa-stack' },
-        h(
-          'div',
-          { className: 'qa-panel qa-planned', 'aria-label': props.title + '（实验性）' },
-          h('div', { className: 'qa-planned-head' }, h('span', { className: 'qa-exp-badge' }, '实验性'), h('span', { className: 'qa-planned-kicker' }, props.title + ' · 实验阶段')),
-          h('p', { className: 'qa-planned-reason' }, props.reason),
-          h(
-            'div',
-            { className: 'qa-planned-now' },
-            h('strong', null, '当前可以直接使用的能力'),
-            h('ul', null, props.now.map((line, index) => h('li', { key: index }, line))),
-          ),
-          props.links && props.links.length > 0
-            ? h(
-                'div',
-                { className: 'qa-planned-links' },
-                props.links.map((link) =>
-                  h(QaNavButton, { key: link.moduleId + ':' + link.pageId, moduleId: link.moduleId, pageId: link.pageId, size: 'sm' }, link.label),
-                ),
-              )
-            : null,
-          h('p', { className: 'qa-hint' }, '该能力依赖外部执行环境，当前处于实验阶段，建议优先使用上方已就绪的功能。'),
-        ),
-      )
-    }
-
     const {
       OverviewTab,
       DocsTab,
@@ -3344,81 +2823,6 @@ window.__ModuleLoader__.load({
       buildSourceAiTask,
       QaRowActions,
     })
-
-    function DbQuickstartPage(): JSX.Element {
-      const conns = useLoad<{ items: Array<{ id: string; name: string }> }>(() => call('/qa/api/db/connections'), [])
-      const snippets = useLoad<{ items: Array<{ id: string }> }>(() => call('/qa/api/sqlsnippets'), [])
-      const refresh = (): void => {
-        conns.reload()
-        snippets.reload()
-      }
-      const firstConn = conns.data?.items[0] ?? null
-      return h(
-        'div',
-        { className: 'qa-stack' },
-        h(ErrorBanner, { error: conns.error ?? snippets.error }),
-        h(PageHead, {
-          title: '快速开始',
-          subtitle: '连接本机数据库、查看表结构或用自然语言生成只读 SQL，下方展示当前数据资产概览。',
-          actions: [
-            h(QaButton, { key: 'refresh', size: 'sm', onClick: refresh }, '刷新'),
-            h(QaButton, { key: 'ai', size: 'sm', onClick: () => { void startTestModeAiTask(buildDbSqlAiTask(firstConn, '')) } }, 'AI 生成 SQL'),
-            h(QaButton, { key: 'new', size: 'sm', variant: 'primary', onClick: () => navigateWorkbench('db', 'connections') }, '新建连接'),
-          ],
-        }),
-        h(QuickStartGrid, {
-          cards: [
-            { title: '新建数据库连接', tag: '多引擎支持', desc: '按测试环境配置 MySQL / PostgreSQL / SQLite 连接并测试连通性。', cta: '去配置连接 →', onClick: () => navigateWorkbench('db', 'connections') },
-            { title: '浏览表结构与数据', tag: '数据库客户端', desc: '查看全部数据表、字段定义与实时表数据，支持按字段筛选与分页。', cta: '打开表结构 →', onClick: () => navigateWorkbench('db', 'schema') },
-            { title: '执行 SQL 与沉淀模板', tag: 'AI 辅助', desc: '运行只读 SQL 或用自然语言生成查询，常用语句一键另存为公共 SQL。', cta: '进入 SQL 查询 →', onClick: () => navigateWorkbench('db', 'sql-query') },
-          ],
-        }),
-        h('h2', { className: 'qa-section-heading' }, '测试概览'),
-        h(
-          'div',
-          { className: 'qa-grid' },
-          h(StatCard, { label: '数据库连接', value: conns.data?.items.length ?? 0, hint: '当前可用的只读数据库连接数' }),
-          h(StatCard, { label: '公共 SQL 模板', value: snippets.data?.items.length ?? 0, hint: '已沉淀的可复用查询与校验模板' }),
-        ),
-      )
-    }
-
-    /** 缺陷管理「快速开始」：新手引导 + 缺陷状态概览。 */
-    function DefectQuickstartPage(): JSX.Element {
-      const defects = useLoad<{ items: Array<{ id: string; status: string; severity?: string }> }>(() => call('/qa/api/defects'), [])
-      const items = defects.data?.items ?? []
-      const openCount = items.filter((d) => d.status === 'open').length
-      const progressCount = items.filter((d) => d.status === 'in_progress').length
-      const doneCount = items.filter((d) => d.status === 'resolved' || d.status === 'closed').length
-      return h(
-        'div',
-        { className: 'qa-stack' },
-        h(ErrorBanner, { error: defects.error }),
-        h(PageHead, {
-          title: '快速开始',
-          subtitle: '快速登记缺陷、从失败记录排查提单，或在下方查看当前缺陷处理进度。',
-          actions: [
-            h(QaButton, { key: 'refresh', size: 'sm', onClick: () => defects.reload() }, '刷新'),
-            h(QaButton, { key: 'list', size: 'sm', variant: 'primary', onClick: () => navigateWorkbench('defect', 'defects') }, '查看缺陷列表'),
-          ],
-        }),
-        h(QuickStartGrid, {
-          cards: [
-            { title: '登记或转提缺陷', tag: '缺陷列表', desc: '手工登记缺陷或从失败运行详情一键提单，支持列表与看板视图。', cta: '进入缺陷列表 →', onClick: () => navigateWorkbench('defect', 'defects') },
-            { title: '跟踪修复与复测闭环', tag: '测试模式', desc: '追踪状态流转并结合测试模式分析高风险模块与待回归清单。', cta: 'AI 分析缺陷 →', onClick: () => { void startTestModeAiTask({ title: '请汇总并分析当前工作区的未关闭缺陷：', skill: 'qa-failure-triage', instruction: '请依据 `qa-failure-triage` 技能的缺陷分析流程输出建议，具体要求如下：\n\n1. **风险分级**：按严重程度与所属模块梳理当前未关闭的高风险问题。\n2. **回归建议**：给出优先修复顺序及后续复测回归清单。', context: `- 缺陷总数：${items.length} 个（待处理 ${openCount} 个，处理中 ${progressCount} 个）` }) } },
-          ],
-        }),
-        h('h2', { className: 'qa-section-heading' }, '测试概览'),
-        h(
-          'div',
-          { className: 'qa-grid' },
-          h(StatCard, { label: '缺陷总数', value: items.length, hint: '当前项目累计登记的缺陷' }),
-          h(StatCard, { label: '待处理', value: openCount, hint: '等待定位与认领的缺陷' }),
-          h(StatCard, { label: '处理中', value: progressCount, hint: '正在修复或验证中的缺陷' }),
-          h(StatCard, { label: '已解决 / 关闭', value: doneCount, hint: '已完成修复并关闭的缺陷' }),
-        ),
-      )
-    }
 
     const PAGE_RENDERERS: Record<string, () => JSX.Element> = {
       'app:quickstart': AppQuickstartPage,
@@ -3493,424 +2897,32 @@ window.__ModuleLoader__.load({
       'perf:plans': PerfPlansPage,
     }
 
-    interface ConsistencyAuditReport {
-      at: string
-      trigger: 'startup' | 'scheduled' | 'manual'
-      cleanedMappings: number
-      prunedSuiteRefs: number
-      updatedSuites: number
-      disabledPlans: number
-      checkedSuites: number
-      checkedPlans: number
-    }
-
-    /** 运行产物根目录设置卡片：默认跟随当前工作区的 artifacts/，仅允许工作区内路径。 */
-    function RunsArtifactsCard(): JSX.Element {
-      const info = useLoad<{
-        config: { artifactsDir: string }
-        effective: { root: string; source: 'env' | 'setting' | 'workspace' | 'legacy'; workspaceRoot: string | null }
-        legacyRoot: string
-        envOverride: boolean
-      }>(() => call('/qa/api/runs/config'), [])
-      const [draft, setDraft] = useState('')
-      const [error, setError] = useState('')
-      const [busy, setBusy] = useState(false)
-      const [flash, setFlash] = useState('')
-      useEffect(() => {
-        if (info.data) setDraft(info.data.config.artifactsDir ?? '')
-      }, [info.data])
-      const save = async (value: string): Promise<void> => {
-        if (!value.trim()) {
-          setError('请填写工作区内的路径（如 out/artifacts）；若要跟随默认 artifacts/ 目录，请点「恢复默认」')
-          return
-        }
-        setBusy(true)
-        setError('')
-        setFlash('')
-        try {
-          await call('/qa/api/runs/config', { method: 'PATCH', body: JSON.stringify({ artifactsDir: value.trim() }) })
-          info.reload()
-          setFlash('已保存，之后的运行会写入该目录；本次之前的运行仍按各自记录中的目录打开')
-        } catch (err) {
-          setError(err instanceof Error ? err.message : String(err))
-        } finally {
-          setBusy(false)
-        }
-      }
-      const restore = async (): Promise<void> => {
-        setBusy(true)
-        setError('')
-        setFlash('')
-        try {
-          await call('/qa/api/runs/config', { method: 'PATCH', body: JSON.stringify({ artifactsDir: '' }) })
-          info.reload()
-          setFlash('已恢复默认：产物写入当前工作区的 artifacts/ 目录')
-        } catch (err) {
-          setError(err instanceof Error ? err.message : String(err))
-        } finally {
-          setBusy(false)
-        }
-      }
-      const effective = info.data?.effective
-      const sourceText =
-        effective?.source === 'env'
-          ? '当前由环境变量 QA_ARTIFACTS_DIR 覆盖'
-          : effective?.source === 'setting'
-            ? '当前使用设置里填写的目录'
-            : effective?.source === 'workspace'
-              ? '当前使用工作区内的 artifacts/ 目录'
-              : '当前工作区没有可用路径，暂用旧版全局缓存目录'
-      return h(
-        'div',
-        { className: 'qa-tree-card', style: { padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 } },
-        h(
-          'div',
-          { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-          h('strong', { style: { fontSize: 13, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, '运行产物根目录'),
-          h(
-            'span',
-            { className: 'qa-hint', style: { margin: 0 } },
-            '接口、Web 与节点流运行产生的截图、trace 与运行日志，按 runs/<运行编号>/ 写入该目录；上传原件写入其下的 uploads/。只允许填写当前工作区内的路径：填相对路径按工作区根解析，填绝对路径必须仍在工作区内；要放到工作区外请改用 QA_ARTIFACTS_DIR 环境变量。留空表示跟随工作区的 artifacts/ 目录。每次运行都会把实际目录写进运行记录，改设置不会让历史证据找不到。',
-          ),
-        ),
-        h('input', {
-          className: 'qa-input',
-          placeholder: '留空＝工作区 artifacts/；也可填工作区内路径，如 out/artifacts',
-          value: draft,
-          onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
-            setDraft(event.target.value)
-            setError('')
-            setFlash('')
-          },
-          style: error ? { borderColor: 'var(--dsw-alias-state-error-primary,#d93025)' } : undefined,
-        }),
-        error ? h('span', { className: 'qa-error', style: { fontSize: 12 } }, error) : null,
-        h(
-          'div',
-          { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-          h(
-            QaButton,
-            { size: 'sm', disabled: busy, onClick: () => { void save(draft) } },
-            busy ? '保存中…' : '保存目录',
-          ),
-          h(
-            QaButton,
-            { size: 'sm', disabled: busy, onClick: () => { void restore() } },
-            '恢复默认',
-          ),
-          effective?.root
-            ? h('span', { className: 'qa-hint', style: { margin: 0, wordBreak: 'break-all' } }, `当前生效：${effective.root}`)
-            : null,
-        ),
-        h('span', { className: 'qa-hint', style: { margin: 0 } }, sourceText),
-        flash ? h('span', { className: 'qa-success', style: { fontSize: 12 } }, flash) : null,
-      )
-    }
-
-    function WorkbenchSettingsPage(props: {
-      t: (key: string) => string
-      settings: WorkspaceSettingsData
-      flash?: string | null
-      error: string | null
-      onToggleModule: (moduleId: string) => void
-      onToggleSubmenu: (moduleId: string, pageId: string) => void
-    }): JSX.Element {
-      const t = props.t
-      const [query, setQuery] = useState('')
-      const [expanded, setExpanded] = useState<Record<string, boolean>>(() => ({ testsuite: true, api: true }))
-      const [prefMsg, setPrefMsg] = useState('')
-      const [auditBusy, setAuditBusy] = useState(false)
-      const [auditMsg, setAuditMsg] = useState('')
-      const [auditError, setAuditError] = useState('')
-      const health = useLoad<{ version?: string }>(() => call('/qa/api/health'), [])
-      const consistency = useLoad<{ last: ConsistencyAuditReport | null }>(() => call('/qa/api/maintenance/consistency'), [])
-      const runConsistencyNow = async (): Promise<void> => {
-        setAuditBusy(true)
-        setAuditError('')
-        setAuditMsg('')
-        try {
-          const data = await call('/qa/api/maintenance/consistency', { method: 'POST' })
-          const report: ConsistencyAuditReport | undefined = data?.report
-          consistency.reload()
-          if (report) {
-            const cleaned = report.cleanedMappings + report.prunedSuiteRefs + report.disabledPlans
-            setAuditMsg(
-              cleaned > 0
-                ? `巡检完成：已清理 ${cleaned} 项（映射 ${report.cleanedMappings} · 套件引用 ${report.prunedSuiteRefs} · 执行计划 ${report.disabledPlans}）`
-                : '巡检完成：未发现失效引用',
-            )
-          } else {
-            setAuditMsg('巡检完成')
-          }
-        } catch (err) {
-          setAuditError(err instanceof Error ? err.message : String(err))
-        } finally {
-          setAuditBusy(false)
-        }
-      }
-      const versionText = health.data?.version ? `v${health.data.version}` : ''
-      const keyword = query.trim().toLowerCase()
-      const toggleExpand = (moduleId: string): void => {
-        setExpanded((prev) => ({ ...prev, [moduleId]: !prev[moduleId] }))
-      }
-      const treeModules = MODULES.filter((item) => !item.settings)
-        .map((item) => {
-          const allPages = item.groups.reduce<WorkbenchPageDef[]>((all, group) => all.concat(group.items), [])
-          const matchedPages = keyword
-            ? allPages.filter((page) => `${t(page.labelKey)} ${page.id} ${t(item.labelKey)}`.toLowerCase().includes(keyword))
-            : allPages
-          const moduleMatches = keyword ? t(item.labelKey).toLowerCase().includes(keyword) : true
-          return { module: item, allPages, pages: moduleMatches && keyword ? allPages : matchedPages }
-        })
-        .filter((entry) => !keyword || entry.pages.length > 0)
-
-      return h(
-        'div',
-        { className: 'qa-stack qa-tree-wrap' },
-        h(ErrorBanner, { error: props.error }),
-        h(
-          'div',
-          { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
-          h(
-            'div',
-            { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-            h('span', { style: { fontSize: 15, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, 'TestPilot'),
-            versionText ? h('span', { className: 'qa-badge qa-badge-deprecated' }, versionText) : null,
-            h('span', { className: 'qa-exp-badge' }, '实验性'),
-          ),
-          props.flash ? h('span', { className: 'qa-success', style: { padding: '2px 8px', fontSize: 12 } }, props.flash) : null,
-        ),
-        h('p', { className: 'qa-hint', style: { margin: 0 } }, '管理顶部模块与左侧子菜单的显示开关。开启或关闭父模块会批量同步其下全部子菜单；单独调整子菜单不影响父模块状态。'),
-        h(WorkspaceRegistrySection),
-        h('input', {
-          className: 'qa-input',
-          placeholder: '搜索模块或子菜单名称（如：接口、报告、缺陷）',
-          value: query,
-          onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
-          style: { width: '100%' },
-        }),
-        treeModules.length === 0
-          ? h(Empty, {
-              text: '没有匹配的菜单项',
-              hint: '换个关键词试试，或清空搜索查看全部模块与子菜单。',
-              action: h(QaButton, { onClick: () => setQuery('') }, '清空搜索'),
-            })
-          : h(
-              'div',
-              { className: 'qa-tree-card' },
-              treeModules.map(({ module: item, allPages, pages }) => {
-                const locked = item.id === 'testsuite'
-                const enabledCount = allPages.filter((page) => submenuVisible(props.settings, item.id, page.id)).length
-                const parentOn = locked ? true : props.settings.modules[moduleHostKey(item.id)] === true
-                const isOpen = Boolean(keyword) || Boolean(expanded[item.id])
-                return h(
-                  React.Fragment,
-                  { key: item.id },
-                  h(
-                    'div',
-                    { className: 'qa-tree-parent' },
-                    h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'qa-tree-parent-btn',
-                        onClick: () => toggleExpand(item.id),
-                        'aria-expanded': isOpen,
-                      },
-                      h(
-                        'svg',
-                        {
-                          width: 14,
-                          height: 14,
-                          viewBox: '0 0 16 16',
-                          fill: 'none',
-                          style: { flex: '0 0 auto', color: 'var(--dsw-alias-label-secondary,#70696b)', transform: isOpen ? 'rotate(0deg)' : 'rotate(-90deg)', transition: 'transform .14s ease' },
-                          'aria-hidden': 'true',
-                        },
-                        h('path', { d: 'M4.5 6.5L8 10L11.5 6.5', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }),
-                      ),
-                      h('span', null, t(item.labelKey)),
-                      locked ? h('span', { className: 'qa-core-pill' }, '核心基础') : null,
-                      h('span', { className: 'qa-tree-parent-meta' }, `${enabledCount}/${allPages.length} 项开启`),
-                    ),
-                    h(
-                      'button',
-                      {
-                        type: 'button',
-                        role: 'switch',
-                        'aria-checked': parentOn,
-                        'aria-label': t(item.labelKey),
-                        disabled: locked,
-                        className: `qa-switch${parentOn ? ' qa-switch-on' : ''}`,
-                        title: locked ? '核心基础功能，不可关闭' : '开启/关闭该模块并同步其下全部子菜单',
-                        onClick: () => { if (!locked) props.onToggleModule(item.id) },
-                      },
-                      h('span', { className: 'qa-switch-thumb' }),
-                    ),
-                  ),
-                  isOpen
-                    ? h(
-                        'div',
-                        { className: 'qa-tree-children' },
-                        pages.map((page) => {
-                          const on = submenuVisible(props.settings, item.id, page.id)
-                          return h(
-                            'div',
-                            { key: page.id, className: 'qa-tree-child' },
-                            h('span', null, t(page.labelKey)),
-                            h(
-                              'button',
-                              {
-                                type: 'button',
-                                role: 'switch',
-                                'aria-checked': on,
-                                'aria-label': `${t(item.labelKey)} / ${t(page.labelKey)}`,
-                                className: `qa-switch${on ? ' qa-switch-on' : ''}`,
-                                onClick: () => props.onToggleSubmenu(item.id, page.id),
-                              },
-                              h('span', { className: 'qa-switch-thumb' }),
-                            ),
-                          )
-                        }),
-                      )
-                    : null,
-                )
-              }),
-            ),
-        h(
-          'div',
-          { className: 'qa-tree-card', style: { padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 } },
-          h(
-            'div',
-            { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
-            h(
-              'div',
-              { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-              h('strong', { style: { fontSize: 13, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, '表格列显示偏好'),
-              h('span', { className: 'qa-hint', style: { margin: 0 } }, '列表「显示全部列」的选择按页面与表格分别记住；恢复后，下次进入列表回到默认列显示。'),
-            ),
-            h(
-              QaButton,
-              {
-                size: 'sm',
-                onClick: () => {
-                  const removed = resetColumnPrefs()
-                  setPrefMsg(removed > 0 ? `已恢复 ${removed} 张表格的默认列显示` : '当前没有保存的列显示偏好')
-                },
-              },
-              '恢复表格列默认显示',
-            ),
-          ),
-          prefMsg ? h('span', { className: 'qa-success', style: { fontSize: 12 } }, prefMsg) : null,
-        ),
-        h(RunsArtifactsCard),
-        h(
-          'div',
-          { className: 'qa-tree-card', style: { padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 } },
-          h(
-            'div',
-            { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
-            h(
-              'div',
-              { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-              h('strong', { style: { fontSize: 13, fontWeight: 600, color: 'var(--dsw-alias-label-primary,#161616)' } }, '数据维护'),
-              h('span', { className: 'qa-hint', style: { margin: 0 } }, '巡检只清理已删除资产留下的悬空引用（依赖映射、套件引用与执行计划），不校验业务数据正确性。'),
-            ),
-            h(
-              QaButton,
-              { size: 'sm', disabled: auditBusy, onClick: () => { void runConsistencyNow() } },
-              auditBusy ? '巡检中…' : '立即巡检',
-            ),
-          ),
-          consistency.data?.last
-            ? h(
-                'div',
-                { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-                h(
-                  'span',
-                  { className: 'qa-hint', style: { margin: 0 } },
-                  `最近巡检：${formatDate(consistency.data.last.at, { withTime: true })}（${consistency.data.last.trigger === 'manual' ? '手动触发' : consistency.data.last.trigger === 'scheduled' ? '定时巡检' : '宿主启动'}）｜检查 ${consistency.data.last.checkedSuites} 个套件、${consistency.data.last.checkedPlans} 个计划｜清理映射 ${consistency.data.last.cleanedMappings} 项、修剪引用 ${consistency.data.last.prunedSuiteRefs} 条、停用计划 ${consistency.data.last.disabledPlans} 个`,
-                ),
-                consistency.data.last.cleanedMappings + consistency.data.last.prunedSuiteRefs + consistency.data.last.disabledPlans > 0
-                  ? h('span', { className: 'qa-success', style: { fontSize: 12 } }, `已清理 ${consistency.data.last.cleanedMappings + consistency.data.last.prunedSuiteRefs + consistency.data.last.disabledPlans} 项`)
-                  : h('span', { className: 'qa-hint', style: { margin: 0 } }, '未发现失效引用'),
-              )
-            : h('span', { className: 'qa-hint', style: { margin: 0 } }, consistency.error ? `巡检状态读取失败：${consistency.error}` : '暂无巡检记录：宿主启动时会自动执行一次，之后每 6 小时执行一次。'),
-          auditMsg ? h('span', { className: 'qa-success', style: { fontSize: 12 } }, auditMsg) : null,
-          auditError ? h('span', { className: 'qa-error', style: { fontSize: 12 } }, `巡检失败：${auditError}`) : null,
-        ),
-      )
-    }
-
-    /** DSH 系统设置「TestPilot」挂载入口：独立加载并实时与主面板同步。 */
-    function SystemSettingsSection(props: { t: (key: string) => string }): JSX.Element {
-      const [snap, setSnap] = useState(sharedSettingsSnap)
-      const query = useLoad<{ settings: WorkspaceSettingsData }>(() => call('/qa/api/settings'), [])
-      useEffect(() => {
-        if (query.data?.settings) {
-          publishSharedSettings({ data: normalizeSettings(query.data.settings), error: null })
-        }
-      }, [query.data])
-      useEffect(() => {
-        if (query.error) publishSharedSettings({ error: query.error })
-      }, [query.error])
-      useEffect(() => {
-        setSnap(sharedSettingsSnap)
-        const onUpdate = (): void => setSnap(sharedSettingsSnap)
-        settingsListeners.add(onUpdate)
-        return () => {
-          settingsListeners.delete(onUpdate)
-        }
-      }, [])
-
-      const currentSettings = snap.data ?? normalizeSettings(undefined)
-
-      const savePatch = async (patch: { modules?: Record<string, boolean>; submenus?: Record<string, boolean> }): Promise<void> => {
-        const previous = currentSettings
-        const optimistic: WorkspaceSettingsData = {
-          modules: { ...previous.modules, ...(patch.modules ?? {}) },
-          submenus: { ...previous.submenus, ...(patch.submenus ?? {}) },
-        }
-        publishSharedSettings({ data: optimistic, error: null })
-        try {
-          const data = await call('/qa/api/settings', { method: 'PATCH', body: JSON.stringify(patch) })
-          publishSharedSettings({ data: data?.settings ? normalizeSettings(data.settings) : optimistic, flash: '已保存', error: null })
-          window.setTimeout(() => publishSharedSettings({ flash: null }), 1600)
-        } catch (err) {
-          publishSharedSettings({ data: previous, error: err instanceof Error ? err.message : String(err) })
-        }
-      }
-
-      const toggleModule = (moduleId: string): void => {
-        const mod = MODULES.find((m) => m.id === moduleId)
-        if (!mod || moduleId === 'testsuite') return
-        const allPages = mod.groups.reduce<WorkbenchPageDef[]>((all, group) => all.concat(group.items), [])
-        const hostKey = moduleHostKey(moduleId)
-        const nextOn = currentSettings.modules[hostKey] !== true
-        const submenusPatch: Record<string, boolean> = {}
-        for (const page of allPages) {
-          submenusPatch[submenuKey(moduleId, page.id)] = nextOn
-        }
-        void savePatch({
-          modules: { [hostKey]: nextOn },
-          submenus: submenusPatch,
-        })
-      }
-
-      const toggleSubmenu = (moduleId: string, pageId: string): void => {
-        const key = submenuKey(moduleId, pageId)
-        void savePatch({ submenus: { [key]: currentSettings.submenus[key] === false } })
-      }
-
-      return h(WorkbenchSettingsPage, {
-        t: props.t,
-        settings: currentSettings,
-        flash: snap.flash,
-        error: snap.error,
-        onToggleModule: toggleModule,
-        onToggleSubmenu: toggleSubmenu,
-      })
-    }
+    const { WorkbenchSettingsPage, SystemSettingsSection } = createSettingsSection({
+      React,
+      h,
+      useState,
+      useEffect,
+      useCallback,
+      call,
+      useLoad,
+      useAutoRefresh,
+      usePageAction,
+      requestPageAction,
+      navigateWorkbench,
+      startTestModeAiTask,
+      qaConfirm,
+      downloadFile,
+      nowText,
+      formatDate,
+      formatMs,
+      QaButton,
+      ErrorBanner,
+      Empty,
+      WorkspaceRegistrySection,
+      getSharedSettingsSnap: () => sharedSettingsSnap,
+      publishSharedSettings,
+      settingsListeners,
+    })
 
     /** 主面板：单一平台入口，顶部菜单 + 左侧子菜单 + 内容区。 */
     function WorkbenchPanel(props: { t: (key: string) => string; initialView?: WorkbenchInitialView }): JSX.Element {
