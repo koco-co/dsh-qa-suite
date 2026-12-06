@@ -1373,25 +1373,32 @@ pre.qa-mono.qa-doc-editor { font-family:ui-monospace, SFMono-Regular, Menlo, mon
    该档位不渲染任何常驻子菜单（完整导航与图标栏都会挤占内容），由顶栏两个选择器替代：
    左侧「当前模块」+「当前子页面」按钮高 44px，保证触控目标；当前模块名与当前页面名始终可见。
    选择器使用居中模态框（只允许内部「关闭」按钮关闭，禁止遮罩点击），当前项高亮。 */
-.qa-workbench-top-compact { align-items:center !important; gap:10px !important; padding:10px 12px !important; }
-.qa-workbench-top-compact .qa-workbench-top-left { gap:8px; }
+.qa-workbench-top-compact { align-items:center !important; gap:6px !important; padding:8px 10px !important; }
+.qa-workbench-top-compact .qa-workbench-top-left { gap:4px; }
+.qa-workbench-top-compact .qa-workbench-top-right { gap:4px; }
+.qa-mobile-nav-sep { flex:0 0 auto; font-size:12px; color:var(--dsw-alias-label-tertiary,#91888b); user-select:none; }
 .qa-mobile-nav-btn {
-  flex:1 1 0; min-width:0; height:44px; padding:0 10px;
-  border-radius:12px; border:.5px solid var(--dsw-alias-border-l2,#dedede);
+  min-width:0; height:40px; padding:0 8px;
+  border-radius:10px; border:.5px solid var(--dsw-alias-border-l2,#dedede);
   background:var(--dsw-alias-bg-layer-2,#fff); color:var(--dsw-alias-label-primary,#161616);
-  font:inherit; font-size:13px; line-height:1.2;
-  display:inline-flex; align-items:center; justify-content:flex-start; gap:6px;
+  font:inherit; font-size:12.5px; line-height:1.2;
+  display:inline-flex; align-items:center; justify-content:flex-start; gap:4px;
   cursor:pointer; box-sizing:border-box; transition:background .12s ease, border-color .12s ease;
 }
+.qa-mobile-module-picker {
+  flex:0 1 auto; max-width:52%; font-weight:600;
+  background:var(--dsw-alias-bg-layer-1,#f5f5f5);
+}
+.qa-mobile-page-picker { flex:1 1 0; min-width:72px; }
 .qa-mobile-nav-btn:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.04)); border-color:var(--dsw-alias-border-l3,#b5b5b5); }
 .qa-mobile-nav-btn:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary,#d97757); outline-offset:1px; }
-.qa-mobile-nav-btn .qa-nav-ico { flex:0 0 auto; width:16px; height:16px; }
+.qa-mobile-nav-btn .qa-nav-ico { flex:0 0 auto; width:14px; height:14px; }
 .qa-mobile-nav-btn-label { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
-.qa-mobile-nav-caret { flex:0 0 auto; color:var(--dsw-alias-label-secondary,#70696b); }
-/* 工作区切换器在极窄顶栏收为 44×44 图标按钮（下拉菜单右对齐，从按钮左侧展开），当前名称进 tooltip/aria-label。 */
-.qa-workspace-select .qa-select-trigger-icon { width:44px; height:44px !important; padding:0 !important; justify-content:center; border-radius:12px; }
+.qa-mobile-nav-caret { flex:0 0 auto; width:11px; height:11px; color:var(--dsw-alias-label-secondary,#70696b); }
+/* 工作区切换器在极窄顶栏收为紧凑图标按钮（下拉菜单右对齐，从按钮左侧展开），当前名称进 tooltip/aria-label。 */
+.qa-workspace-select .qa-select-trigger-icon { width:38px; height:40px !important; padding:0 !important; justify-content:center; border-radius:10px; }
 .qa-workspace-select .qa-select-trigger-icon:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(6,6,6,.05)); }
-.qa-workbench-top-compact .qa-workspace-select .qa-select-wrap { min-width:44px; max-width:44px; }
+.qa-workbench-top-compact .qa-workspace-select .qa-select-wrap { min-width:38px; max-width:38px; }
 /* 选择器弹层：纵向选项列表，每项 ≥44px，分组标题弱化 */
 .qa-mobile-nav-list { display:flex; flex-direction:column; gap:2px; max-height:min(52vh, 420px); overflow-y:auto; }
 .qa-mobile-nav-group { display:flex; flex-direction:column; gap:2px; }

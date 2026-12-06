@@ -3990,20 +3990,24 @@ window.__ModuleLoader__.load({
                   ),
                   hasSubnav
                     ? h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'qa-mobile-nav-btn qa-mobile-page-picker',
-                          'data-qa-mobile-picker': 'page',
-                          title: `切换子页面（当前：${mobilePageLabel}）`,
-                          'aria-label': `切换子页面（当前：${mobilePageLabel}）`,
-                          'aria-haspopup': 'dialog',
-                          'aria-expanded': mobileNavOpen === 'page',
-                          onClick: () => setMobileNavOpen('page'),
-                        },
-                        currentPage ? renderSubmenuIcon(currentPage.id) : null,
-                        h('span', { className: 'qa-mobile-nav-btn-label' }, mobilePageLabel),
-                        mobileNavCaret,
+                        React.Fragment,
+                        null,
+                        h('span', { className: 'qa-mobile-nav-sep', 'aria-hidden': 'true' }, '/'),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'qa-mobile-nav-btn qa-mobile-page-picker',
+                            'data-qa-mobile-picker': 'page',
+                            title: `切换子页面（当前：${mobilePageLabel}）`,
+                            'aria-label': `切换子页面（当前：${mobilePageLabel}）`,
+                            'aria-haspopup': 'dialog',
+                            'aria-expanded': mobileNavOpen === 'page',
+                            onClick: () => setMobileNavOpen('page'),
+                          },
+                          h('span', { className: 'qa-mobile-nav-btn-label' }, mobilePageLabel),
+                          mobileNavCaret,
+                        ),
                       )
                     : null,
                 )
