@@ -6,6 +6,7 @@
  * 不依赖任何外部压测工具；单次最多 20000 个请求，避免误伤本机。
  */
 import { assertUrlAllowed } from './executor.js'
+import { humanizeHostError } from './errors.js'
 import type { PerfResult } from '../shared/entities.js'
 
 export interface PerfRequest {
@@ -132,7 +133,7 @@ export async function runPerf(spec: PerfRequest): Promise<{ perf: PerfResult }> 
         recordSample(elapsedMs, response.ok)
       } catch (error) {
         failed += 1
-        recordError(error instanceof Error ? error.message : 'request failed')
+        recordError(humanizeHostError(error, { fallback: '请求失败' }))
         recordSample(performance.now() - begin, false)
       }
     }

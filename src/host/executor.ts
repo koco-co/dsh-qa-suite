@@ -9,6 +9,7 @@ import Ajv from 'ajv'
 import { readFile, stat } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import type { Assertion, ExtractRule, FormField } from '../shared/entities.js'
+import { humanizeHostError } from './errors.js'
 
 export interface ExecRequest {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | string
@@ -281,7 +282,7 @@ export async function executeApi(spec: ExecRequest, signal?: AbortSignal): Promi
       bodyPreview: '',
       assertions: [],
       extracted: {},
-      error: error instanceof Error ? error.message : String(error),
+      error: humanizeHostError(error, { fallback: '请求地址不合法' }),
       binary: null,
     }
   }
@@ -365,7 +366,16 @@ export async function executeApi(spec: ExecRequest, signal?: AbortSignal): Promi
   } catch (err) {
     const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
     if (signal?.aborted) error = '执行已取消'
-    else error = message.includes('aborted') || message.includes('TimeoutError') ? `请求超时（${timeoutMs}ms）` : message
+    else if (message.includes('aborted') || message.includes('TimeoutError')) error = `请求超时（${timeoutMs}ms）`
+    else {
+      let hostHint: string | undefined
+      try {
+        hostHint = new URL(spec.url).host
+      } catch {
+        hostHint = undefined
+      }
+      error = humanizeHostError(err, { target: hostHint, fallback: '请求执行失败，请检查目标服务地址与网络状态' })
+    }
   }
   const ms = performance.now() - started
 

@@ -187,6 +187,7 @@ import {
 } from '../shared/entities.js'
 import { checkTargetUrl } from '../shared/target-url.js'
 import { domainSpec } from './domain.js'
+import { humanizeHostError } from './errors.js'
 import { assertUrlAllowed, executeApi } from './executor.js'
 import { stringify as toYaml } from 'yaml'
 import { runPerf } from './perf.js'
@@ -5353,7 +5354,7 @@ export function apply(ctx: {
           })
           send(res, 200, { ok: true, ...result })
         } catch (error) {
-          throw new HttpError(422, error instanceof Error ? error.message : '数据库连接测试失败')
+          throw new HttpError(422, humanizeHostError(error, { fallback: '数据库连接测试失败' }))
         }
         return
       }
@@ -5467,7 +5468,8 @@ export function apply(ctx: {
             return
           }
         } catch (error) {
-          throw new HttpError(422, error instanceof Error ? error.message : '数据库读取失败')
+          if (error instanceof HttpError) throw error
+          throw new HttpError(422, humanizeHostError(error, { fallback: '数据库读取失败' }))
         }
         throw new HttpError(404, '未知的数据库测试路由')
       }
@@ -5481,7 +5483,7 @@ export function apply(ctx: {
           const result = await runDbQuery(cfg, input.data.sql, { params: input.data.params, limit: input.data.limit })
           send(res, 200, { ok: true, ...result })
         } catch (error) {
-          throw new HttpError(422, error instanceof Error ? error.message : 'SQL 执行失败')
+          throw new HttpError(422, humanizeHostError(error, { fallback: 'SQL 执行失败' }))
         }
         return
       }
@@ -6017,7 +6019,7 @@ export function apply(ctx: {
         payload = await response.json()
       } catch (error) {
         if (error instanceof HttpError) throw error
-        throw new HttpError(424, `采集器查询失败：${errorText(error)}`)
+        throw new HttpError(424, `采集器查询失败：${humanizeHostError(error, { target: url.host, fallback: '无法连接采集器，请确认服务已启动' })}`)
       } finally {
         clearTimeout(timer)
       }
@@ -7477,7 +7479,7 @@ export function apply(ctx: {
         throw new HttpError(422, `baseUrl 不合法：${baseUrl}`)
       }
       if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(targetHost)) {
-        throw new HttpError(422, `M3 仅允许执行回环地址（收到 ${targetHost}），域名白名单在 v1.1 接入`)
+        throw new HttpError(422, `当前仅允许执行本机回环地址（收到 ${targetHost}）`)
       }
       if (!ctx.subprocess) throw new HttpError(503, '当前宿主未提供 subprocess 服务，无法执行 Web 脚本')
 
@@ -7686,7 +7688,7 @@ export function apply(ctx: {
         const status = error instanceof HttpError ? error.status : 500
         send(res, status, {
           ok: false,
-          error: error instanceof Error ? error.message : String(error),
+          error: error instanceof HttpError ? error.message : humanizeHostError(error, { fallback: '服务内部异常，请稍后重试' }),
         })
       }
     },
