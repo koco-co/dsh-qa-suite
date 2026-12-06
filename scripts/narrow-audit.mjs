@@ -2,7 +2,8 @@
  * 窄屏回归自检：真实宿主内逐页扫描各档视口的内容区横向溢出。
  *
  * 门槛：任一所测页面在任一视口出现「可见元素超出内容区右缘」「内容区自身横向滚动」
- * 「文档级横向滚动」或「表格未被 .qa-table-scroll 包裹」即判失败（退出码 1）。
+ * 「文档级横向滚动」「表格未被 .qa-table-scroll 包裹」「1280px 宽顶栏导航文字丢失」
+ * 「按钮文字逐字竖排」或「极窄屏顶栏选择器截断/重叠」即判失败（退出码 1）。
  *
  * 用法：
  *   pnpm audit:ui                          # 两套验收窗口：桌面 1600×944（DSH 收起）/ 移动 350×874（子菜单收起）
@@ -233,18 +234,85 @@ function overflows() {
   }
   const tables = Array.from(content.querySelectorAll('table'))
   const unwrapped = tables.filter((t) => !t.closest('.qa-table-scroll')).length
+
+  // #129：桌面宽度（>=1280）下顶部模块导航不得丢失文字标签（退化为仅图标）。
+  const topnavMissingLabels = []
+  if (window.innerWidth >= 1280) {
+    const navButtons = Array.from(document.querySelectorAll('button.qa-topnav-item'))
+    for (let index = 0; index < navButtons.length; index += 1) {
+      const btn = navButtons[index]
+      const bcs = getComputedStyle(btn)
+      if (bcs.display === 'none' || bcs.visibility === 'hidden') continue
+      const br = btn.getBoundingClientRect()
+      if (br.width < 2 || br.height < 2) continue
+      const label = btn.querySelector('.qa-topnav-label')
+      const lcs = label ? getComputedStyle(label) : null
+      const lr = label ? label.getBoundingClientRect() : null
+      const text = (label?.textContent || '').trim()
+      if (!label || !lcs || lcs.display === 'none' || lcs.visibility === 'hidden' || !lr || lr.width < 4 || !text) {
+        topnavMissingLabels.push(btn.getAttribute('aria-label') || `模块${index + 1}`)
+      }
+    }
+  }
+
+  // #141：常规操作按钮不得因 flex 挤压出现逐字竖排。
+  const verticalButtons = []
+  const btnNodes = document.querySelectorAll('.qa-content button.qa-btn, .qa-content button.qa-qs-box-toggle, .qa-content .qa-panel-head button, .qa-content .qa-table-actions button')
+  for (const btn of btnNodes) {
+    const cs = getComputedStyle(btn)
+    if (cs.display === 'none' || cs.visibility === 'hidden' || Number.parseFloat(cs.opacity) === 0) continue
+    const r = btn.getBoundingClientRect()
+    if (r.width < 2 || r.height < 2) continue
+    const text = (btn.textContent || '').replace(/\s+/g, '').trim()
+    if (text.length < 2) continue
+    const hasBlockChild = Array.from(btn.children).some((child) => getComputedStyle(child).display === 'block')
+    if (hasBlockChild) continue
+    const fontSize = Number.parseFloat(cs.fontSize) || 13
+    const rawLineHeight = Number.parseFloat(cs.lineHeight)
+    const lineHeight = Number.isFinite(rawLineHeight) ? rawLineHeight : fontSize * 1.4
+    const tallThreshold = Math.max(lineHeight * 2.2, 46)
+    if (r.height > tallThreshold && (r.width < Math.max(fontSize * 3.5, 48) || r.height > r.width * 1.15)) {
+      verticalButtons.push({
+        selector: `${btn.tagName.toLowerCase()}${btn.classList.length ? '.' + Array.from(btn.classList).join('.') : ''}`,
+        text: text.slice(0, 24),
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+      })
+    }
+  }
+
+  // #140：极窄屏顶栏模块 / 子页面选择器可读宽度与无重叠校验。
+  const modPicker = document.querySelector('[data-qa-mobile-picker="module"]')
+  const pagePicker = document.querySelector('[data-qa-mobile-picker="page"]')
+  const mobileNav = Boolean(modPicker && pagePicker)
+  const mobilePickerIssues = []
+  if (mobileNav && modPicker && pagePicker) {
+    const mr = modPicker.getBoundingClientRect()
+    const pr = pagePicker.getBoundingClientRect()
+    if (mr.width < 56 || mr.height < 20) mobilePickerIssues.push(`模块选择器过窄或不可见（${Math.round(mr.width)}×${Math.round(mr.height)}px）`)
+    if (pr.width < 56 || pr.height < 20) mobilePickerIssues.push(`子页面选择器过窄或不可见（${Math.round(pr.width)}×${Math.round(pr.height)}px）`)
+    if (mr.right > pr.left + 1) mobilePickerIssues.push(`模块与子页面选择器重叠（${Math.round(mr.right - pr.left)}px）`)
+    const topBar = document.querySelector('.qa-workbench-top')
+    if (topBar && topBar.scrollWidth > topBar.clientWidth + 2) {
+      mobilePickerIssues.push(`顶栏横向溢出 +${Math.round(topBar.scrollWidth - topBar.clientWidth)}px`)
+    }
+  }
+
   return {
     contentWidth: Math.round(cr.width),
     tier: content.dataset.qaW || null,
     // 极窄内容区（<706px）应不保留常驻子菜单，由顶栏「模块 / 子页面」选择器替代（#91 / #95）。
     subnavWidth: Math.round(document.querySelector('.qa-subnav')?.getBoundingClientRect().width || 0),
     moduleWidth: Math.round(document.querySelector('.qa-module')?.getBoundingClientRect().width || 0),
-    mobileNav: Boolean(document.querySelector('[data-qa-mobile-picker="module"]') && document.querySelector('[data-qa-mobile-picker="page"]')),
+    mobileNav,
     contentOverflowX: Math.round(content.scrollWidth - content.clientWidth),
     docOverflowX: Math.round(document.documentElement.scrollWidth - document.documentElement.clientWidth),
     issues: issues.slice(0, 8),
     tables: tables.length,
     unwrappedTables: unwrapped,
+    topnavMissingLabels,
+    verticalButtons: verticalButtons.slice(0, 8),
+    mobilePickerIssues,
   }
 }
 
@@ -304,7 +372,10 @@ function isBad(result) {
     (result.contentOverflowX || 0) > 1 ||
     (result.docOverflowX || 0) > 1 ||
     (result.unwrappedTables || 0) > 0 ||
-    (result.issues || []).length > 0
+    (result.issues || []).length > 0 ||
+    (result.topnavMissingLabels || []).length > 0 ||
+    (result.verticalButtons || []).length > 0 ||
+    (result.mobilePickerIssues || []).length > 0
   )
 }
 
@@ -334,6 +405,24 @@ async function runPresets() {
   await setViewport(1600, 944)
   if (!(await setSubnav('expanded'))) console.warn('  ! 未能展开插件子菜单')
   if (!(await setDshCollapsed())) console.warn('  ! 未能收起 DSH 侧边栏，桌面档可能仍含 280px 侧边栏')
+
+  // #129 专项检查：1280×900 桌面宽度下所有顶部模块导航标签必须完整可见。
+  await setViewport(1280, 900)
+  await sleep(280)
+  const check1280 = await page.evaluate(overflows)
+  const entry1280 = {
+    preset: 'desktop-1280',
+    presetLabel: '1280×900 顶栏导航检查',
+    width: 1280,
+    height: 900,
+    module: '全局顶栏',
+    page: '1280 宽导航文字',
+    ...check1280,
+  }
+  records.push(entry1280)
+  if (isBad(entry1280)) failures.push(entry1280)
+  await setViewport(1600, 944)
+  await sleep(200)
 
   for (let m = 0; m < modules.length; m += 1) {
     for (let p = 0; p < modules[m].pages.length; p += 1) {
@@ -482,11 +571,7 @@ if (PRESETS.length) {
         ...result,
       }
       records.push(entry)
-      const bad =
-        (result.contentOverflowX || 0) > 1 ||
-        (result.docOverflowX || 0) > 1 ||
-        (result.unwrappedTables || 0) > 0 ||
-        (result.issues || []).length > 0
+      const bad = isBad(result)
       if (bad) {
         failures.push(entry)
         if (SHOTS) {
@@ -515,8 +600,11 @@ for (const f of failures.slice(0, 20)) {
     continue
   }
   console.log(`  ✗ @${f.preset || f.width} ${f.module}/${f.page} content=${f.contentWidth} ovf=${f.contentOverflowX} unwrapped=${f.unwrappedTables}`)
-  for (const issue of f.issues) console.log(`      ${issue.selector} +${issue.overflow}px ${issue.text ? `(${issue.text})` : ''}`)
+  for (const issue of f.issues || []) console.log(`      ${issue.selector} +${issue.overflow}px ${issue.text ? `(${issue.text})` : ''}`)
   for (const violation of f.navViolations || []) console.log(`      导航断言失败：${violation}`)
+  if ((f.topnavMissingLabels || []).length) console.log(`      1280 宽顶栏文字丢失：${f.topnavMissingLabels.join('、')}`)
+  for (const btn of f.verticalButtons || []) console.log(`      按钮逐字竖排：${btn.selector} (${btn.text}) ${btn.width}×${btn.height}px`)
+  for (const issue of f.mobilePickerIssues || []) console.log(`      窄屏选择器断言失败：${issue}`)
 }
 if (resourceNoise) console.log(`\n环境噪声（资源加载失败，不计入失败）：${resourceNoise} 条`)
 if (badConsole.length) {
@@ -526,4 +614,4 @@ if (badConsole.length) {
 
 await browser.close()
 if (failures.length || badConsole.length) process.exit(1)
-console.log('✓ 窄屏巡检通过：未发现横向溢出或未包裹表格')
+console.log('✓ 窄屏巡检通过：未发现横向溢出、未包裹表格、导航文字丢失、按钮竖排或窄屏选择器截断')
