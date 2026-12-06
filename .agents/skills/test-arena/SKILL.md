@@ -22,7 +22,7 @@ user-invocable: true
 3. **一次只起一个**：本机资源有限，同一时间只允许运行一个靶场；起新靶场前必须先停旧靶场。
 4. **优先 Docker**：除 APP 轨道必须用 Android 模拟器外，一律用 `docker compose up -d` 启动。
 5. **用完即释放**：每次验证/调试结束（包括中途放弃），必须执行 `docker compose down` 或 `adb emu kill`，停掉全部 `arena-*` 容器，并向用户报告已释放。
-6. **只动自己的容器**：清理时只操作 `name=arena-*` 的容器；本机还有 k8s 辅助容器与 crAPI 栈（`crapi-mysql`，3307 端口），不得停止或删除。
+6. **只动自己的容器**：清理时只操作 `name=arena-*` 的容器；不得停止或删除本机其他容器（如 k8s 辅助组件）。
 7. **联动不换靶场**：轨道内的两个模块（功能测试 ↔ Web 自动化、功能测试 ↔ APP 自动化）之间来回操作时**不要重启靶场**；只有切到其他模块的靶场才执行停止命令。
 8. **只连回环地址**：靶场地址均为 `127.0.0.1`，符合插件安全红线；禁止改成局域网/公网地址。
 
@@ -39,7 +39,6 @@ user-invocable: true
 | 数据库配置 | Pagila（PostgreSQL 18 + pgvector） | `db-pagila/` | `127.0.0.1:15432` | 库名 `pagila`，用户 `postgres` / `arena_pass`；`film` 表 1000 行。**不依赖功能测试用例**；首次使用先跑 `./db-pagila/fetch.sh` |
 | 缺陷管理 | 不单独启动 | — | 复用当前在跑靶场 | 缺陷来自失败运行的证据，不需要独立被测系统 |
 
-> crAPI 不是主线靶场：仅在需要「API 安全 / 微服务依赖图谱」时作为补充，且必须与上述靶场互斥启动。
 
 ## 两条联动轨道
 
@@ -64,7 +63,6 @@ user-invocable: true
 
 ```bash
 docker ps --filter "name=arena-" --format '{{.Names}}\t{{.Ports}}'
-docker ps --filter "name=crapi-" --format '{{.Names}}'   # 只观察，不要停
 adb devices 2>/dev/null                                 # APP 轨道看模拟器/真机是否在线
 ```
 

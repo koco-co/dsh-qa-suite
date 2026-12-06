@@ -131,7 +131,7 @@ gh issue view <number>
 P2
 
 ### 环境与版本
-v1.18.0 / 工作区 crapi-e2e / Chrome 1440×900
+v1.18.0 / 工作区 testpilot-ws / Chrome 1440×900
 
 ### 拆分角色
 独立缺陷（无需拆分）

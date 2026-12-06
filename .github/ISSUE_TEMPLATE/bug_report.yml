@@ -41,7 +41,7 @@ body:
     attributes:
       label: 环境与版本
       description: 可选；填写宿主版本、工作区、浏览器/视口、设备等复现环境。
-      placeholder: 例如：v1.18.0 / 工作区 crapi-e2e / Chrome 1440×900 / DEV-002
+      placeholder: 例如：v1.18.0 / 工作区 testpilot-ws / Chrome 1440×900 / DEV-002
     validations:
       required: false
   - type: dropdown
