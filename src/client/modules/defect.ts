@@ -393,7 +393,7 @@ export function createDefectModule(kit: ClientKit) {
       ),
       h(
         'div',
-        { className: 'qa-grid', style: { gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' } },
+        { className: 'qa-kpis qa-kpis-5' },
         h(StatCard, { label: '缺陷总数', value: counts.total, hint: statusFilter || assigneeFilter.trim() ? '当前筛选结果' : '全部缺陷记录' }),
         h(StatCard, { label: '待处理', value: byStatus('open'), hint: '等待分派或开始处理' }),
         h(StatCard, { label: '处理中', value: byStatus('in_progress'), hint: '正在排查或修复' }),
