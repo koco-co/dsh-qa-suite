@@ -1,0 +1,231 @@
+/** 路由处理器共享上下文：将宿主服务与作用域存储表注入各领域路由模块。 */
+
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type {
+  BusinessRule,
+  CaseSpec,
+  CaseSpecSuggestion,
+  Clarification,
+  Defect,
+  Doc,
+  Environment,
+  Fixture,
+  FunctionModule,
+  GenerationRecord,
+  ImportRecord,
+  Interface,
+  PerfPlan,
+  PerfResult,
+  PerfScenario,
+  Plan,
+  Project,
+  Run,
+  RunAnalysis,
+  RunStep,
+  Scenario,
+  ScenarioStep,
+  Suite,
+  TestCase,
+  TestPoint,
+  WebScript,
+  Assertion,
+  ExtractRule,
+  FormField,
+} from '../../shared/entities.js'
+import type { AndroidAvdsService } from '../android/avds.js'
+import type { AndroidImagesService } from '../android/images.js'
+import type { AndroidRemoteService } from '../android/remote.js'
+import type { AndroidSessionsService } from '../android/sessions.js'
+import type { AndroidToolchainService, AndroidToolchainState } from '../android/toolchain.js'
+import type { executeApi } from '../executor.js'
+import type { executeScenario } from '../scenario.js'
+import type { WebSpawnFn } from '../web.js'
+import type { CredentialFacility, Domain, KvTable, SourceConfig } from './storage.js'
+
+export interface LlmStreamChunkLike {
+  type: string
+  text?: string
+  reason?: { kind?: string; failure?: { message?: string; code?: string } }
+}
+
+export interface LlmFacility {
+  stream(options: {
+    provider: string
+    model: string
+    system?: string
+    messages: Array<{ role: 'user'; content: Array<{ type: 'text'; text: string }> }>
+    temperature?: number
+    sessionId?: string
+    signal?: AbortSignal
+  }): AsyncIterable<LlmStreamChunkLike>
+}
+
+export interface AgentDefaultModelFacility {
+  currentSelection(): { provider: string; model: string }
+}
+
+export interface HostAppContext {
+  credentials?: CredentialFacility
+  llm?: LlmFacility
+  agentDefaultModel?: AgentDefaultModelFacility
+  subprocess?: {
+    resolveExecutable(command: string): Promise<string>
+    spawn: WebSpawnFn
+  }
+  workspaceRegistry?: {
+    list?: () => Promise<Array<{ id?: string; path?: string; name?: string; title?: string }>>
+    get?: (id: string) => Promise<{ id?: string; path?: string; name?: string; title?: string } | undefined> | { id?: string; path?: string; name?: string; title?: string } | undefined
+  }
+}
+
+export interface RouteContext {
+  req: IncomingMessage
+  res: ServerResponse
+  url: URL
+  path: string
+  method: string
+  token: string
+  activeProjectId: string
+  domain: Domain
+  store: Domain
+  ctx: HostAppContext
+  activeRuns: Map<string, AbortController>
+  maxActiveRuns: number
+  idMatch: (base: string) => string | null
+  tableOf: <T>(tableName: string) => KvTable<T>
+  tables: {
+    projects: KvTable<Project>
+    docs: KvTable<Doc>
+    testpoints: KvTable<TestPoint>
+    cases: KvTable<TestCase>
+    functionModules: KvTable<FunctionModule>
+    businessRules: KvTable<BusinessRule>
+    interfaces: KvTable<Interface>
+    environments: KvTable<Environment>
+    webscripts: KvTable<WebScript>
+    scenarios: KvTable<Scenario>
+    runs: KvTable<Run>
+    fixtures: KvTable<Fixture>
+    suites: KvTable<Suite>
+    plans: KvTable<Plan>
+    clarifications: KvTable<Clarification>
+    defects: KvTable<Defect>
+    caseSpecs: KvTable<CaseSpec>
+    caseSpecSuggestions: KvTable<CaseSpecSuggestion>
+    importRecords: KvTable<ImportRecord>
+    generationRecords: KvTable<GenerationRecord>
+    smoke: KvTable<{ id: string; at: string; note: string }>
+  }
+  services: {
+    credentialName: (environmentId: string, key: string) => string
+    describeEnvironment: (env: Environment) => Promise<Environment>
+    resolveEnvironment: (env: Environment) => Promise<Environment>
+    formatLlmFailure: (rawMessage: string) => string
+    callModelForJson: <T>(options: {
+      selection: { provider: string; model: string }
+      system: string
+      prompt: string
+      temperature: number
+      schema: { safeParse: (input: unknown) => { success: true; data: T } | { success: false } }
+      label: string
+    }) => Promise<T>
+    analyzeRun: (run: Run) => Promise<RunAnalysis>
+    resolveTeamCaseSpec: (workspaceId: string, requestedId?: string) => Promise<{ spec: CaseSpec; from: 'requested' | 'latest' } | null>
+    generateCasesForInterface: (
+      iface: Interface,
+      input: { count?: number; focus?: string; caseSpecId?: string },
+      workspaceId?: string,
+    ) => Promise<{ created: TestCase[]; model: string; notes: string | null }>
+    generateCasesForScenario: (
+      scenario: Scenario,
+      input: { count?: number; focus?: string; caseSpecId?: string },
+      workspaceId?: string,
+    ) => Promise<{ created: TestCase[]; model: string; notes: string | null }>
+    scenarioWithFixture: (scenario: Scenario, workspaceId?: string) => Promise<{ scenario: Scenario; teardownSteps: ScenarioStep[] }>
+    executeScenarioAndRecord: (
+      scenario: Scenario,
+      env: Environment,
+      input: {
+        variables?: Record<string, string>
+        timeoutMs?: number
+        stopAfterStep?: number
+        dataRow?: { name: string; index: number }
+      },
+      workspaceId?: string,
+    ) => Promise<{ run: Run; result: Awaited<ReturnType<typeof executeScenario>> }>
+    runInterfaceAttempt: (options: {
+      iface: Interface | null
+      env: Environment | null
+      variables?: Record<string, string>
+      method?: string
+      url?: string
+      headers?: Record<string, string>
+      body?: string | null
+      contentType?: string
+      formData?: FormField[]
+      assertions?: Assertion[]
+      extracts?: ExtractRule[]
+      timeoutMs?: number
+      dataRow?: { name: string; index: number } | null
+    }) => Promise<{ run: Run; outcome: Awaited<ReturnType<typeof executeApi>> }>
+    writeAudit: (action: string, target: string, detail?: string) => Promise<void>
+    applyEnvironmentVariables: (template: string, variables: Record<string, string>) => string
+    collectUnresolvedPlaceholders: (texts: string[]) => string[]
+    validatePerfHeaders: (headers: Record<string, string>, options?: { requirePlaceholderForSensitive?: boolean }) => void
+    validatePerfBody: (httpMethod: string, body: string | null, headers: Record<string, string>) => void
+    assertPerfEnvironment: (environmentId: string | null | undefined) => Promise<void>
+    runPerfScenarioShared: (
+      scenario: PerfScenario,
+      workspaceId?: string,
+      signal?: AbortSignal,
+      existingRunId?: string,
+    ) => Promise<{ run: Run; result: PerfResult }>
+    runSuiteScenariosShared: (
+      scenarioIds: string[],
+      environmentId: string,
+      variables: Record<string, string> | undefined,
+      timeoutMs: number | undefined,
+      workspaceId: string,
+    ) => Promise<Array<{ scenarioId: string; runId: string; status: string }>>
+    runSuiteWebScriptsShared: (
+      webScriptIds: string[],
+      environmentId: string,
+      variables: Record<string, string> | undefined,
+      timeoutMs: number | undefined,
+      workspaceId: string,
+    ) => Promise<Array<{ scriptId: string; runId: string; status: string }>>
+    schedulePlan: (plan: Plan) => void
+    clearPlanTimer: (planId: string) => void
+    planNextRunAt: (plan: Plan) => Date | null
+    planScheduleError: (plan: Plan) => string | null
+    schedulePerfPlan: (plan: PerfPlan) => void
+    clearPerfPlanTimer: (planId: string) => void
+    perfPlanNextRunAt: (plan: PerfPlan) => Date | null
+    perfPlanScheduleError: (plan: PerfPlan) => string | null
+    readSourceConfig: () => Promise<SourceConfig>
+    saveSourceConfig: (next: SourceConfig) => Promise<SourceConfig>
+    resolveSourceDir: (workspaceId: string) => Promise<string>
+    readRunsConfig: () => Promise<{ artifactsDir: string }>
+    saveRunsConfig: (next: { artifactsDir: string }) => Promise<{ artifactsDir: string }>
+    resolveArtifactPaths: (workspaceId: string) => Promise<{ root: string; source: 'env' | 'setting' | 'workspace' | 'legacy'; legacyRoot: string; workspaceRoot: string | null }>
+    normalizeArtifactsDir: (raw: string, workspaceId: string) => Promise<{ ok: true; value: string } | { ok: false; error: string }>
+    describeRunArtifacts: (workspaceId: string, runId: string, recordDir?: string | null) => Promise<{ dir: string; exists: boolean; legacy: boolean; root: string; pinned: boolean }>
+    revealInFileManager: (dir: string) => Promise<void>
+    readAndroidToolchainState: () => Promise<AndroidToolchainState>
+    saveAndroidToolchainState: (patch: Partial<AndroidToolchainState>) => Promise<void>
+    getAndroidToolchain: () => AndroidToolchainService
+    getAndroidImages: () => AndroidImagesService
+    getAndroidAvds: () => AndroidAvdsService
+    getAndroidSessions: () => AndroidSessionsService
+    getAndroidRemote: () => AndroidRemoteService
+    readAndroidDefaultAvd: (workspaceId: string) => Promise<string | null>
+    saveAndroidDefaultAvd: (workspaceId: string, name: string) => Promise<void>
+    clearAndroidDefaultAvd: (workspaceId: string, name: string) => Promise<void>
+    recordGenerated: (kind: 'rule' | 'point' | 'clarification', ids: string[]) => Promise<void>
+    describeGeneration: (
+      record: GenerationRecord,
+    ) => Promise<{ pending: { rules: number; points: number; clarifications: number }; total: number }>
+  }
+}
+
+export type RouteHandler = (rc: RouteContext) => Promise<boolean>

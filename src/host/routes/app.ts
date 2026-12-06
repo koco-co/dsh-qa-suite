@@ -1,0 +1,699 @@
+/** Host 路由模块：app */
+
+import {
+  newmanImportRequest,
+  dependencyMappingCreate,
+  bulkStatusRequest,
+  businessRuleCreate,
+  businessRulePatch,
+  clarificationCreate,
+  clarificationPatch,
+  fixtureCreate,
+  fixturePatch,
+  KNOWN_WORKSPACE_MODULE_KEY_SET,
+  KNOWN_WORKSPACE_SUBMENU_KEY_SET,
+  planCreate,
+  planPatch,
+  suiteCreate,
+  suitePatch,
+  docCreate,
+  docPatch,
+  docNormalizeSave,
+  environmentCreate,
+  environmentPatch,
+  executeRequest,
+  dataDrivenRequest,
+  dbConnectionCreate,
+  dbConnectionPatch,
+  dbQueryRequest,
+  sqlSnippetCreate,
+  sqlSnippetPatch,
+  webFlowCreate,
+  webFlowPatch,
+  perfScenarioCreate,
+  perfScenarioPatch,
+  perfDatasetCreate,
+  perfDatasetPatch,
+  perfPlanCreate,
+  perfPlanPatch,
+  perfCollectorCreate,
+  perfCollectorPatch,
+  deviceCreate,
+  devicePatch,
+  appScriptCreate,
+  appScriptPatch,
+  appFlowCreate,
+  appFlowPatch,
+  type Assertion,
+  type ExtractRule,
+  type FormField,
+  formatId,
+  functionModuleCreate,
+  functionModulePatch,
+  generateCasesRequest,
+  generateAndRunRequest,
+  generatedCasesSchema,
+  interfaceCreate,
+  interfaceImport,
+  interfacePatch,
+  parseIdNumber,
+  defectCreate,
+  defectPatch,
+  projectCreate,
+  runAnalysisSchema,
+  scenarioCreate,
+  scenarioExecuteRequest,
+  sourceAnalyzeRequest,
+  sourceAnalysisSchema,
+  runsConfig,
+  runsConfigPatch,
+  sourceConfig,
+  sourceConfigPatch,
+  experienceCreate,
+  experiencePatch,
+  environmentImportRequest,
+  rotateSecretRequest,
+  scenarioPatch,
+  LOCKED_MODULES,
+  workspaceSettingsPatch,
+  workspaceSettingsSchema,
+  WORKSPACE_SETTINGS_KEY,
+  REGISTERED_WORKSPACES_KEY,
+  registeredWorkspacesPut,
+  testCaseCreate,
+  testCasePatch,
+  testCaseRestore,
+  CASE_SPEC_FIELD_LABELS,
+  caseSpecCreate,
+  caseSpecDraftSchema,
+  caseSpecFieldSet,
+  caseSpecParseRequest,
+  caseSpecPatch,
+  caseSpecRegenerateRequest,
+  caseSpecSuggestionApply,
+  CASE_SPEC_FIELD_KEYS,
+  CASE_SPEC_SUGGESTION_STATUS,
+  testPointCreate,
+  testPointPatch,
+  type BusinessRule,
+  type CaseSpec,
+  type CaseSpecSuggestion,
+  type Clarification,
+  type Defect,
+  type DependencyMappingRecord,
+  type ExperienceRecord,
+  type AuditLogRecord,
+  type ImportRecord,
+  type GenerationRecord,
+  type DbConnection,
+  type SqlSnippet,
+  type WebFlow,
+  type PerfScenario,
+  type PerfResult,
+  type PerfDataset,
+  type PerfPlan,
+  type PerfCollector,
+  type DeviceRecord,
+  type AppScript,
+  type AppFlow,
+  type Doc,
+  type Environment,
+  type Fixture,
+  type FunctionModule,
+  type Interface,
+  type Plan,
+  type Suite,
+  type Overview,
+  type Project,
+  type Run,
+  type RunAnalysis,
+  type RunStep,
+  type Scenario,
+  type ScenarioStep,
+  type ScenarioStepInput,
+  type TestCase,
+  type TestPoint,
+  type WorkspaceSettings,
+  type WebScript,
+  webScriptCreate,
+  webScriptPatch,
+} from '../../shared/entities.js'
+import { DEFAULT_PROJECT_ID, DEFECT_TRANSITIONS, HttpError, errorText, nowIso, readJson, send } from "../core/http.js"
+import { collect, nextEntityId } from "../core/storage.js"
+import type { RouteContext } from "../core/route-context.js"
+import { execFileSync } from "node:child_process"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { AndroidToolchainError, type AndroidToolchainPreferencesInput } from "../android/toolchain.js"
+import { AndroidImagesError } from "../android/images.js"
+import { AndroidAvdsError } from "../android/avds.js"
+import { AndroidSessionsError } from "../android/sessions.js"
+import { AndroidRemoteError, type AndroidInput, type AndroidKeyName } from "../android/remote.js"
+import { artifactsRoot, prepareArtifactDir, probeWritableDir } from "../web.js"
+import { resolveActiveProjectId } from "../core/storage.js"
+
+const withAndroidToolchain = async <T>(work: () => Promise<T>): Promise<T> => {
+  try {
+    return await work()
+  } catch (error) {
+    if (error instanceof AndroidToolchainError) throw new HttpError(error.status, error.message)
+    if (error instanceof AndroidImagesError) throw new HttpError(error.status, error.message)
+    if (error instanceof AndroidAvdsError) throw new HttpError(error.status, error.message)
+    if (error instanceof AndroidSessionsError) throw new HttpError(error.status, error.message)
+    if (error instanceof AndroidRemoteError) throw new HttpError(error.status, error.message)
+    throw error
+  }
+}
+
+export async function handleAppRoutes(rc: RouteContext): Promise<boolean> {
+  const { req, res, url, path, method, token, activeProjectId, domain, store, ctx, activeRuns, maxActiveRuns: MAX_ACTIVE_RUNS, idMatch, tableOf } = rc
+  const {
+    projects, docs, testpoints, cases, functionModules, businessRules, interfaces, environments,
+    webscripts, scenarios, runs, fixtures, suites, plans, clarifications, defects,
+    caseSpecs, caseSpecSuggestions, importRecords, generationRecords, smoke,
+  } = rc.tables
+  const {
+    credentialName, describeEnvironment, resolveEnvironment, formatLlmFailure, analyzeRun,
+    resolveTeamCaseSpec, generateCasesForInterface, generateCasesForScenario,
+    scenarioWithFixture, executeScenarioAndRecord, runInterfaceAttempt, writeAudit,
+    applyEnvironmentVariables, collectUnresolvedPlaceholders, validatePerfHeaders, validatePerfBody,
+    assertPerfEnvironment, runPerfScenarioShared, runSuiteScenariosShared, runSuiteWebScriptsShared,
+    schedulePlan, clearPlanTimer, planNextRunAt, planScheduleError,
+    schedulePerfPlan, clearPerfPlanTimer, perfPlanNextRunAt, perfPlanScheduleError,
+    readSourceConfig, saveSourceConfig, resolveSourceDir, readRunsConfig, saveRunsConfig,
+    resolveArtifactPaths, normalizeArtifactsDir, describeRunArtifacts, revealInFileManager,
+    readAndroidToolchainState, saveAndroidToolchainState, getAndroidToolchain, getAndroidImages,
+    getAndroidAvds, getAndroidSessions, getAndroidRemote, readAndroidDefaultAvd,
+    saveAndroidDefaultAvd, clearAndroidDefaultAvd, recordGenerated, describeGeneration,
+  } = rc.services
+
+  /* ---------------- APP 自动化：Android 运行环境（#108） ---------------- */
+
+  if (method === 'GET' && path === '/qa/api/android/toolchain') {
+    const toolchain = await withAndroidToolchain(() => getAndroidToolchain().probe())
+    send(res, 200, { ok: true, toolchain })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/android/toolchain/preferences') {
+    const body = (await readJson(req)) as Record<string, unknown>
+    const input: AndroidToolchainPreferencesInput = {}
+    if (body && typeof body === 'object') {
+      if ('javaPath' in body) {
+        if (body.javaPath !== null && typeof body.javaPath !== 'string') throw new HttpError(422, 'javaPath 必须是字符串或 null')
+        input.javaPath = body.javaPath as string | null
+      }
+      if ('androidSdkRoot' in body) {
+        if (body.androidSdkRoot !== null && typeof body.androidSdkRoot !== 'string') {
+          throw new HttpError(422, 'androidSdkRoot 必须是字符串或 null')
+        }
+        input.androidSdkRoot = body.androidSdkRoot as string | null
+      }
+    }
+    const toolchain = await withAndroidToolchain(() => getAndroidToolchain().savePreferences(input))
+    send(res, 200, { ok: true, toolchain })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/android/sdk/bootstrap') {
+    const body = (await readJson(req)) as Record<string, unknown>
+    if (!body || typeof body !== 'object') throw new HttpError(422, '请求体必须是 JSON 对象')
+    const acceptLicense = body.acceptLicense === true
+    const javaPath = typeof body.javaPath === 'string' && body.javaPath.trim() ? body.javaPath.trim() : undefined
+    const sdkRoot = typeof body.sdkRoot === 'string' && body.sdkRoot.trim() ? body.sdkRoot.trim() : undefined
+    const job = await withAndroidToolchain(() =>
+      getAndroidToolchain().bootstrap({
+        acceptLicense,
+        ...(javaPath ? { javaPath } : {}),
+        ...(sdkRoot ? { sdkRoot } : {}),
+      }),
+    )
+    send(res, 202, { ok: true, job })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/android/images') {
+    const force = url.searchParams.get('refresh') === '1'
+    const catalog = await withAndroidToolchain(() => getAndroidImages().listCatalog(force))
+    send(res, 200, { ok: true, images: catalog })
+    return true
+  }
+
+  const androidImageInstall = /^\/qa\/api\/android\/images\/([^/]+)\/install$/.exec(path)
+  if (androidImageInstall && method === 'POST') {
+    const imageId = decodeURIComponent(androidImageInstall[1])
+    const job = await withAndroidToolchain(() => getAndroidImages().install(imageId))
+    send(res, 202, { ok: true, job })
+    return true
+  }
+
+  const androidImageMatch = /^\/qa\/api\/android\/images\/([^/]+)$/.exec(path)
+  if (androidImageMatch && method === 'DELETE') {
+    const imageId = decodeURIComponent(androidImageMatch[1])
+    const result = await withAndroidToolchain(() => getAndroidImages().remove(imageId))
+    send(res, 200, { ok: true, result })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/android/avds') {
+    const projectId = resolveActiveProjectId(req, url)
+    const catalog = await withAndroidToolchain(() => getAndroidAvds().list())
+    const defaultAvd = await readAndroidDefaultAvd(projectId)
+    const avds = catalog.avds.map((item) => ({ ...item, isDefault: item.name === defaultAvd }))
+    send(res, 200, { ok: true, avds: { ...catalog, avds, defaultAvd, projectId } })
+    return true
+  }
+  if (method === 'POST' && path === '/qa/api/android/avds') {
+    const body = (await readJson(req)) as {
+      name?: unknown
+      imageId?: unknown
+      deviceProfile?: unknown
+      ramMb?: unknown
+      diskGb?: unknown
+    }
+    const avd = await withAndroidToolchain(() => getAndroidAvds().create(body))
+    send(res, 201, { ok: true, avd })
+    return true
+  }
+  const androidAvdDefaultMatch = /^\/qa\/api\/android\/avds\/([^/]+)\/default$/.exec(path)
+  if (androidAvdDefaultMatch && method === 'POST') {
+    const name = decodeURIComponent(androidAvdDefaultMatch[1])
+    const catalog = await withAndroidToolchain(() => getAndroidAvds().list())
+    if (!catalog.avds.some((item) => item.name === name)) {
+      throw new HttpError(404, '虚拟设备「' + name + '」不存在。')
+    }
+    const projectId = resolveActiveProjectId(req, url)
+    await saveAndroidDefaultAvd(projectId, name)
+    send(res, 200, { ok: true, defaultAvd: name, projectId })
+    return true
+  }
+  const androidAvdMatch = /^\/qa\/api\/android\/avds\/([^/]+)$/.exec(path)
+  if (androidAvdMatch && method === 'PATCH') {
+    const name = decodeURIComponent(androidAvdMatch[1])
+    const body = (await readJson(req)) as { name?: unknown }
+    const projectId = resolveActiveProjectId(req, url)
+    const avd = await withAndroidToolchain(() => getAndroidAvds().rename(name, body))
+    // 改名同步工作区默认偏好，避免默认标记指向旧名称。
+    if ((await readAndroidDefaultAvd(projectId)) === name) {
+      await saveAndroidDefaultAvd(projectId, avd.name)
+    }
+    send(res, 200, { ok: true, avd })
+    return true
+  }
+  if (androidAvdMatch && method === 'DELETE') {
+    const name = decodeURIComponent(androidAvdMatch[1])
+    const projectId = resolveActiveProjectId(req, url)
+    const result = await withAndroidToolchain(() => getAndroidAvds().remove(name))
+    await clearAndroidDefaultAvd(projectId, name)
+    send(res, 200, { ok: true, result })
+    return true
+  }
+  if (method === 'GET' && path === '/qa/api/android/device-profiles') {
+    const result = await withAndroidToolchain(() => getAndroidAvds().devices())
+    send(res, 200, { ok: true, sdkReady: result.sdkReady, profiles: result.profiles })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/android/sessions') {
+    const sessions = await withAndroidToolchain(() => getAndroidSessions().sessions())
+    send(res, 200, { ok: true, sessions })
+    return true
+  }
+  const androidSessionLogMatch = /^\/qa\/api\/android\/sessions\/([^/]+)\/log$/.exec(path)
+  if (androidSessionLogMatch && method === 'GET') {
+    const name = decodeURIComponent(androidSessionLogMatch[1])
+    const result = await withAndroidToolchain(() => getAndroidSessions().readLog(name))
+    send(res, 200, { ok: true, ...result })
+    return true
+  }
+  const androidAvdActionMatch = /^\/qa\/api\/android\/avds\/([^/]+)\/(start|stop)$/.exec(path)
+  if (androidAvdActionMatch && method === 'POST') {
+    const name = decodeURIComponent(androidAvdActionMatch[1])
+    if (androidAvdActionMatch[2] === 'start') {
+      const job = await withAndroidToolchain(() => getAndroidSessions().start(name))
+      send(res, 202, { ok: true, job })
+      return true
+    }
+    const result = await withAndroidToolchain(() => getAndroidSessions().stop(name))
+    send(res, 200, { ok: true, result })
+    return true
+  }
+
+  /* ---------------- Android 设备投屏、触控与截图（#43） ---------------- */
+
+  if (method === 'GET' && path === '/qa/api/android/screen') {
+    const serial = (url.searchParams.get('serial') ?? '').trim()
+    if (!serial) throw new HttpError(422, '缺少设备序列号 serial。')
+    const screen = await withAndroidToolchain(() => getAndroidRemote().screen(serial))
+    send(res, 200, { ok: true, screen })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/android/input') {
+    const body = (await readJson(req)) as Record<string, unknown>
+    if (!body || typeof body !== 'object') throw new HttpError(422, '请求体必须是 JSON 对象')
+    const serial = typeof body.serial === 'string' ? body.serial.trim() : ''
+    if (!serial) throw new HttpError(422, '缺少设备序列号 serial。')
+    const action = body.action
+    let input: AndroidInput
+    if (action === 'tap') {
+      input = { action, x: typeof body.x === 'number' ? body.x : Number.NaN, y: typeof body.y === 'number' ? body.y : Number.NaN }
+    } else if (action === 'swipe') {
+      input = {
+        action,
+        x1: typeof body.x1 === 'number' ? body.x1 : Number.NaN,
+        y1: typeof body.y1 === 'number' ? body.y1 : Number.NaN,
+        x2: typeof body.x2 === 'number' ? body.x2 : Number.NaN,
+        y2: typeof body.y2 === 'number' ? body.y2 : Number.NaN,
+        durationMs: typeof body.durationMs === 'number' ? body.durationMs : undefined,
+      }
+    } else if (action === 'text') {
+      input = { action, text: typeof body.text === 'string' ? body.text : '' }
+    } else if (action === 'key') {
+      input = { action, key: body.key as AndroidKeyName }
+    } else {
+      throw new HttpError(422, '不支持的输入操作，仅支持 tap / swipe / text / key。')
+    }
+    const result = await withAndroidToolchain(() => getAndroidRemote().input(serial, input))
+    send(res, 200, { ok: true, result })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/android/screenshot') {
+    const body = (await readJson(req)) as Record<string, unknown>
+    if (!body || typeof body !== 'object') throw new HttpError(422, '请求体必须是 JSON 对象')
+    const serial = typeof body.serial === 'string' ? body.serial.trim() : ''
+    if (!serial) throw new HttpError(422, '缺少设备序列号 serial。')
+    const { root } = await resolveArtifactPaths(activeProjectId)
+    const screenshotDir = await probeWritableDir(join(root, 'android', 'screenshots'))
+    const screenshot = await withAndroidToolchain(() => getAndroidRemote().screenshot(serial, { screenshotDir }))
+    send(res, 200, { ok: true, screenshot })
+    return true
+  }
+
+  const androidJobMatch = /^\/qa\/api\/android\/jobs\/([^/]+)(\/cancel)?$/.exec(path)
+  if (androidJobMatch) {
+    const jobId = decodeURIComponent(androidJobMatch[1])
+    if (androidJobMatch[2] && method === 'POST') {
+      const job =
+        getAndroidToolchain().cancelJob(jobId) ??
+        getAndroidImages().cancelJob(jobId) ??
+        getAndroidSessions().cancelJob(jobId)
+      if (!job) throw new HttpError(404, 'Android 任务不存在或已过期')
+      send(res, 200, { ok: true, job })
+      return true
+    }
+    if (!androidJobMatch[2] && method === 'GET') {
+      const job =
+        getAndroidToolchain().getJob(jobId) ?? getAndroidImages().getJob(jobId) ?? getAndroidSessions().getJob(jobId)
+      if (!job) throw new HttpError(404, 'Android 任务不存在或已过期')
+      send(res, 200, { ok: true, job })
+      return true
+    }
+    throw new HttpError(404, '未知的 Android 任务路由')
+  }
+
+  /* ---------------- APP 自动化（v1.7）：设备登记 + 脚本资产 ---------------- */
+
+  const listDevices = async (): Promise<DeviceRecord[]> => {
+    const rows: DeviceRecord[] = []
+    for await (const [, item] of tableOf<DeviceRecord>('devices').entries()) rows.push(item)
+    return rows.sort((a, b) => a.id.localeCompare(b.id))
+  }
+
+  if (method === 'GET' && path === '/qa/api/devices') {
+    send(res, 200, { ok: true, items: await listDevices() })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/devices/detect') {
+    let adbPath: string | null = null
+    let detectError: string | null = null
+    let adbEnv: NodeJS.ProcessEnv | undefined
+    const found: Array<{
+      serial: string
+      state: string
+      model: string
+      os: string
+      resolution: string
+      activeTask: string
+      source: 'emulator' | 'physical'
+    }> = []
+    // 优先使用平台自管的 Android SDK adb（#108 安装后不在 PATH 中）；未安装时回退 PATH 探测。
+    try {
+      const toolchain = await getAndroidToolchain().probe()
+      if (toolchain.sdk.adb) {
+        adbPath = toolchain.sdk.adb
+        adbEnv = { ...process.env, ANDROID_SDK_ROOT: toolchain.sdk.root, ANDROID_HOME: toolchain.sdk.root }
+      }
+    } catch {
+      // 工具链探测失败时继续走 PATH 回退，避免探测异常阻断设备检查。
+    }
+    if (!adbPath) {
+      try {
+        const subprocess = ctx.subprocess as { resolveExecutable?: (command: string) => Promise<string> } | undefined
+        if (!subprocess?.resolveExecutable) throw new Error('当前宿主未提供 subprocess 服务')
+        adbPath = await subprocess.resolveExecutable('adb')
+      } catch (error) {
+        detectError = error instanceof Error ? error.message : String(error)
+      }
+    }
+    if (adbPath) {
+      try {
+        const output = execFileSync(adbPath, ['devices', '-l'], { encoding: 'utf8', timeout: 3_000, env: adbEnv })
+        for (const line of output.split('\n').slice(1)) {
+          const trimmed = line.trim()
+          if (!trimmed) continue
+          const [serial, state, ...rest] = trimmed.split(/\s+/)
+          const modelMatch = /model:(\S+)/.exec(rest.join(' '))
+          // 只对已授权在线的设备补系统版本/分辨率/前台应用；每条命令独立超时，失败留空。
+          const probe = (args: string[]): string => {
+            try {
+              return execFileSync(adbPath as string, ['-s', serial, 'shell', ...args], { encoding: 'utf8', timeout: 1_500, env: adbEnv }).trim()
+            } catch {
+              return ''
+            }
+          }
+          const online = state === 'device'
+          const osProp = online ? probe(['getprop', 'ro.build.version.release']) : ''
+          const sizeText = online ? probe(['wm', 'size']) : ''
+          const sizeMatch = /(\d+)x(\d+)/.exec(sizeText)
+          const focusText = online ? probe(['dumpsys', 'window', 'windows']) : ''
+          const focusMatch = /mCurrentFocus=([^\n]+)/.exec(focusText)
+          found.push({
+            serial,
+            state,
+            model: modelMatch?.[1] ?? '',
+            os: osProp ? 'Android ' + osProp : '',
+            resolution: sizeMatch ? sizeMatch[1] + '×' + sizeMatch[2] : '',
+            activeTask: focusMatch ? focusMatch[1]?.trim().slice(0, 120) ?? '' : '',
+            // 模拟器 serial 形如 emulator-5554；无线真机为 IP:port，其余视为 USB 真机（#111）。
+            source: serial.startsWith('emulator-') || /^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(serial) ? 'emulator' : 'physical',
+          })
+        }
+      } catch (error) {
+        detectError = error instanceof Error ? error.message : String(error)
+      }
+    }
+    send(res, 200, {
+      ok: true,
+      adb: { available: Boolean(adbPath), path: adbPath },
+      devices: found,
+      hint: adbPath
+        ? found.length === 0
+          ? '已找到 adb，但没有已连接且授权调试的设备。'
+          : null
+        : '未找到 adb：v1 只做设备登记与脚本资产；真机执行需要 Android SDK platform-tools（v2 计划）。',
+      error: detectError,
+    })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/devices') {
+    const input = deviceCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'device')
+    const at = nowIso()
+    const item: DeviceRecord = {
+      id,
+      name: input.data.name,
+      platform: input.data.platform ?? 'android',
+      serial: input.data.serial ?? '',
+      status: input.data.status ?? 'offline',
+      source: 'manual',
+      note: input.data.note ?? '',
+      meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+    }
+    await tableOf<DeviceRecord>('devices').put(id, item)
+    send(res, 201, { ok: true, item })
+    return true
+  }
+
+  {
+    const deviceMatch = /^\/qa\/api\/devices\/([^/]+)$/.exec(path)
+    if (deviceMatch) {
+      const deviceId = decodeURIComponent(deviceMatch[1])
+      const table = tableOf<DeviceRecord>('devices')
+      const existing = (await table.get(deviceId)) ?? null
+      if (!existing) throw new HttpError(404, `设备不存在：${deviceId}`)
+      if (method === 'GET') {
+        send(res, 200, { ok: true, item: existing })
+        return true
+      }
+      if (method === 'PATCH') {
+        const input = devicePatch.safeParse(await readJson(req))
+        if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+        const updated: DeviceRecord = {
+          ...existing,
+          ...(input.data.name !== undefined ? { name: input.data.name } : {}),
+          ...(input.data.platform !== undefined ? { platform: input.data.platform } : {}),
+          ...(input.data.serial !== undefined ? { serial: input.data.serial } : {}),
+          ...(input.data.status !== undefined ? { status: input.data.status } : {}),
+          ...(input.data.note !== undefined ? { note: input.data.note } : {}),
+          meta: { ...existing.meta, updatedAt: nowIso() },
+        }
+        await table.put(deviceId, updated)
+        send(res, 200, { ok: true, item: updated })
+        return true
+      }
+      if (method === 'DELETE') {
+        await table.delete?.(deviceId)
+        send(res, 200, { ok: true })
+        return true
+      }
+      throw new HttpError(404, '未知的设备路由')
+    }
+  }
+
+  const listAppScripts = async (): Promise<AppScript[]> => {
+    const rows: AppScript[] = []
+    for await (const [, item] of tableOf<AppScript>('appscripts').entries()) rows.push(item)
+    return rows.sort((a, b) => a.id.localeCompare(b.id))
+  }
+
+  if (method === 'GET' && path === '/qa/api/appscripts') {
+    send(res, 200, { ok: true, items: await listAppScripts() })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/appscripts') {
+    const input = appScriptCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const id = await nextEntityId(store, DEFAULT_PROJECT_ID, 'app')
+    const at = nowIso()
+    const item: AppScript = {
+      id,
+      name: input.data.name,
+      platform: input.data.platform ?? 'android',
+      description: input.data.description ?? '',
+      source: input.data.source ?? '',
+      lastRunId: null,
+      meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+    }
+    await tableOf<AppScript>('appscripts').put(id, item)
+    send(res, 201, { ok: true, item })
+    return true
+  }
+
+  {
+    const appMatch = /^\/qa\/api\/appscripts\/([^/]+)$/.exec(path)
+    if (appMatch) {
+      const scriptId = decodeURIComponent(appMatch[1])
+      const table = tableOf<AppScript>('appscripts')
+      const existing = (await table.get(scriptId)) ?? null
+      if (!existing) throw new HttpError(404, `APP 脚本不存在：${scriptId}`)
+      if (method === 'GET') {
+        send(res, 200, { ok: true, item: existing })
+        return true
+      }
+      if (method === 'PATCH') {
+        const input = appScriptPatch.safeParse(await readJson(req))
+        if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+        const updated: AppScript = {
+          ...existing,
+          ...(input.data.name !== undefined ? { name: input.data.name } : {}),
+          ...(input.data.platform !== undefined ? { platform: input.data.platform } : {}),
+          ...(input.data.description !== undefined ? { description: input.data.description } : {}),
+          ...(input.data.source !== undefined ? { source: input.data.source } : {}),
+          meta: { ...existing.meta, updatedAt: nowIso() },
+        }
+        await table.put(scriptId, updated)
+        send(res, 200, { ok: true, item: updated })
+        return true
+      }
+      if (method === 'DELETE') {
+        await table.delete?.(scriptId)
+        send(res, 200, { ok: true })
+        return true
+      }
+      throw new HttpError(404, '未知的 APP 脚本路由')
+    }
+  }
+
+
+  /* ---------------- APP 公共流程（v1.14）：可复用步骤片段资产 ---------------- */
+
+  const listAppFlows = async (): Promise<AppFlow[]> => {
+    const rows: AppFlow[] = []
+    for await (const [, item] of tableOf<AppFlow>('appflows').entries()) rows.push(item)
+    return rows.sort((a, b) => a.id.localeCompare(b.id))
+  }
+
+  if (method === 'GET' && path === '/qa/api/appflows') {
+    send(res, 200, { ok: true, items: await listAppFlows() })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/appflows') {
+    const input = appFlowCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'aflow')
+    const at = nowIso()
+    const item: AppFlow = {
+      id,
+      name: input.data.name,
+      description: input.data.description ?? '',
+      content: input.data.content ?? '',
+      meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+    }
+    await tableOf<AppFlow>('appflows').put(id, item)
+    send(res, 201, { ok: true, item })
+    return true
+  }
+
+  {
+    const appFlowMatch = /^\/qa\/api\/appflows\/([^/]+)$/.exec(path)
+    if (appFlowMatch) {
+      const flowId = decodeURIComponent(appFlowMatch[1])
+      const table = tableOf<AppFlow>('appflows')
+      const existing = (await table.get(flowId)) ?? null
+      if (!existing) throw new HttpError(404, `APP 公共流程不存在：${flowId}`)
+      if (method === 'GET') {
+        send(res, 200, { ok: true, item: existing })
+        return true
+      }
+      if (method === 'PATCH') {
+        const input = appFlowPatch.safeParse(await readJson(req))
+        if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+        const updated: AppFlow = {
+          ...existing,
+          ...(input.data.name !== undefined ? { name: input.data.name } : {}),
+          ...(input.data.description !== undefined ? { description: input.data.description } : {}),
+          ...(input.data.content !== undefined ? { content: input.data.content } : {}),
+          meta: { ...existing.meta, updatedAt: nowIso() },
+        }
+        await table.put(flowId, updated)
+        send(res, 200, { ok: true, item: updated })
+        return true
+      }
+      if (method === 'DELETE') {
+        await table.delete?.(flowId)
+        send(res, 200, { ok: true })
+        return true
+      }
+      throw new HttpError(404, '未知的 APP 公共流程路由')
+    }
+  }
+
+  return false
+}

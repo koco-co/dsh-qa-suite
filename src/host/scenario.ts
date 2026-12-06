@@ -32,6 +32,8 @@ export interface ScenarioExecRequest {
   teardownSteps?: ScenarioStep[]
   /** 单步/断点调试：仅执行到第 stopAfterStep 步（0-based，含该步）。 */
   stopAfterStep?: number
+  /** 每完成一步即回调（供 SSE 实时推送步骤进度）。 */
+  onStep?: (step: RunStep, totalSteps: number) => void
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -193,7 +195,7 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
 
     const stepStatus: RunStep['status'] =
       outcome.ok ? 'passed' : outcome.status === null ? 'error' : 'failed'
-    steps.push({
+    const recordedStep: RunStep = {
       index,
       nodeId: step.nodeId,
       name: step.name,
@@ -206,7 +208,9 @@ export async function executeScenario(spec: ScenarioExecRequest, signal?: AbortS
       request: stepRequest,
       response: stepResponse,
       error: outcome.error,
-    })
+    }
+    steps.push(recordedStep)
+    spec.onStep?.(recordedStep, mainLimit + (spec.teardownSteps?.length ?? 0))
 
     if (!outcome.ok) {
       return {

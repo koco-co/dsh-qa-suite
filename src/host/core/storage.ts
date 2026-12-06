@@ -1,0 +1,519 @@
+/** Host 存储域封装、工作区隔离、编号分配、设置读写与规范覆盖判定。 */
+
+import { existsSync } from 'node:fs'
+import { mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import type { IncomingMessage } from 'node:http'
+import {
+  CASE_SPEC_FIELD_KEYS,
+  CASE_SPEC_FIELD_LABELS,
+  KNOWN_WORKSPACE_MODULE_KEY_SET,
+  KNOWN_WORKSPACE_SUBMENU_KEY_SET,
+  LOCKED_MODULES,
+  WORKSPACE_SETTINGS_KEY,
+  formatId,
+  parseIdNumber,
+  workspaceSettingsSchema,
+  type CaseSpec,
+  type Environment,
+  type Interface,
+  type Project,
+  type ScenarioStep,
+  type ScenarioStepInput,
+  type WorkspaceSettings,
+} from '../../shared/entities.js'
+import { domainSpec } from '../domain.js'
+import { DEFAULT_PROJECT_ID, HttpError, nowIso } from './http.js'
+
+export interface KvTable<T> {
+  get(key: string): Promise<T | undefined>
+  entries(): AsyncIterable<[string, T]> | Iterable<[string, T]>
+  put(key: string, value: T): Promise<void>
+  delete?(key: string): Promise<void>
+  size: number
+}
+
+export interface Domain {
+  table<T>(name: string): KvTable<T>
+  close?(): Promise<void>
+}
+
+export type DomainFacility = {
+  open(spec: unknown): Promise<Domain>
+}
+
+export interface CredentialFacility {
+  resolve(ref: string): Promise<{ value: string } | undefined>
+  describe(ref: string): Promise<{ configured: boolean }>
+  set(ref: string, value: string): Promise<void>
+  unset(ref: string): Promise<void>
+}
+
+export type CounterKind =
+  | 'doc' | 'tp' | 'case' | 'mod' | 'br' | 'api' | 'env' | 'scenario' | 'run'
+  | 'bug' | 'web' | 'fixture' | 'suite' | 'plan' | 'clar' | 'db' | 'flow' | 'perf' | 'device' | 'app' | 'exp' | 'sql'
+  | 'pdata' | 'pplan' | 'pcoll' | 'aflow' | 'cspec' | 'csug'
+
+export const PREFIX: Record<
+  CounterKind,
+  'DOC' | 'TP' | 'CASE' | 'MOD' | 'BR' | 'API' | 'ENV' | 'SCN' | 'RUN' | 'BUG' | 'WEB'
+  | 'FIX' | 'SUITE' | 'PLAN' | 'CLAR' | 'DB' | 'FLOW' | 'PERF' | 'DEV' | 'APP' | 'EXP' | 'SQL' | 'PDATA' | 'PPLAN' | 'PCOLL' | 'AFLOW' | 'CSPEC' | 'CSUG'
+> = {
+  doc: 'DOC',
+  tp: 'TP',
+  case: 'CASE',
+  mod: 'MOD',
+  br: 'BR',
+  api: 'API',
+  env: 'ENV',
+  scenario: 'SCN',
+  run: 'RUN',
+  bug: 'BUG',
+  web: 'WEB',
+  fixture: 'FIX',
+  suite: 'SUITE',
+  plan: 'PLAN',
+  clar: 'CLAR',
+  db: 'DB',
+  flow: 'FLOW',
+  perf: 'PERF',
+  device: 'DEV',
+  app: 'APP',
+  exp: 'EXP',
+  sql: 'SQL',
+  pdata: 'PDATA',
+  pplan: 'PPLAN',
+  pcoll: 'PCOLL',
+  aflow: 'AFLOW',
+  cspec: 'CSPEC',
+  csug: 'CSUG',
+}
+
+export async function collect<T>(table: KvTable<T>): Promise<T[]> {
+  const out: T[] = []
+  for await (const [, value] of table.entries()) out.push(value)
+  return out
+}
+
+export const GLOBAL_UNSCOPED_TABLES = new Set(['projects', 'settings', 'smoke'])
+
+/** 用例规范字段级合并：只覆盖请求里显式出现的子项，避免 zod 默认值把未修改字段清空（#100）。 */
+export function applyCaseSpecFieldPatch(fields: CaseSpec['fields'], raw: unknown): void {
+  if (!raw || typeof raw !== 'object') return
+  const source = raw as Record<string, unknown>
+  for (const key of CASE_SPEC_FIELD_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(source, key)) continue
+    const patch = source[key]
+    if (!patch || typeof patch !== 'object') continue
+    const entry = { ...fields[key] }
+    const item = patch as Record<string, unknown>
+    if (typeof item.required === 'boolean') entry.required = item.required
+    if (typeof item.rule === 'string') entry.rule = item.rule
+    if (typeof item.sample === 'string') entry.sample = item.sample
+    fields[key] = entry
+  }
+}
+
+/** 唯一口径：团队用例规范覆盖字段列表（rule 或 sample 非空即视为覆盖）。同时兼容 CaseSpec 或 fields 对象。 */
+export function coveredCaseSpecFields(
+  specOrFields: unknown,
+): Array<(typeof CASE_SPEC_FIELD_KEYS)[number]> {
+  if (!specOrFields || typeof specOrFields !== 'object') return []
+  const fields =
+    'fields' in specOrFields && (specOrFields as { fields?: unknown }).fields && typeof (specOrFields as { fields?: unknown }).fields === 'object'
+      ? ((specOrFields as { fields: Record<string, { rule?: unknown; sample?: unknown } | undefined> }).fields)
+      : (specOrFields as Record<string, { rule?: unknown; sample?: unknown } | undefined>)
+  return CASE_SPEC_FIELD_KEYS.filter((key) => {
+    const entry = fields[key]
+    if (!entry || typeof entry !== 'object') return false
+    const rule = typeof entry.rule === 'string' ? entry.rule.trim() : ''
+    const sample = typeof entry.sample === 'string' ? entry.sample.trim() : ''
+    return Boolean(rule || sample)
+  })
+}
+
+/** 生成注入给 LLM 的团队规范提示词片段。 */
+export function caseSpecPromptLines(spec: CaseSpec): string[] {
+  const lines = [
+    `团队用例规范「${spec.title}」${spec.notes ? `（${spec.notes}）` : ''}：`,
+  ]
+  for (const key of CASE_SPEC_FIELD_KEYS) {
+    const entry = spec.fields[key]
+    const rule = entry.rule.trim()
+    const sample = entry.sample.trim()
+    if (!rule && !sample) continue
+    lines.push(
+      `- ${CASE_SPEC_FIELD_LABELS[key]}（${entry.required ? '必填' : '选填'}）：${rule || '按样例风格'}${sample ? `；示例：${sample}` : ''}`,
+    )
+  }
+  return lines
+}
+
+export function resolveActiveProjectId(req: IncomingMessage, url: URL): string {
+  const rawId = String(req.headers['x-qa-workspace'] ?? url.searchParams.get('workspaceId') ?? '').trim()
+  const rawName = decodeURIComponent(String(req.headers['x-qa-workspace-name'] ?? '').trim())
+  // 历史演示数据（projectId = default）归属到默认/主工作区（dsh-testpilot）；其余工作区按 workspaceId 严格隔离。
+  if (!rawId || rawId === DEFAULT_PROJECT_ID || rawName === 'dsh-testpilot') return DEFAULT_PROJECT_ID
+  return rawId
+}
+
+export function createScopedDomain(rawDomain: Domain, activeProjectId: string): Domain {
+  const cache = new Map<string, KvTable<unknown>>()
+  const recordMatches = (value: unknown): boolean => {
+    if (!value || typeof value !== 'object') return activeProjectId === DEFAULT_PROJECT_ID
+    const pid = (value as Record<string, unknown>).projectId
+    const effective = typeof pid === 'string' && pid.trim() ? pid.trim() : DEFAULT_PROJECT_ID
+    return effective === activeProjectId
+  }
+  return {
+    table<T>(tableName: string): KvTable<T> {
+      if (GLOBAL_UNSCOPED_TABLES.has(tableName)) return rawDomain.table<T>(tableName)
+      const cached = cache.get(tableName)
+      if (cached) return cached as KvTable<T>
+      const underlying = rawDomain.table<T>(tableName)
+      const wrapped: KvTable<T> = {
+        get size() {
+          return underlying.size
+        },
+        async get(key: string) {
+          const val = await underlying.get(key)
+          if (val === undefined) return undefined
+          return recordMatches(val) ? val : undefined
+        },
+        async put(key: string, value: T) {
+          const stamped =
+            value && typeof value === 'object'
+              ? ({ ...(value as Record<string, unknown>), projectId: activeProjectId } as T)
+              : value
+          await underlying.put(key, stamped)
+        },
+        async delete(key: string): Promise<void> {
+          const existing = await underlying.get(key)
+          if (existing === undefined || !recordMatches(existing)) return
+          await underlying.delete?.(key)
+        },
+        async *entries() {
+          for await (const [k, v] of underlying.entries()) {
+            if (recordMatches(v)) yield [k, v]
+          }
+        },
+      }
+      cache.set(tableName, wrapped as KvTable<unknown>)
+      return wrapped
+    },
+    close: rawDomain.close,
+  }
+}
+
+export async function ensureDefaultProject(domain: Domain): Promise<void> {
+  const projects = domain.table<Project>('projects')
+  const existing = await projects.get(DEFAULT_PROJECT_ID)
+  if (existing) return
+  const at = nowIso()
+  await projects.put(DEFAULT_PROJECT_ID, {
+    id: DEFAULT_PROJECT_ID,
+    key: 'DEMO',
+    name: '演示项目',
+    counters: {
+      doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
+      scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, pcoll: 0, aflow: 0, cspec: 0, csug: 0,
+    },
+    createdAt: at,
+    updatedAt: at,
+    createdBy: 'human',
+  })
+}
+
+export const RENAME_MIGRATION_KEY = 'migration-rename-testpilot'
+const LEGACY_BUNDLE_NAME = 'dsh-qa-suite'
+const CURRENT_BUNDLE_NAME = 'dsh-testpilot'
+const LEGACY_UPLOAD_DIRS = ['dsh-qa-suite-uploads', 'dsh-testpilot-uploads']
+export const CREDENTIAL_PREFIX = 'TESTPILOT'
+export const LEGACY_CREDENTIAL_PREFIX = 'QA_SUITE'
+
+/** 环境密钥在 DSH credentials 中的引用键：<前缀>_<环境编号>_<变量名>，统一大写并去掉非法字符。 */
+export function credentialRef(prefix: string, environmentId: string, key: string): string {
+  return `${prefix}_${environmentId}_${key}`.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase()
+}
+
+function isDeadUploadPath(value: string): boolean {
+  if (!isAbsolute(value)) return false
+  const isUpload = LEGACY_UPLOAD_DIRS.some((dir) => value.includes(`${sep}${dir}${sep}`))
+  return isUpload && !existsSync(value)
+}
+
+function rewriteLegacyRecord(value: unknown, state: { changed: boolean }): unknown {
+  if (typeof value === 'string') {
+    if (!isAbsolute(value) || !value.includes(LEGACY_BUNDLE_NAME)) return value
+    state.changed = true
+    return value.split(LEGACY_BUNDLE_NAME).join(CURRENT_BUNDLE_NAME)
+  }
+  if (Array.isArray(value)) {
+    const next: unknown[] = []
+    for (const item of value) {
+      if (typeof item === 'string' && isDeadUploadPath(item)) {
+        state.changed = true
+        continue
+      }
+      next.push(rewriteLegacyRecord(item, state))
+    }
+    return next
+  }
+  if (value && typeof value === 'object') {
+    const next: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      next[key] = rewriteLegacyRecord(item, state)
+    }
+    return next
+  }
+  return value
+}
+
+export type SettingsRow = { key: string; value: unknown }
+
+export async function migrateRenamedData(domain: Domain, credentials: CredentialFacility | undefined): Promise<void> {
+  const settings = domain.table<SettingsRow>('settings')
+  if (!(await settings.get(RENAME_MIGRATION_KEY))) {
+    for (const tableName of Object.keys(domainSpec.tables)) {
+      const table = domain.table<unknown>(tableName)
+      for await (const [key, record] of table.entries()) {
+        const state = { changed: false }
+        const next = rewriteLegacyRecord(record, state)
+        if (state.changed) await table.put(key, next)
+      }
+    }
+    await settings.put(RENAME_MIGRATION_KEY, { key: RENAME_MIGRATION_KEY, value: { at: nowIso() } })
+  }
+  if (!credentials) return
+  for await (const [, env] of domain.table<Environment>('environments').entries()) {
+    for (const variable of env.variables) {
+      if (!variable.secret) continue
+      const current = credentialRef(CREDENTIAL_PREFIX, env.id, variable.key)
+      const legacy = credentialRef(LEGACY_CREDENTIAL_PREFIX, env.id, variable.key)
+      if (current === legacy) continue
+      const already = await credentials.describe(current).catch(() => null)
+      if (already?.configured) continue
+      const previous = await credentials.describe(legacy).catch(() => null)
+      if (!previous?.configured) continue
+      const resolved = await credentials.resolve(legacy).catch(() => undefined)
+      if (!resolved?.value) continue
+      await credentials.set(current, resolved.value)
+      await credentials.unset(legacy).catch(() => {})
+    }
+  }
+}
+
+const counterQueues = new Map<string, Promise<void>>()
+
+async function withCounterLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = counterQueues.get(key) ?? Promise.resolve()
+  let release: () => void = () => {}
+  const gate = new Promise<void>((res) => {
+    release = res
+  })
+  const stored = previous.then(() => gate)
+  counterQueues.set(key, stored)
+  const cleanup = (): void => {
+    if (counterQueues.get(key) === stored) counterQueues.delete(key)
+  }
+  void stored.then(cleanup, cleanup)
+  await previous
+  try {
+    return await task()
+  } finally {
+    release()
+  }
+}
+
+const ID_TABLES = Object.keys(domainSpec.tables)
+
+function counterStateFile(): string {
+  const custom = process.env.QA_COUNTER_FILE?.trim()
+  if (custom) return resolve(custom)
+  return join(homedir(), '.cache', 'dsh-testpilot', 'counters.json')
+}
+
+type CounterState = Partial<Record<CounterKind, number>>
+
+async function readCounterState(): Promise<CounterState> {
+  try {
+    const raw = await readFile(counterStateFile(), 'utf8')
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const state: CounterState = {}
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'number' && Number.isFinite(value)) state[key as CounterKind] = value
+    }
+    return state
+  } catch {
+    return {}
+  }
+}
+
+async function writeCounterState(state: CounterState): Promise<void> {
+  const file = counterStateFile()
+  await mkdir(dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  await writeFile(tmp, JSON.stringify(state), { mode: 0o600 })
+  await rename(tmp, file)
+}
+
+async function withCounterFileLock<T>(task: () => Promise<T>): Promise<T> {
+  const lockPath = `${counterStateFile()}.lock`
+  await mkdir(dirname(lockPath), { recursive: true })
+  const deadline = Date.now() + 5000
+  let handle: Awaited<ReturnType<typeof open>> | null = null
+  while (handle === null) {
+    try {
+      handle = await open(lockPath, 'wx', 0o600)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      const stale = await stat(lockPath).then((info) => Date.now() - info.mtimeMs > 15000).catch(() => true)
+      if (stale) {
+        await unlink(lockPath).catch(() => undefined)
+        continue
+      }
+      if (Date.now() > deadline) break
+      await new Promise((done) => setTimeout(done, 8 + Math.random() * 12))
+    }
+  }
+  try {
+    return await task()
+  } finally {
+    if (handle) await handle.close().catch(() => undefined)
+    await unlink(lockPath).catch(() => undefined)
+  }
+}
+
+async function maxExistingId(domain: Domain, kind: CounterKind): Promise<number> {
+  const prefix = `${PREFIX[kind]}-`
+  let max = 0
+  for (const name of ID_TABLES) {
+    const table = domain.table<Record<string, unknown>>(name)
+    for await (const entry of table.entries()) {
+      const key = String(entry[0])
+      if (!key.startsWith(prefix)) continue
+      const value = parseIdNumber(key)
+      if (value !== null && value > max) max = value
+    }
+  }
+  return max
+}
+
+async function idExists(domain: Domain, id: string): Promise<boolean> {
+  for (const name of ID_TABLES) {
+    const found = await domain.table<Record<string, unknown>>(name).get(id)
+    if (found !== undefined) return true
+  }
+  return false
+}
+
+export async function nextEntityId(domain: Domain, projectId: string, kind: CounterKind): Promise<string> {
+  return withCounterLock(projectId, () => withCounterFileLock(async () => {
+    const projects = domain.table<Project>('projects')
+    const project = await projects.get(projectId)
+    if (!project) throw new HttpError(404, `项目不存在：${projectId}`)
+    const state = await readCounterState()
+    const floor = Math.max(project.counters[kind] ?? 0, state[kind] ?? 0, await maxExistingId(domain, kind))
+    let value = floor
+    let id = ''
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      value += 1
+      const candidate = formatId(PREFIX[kind], value)
+      if (await idExists(domain, candidate)) continue
+      id = candidate
+      break
+    }
+    if (!id) throw new HttpError(409, `编号分配冲突，请重试：${kind}`)
+    await writeCounterState({ ...state, [kind]: value })
+    if (value > (project.counters[kind] ?? 0)) {
+      await projects.put(project.id, {
+        ...project,
+        counters: { ...project.counters, [kind]: value },
+        updatedAt: nowIso(),
+      })
+    }
+    return id
+  }))
+}
+
+export const DEFAULT_WORKSPACE_MODULES: Record<string, boolean> = {
+  functional: true,
+  api: true,
+  web: true,
+  app: true,
+  perf: true,
+  db: true,
+  defect: true,
+}
+
+const SETTINGS_VERSION = 2
+export const SOURCE_CONFIG_KEY = 'source-config'
+export const RUNS_CONFIG_KEY = 'runs-config'
+export type SourceConfig = { sourceDir: string; sourceBaseline: string; sourceBaselineAt: string }
+const NON_LOCKED_MODULES = ['api', 'web', 'app', 'perf', 'db', 'defect']
+
+export async function getWorkspaceSettings(domain: Domain): Promise<WorkspaceSettings> {
+  const row = await domain.table<SettingsRow>('settings').get(WORKSPACE_SETTINGS_KEY)
+  const raw = (row?.value ?? {}) as Record<string, unknown>
+  const parsed = workspaceSettingsSchema.safeParse(raw)
+  const base: WorkspaceSettings = parsed.success ? parsed.data : { modules: {}, submenus: {} }
+  const storedVersion = typeof raw.version === 'number' ? raw.version : 0
+  let storedModules = base.modules
+  if (row && storedVersion < SETTINGS_VERSION) {
+    const untouched = NON_LOCKED_MODULES.every((key) => storedModules[key] !== true)
+    if (untouched) storedModules = { ...storedModules, ...Object.fromEntries(NON_LOCKED_MODULES.map((key) => [key, true])) }
+    await saveWorkspaceSettings(domain, { modules: storedModules, submenus: base.submenus })
+  }
+  const modules: Record<string, boolean> = { ...DEFAULT_WORKSPACE_MODULES }
+  for (const [key, value] of Object.entries(storedModules)) {
+    if (KNOWN_WORKSPACE_MODULE_KEY_SET.has(key)) modules[key] = value
+  }
+  for (const locked of LOCKED_MODULES) modules[locked] = true
+  const submenus: Record<string, boolean> = {}
+  for (const [key, value] of Object.entries(base.submenus)) {
+    if (value === false && KNOWN_WORKSPACE_SUBMENU_KEY_SET.has(key)) submenus[key] = false
+  }
+  return { modules, submenus }
+}
+
+export async function saveWorkspaceSettings(domain: Domain, settings: WorkspaceSettings): Promise<void> {
+  await domain.table<SettingsRow>('settings').put(WORKSPACE_SETTINGS_KEY, {
+    key: WORKSPACE_SETTINGS_KEY,
+    value: { modules: settings.modules, submenus: settings.submenus, version: SETTINGS_VERSION },
+  })
+}
+
+export async function normalizeScenarioSteps(
+  inputs: ScenarioStepInput[],
+  getInterface: (id: string) => Promise<Interface | null>,
+): Promise<ScenarioStep[]> {
+  const steps: ScenarioStep[] = []
+  for (let index = 0; index < inputs.length; index += 1) {
+    const input = inputs[index]
+    const interfaceId = input.interfaceId ?? null
+    if (interfaceId) {
+      const iface = await getInterface(interfaceId)
+      if (!iface) throw new HttpError(422, `接口不存在：${interfaceId}`)
+    }
+    if (input.kind === 'request' && !interfaceId) {
+      throw new HttpError(422, `第 ${index + 1} 步 request 缺少 interfaceId`)
+    }
+    const name =
+      input.name?.trim() ||
+      (input.kind === 'wait' ? `等待 ${input.waitMs ?? 0}ms` : `步骤 ${index + 1}`)
+    steps.push({
+      nodeId: `N${index + 1}`,
+      name,
+      kind: input.kind,
+      interfaceId,
+      waitMs: input.kind === 'wait' ? (input.waitMs ?? 0) : 0,
+      ...(input.kind === 'request' && input.headers ? { headers: input.headers } : {}),
+      body: input.kind === 'request' ? (input.body ?? null) : null,
+      ...(input.continueOnError ? { continueOnError: true } : {}),
+      assertions: input.assertions ?? [],
+      extracts: input.extracts ?? [],
+    })
+  }
+  return steps
+}

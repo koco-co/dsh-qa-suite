@@ -7,7 +7,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { CASE_SPEC_FIELD_KEYS } from '../shared/entities.js'
+import { coveredCaseSpecFields } from './core/storage.js'
 
 export interface QaToolWorkspace {
   id: string
@@ -53,18 +53,6 @@ const readOptionalString = (value: unknown): string | undefined =>
 const readArray = (value: unknown, field: string): unknown[] => {
   if (Array.isArray(value) && value.length > 0) return value
   throw new Error(`参数 ${field} 必须是非空数组`)
-}
-
-/** #112：团队规范覆盖字段（rule 或 sample 非空即视为覆盖），与宿主 coveredCaseSpecFields 口径一致。 */
-const coveredCaseSpecFields = (fields: unknown): string[] => {
-  const record = fields && typeof fields === 'object' ? (fields as Record<string, { rule?: unknown; sample?: unknown }>) : {}
-  return CASE_SPEC_FIELD_KEYS.filter((key) => {
-    const field = record[key]
-    if (!field || typeof field !== 'object') return false
-    const rule = typeof field.rule === 'string' ? field.rule.trim() : ''
-    const sample = typeof field.sample === 'string' ? field.sample.trim() : ''
-    return rule !== '' || sample !== ''
-  })
 }
 
 const readLimit = (value: unknown, fallback = 20): number => {

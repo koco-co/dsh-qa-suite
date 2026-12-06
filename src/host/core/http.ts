@@ -1,0 +1,136 @@
+/** Host HTTP / 基础常量与通用辅助函数。 */
+
+import { readFileSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { MissingVariablesError, substituteVars } from '../http-util.js'
+import { pluginRoot } from '../web.js'
+
+export const DEFAULT_PROJECT_ID = 'PROJ-001'
+
+export const nowIso = (): string => new Date().toISOString()
+
+export const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/** 代码分析的仓库目录：默认插件仓库根（linked 安装时指向源仓库），可用 TESTPILOT_REPO_DIR 覆盖。 */
+export function repoDir(): string {
+  const configured = process.env.TESTPILOT_REPO_DIR?.trim()
+  if (configured) return configured
+  return pluginRoot()
+}
+
+/** 插件版本唯一来源：插件根目录 package.json，发布时无需再改多处硬编码。 */
+export const PLUGIN_VERSION: string = (() => {
+  try {
+    const parsed = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { version?: unknown }
+    if (typeof parsed.version === 'string' && parsed.version.length > 0) return parsed.version
+  } catch {
+    // 打包为 dist/host/index.js 时上溯两级
+    try {
+      const parsed = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version?: unknown }
+      if (typeof parsed.version === 'string' && parsed.version.length > 0) return parsed.version
+    } catch {
+      return '0.0.0'
+    }
+  }
+  return '0.0.0'
+})()
+
+export const DEFECT_TRANSITIONS: Record<string, string[]> = {
+  open: ['in_progress', 'resolved'],
+  in_progress: ['resolved'],
+  resolved: ['closed', 'open'],
+  // 关闭后允许重新打开：回归失败/复现时可回到待处理（ADR-0045）。
+  closed: ['open'],
+}
+
+/** 从模型输出里尽量提取一个 JSON 对象（容忍代码围栏与前后废话）。 */
+export function extractJsonObject(text: string): unknown {
+  const trimmed = text.trim()
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)
+  const candidate = fenced ? fenced[1].trim() : trimmed
+  try {
+    return JSON.parse(candidate)
+  } catch {
+    const start = candidate.indexOf('{')
+    const end = candidate.lastIndexOf('}')
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(candidate.slice(start, end + 1))
+      } catch {
+        return null
+      }
+    }
+    return null
+  }
+}
+
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+export const send = (res: ServerResponse, status: number, payload: unknown): void => {
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  })
+  res.end(JSON.stringify(payload))
+}
+
+export const ARTIFACT_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.zip': 'application/zip',
+  '.json': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+}
+
+/** 以只读方式发送证据文件（图片直接给 <img> 展示，zip 供下载）。 */
+export async function sendFile(res: ServerResponse, file: string): Promise<void> {
+  const info = await stat(file)
+  const ext = file.slice(file.lastIndexOf('.')).toLowerCase()
+  res.writeHead(200, {
+    'content-type': ARTIFACT_MIME[ext] ?? 'application/octet-stream',
+    'content-length': info.size,
+    'cache-control': 'no-store',
+  })
+  res.end(await readFile(file))
+}
+
+export const readJson = async (req: IncomingMessage, limit = 1_000_000): Promise<unknown> => {
+  const chunks: Buffer[] = []
+  let total = 0
+  for await (const chunk of req) {
+    total += (chunk as Buffer).length
+    if (total > limit) throw new HttpError(413, `请求体超过 ${Math.round(limit / 1000)}KB 上限`)
+    chunks.push(chunk as Buffer)
+  }
+  if (chunks.length === 0) return {}
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw new HttpError(400, '请求体不是合法 JSON')
+  }
+}
+
+export const isLoopback = (req: IncomingMessage): boolean => {
+  const address = req.socket.remoteAddress ?? ''
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
+}
+
+/** 用变量表替换 {{name}}；有未定义变量时抛出 HttpError(422)（统一复用 http-util.substituteVars）。 */
+export const substituteOrHttpError = (template: string, variables: Record<string, string>): string => {
+  try {
+    return substituteVars(template, variables)
+  } catch (err) {
+    if (err instanceof MissingVariablesError) throw new HttpError(422, err.message)
+    throw err
+  }
+}

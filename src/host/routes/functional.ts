@@ -1,0 +1,1490 @@
+/** Host 路由模块：functional */
+
+import {
+  newmanImportRequest,
+  dependencyMappingCreate,
+  bulkStatusRequest,
+  businessRuleCreate,
+  businessRulePatch,
+  clarificationCreate,
+  clarificationPatch,
+  fixtureCreate,
+  fixturePatch,
+  KNOWN_WORKSPACE_MODULE_KEY_SET,
+  KNOWN_WORKSPACE_SUBMENU_KEY_SET,
+  planCreate,
+  planPatch,
+  suiteCreate,
+  suitePatch,
+  docCreate,
+  docPatch,
+  docNormalizeSave,
+  environmentCreate,
+  environmentPatch,
+  executeRequest,
+  dataDrivenRequest,
+  dbConnectionCreate,
+  dbConnectionPatch,
+  dbQueryRequest,
+  sqlSnippetCreate,
+  sqlSnippetPatch,
+  webFlowCreate,
+  webFlowPatch,
+  perfScenarioCreate,
+  perfScenarioPatch,
+  perfDatasetCreate,
+  perfDatasetPatch,
+  perfPlanCreate,
+  perfPlanPatch,
+  perfCollectorCreate,
+  perfCollectorPatch,
+  deviceCreate,
+  devicePatch,
+  appScriptCreate,
+  appScriptPatch,
+  appFlowCreate,
+  appFlowPatch,
+  type Assertion,
+  type ExtractRule,
+  type FormField,
+  formatId,
+  functionModuleCreate,
+  functionModulePatch,
+  generateCasesRequest,
+  generateAndRunRequest,
+  generatedCasesSchema,
+  interfaceCreate,
+  interfaceImport,
+  interfacePatch,
+  parseIdNumber,
+  defectCreate,
+  defectPatch,
+  projectCreate,
+  runAnalysisSchema,
+  scenarioCreate,
+  scenarioExecuteRequest,
+  sourceAnalyzeRequest,
+  sourceAnalysisSchema,
+  runsConfig,
+  runsConfigPatch,
+  sourceConfig,
+  sourceConfigPatch,
+  experienceCreate,
+  experiencePatch,
+  environmentImportRequest,
+  rotateSecretRequest,
+  scenarioPatch,
+  LOCKED_MODULES,
+  workspaceSettingsPatch,
+  workspaceSettingsSchema,
+  WORKSPACE_SETTINGS_KEY,
+  REGISTERED_WORKSPACES_KEY,
+  registeredWorkspacesPut,
+  testCaseCreate,
+  testCasePatch,
+  testCaseRestore,
+  CASE_SPEC_FIELD_LABELS,
+  caseSpecCreate,
+  caseSpecDraftSchema,
+  caseSpecFieldSet,
+  caseSpecParseRequest,
+  caseSpecPatch,
+  caseSpecRegenerateRequest,
+  caseSpecSuggestionApply,
+  CASE_SPEC_FIELD_KEYS,
+  CASE_SPEC_SUGGESTION_STATUS,
+  testPointCreate,
+  testPointPatch,
+  type BusinessRule,
+  type CaseSpec,
+  type CaseSpecSuggestion,
+  type Clarification,
+  type Defect,
+  type DependencyMappingRecord,
+  type ExperienceRecord,
+  type AuditLogRecord,
+  type ImportRecord,
+  type GenerationRecord,
+  type DbConnection,
+  type SqlSnippet,
+  type WebFlow,
+  type PerfScenario,
+  type PerfResult,
+  type PerfDataset,
+  type PerfPlan,
+  type PerfCollector,
+  type DeviceRecord,
+  type AppScript,
+  type AppFlow,
+  type Doc,
+  type Environment,
+  type Fixture,
+  type FunctionModule,
+  type Interface,
+  type Plan,
+  type Suite,
+  type Overview,
+  type Project,
+  type Run,
+  type RunAnalysis,
+  type RunStep,
+  type Scenario,
+  type ScenarioStep,
+  type ScenarioStepInput,
+  type TestCase,
+  type TestPoint,
+  type WorkspaceSettings,
+  type WebScript,
+  webScriptCreate,
+  webScriptPatch,
+} from '../../shared/entities.js'
+import { DEFAULT_PROJECT_ID, DEFECT_TRANSITIONS, HttpError, errorText, nowIso, readJson, send } from "../core/http.js"
+import { collect, nextEntityId } from "../core/storage.js"
+import type { RouteContext } from "../core/route-context.js"
+import { randomUUID } from "node:crypto"
+import { mkdir, writeFile } from "node:fs/promises"
+import { basename, join } from "node:path"
+import { stringify as toYaml } from "yaml"
+import { extractDocxText, isDocxFileName } from "../docx.js"
+import { extractPdfText, isPdfFileName, PdfError } from "../pdf.js"
+import { readGitDiff, readGitOverview, readHeadRef } from "../source.js"
+import { artifactsRoot } from "../web.js"
+import { applyCaseSpecFieldPatch, caseSpecPromptLines, coveredCaseSpecFields, getWorkspaceSettings, saveWorkspaceSettings, type SettingsRow, type SourceConfig } from "../core/storage.js"
+import { extractJsonObject } from "../core/http.js"
+
+export async function handleFunctionalRoutes(rc: RouteContext): Promise<boolean> {
+  const { req, res, url, path, method, token, activeProjectId, domain, store, ctx, activeRuns, maxActiveRuns: MAX_ACTIVE_RUNS, idMatch, tableOf } = rc
+  const {
+    projects, docs, testpoints, cases, functionModules, businessRules, interfaces, environments,
+    webscripts, scenarios, runs, fixtures, suites, plans, clarifications, defects,
+    caseSpecs, caseSpecSuggestions, importRecords, generationRecords, smoke,
+  } = rc.tables
+  const {
+    credentialName, describeEnvironment, resolveEnvironment, formatLlmFailure, callModelForJson, analyzeRun,
+    resolveTeamCaseSpec, generateCasesForInterface, generateCasesForScenario,
+    scenarioWithFixture, executeScenarioAndRecord, runInterfaceAttempt, writeAudit,
+    applyEnvironmentVariables, collectUnresolvedPlaceholders, validatePerfHeaders, validatePerfBody,
+    assertPerfEnvironment, runPerfScenarioShared, runSuiteScenariosShared, runSuiteWebScriptsShared,
+    schedulePlan, clearPlanTimer, planNextRunAt, planScheduleError,
+    schedulePerfPlan, clearPerfPlanTimer, perfPlanNextRunAt, perfPlanScheduleError,
+    readSourceConfig, saveSourceConfig, resolveSourceDir, readRunsConfig, saveRunsConfig,
+    resolveArtifactPaths, normalizeArtifactsDir, describeRunArtifacts, revealInFileManager,
+    readAndroidToolchainState, saveAndroidToolchainState, getAndroidToolchain, getAndroidImages,
+    getAndroidAvds, getAndroidSessions, getAndroidRemote, readAndroidDefaultAvd,
+    saveAndroidDefaultAvd, clearAndroidDefaultAvd, recordGenerated, describeGeneration,
+  } = rc.services
+
+  /* ---------------- v1.8 Wave3：源码与版本、经验沉淀、覆盖率口径、审计、密钥轮换 ---------------- */
+
+  if (method === 'GET' && path === '/qa/api/source/overview') {
+    const config = await readSourceConfig()
+    const sourceDir = await resolveSourceDir(activeProjectId)
+    try {
+      const overview = readGitOverview(sourceDir)
+      send(res, 200, {
+        ok: true,
+        ...overview,
+        sourceDir,
+        baseline: config.sourceBaseline,
+        baselineAt: config.sourceBaselineAt,
+        range: config.sourceBaseline ? `${config.sourceBaseline}..HEAD` : 'HEAD',
+      })
+    } catch (error) {
+      throw new HttpError(503, error instanceof Error ? error.message : String(error))
+    }
+    return true
+  }
+
+  if (method === 'PATCH' && path === '/qa/api/source/config') {
+    const input = sourceConfigPatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const current = await readSourceConfig()
+    const next: SourceConfig = {
+      sourceDir: input.data.sourceDir === undefined ? current.sourceDir : input.data.sourceDir.trim(),
+      sourceBaseline: input.data.baseline === undefined ? current.sourceBaseline : input.data.baseline.trim(),
+      sourceBaselineAt: input.data.baseline === undefined ? current.sourceBaselineAt : nowIso(),
+    }
+    if (next.sourceDir) {
+      try {
+        readGitOverview(next.sourceDir)
+      } catch (error) {
+        throw new HttpError(422, `源码目录不可用：${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    const saved = await saveSourceConfig(next)
+    const sourceDir = await resolveSourceDir(activeProjectId)
+    send(res, 200, { ok: true, config: saved, sourceDir })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/source/baseline') {
+    const sourceDir = await resolveSourceDir(activeProjectId)
+    let ref: string
+    try {
+      ref = readHeadRef(sourceDir)
+    } catch (error) {
+      throw new HttpError(503, error instanceof Error ? error.message : String(error))
+    }
+    const current = await readSourceConfig()
+    const saved = await saveSourceConfig({ ...current, sourceBaseline: ref, sourceBaselineAt: nowIso() })
+    send(res, 200, { ok: true, baseline: ref, baselineAt: saved.sourceBaselineAt, sourceDir })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/source/analyze') {
+    if (!ctx.llm || !ctx.agentDefaultModel) throw new HttpError(503, '当前宿主未提供 llm/agentDefaultModel 服务，无法分析变更影响')
+    const selection = ctx.agentDefaultModel.currentSelection()
+    if (!selection?.provider || !selection?.model) throw new HttpError(503, '未配置默认模型，请在宿主设置中选择模型后再试')
+    const input = sourceAnalyzeRequest.safeParse(await readJson(req).catch(() => ({})))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const config = await readSourceConfig()
+    const sourceDir = await resolveSourceDir(activeProjectId)
+    let diff: { stat: string; diff: string; range: string }
+    try {
+      diff = readGitDiff(sourceDir, 60_000, config.sourceBaseline || undefined)
+    } catch (error) {
+      throw new HttpError(503, error instanceof Error ? error.message : String(error))
+    }
+    const system =
+      '你是资深测试负责人。根据给出的 Git 提交摘要与代码 diff，评估本次变更对测试的影响。' +
+      '只输出一个 JSON 对象：{"summary":"一句话变更影响结论","risks":["风险，必须引用 diff 中的文件/函数"],"testSuggestions":["建议补的测试，指向具体接口/页面行为"]}。' +
+      '风险最多 8 条、建议最多 8 条；不要编造 diff 里没有的文件；中文回答。'
+    const prompt = [
+      `分析目录：${sourceDir}`,
+      `版本范围：${diff.range}`,
+      '',
+      '提交摘要：',
+      diff.stat || '（无变更）',
+      '',
+      '变更 diff（可能截断）：',
+      diff.diff || '（无变更）',
+      '',
+      input.data.hint ? `补充说明：${input.data.hint}` : '',
+    ].join('\n')
+    const data = await callModelForJson({
+      selection: { provider: selection.provider, model: selection.model },
+      system,
+      prompt,
+      temperature: 0.2,
+      schema: sourceAnalysisSchema,
+      label: '变更分析',
+    })
+    send(res, 200, { ok: true, ...data, model: `${selection.provider}/${selection.model}`, sourceDir, range: diff.range })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/experiences') {
+    const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 50) || 50, 1), 100)
+    const items = (await collect(tableOf<ExperienceRecord>('experiences'))).sort((a, b) => b.meta.updatedAt.localeCompare(a.meta.updatedAt)).slice(0, limit)
+    send(res, 200, { ok: true, items })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/experiences') {
+    const input = experienceCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'exp')
+    const at = nowIso()
+    const item: ExperienceRecord = {
+      id,
+      projectId: activeProjectId,
+      title: input.data.title,
+      content: input.data.content ?? '',
+      tags: input.data.tags ?? [],
+      meta: { createdAt: at, updatedAt: at, createdBy: 'human' },
+    }
+    await tableOf<ExperienceRecord>('experiences').put(id, item)
+    send(res, 201, { ok: true, item })
+    return true
+  }
+
+  if (idMatch('/qa/api/experiences') && method === 'GET') {
+    const id = idMatch('/qa/api/experiences') as string
+    const item = await tableOf<ExperienceRecord>('experiences').get(id)
+    if (!item) throw new HttpError(404, `经验记录不存在：${id}`)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (idMatch('/qa/api/experiences') && method === 'PATCH') {
+    const id = idMatch('/qa/api/experiences') as string
+    const input = experiencePatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const existing = await tableOf<ExperienceRecord>('experiences').get(id)
+    if (!existing) throw new HttpError(404, `经验记录不存在：${id}`)
+    const updated: ExperienceRecord = { ...existing, ...input.data, meta: { ...existing.meta, updatedAt: nowIso() } }
+    await tableOf<ExperienceRecord>('experiences').put(id, updated)
+    send(res, 200, { ok: true, item: updated })
+    return true
+  }
+
+  if (idMatch('/qa/api/experiences') && method === 'DELETE') {
+    const id = idMatch('/qa/api/experiences') as string
+    const existing = await tableOf<ExperienceRecord>('experiences').get(id)
+    if (!existing) throw new HttpError(404, `经验记录不存在：${id}`)
+    await tableOf<ExperienceRecord>('experiences').delete?.(id)
+    send(res, 200, { ok: true })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/coverage/requirements') {
+    const docs = await collect(tableOf<Doc>('docs'))
+    const tps = await collect(tableOf<TestPoint>('testpoints'))
+    const cases = await collect(tableOf<TestCase>('cases'))
+    const modules = await collect(tableOf<FunctionModule>('functionmodules'))
+    const rules = await collect(tableOf<BusinessRule>('businessrules'))
+    const tpByModule = new Map<string, TestPoint[]>()
+    for (const tp of tps) {
+      if (!tp.moduleId) continue
+      const list = tpByModule.get(tp.moduleId) ?? []
+      list.push(tp)
+      tpByModule.set(tp.moduleId, list)
+    }
+    const caseByTp = new Map<string, TestCase[]>()
+    for (const cs of cases) {
+      const key = cs.testPointId ?? (cs.moduleId ? `module:${cs.moduleId}` : '')
+      if (!key) continue
+      const list = caseByTp.get(key) ?? []
+      list.push(cs)
+      caseByTp.set(key, list)
+    }
+    const moduleRows = modules.map((mod) => {
+      const modRules = rules.filter((rule) => rule.moduleId === mod.id)
+      const modTps = tpByModule.get(mod.id) ?? []
+      const coveredTps = modTps.filter((tp) => (caseByTp.get(tp.id) ?? []).length > 0)
+      const modCases = cases.filter((cs) => cs.moduleId === mod.id)
+      return {
+        moduleId: mod.id,
+        name: mod.name,
+        rules: modRules.length,
+        testPoints: modTps.length,
+        coveredTestPoints: coveredTps.length,
+        cases: modCases.length,
+        confirmedCases: modCases.filter((cs) => cs.status === 'confirmed').length,
+      }
+    })
+    const totalTps = tps.length
+    const coveredTps = tps.filter((tp) => (caseByTp.get(tp.id) ?? []).length > 0).length
+    const totalRules = rules.length
+    const coveredRules = rules.filter((rule) => (tpByModule.get(rule.moduleId ?? '') ?? []).length > 0).length
+    send(res, 200, {
+      ok: true,
+      summary: {
+        docs: docs.length,
+        docsWithTestPoints: docs.filter((doc) => tps.some((tp) => tp.docId === doc.id)).length,
+        rules: totalRules,
+        coveredRules,
+        testPoints: totalTps,
+        coveredTestPoints: coveredTps,
+        cases: cases.length,
+      },
+      modules: moduleRows,
+    })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/audit') {
+    const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 50) || 50, 1), 100)
+    const items = (await collect(tableOf<AuditLogRecord>('auditlogs'))).sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit)
+    send(res, 200, { ok: true, items, count: items.length })
+    return true
+  }
+
+
+  if (method === 'GET' && path === '/qa/api/overview') {
+    const allDocs = (await collect(docs)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    const allProjects = await collect(projects)
+    const allTestpoints = await collect(testpoints)
+    const allCases = await collect(cases)
+    const allModules = await collect(functionModules)
+    const allRules = await collect(businessRules)
+    // 实体编号与项目行全局唯一（ADR-0059）：仅默认工作区暴露 PROJ-001 演示项目元数据，
+    // 非默认工作区不虚构项目行，改为显式返回当前工作区标识。
+    const isDefaultWorkspace = activeProjectId === DEFAULT_PROJECT_ID
+    const project = isDefaultWorkspace ? (allProjects.find((p) => p.id === DEFAULT_PROJECT_ID) ?? null) : null
+    let workspaceTitle: string | null = null
+    if (!isDefaultWorkspace) {
+      try {
+        const resolved = await Promise.resolve(ctx.workspaceRegistry?.get?.(activeProjectId))
+        workspaceTitle = typeof resolved?.title === 'string' ? resolved.title : null
+      } catch {
+        workspaceTitle = null
+      }
+    }
+    const workspace = { id: activeProjectId, isDefault: isDefaultWorkspace, title: workspaceTitle }
+    const allRuns = (await collect(runs)).sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+    const allDefects = await collect(store.table<Defect>('defects'))
+    const allClarifications = await collect(clarifications)
+    const overview: Overview = {
+      project,
+      workspace,
+      counts: {
+        projects: isDefaultWorkspace ? allProjects.length : 0,
+        docs: allDocs.length,
+        testpoints: allTestpoints.length,
+        cases: allCases.length,
+        functionModules: allModules.length,
+        businessRules: allRules.length,
+        interfaces: (await collect(interfaces)).length,
+        environments: (await collect(environments)).length,
+        scenarios: (await collect(scenarios)).length,
+        runs: allRuns.length,
+        defects: allDefects.length,
+        openDefects: allDefects.filter((item) => item.status !== 'closed').length,
+        webScripts: (await collect(webscripts)).length,
+        dbConnections: (await collect(tableOf<DbConnection>('dbconnections'))).length,
+        webFlows: (await collect(tableOf<WebFlow>('webflows'))).length,
+        perfScenarios: (await collect(tableOf<PerfScenario>('perfscenarios'))).length,
+        devices: (await collect(tableOf<DeviceRecord>('devices'))).length,
+        appScripts: (await collect(tableOf<AppScript>('appscripts'))).length,
+        appFlows: (await collect(tableOf<AppFlow>('appflows'))).length,
+        fixtures: (await collect(fixtures)).length,
+        suites: (await collect(suites)).length,
+        plans: (await collect(plans)).length,
+        clarifications: allClarifications.length,
+        openClarifications: allClarifications.filter((item) => item.status === 'open').length,
+      },
+      progress: {
+        rules: {
+          total: allRules.length,
+          confirmed: allRules.filter((item) => item.status === 'confirmed').length,
+        },
+        testpoints: {
+          total: allTestpoints.length,
+          confirmed: allTestpoints.filter((item) => item.status === 'confirmed').length,
+        },
+        cases: {
+          total: allCases.length,
+          confirmed: allCases.filter((item) => item.status === 'confirmed').length,
+        },
+      },
+      modules: allModules
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, 5)
+        .map((module) => ({
+          id: module.id,
+          name: module.name,
+          status: module.status,
+          ruleCount: allRules.filter((rule) => rule.moduleId === module.id).length,
+          caseCount: allCases.filter((item) => item.moduleId === module.id).length,
+          testpointCount: allTestpoints.filter((item) => item.moduleId === module.id).length,
+          openClarificationCount: allClarifications.filter((item) => item.moduleId === module.id && item.status === 'open').length,
+          updatedAt: module.updatedAt,
+        })),
+      recentDocs: allDocs.slice(0, 3),
+      recentRuns: allRuns.slice(0, 3),
+      runsTrend: (() => {
+        const days: Array<{ date: string; passed: number; failed: number }> = []
+        for (let offset = 6; offset >= 0; offset -= 1) {
+          const day = new Date(Date.now() - offset * 86_400_000)
+          const date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+          const dayRuns = allRuns.filter((run) => run.startedAt.slice(0, 10) === date)
+          days.push({
+            date,
+            passed: dayRuns.filter((run) => run.status === 'passed').length,
+            failed: dayRuns.filter((run) => run.status === 'failed' || run.status === 'error').length,
+          })
+        }
+        return days
+      })(),
+      defectSeverity: {
+        blocker: allDefects.filter((item) => item.severity === 'blocker').length,
+        critical: allDefects.filter((item) => item.severity === 'critical').length,
+        normal: allDefects.filter((item) => item.severity === 'normal').length,
+        minor: allDefects.filter((item) => item.severity === 'minor').length,
+      },
+    }
+    send(res, 200, { ok: true, ...overview })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/projects') {
+    send(res, 200, { ok: true, items: await collect(projects) })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/projects') {
+    const input = projectCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const all = await collect(projects)
+    const at = nowIso()
+    const id = formatId('PROJ', all.length + 1)
+    const project: Project = {
+      id,
+      key: input.data.key,
+      name: input.data.name,
+      counters: {
+        doc: 0, tp: 0, case: 0, mod: 0, br: 0, api: 0, env: 0,
+        scenario: 0, run: 0, bug: 0, web: 0, fixture: 0, suite: 0, plan: 0, clar: 0, db: 0, flow: 0, perf: 0, device: 0, app: 0, exp: 0, sql: 0, pdata: 0, pplan: 0, pcoll: 0, aflow: 0, cspec: 0, csug: 0,
+      },
+      createdAt: at,
+      updatedAt: at,
+      createdBy: 'human',
+    }
+    await projects.put(id, project)
+    send(res, 201, { ok: true, item: project })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/workspace-registry') {
+    const row = await domain.table<SettingsRow>('settings').get(REGISTERED_WORKSPACES_KEY)
+    const ids = (row?.value as { workspaceIds?: unknown } | undefined)?.workspaceIds
+    const initialized = Array.isArray(ids)
+    send(res, 200, { ok: true, initialized, workspaceIds: initialized ? (ids as unknown[]).filter((v): v is string => typeof v === 'string') : [] })
+    return true
+  }
+
+  if (method === 'PUT' && path === '/qa/api/workspace-registry') {
+    const input = registeredWorkspacesPut.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const workspaceIds = Array.from(new Set(input.data.workspaceIds))
+    await domain.table<SettingsRow>('settings').put(REGISTERED_WORKSPACES_KEY, {
+      key: REGISTERED_WORKSPACES_KEY,
+      value: { workspaceIds, updatedAt: new Date().toISOString() },
+    })
+    send(res, 200, { ok: true, initialized: true, workspaceIds })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/settings') {
+    const settings = await getWorkspaceSettings(domain)
+    send(res, 200, { ok: true, settings })
+    return true
+  }
+
+  if (method === 'PATCH' && path === '/qa/api/settings') {
+    const input = workspaceSettingsPatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const unknownModules = Object.keys(input.data.modules ?? {}).filter((key) => !KNOWN_WORKSPACE_MODULE_KEY_SET.has(key))
+    if (unknownModules.length > 0) {
+      throw new HttpError(422, `未知的模块键：${unknownModules.join('、')}`)
+    }
+    const unknownSubmenus = Object.keys(input.data.submenus ?? {}).filter((key) => !KNOWN_WORKSPACE_SUBMENU_KEY_SET.has(key))
+    if (unknownSubmenus.length > 0) {
+      throw new HttpError(422, `未知的子菜单键：${unknownSubmenus.join('、')}`)
+    }
+    const current = await getWorkspaceSettings(domain)
+    // 应用补丁：null 表示删除该键、回退默认（子菜单默认可见、模块默认开启）。
+    const modules: Record<string, boolean> = { ...current.modules }
+    for (const [key, value] of Object.entries(input.data.modules ?? {})) {
+      if (value === null) delete modules[key]
+      else modules[key] = value
+    }
+    for (const locked of LOCKED_MODULES) modules[locked] = true
+    const submenus: Record<string, boolean> = { ...current.submenus }
+    for (const [key, value] of Object.entries(input.data.submenus ?? {})) {
+      if (value === null) delete submenus[key]
+      else submenus[key] = value
+    }
+    // 只落库与默认值不同的差异项：true 键会被清理，避免关闭/开启父模块后残留（RI-settings-01）。
+    const storedModules: Record<string, boolean> = {}
+    for (const [key, value] of Object.entries(modules)) {
+      if (value === false && !(LOCKED_MODULES as readonly string[]).includes(key)) storedModules[key] = false
+    }
+    const storedSubmenus: Record<string, boolean> = {}
+    for (const [key, value] of Object.entries(submenus)) {
+      if (value === false) storedSubmenus[key] = false
+    }
+    const settings: WorkspaceSettings = { modules: storedModules, submenus: storedSubmenus }
+    await saveWorkspaceSettings(domain, settings)
+    send(res, 200, { ok: true, settings: await getWorkspaceSettings(domain) })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/function-modules') {
+    const allRules = await collect(businessRules)
+    const allCases = await collect(cases)
+    const items = (await collect(functionModules))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((module) => ({
+        ...module,
+        ruleCount: allRules.filter((rule) => rule.moduleId === module.id).length,
+        caseCount: allCases.filter((item) => item.moduleId === module.id).length,
+      }))
+    send(res, 200, { ok: true, items })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/function-modules') {
+    const input = functionModuleCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const name = input.data.name.trim()
+    if (name.length === 0) throw new HttpError(422, '功能模块名称不能为空')
+    const duplicate = (await collect(functionModules)).find((module) => module.name.trim() === name)
+    if (duplicate) throw new HttpError(409, `功能模块名称已存在：${name}（${duplicate.id}），请换一个名称`)
+    const at = nowIso()
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'mod')
+    const item: FunctionModule = {
+      id,
+      projectId: activeProjectId,
+      name,
+      description: input.data.description ?? '',
+      status: 'draft',
+      createdAt: at,
+      updatedAt: at,
+      createdBy: 'human',
+    }
+    await functionModules.put(id, item)
+    send(res, 201, { ok: true, item })
+    return true
+  }
+
+  if (method === 'PATCH' && idMatch('/qa/api/function-modules')) {
+    const id = idMatch('/qa/api/function-modules') as string
+    const existing = await functionModules.get(id)
+    if (!existing) throw new HttpError(404, `功能模块不存在：${id}`)
+    const input = functionModulePatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    if (input.data.name !== undefined) {
+      const name = input.data.name.trim()
+      if (name.length === 0) throw new HttpError(422, '功能模块名称不能为空')
+      const duplicate = (await collect(functionModules)).find((module) => module.id !== id && module.name.trim() === name)
+      if (duplicate) throw new HttpError(409, `功能模块名称已存在：${name}（${duplicate.id}），请换一个名称`)
+    }
+    const item: FunctionModule = { ...existing, ...input.data, updatedAt: nowIso() }
+    await functionModules.put(id, item)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/business-rules') {
+    const moduleId = url.searchParams.get('moduleId')
+    const items = (await collect(businessRules))
+      .filter((rule) => !moduleId || rule.moduleId === moduleId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    send(res, 200, { ok: true, items })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/business-rules') {
+    const input = businessRuleCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const at = nowIso()
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'br')
+    const item: BusinessRule = {
+      id,
+      projectId: activeProjectId,
+      moduleId: input.data.moduleId ?? null,
+      title: input.data.title,
+      content: input.data.content ?? '',
+      status: input.data.status ?? 'draft',
+      createdAt: at,
+      updatedAt: at,
+      createdBy: 'human',
+    }
+    await businessRules.put(id, item)
+    await recordGenerated('rule', [id])
+    send(res, 201, { ok: true, item })
+    return true
+  }
+
+  if (method === 'DELETE' && (idMatch('/qa/api/business-rules') || idMatch('/qa/api/rules'))) {
+    // #124：只删规则实体，不动生成记录、运行记录与产物文件。
+    const id = (idMatch('/qa/api/business-rules') ?? idMatch('/qa/api/rules')) as string
+    const existing = await businessRules.get(id)
+    if (!existing) throw new HttpError(404, `业务规则不存在：${id}`)
+    await businessRules.delete?.(id)
+    send(res, 200, { ok: true, id })
+    return true
+  }
+
+  if (method === 'PATCH' && idMatch('/qa/api/business-rules')) {
+    const id = idMatch('/qa/api/business-rules') as string
+    const existing = await businessRules.get(id)
+    if (!existing) throw new HttpError(404, `业务规则不存在：${id}`)
+    const input = businessRulePatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const item: BusinessRule = { ...existing, ...input.data, updatedAt: nowIso() }
+    await businessRules.put(id, item)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/case-specs') {
+    const keyword = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+    const status = (url.searchParams.get('status') ?? '').trim()
+    const lineage = (url.searchParams.get('lineage') ?? '').trim()
+    let items = (await collect(caseSpecs)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    if (keyword) items = items.filter((item) => `${item.title}\n${item.notes}`.toLowerCase().includes(keyword))
+    if (status) items = items.filter((item) => item.status === status)
+    if (lineage) items = items.filter((item) => item.lineage === lineage)
+    send(res, 200, { ok: true, items })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/case-specs') {
+    const rawBody = (await readJson(req)) as Record<string, unknown>
+    const input = caseSpecCreate.safeParse(rawBody)
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const at = nowIso()
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'cspec')
+    const lineage = input.data.lineage ?? id
+    const sameLineage = (await collect(caseSpecs)).filter((item) => item.lineage === lineage)
+    if (input.data.lineage && sameLineage.length === 0) {
+      throw new HttpError(422, `用例规范谱系不存在：${lineage}`)
+    }
+    const version = sameLineage.reduce((max, item) => Math.max(max, item.version), 0) + 1
+    const fields = caseSpecFieldSet.parse({})
+    applyCaseSpecFieldPatch(fields, rawBody.fields)
+    const item: CaseSpec = {
+      id,
+      projectId: activeProjectId,
+      lineage,
+      version,
+      title: input.data.title,
+      status: 'draft',
+      source: input.data.source ?? 'manual',
+      sourceFiles: input.data.sourceFiles ?? [],
+      notes: input.data.notes ?? '',
+      confidence: input.data.confidence ?? null,
+      fields,
+      createdAt: at,
+      updatedAt: at,
+      createdBy: 'human',
+    }
+    await caseSpecs.put(id, item)
+    send(res, 201, { ok: true, item })
+    return true
+  }
+
+  // #101：AI 从团队样例用例中提炼规范草案（只返回草案，不落库；确认由页面走创建+确认接口）。
+  if (method === 'POST' && path === '/qa/api/case-specs/parse') {
+    const input = caseSpecParseRequest.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    if (!ctx.llm || !ctx.agentDefaultModel) {
+      throw new HttpError(503, '当前宿主未提供 llm/agentDefaultModel 服务，无法解析用例规范')
+    }
+    const selection = ctx.agentDefaultModel.currentSelection()
+    if (!selection?.provider || !selection?.model) {
+      throw new HttpError(503, '未配置默认模型，请先在 DSH 设置中选择模型后再试')
+    }
+    const samples = input.data.files.map((file) => ({ name: file.name, content: file.content.slice(0, 12000) }))
+    const fieldHints = CASE_SPEC_FIELD_KEYS.map((key) => `${key}（${CASE_SPEC_FIELD_LABELS[key]}）`).join('、')
+    const system =
+      '你是一名资深测试架构师，负责从团队提供的样例用例中提炼可复用的用例规范。只输出一个 JSON 对象，不要 Markdown 代码围栏、不要额外解释；不要编造样例里不存在的约定，无法判断的字段给空规则。'
+    const prompt = [
+      '请阅读下面这些团队样例用例，提炼一份可执行的团队用例规范草案。',
+      '要求：',
+      `1. 输出字段必须且仅包含这些键：${fieldHints}；每个字段给出 rule（一句话可执行的规则，中文）与 sample（样例中对应的示例摘录，尽量短）。`,
+      '2. 规范要能直接用于评审新用例，规则需可判定（避免「尽量」「合理」这类模糊表述）。',
+      '3. confidence 取 0-1：样例覆盖越充分越高；证据不足时给低置信度。',
+      '4. evidence 数组逐条引用文件与原文摘录（每条不超过 200 字），引用必须来自样例原文。',
+      '5. 只输出 JSON：{"title":"团队用例规范","notes":"可选补充说明","confidence":0.8,"fields":{"title":{"rule":"...","sample":"..."}},"evidence":[{"field":"title","file":"a.md","excerpt":"..."}]}',
+      input.data.title ? `规范标题建议：${input.data.title}` : '',
+      '',
+      '样例文件：',
+      JSON.stringify(samples, null, 2),
+    ]
+      .filter((line) => line !== '')
+      .join('\n')
+    const draft = await callModelForJson({
+      selection: { provider: selection.provider, model: selection.model },
+      system,
+      prompt,
+      temperature: 0,
+      schema: caseSpecDraftSchema,
+      label: '用例规范',
+    })
+    send(res, 200, { ok: true, draft, model: `${selection.provider}/${selection.model}` })
+    return true
+  }
+
+  if (method === 'POST' && /^\/qa\/api\/case-specs\/[^/]+\/confirm$/.test(path)) {
+    const id = decodeURIComponent(path.split('/')[4] ?? '')
+    const existing = await caseSpecs.get(id)
+    if (!existing) throw new HttpError(404, `用例规范不存在：${id}`)
+    if (existing.status !== 'draft') throw new HttpError(409, `用例规范 ${id} 已确认，无需重复确认`)
+    const item: CaseSpec = { ...existing, status: 'confirmed', updatedAt: nowIso() }
+    await caseSpecs.put(id, item)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'POST' && /^\/qa\/api\/case-specs\/[^/]+\/regenerate$/.test(path)) {
+    const id = decodeURIComponent(path.split('/')[4] ?? '')
+    const spec = await caseSpecs.get(id)
+    if (!spec) throw new HttpError(404, `用例规范不存在：${id}`)
+    if (spec.status !== 'confirmed') {
+      throw new HttpError(422, `用例规范 ${id} 尚未确认，不能作为批量重新生成的目标版本；请先确认后再执行`)
+    }
+    const input = caseSpecRegenerateRequest.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const scopeIds = new Set(input.data.ids)
+    const allCases = await collect(cases)
+    const allSpecs = await collect(caseSpecs)
+    const specById = new Map(allSpecs.map((item) => [item.id, item]))
+    const existingSuggestions = await collect(caseSpecSuggestions)
+    let scopeCases: TestCase[] = []
+    if (input.data.scopeKind === 'case') {
+      scopeCases = allCases.filter((item) => scopeIds.has(item.id))
+    } else if (input.data.scopeKind === 'module') {
+      scopeCases = allCases.filter((item) => item.moduleId !== null && scopeIds.has(item.moduleId))
+    } else {
+      scopeCases = allCases.filter((item) => item.testPointId !== null && scopeIds.has(item.testPointId))
+    }
+    scopeCases.sort((a, b) => a.id.localeCompare(b.id))
+    const limit = Math.min(input.data.limit, 100)
+    const selected = scopeCases.slice(0, limit)
+    const impact = {
+      scopeCount: scopeCases.length,
+      considering: selected.length,
+      skippedConfirmed: 0,
+      aligned: 0,
+      alreadySuggested: 0,
+      willCreate: 0,
+    }
+    const items: CaseSpecSuggestion[] = []
+    for (const testCase of selected) {
+      if (testCase.status === 'confirmed') {
+        impact.skippedConfirmed += 1
+        continue
+      }
+      const fromSpec = testCase.caseSpecId ? specById.get(testCase.caseSpecId) ?? null : null
+      const changes: CaseSpecSuggestion['changes'] = []
+      for (const key of CASE_SPEC_FIELD_KEYS) {
+        const before = fromSpec?.fields?.[key]
+        const after = spec.fields[key]
+        const beforeRule = (before?.rule ?? '').trim()
+        const afterRule = (after.rule ?? '').trim()
+        const parts: string[] = []
+        if (beforeRule !== afterRule) {
+          parts.push(`规则：${beforeRule || '（空）'} → ${afterRule || '（空）'}`)
+        }
+        if (Boolean(before?.required) !== Boolean(after.required)) {
+          parts.push(after.required ? '新规范要求必填' : '新规范取消必填')
+        }
+        if (parts.length > 0) {
+          changes.push({
+            field: key,
+            label: CASE_SPEC_FIELD_LABELS[key],
+            reason: parts.join('；').slice(0, 1800),
+          })
+        }
+      }
+      if (changes.length === 0) {
+        impact.aligned += 1
+        continue
+      }
+      const dup = existingSuggestions.find(
+        (item) => item.caseId === testCase.id && item.specId === spec.id && item.status === 'pending',
+      )
+      if (dup) {
+        impact.alreadySuggested += 1
+        if (items.length < 100) items.push(dup)
+        continue
+      }
+      impact.willCreate += 1
+      if (input.data.dryRun) continue
+      const at = nowIso()
+      const sid = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'csug')
+      const created: CaseSpecSuggestion = {
+        id: sid,
+        projectId: activeProjectId,
+        specId: spec.id,
+        specVersion: spec.version,
+        caseId: testCase.id,
+        fromSpecId: testCase.caseSpecId,
+        fromVersion: testCase.caseSpecVersion,
+        status: 'pending',
+        changes,
+        failureReason: '',
+        createdAt: at,
+        updatedAt: at,
+        createdBy: 'human',
+      }
+      await caseSpecSuggestions.put(sid, created)
+      items.push(created)
+    }
+    send(res, 200, {
+      ok: true,
+      dryRun: input.data.dryRun,
+      spec: { id: spec.id, version: spec.version, title: spec.title },
+      impact,
+      items,
+    })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/case-spec-suggestions') {
+    const specId = url.searchParams.get('specId')
+    const status = url.searchParams.get('status')
+    let items = await collect(caseSpecSuggestions)
+    if (specId) items = items.filter((item) => item.specId === specId)
+    if (status) items = items.filter((item) => item.status === status)
+    items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    send(res, 200, { ok: true, items })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/case-spec-suggestions/apply') {
+    const input = caseSpecSuggestionApply.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const applied: string[] = []
+    const failed: Array<{ id: string; reason: string }> = []
+    for (const suggestionId of input.data.ids) {
+      const suggestion = await caseSpecSuggestions.get(suggestionId)
+      if (!suggestion) {
+        failed.push({ id: suggestionId, reason: '建议不存在' })
+        continue
+      }
+      if (suggestion.status !== 'pending' && suggestion.status !== 'failed') {
+        failed.push({ id: suggestionId, reason: `当前状态为 ${suggestion.status}，不可重复处理` })
+        continue
+      }
+      if (input.data.action === 'ignore') {
+        await caseSpecSuggestions.put(suggestionId, {
+          ...suggestion,
+          status: 'ignored',
+          updatedAt: nowIso(),
+        })
+        applied.push(suggestionId)
+        continue
+      }
+      const testCase = await cases.get(suggestion.caseId)
+      if (!testCase) {
+        await caseSpecSuggestions.put(suggestionId, {
+          ...suggestion,
+          status: 'failed',
+          failureReason: `用例不存在：${suggestion.caseId}，无法应用规范版本`,
+          updatedAt: nowIso(),
+        })
+        failed.push({ id: suggestionId, reason: `用例不存在：${suggestion.caseId}` })
+        continue
+      }
+      if (testCase.status === 'confirmed') {
+        await caseSpecSuggestions.put(suggestionId, {
+          ...suggestion,
+          status: 'skipped',
+          failureReason: '用例已人工确认，不覆盖；如需调整请先在用例详情中改为草稿',
+          updatedAt: nowIso(),
+        })
+        failed.push({ id: suggestionId, reason: '用例已人工确认，不覆盖' })
+        continue
+      }
+      const targetSpec = await caseSpecs.get(suggestion.specId)
+      const updated: TestCase = {
+        ...testCase,
+        caseSpecId: suggestion.specId,
+        caseSpecVersion: suggestion.specVersion,
+        caseSpecCoveredFields: coveredCaseSpecFields(targetSpec),
+        updatedAt: nowIso(),
+      }
+      await cases.put(updated.id, updated)
+      await caseSpecSuggestions.put(suggestionId, {
+        ...suggestion,
+        status: 'accepted',
+        failureReason: '',
+        updatedAt: nowIso(),
+      })
+      applied.push(suggestionId)
+    }
+    send(res, 200, { ok: true, applied, failed })
+    return true
+  }
+
+  if (method === 'POST' && /^\/qa\/api\/case-spec-suggestions\/[^/]+\/retry$/.test(path)) {
+    const id = decodeURIComponent(path.split('/')[4] ?? '')
+    const suggestion = await caseSpecSuggestions.get(id)
+    if (!suggestion) throw new HttpError(404, `规范建议不存在：${id}`)
+    if (suggestion.status !== 'failed') {
+      throw new HttpError(409, `规范建议 ${id} 当前状态为 ${suggestion.status}，只有失败项可以重试`)
+    }
+    const item: CaseSpecSuggestion = { ...suggestion, status: 'pending', failureReason: '', updatedAt: nowIso() }
+    await caseSpecSuggestions.put(id, item)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'GET' && idMatch('/qa/api/case-specs')) {
+    const id = idMatch('/qa/api/case-specs') as string
+    const item = await caseSpecs.get(id)
+    if (!item) throw new HttpError(404, `用例规范不存在：${id}`)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'PATCH' && idMatch('/qa/api/case-specs')) {
+    const id = idMatch('/qa/api/case-specs') as string
+    const existing = await caseSpecs.get(id)
+    if (!existing) throw new HttpError(404, `用例规范不存在：${id}`)
+    if (existing.status !== 'draft') {
+      throw new HttpError(409, `用例规范 ${id} 已确认，不可直接编辑；请基于它新建草稿版本`)
+    }
+    const rawBody = (await readJson(req)) as Record<string, unknown>
+    const input = caseSpecPatch.safeParse(rawBody)
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const fields = { ...existing.fields }
+    applyCaseSpecFieldPatch(fields, rawBody.fields)
+    const item: CaseSpec = {
+      ...existing,
+      title: input.data.title ?? existing.title,
+      sourceFiles: input.data.sourceFiles ?? existing.sourceFiles,
+      notes: input.data.notes ?? existing.notes,
+      confidence: input.data.confidence === undefined ? existing.confidence : input.data.confidence,
+      fields,
+      updatedAt: nowIso(),
+    }
+    await caseSpecs.put(id, item)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/docs') {
+    const keyword = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+    let items = (await collect(docs)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    if (keyword) {
+      items = items.filter((item) => `${item.title}\n${item.content}`.toLowerCase().includes(keyword))
+    }
+    send(res, 200, { ok: true, items })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/docs') {
+    const input = docCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const designPlatform = input.data.designPlatform ?? null
+    if (input.data.sourceType === 'design' || input.data.format === 'design') {
+      if (!designPlatform) throw new HttpError(422, '登记设计稿时必须提供设计平台（figma/lanhu/other）')
+      if ((input.data.sourceFiles ?? []).length === 0) throw new HttpError(422, '设计稿需至少提供链接或导出素材文件；请上传 PNG/PDF/JSON 导出文件或登记设计稿链接')
+    }
+    const at = nowIso()
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'doc')
+    const doc: Doc = {
+      id,
+      projectId: activeProjectId,
+      title: input.data.title,
+      content: input.data.content ?? '',
+      format: input.data.format ?? 'md',
+      source: input.data.source ?? 'paste',
+      status: 'draft',
+      sourceType: input.data.sourceType ?? 'paste',
+      sourceFiles: input.data.sourceFiles ?? [],
+      designPlatform,
+      normalized: {},
+      normalizeStatus: 'draft',
+      isIteration: input.data.isIteration ?? false,
+      version: 0,
+      sourceDocId: input.data.sourceDocId ?? null,
+      createdAt: at,
+      updatedAt: at,
+      createdBy: 'human',
+    }
+    await docs.put(id, doc)
+    send(res, 201, { ok: true, item: doc })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/docs/import') {
+    const body = (await readJson(req)) as { fileName?: unknown; base64?: unknown }
+    const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : ''
+    const ext = fileName.includes('.') ? fileName.slice(fileName.lastIndexOf('.')).toLowerCase() : ''
+    if (!['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.docx', '.pdf'].includes(ext)) {
+      throw new HttpError(422, `不支持的文件格式${ext ? '：' + ext : ''}，仅支持 .md / .markdown / .txt / .json / .yaml / .yml / .docx / .pdf；图片请用「上传图片」，外部链接请用「登记链接」`)
+    }
+    if (typeof body.base64 !== 'string' || body.base64.trim().length === 0) {
+      throw new HttpError(422, '缺少文件内容（base64）')
+    }
+    if (body.base64.length > 8 * 1024 * 1024) throw new HttpError(413, '上传文件过大（上限约 6MB）')
+    let buffer: Buffer
+    try {
+      buffer = Buffer.from(body.base64, 'base64')
+    } catch {
+      throw new HttpError(422, '文件内容不是合法的 base64')
+    }
+    if (buffer.length === 0) throw new HttpError(422, '上传文件为空')
+    const lower = fileName.toLowerCase()
+    let format: 'md' | 'txt' | 'json' | 'yaml' | 'docx' | 'pdf' = 'txt'
+    let content = ''
+    let sourceType: 'file' | 'pdf' = 'file'
+    if (lower.endsWith('.pdf') || isPdfFileName(fileName)) {
+      format = 'pdf'
+      sourceType = 'pdf'
+      try {
+        content = extractPdfText(buffer)
+      } catch (error) {
+        if (error instanceof PdfError) throw new HttpError(422, error.message)
+        throw new HttpError(422, 'PDF 解析失败，请确认文件可正常打开后重试')
+      }
+    } else if (lower.endsWith('.docx') || isDocxFileName(fileName)) {
+      format = 'docx'
+      try {
+        content = extractDocxText(buffer)
+      } catch (error) {
+        throw new HttpError(422, error instanceof Error ? error.message : 'DOCX 解析失败')
+      }
+    } else {
+      content = buffer.toString('utf8')
+      if (content.includes('\u0000')) throw new HttpError(422, '文件看起来是二进制格式，仅支持 .md/.txt/.json/.yaml/.docx/.pdf；图片请用「上传图片」')
+      if (lower.endsWith('.md') || lower.endsWith('.markdown')) format = 'md'
+      else if (lower.endsWith('.json')) format = 'json'
+      else if (lower.endsWith('.yaml') || lower.endsWith('.yml')) format = 'yaml'
+    }
+    if (content.trim().length === 0) throw new HttpError(422, '文档中没有可导入的文字内容')
+    if (content.length > 200_000) throw new HttpError(422, `文档正文过长（${content.length} 字符，上限 200000）`)
+    const duplicate = (await collect(docs)).find((item) => item.content === content)
+    if (duplicate) throw new HttpError(409, `该文档已存在（${duplicate.id}），未重复导入`)
+    const bareName = fileName.replace(/\.[^.]+$/, '').trim()
+    const title = (bareName.length > 0 ? bareName : '导入文档').slice(0, 200)
+    const at = nowIso()
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'doc')
+    const doc: Doc = {
+      id,
+      projectId: activeProjectId,
+      title,
+      content,
+      format,
+      source: 'file',
+      status: 'draft',
+      sourceType,
+      sourceFiles: [fileName],
+      normalized: {},
+      normalizeStatus: 'draft',
+      isIteration: false,
+      version: 0,
+      sourceDocId: null,
+      createdAt: at,
+      updatedAt: at,
+      createdBy: 'human',
+    }
+    await docs.put(id, doc)
+    send(res, 201, { ok: true, item: doc })
+    return true
+  }
+
+  if (method === 'POST' && /^\/qa\/api\/docs\/[^/]+\/normalize\/confirm$/.test(path)) {
+    const id = path.split('/')[4] as string
+    const existing = await docs.get(id)
+    if (!existing) throw new HttpError(404, `文档不存在：${id}`)
+    if (existing.normalizeStatus === 'confirmed') {
+      throw new HttpError(409, '规范化结果已确认；如需修改请先保存草稿，再重新确认')
+    }
+    const normalized = existing.normalized ?? {}
+    const hasContent = Object.values(normalized).some((section) => (section?.text ?? '').trim().length > 0)
+    if (!hasContent) throw new HttpError(422, '规范化结果为空：请先填写或导入章节内容再确认')
+    const item: Doc = { ...existing, normalizeStatus: 'confirmed', version: existing.version + 1, updatedAt: nowIso() }
+    await docs.put(id, item)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'POST' && /^\/qa\/api\/docs\/[^/]+\/normalize$/.test(path)) {
+    const id = path.split('/')[4] as string
+    const existing = await docs.get(id)
+    if (!existing) throw new HttpError(404, `文档不存在：${id}`)
+    const input = docNormalizeSave.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const item: Doc = { ...existing, normalized: input.data.normalized, normalizeStatus: 'draft', updatedAt: nowIso() }
+    await docs.put(id, item)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'GET' && idMatch('/qa/api/docs')) {
+    const id = idMatch('/qa/api/docs') as string
+    const item = await docs.get(id)
+    if (!item) throw new HttpError(404, `文档不存在：${id}`)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'PATCH' && idMatch('/qa/api/docs')) {
+    const id = idMatch('/qa/api/docs') as string
+    const existing = await docs.get(id)
+    if (!existing) throw new HttpError(404, `文档不存在：${id}`)
+    const input = docPatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const item: Doc = { ...existing, ...input.data, updatedAt: nowIso() }
+    await docs.put(id, item)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'DELETE' && idMatch('/qa/api/docs')) {
+    const id = idMatch('/qa/api/docs') as string
+    const existing = await docs.get(id)
+    if (!existing) throw new HttpError(404, `文档不存在：${id}`)
+    const linked = (await collect(testpoints)).filter((item) => item.docId === id)
+    if (linked.length > 0) {
+      throw new HttpError(409, `文档正被测试点引用：${linked.map((item) => item.id).join('、')}，请先解除引用后再删除`)
+    }
+    await docs.delete?.(id)
+    send(res, 200, { ok: true, id })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/testpoints') {
+    send(res, 200, { ok: true, items: (await collect(testpoints)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/testpoints') {
+    const input = testPointCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const at = nowIso()
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'tp')
+    const tp: TestPoint = {
+      id,
+      projectId: activeProjectId,
+      docId: input.data.docId ?? null,
+      moduleId: input.data.moduleId ?? null,
+      title: input.data.title,
+      category: input.data.category ?? 'functional',
+      priority: input.data.priority ?? 'P2',
+      description: input.data.description ?? '',
+      status: 'draft',
+      createdAt: at,
+      updatedAt: at,
+      createdBy: 'human',
+    }
+    await testpoints.put(id, tp)
+    await recordGenerated('point', [id])
+    send(res, 201, { ok: true, item: tp })
+    return true
+  }
+
+  if (method === 'PATCH' && (path === '/qa/api/testpoints/bulk' || path === '/qa/api/cases/bulk')) {
+    const input = bulkStatusRequest.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    let updated = 0
+    if (path.includes('testpoints')) {
+      for (const id of input.data.ids) {
+        const existing = await testpoints.get(id)
+        if (!existing) continue
+        await testpoints.put(id, { ...existing, status: input.data.status, updatedAt: nowIso() })
+        updated += 1
+      }
+    } else {
+      for (const id of input.data.ids) {
+        const existing = await cases.get(id)
+        if (!existing) continue
+        await cases.put(id, { ...existing, status: input.data.status, updatedAt: nowIso() })
+        updated += 1
+      }
+    }
+    send(res, 200, { ok: true, updated, requested: input.data.ids.length })
+    return true
+  }
+
+  if (method === 'PATCH' && idMatch('/qa/api/testpoints')) {
+    const id = idMatch('/qa/api/testpoints') as string
+    const existing = await testpoints.get(id)
+    if (!existing) throw new HttpError(404, `测试点不存在：${id}`)
+    const input = testPointPatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const item: TestPoint = { ...existing, ...input.data, updatedAt: nowIso() }
+    await testpoints.put(id, item)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/cases') {
+    const all = (await collect(cases)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    send(res, 200, { ok: true, items: all, total: all.length })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/cases') {
+    const input = testCaseCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const at = nowIso()
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'case')
+    const item: TestCase = {
+      id,
+      projectId: activeProjectId,
+      testPointId: input.data.testPointId ?? null,
+      moduleId: input.data.moduleId ?? null,
+      interfaceId: input.data.interfaceId ?? null,
+      scenarioId: input.data.scenarioId ?? null,
+      caseSpecId: input.data.caseSpecId ?? null,
+      caseSpecVersion: input.data.caseSpecVersion ?? 0,
+      caseSpecCoveredFields: input.data.caseSpecCoveredFields ?? [],
+      title: input.data.title,
+      kind: input.data.kind ?? 'manual',
+      priority: input.data.priority ?? 'P2',
+      steps: input.data.steps ?? [],
+      status: 'draft',
+      review: 'pending',
+      createdAt: at,
+      updatedAt: at,
+      createdBy: 'human',
+    }
+    await cases.put(id, item)
+    send(res, 201, { ok: true, item })
+    return true
+  }
+
+  /* 批量操作撤销（#90）：按前端快照回写 status / review / updatedAt，仅用于最近一次批量操作。 */
+  if (method === 'POST' && path === '/qa/api/cases/restore') {
+    const input = testCaseRestore.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const restored: string[] = []
+    const failures: Array<{ id: string; reason: string }> = []
+    for (const entry of input.data.items) {
+      const existing = await cases.get(entry.id)
+      if (!existing) {
+        failures.push({ id: entry.id, reason: '用例不存在' })
+        continue
+      }
+      const item: TestCase = {
+        ...existing,
+        status: entry.status,
+        review: entry.review,
+        updatedAt: entry.updatedAt ?? existing.updatedAt,
+      }
+      await cases.put(entry.id, item)
+      restored.push(entry.id)
+    }
+    send(res, 200, { ok: true, restored: restored.length, failures })
+    return true
+  }
+
+  if (method === 'PATCH' && idMatch('/qa/api/cases')) {
+    const id = idMatch('/qa/api/cases') as string
+    const existing = await cases.get(id)
+    if (!existing) throw new HttpError(404, `用例不存在：${id}`)
+    const input = testCasePatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const item: TestCase = { ...existing, ...input.data, updatedAt: nowIso() }
+    await cases.put(id, item)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'DELETE' && idMatch('/qa/api/cases')) {
+    const id = idMatch('/qa/api/cases') as string
+    const existing = await cases.get(id)
+    if (!existing) throw new HttpError(404, `用例不存在：${id}`)
+    await cases.delete?.(id)
+    send(res, 200, { ok: true, id })
+    return true
+  }
+
+  /* ---------------- 待澄清事项（v1.2，功能测试） ---------------- */
+
+  if (method === 'GET' && path === '/qa/api/clarifications') {
+    const moduleId = url.searchParams.get('moduleId')
+    const status = url.searchParams.get('status')
+    const all = await collect(clarifications)
+    const items = all
+      .filter((item) => (!moduleId || item.moduleId === moduleId) && (!status || item.status === status))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    send(res, 200, {
+      ok: true,
+      items,
+      counts: { total: all.length, open: all.filter((item) => item.status === 'open').length },
+    })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/clarifications') {
+    const input = clarificationCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    if (input.data.moduleId) {
+      const mod = (await functionModules.get(input.data.moduleId)) ?? null
+      if (!mod) throw new HttpError(404, `功能模块不存在：${input.data.moduleId}`)
+    }
+    const at = nowIso()
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'clar')
+    const item: Clarification = {
+      id,
+      projectId: activeProjectId,
+      moduleId: input.data.moduleId ?? null,
+      title: input.data.title,
+      detail: input.data.detail ?? '',
+      status: 'open',
+      createdAt: at,
+      updatedAt: at,
+      createdBy: 'human',
+    }
+    await clarifications.put(id, item)
+    await recordGenerated('clarification', [id])
+    send(res, 201, { ok: true, item })
+    return true
+  }
+
+  if (method === 'PATCH' && /^\/qa\/api\/clarifications\/[^/]+$/.test(path)) {
+    const id = decodeURIComponent(path.slice('/qa/api/clarifications/'.length))
+    const current = (await clarifications.get(id)) ?? null
+    if (!current) throw new HttpError(404, `待澄清事项不存在：${id}`)
+    const input = clarificationPatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    if (input.data.moduleId) {
+      const mod = (await functionModules.get(input.data.moduleId)) ?? null
+      if (!mod) throw new HttpError(404, `功能模块不存在：${input.data.moduleId}`)
+    }
+    const item: Clarification = { ...current, ...input.data, updatedAt: nowIso() }
+    await clarifications.put(id, item)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/generations/latest') {
+    // #121：页面横幅读取最近一次 AI 生成记录；待确认数量按资产当前状态实时统计，不写死。
+    const latest = (await collect(generationRecords)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? null
+    if (!latest) {
+      send(res, 200, { ok: true, record: null, pending: null, total: 0 })
+      return true
+    }
+    const detail = await describeGeneration(latest)
+    send(res, 200, { ok: true, record: latest, pending: detail.pending, total: detail.total })
+    return true
+  }
+
+  if (method === 'DELETE' && /^\/qa\/api\/generations\/[^/]+$/.test(path)) {
+    // #123：只删生成记录，已生成的规则、测试点与澄清都保留。
+    const id = decodeURIComponent(path.slice('/qa/api/generations/'.length))
+    const existing = await generationRecords.get(id)
+    if (!existing) throw new HttpError(404, `生成记录不存在：${id}`)
+    await generationRecords.delete?.(id)
+    send(res, 200, { ok: true, id })
+    return true
+  }
+
+  if (method === 'POST' && /^\/qa\/api\/generations\/[^/]+\/confirm$/.test(path)) {
+    const rawId = path.slice('/qa/api/generations/'.length, -'/confirm'.length)
+    const id = decodeURIComponent(rawId)
+    const record = (await generationRecords.get(id)) ?? null
+    if (!record) throw new HttpError(404, `生成记录不存在：${id}`)
+    let updated = 0
+    for (const ruleId of record.ruleIds) {
+      const item = await businessRules.get(ruleId)
+      if (!item || item.status !== 'draft') continue
+      await businessRules.put(ruleId, { ...item, status: 'confirmed', updatedAt: nowIso() })
+      updated += 1
+    }
+    for (const pointId of record.pointIds) {
+      const item = await testpoints.get(pointId)
+      if (!item || item.status !== 'draft') continue
+      await testpoints.put(pointId, { ...item, status: 'confirmed', updatedAt: nowIso() })
+      updated += 1
+    }
+    for (const clarificationId of record.clarificationIds) {
+      const item = await clarifications.get(clarificationId)
+      if (!item || item.status !== 'open') continue
+      await clarifications.put(clarificationId, { ...item, status: 'resolved', updatedAt: nowIso() })
+      updated += 1
+    }
+    const detail = await describeGeneration(record)
+    send(res, 200, { ok: true, updated, pending: detail.pending, record })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/assets/export') {
+    const format = (url.searchParams.get('format') ?? 'yaml').toLowerCase()
+    if (format !== 'yaml' && format !== 'json') throw new HttpError(422, 'format 仅支持 yaml 或 json')
+    const tables = ['projects', 'docs', 'functionmodules', 'businessrules', 'testpoints', 'cases', 'interfaces', 'environments', 'scenarios', 'fixtures', 'suites', 'plans', 'webscripts', 'perfscenarios', 'devices', 'appscripts'] as const
+    const payload: Record<string, unknown> = {}
+    for (const name of tables) {
+      const rows: unknown[] = []
+      for await (const [, value] of tableOf<Record<string, unknown>>(name as never).entries()) rows.push(value)
+      payload[name] = rows
+    }
+    const exportedAt = nowIso()
+    const body = format === 'json' ? JSON.stringify({ exportedAt, formatVersion: 1, ...payload }, null, 2) : toYaml({ exportedAt, formatVersion: 1, ...payload })
+    const filename = `qa-assets-${new Date().toISOString().slice(0, 10)}.${format === 'json' ? 'json' : 'yaml'}`
+    send(res, 200, { ok: true, filename, contentType: format === 'json' ? 'application/json; charset=utf-8' : 'application/yaml; charset=utf-8', content: body })
+    return true
+  }
+
+  return false
+}

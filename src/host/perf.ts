@@ -61,7 +61,11 @@ interface SecondBucket {
   sumMs: number
 }
 
-export async function runPerf(spec: PerfRequest, signal?: AbortSignal): Promise<{ perf: PerfResult; canceled?: boolean }> {
+export async function runPerf(
+  spec: PerfRequest,
+  signal?: AbortSignal,
+  onProgress?: (partial: Partial<PerfResult>, elapsedMs: number) => void,
+): Promise<{ perf: PerfResult; canceled?: boolean }> {
   const rows = spec.rows ?? []
   // 每个数据行先做 URL 白名单校验，避免某一行拼出非回环地址后才在 worker 里失败。
   const variants: RequestVariant[] = []
@@ -141,7 +145,34 @@ export async function runPerf(spec: PerfRequest, signal?: AbortSignal): Promise<
     }
   }
 
-  await Promise.all(Array.from({ length: spec.vus }, () => worker()))
+  const progressTimer = onProgress
+    ? setInterval(() => {
+        const elapsedMs = Math.max(Date.now() - started, 1)
+        const totalNow = success + failed
+        const avgNow = latencies.length > 0 ? latencies.reduce((s, v) => s + v, 0) / latencies.length : 0
+        onProgress(
+          {
+            vus: spec.vus,
+            durationSec: spec.durationSec,
+            total: totalNow,
+            success,
+            failed,
+            avgMs: round(avgNow),
+            rps: round((totalNow * 1_000) / elapsedMs),
+            tps: round((success * 1_000) / elapsedMs),
+            errorRate: totalNow > 0 ? round(failed / totalNow) : 0,
+          },
+          elapsedMs,
+        )
+      }, 1000)
+    : null
+  progressTimer?.unref?.()
+
+  try {
+    await Promise.all(Array.from({ length: spec.vus }, () => worker()))
+  } finally {
+    if (progressTimer) clearInterval(progressTimer)
+  }
 
   const canceled = Boolean(signal?.aborted)
   const capped = !canceled && issued >= MAX_TOTAL_REQUESTS && Date.now() < deadline

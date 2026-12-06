@@ -1,0 +1,967 @@
+/** Host 路由模块：runs */
+
+import {
+  newmanImportRequest,
+  dependencyMappingCreate,
+  bulkStatusRequest,
+  businessRuleCreate,
+  businessRulePatch,
+  clarificationCreate,
+  clarificationPatch,
+  fixtureCreate,
+  fixturePatch,
+  KNOWN_WORKSPACE_MODULE_KEY_SET,
+  KNOWN_WORKSPACE_SUBMENU_KEY_SET,
+  planCreate,
+  planPatch,
+  suiteCreate,
+  suitePatch,
+  docCreate,
+  docPatch,
+  docNormalizeSave,
+  environmentCreate,
+  environmentPatch,
+  executeRequest,
+  dataDrivenRequest,
+  dbConnectionCreate,
+  dbConnectionPatch,
+  dbQueryRequest,
+  sqlSnippetCreate,
+  sqlSnippetPatch,
+  webFlowCreate,
+  webFlowPatch,
+  perfScenarioCreate,
+  perfScenarioPatch,
+  perfDatasetCreate,
+  perfDatasetPatch,
+  perfPlanCreate,
+  perfPlanPatch,
+  perfCollectorCreate,
+  perfCollectorPatch,
+  deviceCreate,
+  devicePatch,
+  appScriptCreate,
+  appScriptPatch,
+  appFlowCreate,
+  appFlowPatch,
+  type Assertion,
+  type ExtractRule,
+  type FormField,
+  formatId,
+  functionModuleCreate,
+  functionModulePatch,
+  generateCasesRequest,
+  generateAndRunRequest,
+  generatedCasesSchema,
+  interfaceCreate,
+  interfaceImport,
+  interfacePatch,
+  parseIdNumber,
+  defectCreate,
+  defectPatch,
+  projectCreate,
+  runAnalysisSchema,
+  scenarioCreate,
+  scenarioExecuteRequest,
+  sourceAnalyzeRequest,
+  sourceAnalysisSchema,
+  runsConfig,
+  runsConfigPatch,
+  sourceConfig,
+  sourceConfigPatch,
+  experienceCreate,
+  experiencePatch,
+  environmentImportRequest,
+  rotateSecretRequest,
+  scenarioPatch,
+  LOCKED_MODULES,
+  workspaceSettingsPatch,
+  workspaceSettingsSchema,
+  WORKSPACE_SETTINGS_KEY,
+  REGISTERED_WORKSPACES_KEY,
+  registeredWorkspacesPut,
+  testCaseCreate,
+  testCasePatch,
+  testCaseRestore,
+  CASE_SPEC_FIELD_LABELS,
+  caseSpecCreate,
+  caseSpecDraftSchema,
+  caseSpecFieldSet,
+  caseSpecParseRequest,
+  caseSpecPatch,
+  caseSpecRegenerateRequest,
+  caseSpecSuggestionApply,
+  CASE_SPEC_FIELD_KEYS,
+  CASE_SPEC_SUGGESTION_STATUS,
+  testPointCreate,
+  testPointPatch,
+  type BusinessRule,
+  type CaseSpec,
+  type CaseSpecSuggestion,
+  type Clarification,
+  type Defect,
+  type DependencyMappingRecord,
+  type ExperienceRecord,
+  type AuditLogRecord,
+  type ImportRecord,
+  type GenerationRecord,
+  type DbConnection,
+  type SqlSnippet,
+  type WebFlow,
+  type PerfScenario,
+  type PerfResult,
+  type PerfDataset,
+  type PerfPlan,
+  type PerfCollector,
+  type DeviceRecord,
+  type AppScript,
+  type AppFlow,
+  type Doc,
+  type Environment,
+  type Fixture,
+  type FunctionModule,
+  type Interface,
+  type Plan,
+  type Suite,
+  type Overview,
+  type Project,
+  type Run,
+  type RunAnalysis,
+  type RunStep,
+  type Scenario,
+  type ScenarioStep,
+  type ScenarioStepInput,
+  type TestCase,
+  type TestPoint,
+  type WorkspaceSettings,
+  type WebScript,
+  webScriptCreate,
+  webScriptPatch,
+} from '../../shared/entities.js'
+import { DEFAULT_PROJECT_ID, DEFECT_TRANSITIONS, HttpError, errorText, nowIso, readJson, send } from "../core/http.js"
+import { collect, nextEntityId } from "../core/storage.js"
+import type { RouteContext } from "../core/route-context.js"
+import { readFile, rm } from "node:fs/promises"
+import { basename, dirname, join, resolve } from "node:path"
+import { domainSpec } from "../domain.js"
+import { sanitizeRun } from "../redact.js"
+import { artifactsRoot, resolveArtifact } from "../web.js"
+import { cronNext } from "../core/cron.js"
+import { ensureDefaultProject, normalizeScenarioSteps } from "../core/storage.js"
+import { buildRunReport, buildRunsReport, deriveDefectFromRun, renderReportPdf } from "../core/reports.js"
+import { emitRunEvent, subscribeRunEvents, type RunStreamEvent } from "../core/run-events.js"
+
+export async function handleRunsRoutes(rc: RouteContext): Promise<boolean> {
+  const { req, res, url, path, method, token, activeProjectId, domain, store, ctx, activeRuns, maxActiveRuns: MAX_ACTIVE_RUNS, idMatch, tableOf } = rc
+  const {
+    projects, docs, testpoints, cases, functionModules, businessRules, interfaces, environments,
+    webscripts, scenarios, runs, fixtures, suites, plans, clarifications, defects,
+    caseSpecs, caseSpecSuggestions, importRecords, generationRecords, smoke,
+  } = rc.tables
+  const {
+    credentialName, describeEnvironment, resolveEnvironment, formatLlmFailure, analyzeRun,
+    resolveTeamCaseSpec, generateCasesForInterface, generateCasesForScenario,
+    scenarioWithFixture, executeScenarioAndRecord, runInterfaceAttempt, writeAudit,
+    applyEnvironmentVariables, collectUnresolvedPlaceholders, validatePerfHeaders, validatePerfBody,
+    assertPerfEnvironment, runPerfScenarioShared, runSuiteScenariosShared, runSuiteWebScriptsShared,
+    schedulePlan, clearPlanTimer, planNextRunAt, planScheduleError,
+    schedulePerfPlan, clearPerfPlanTimer, perfPlanNextRunAt, perfPlanScheduleError,
+    readSourceConfig, saveSourceConfig, resolveSourceDir, readRunsConfig, saveRunsConfig,
+    resolveArtifactPaths, normalizeArtifactsDir, describeRunArtifacts, revealInFileManager,
+    readAndroidToolchainState, saveAndroidToolchainState, getAndroidToolchain, getAndroidImages,
+    getAndroidAvds, getAndroidSessions, getAndroidRemote, readAndroidDefaultAvd,
+    saveAndroidDefaultAvd, clearAndroidDefaultAvd, recordGenerated, describeGeneration,
+  } = rc.services
+
+  if (method === 'GET' && path === '/qa/api/reports/summary') {
+    const days = Math.min(Math.max(Number(url.searchParams.get('days') ?? 7) || 7, 1), 90)
+    const requested = (url.searchParams.get('format') ?? 'md').toLowerCase()
+    const format = requested === 'json' || requested === 'html' ? requested : 'md'
+    const all = await collect(runs)
+    send(res, 200, { ok: true, ...buildRunsReport(all, { days, format }) })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/runs') {
+    const kind = url.searchParams.get('kind')
+    const status = url.searchParams.get('status')
+    const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 20) || 20, 1), 100)
+    const items = (await collect(runs))
+      .filter((item) => !kind || item.kind === kind)
+      .filter((item) => !status || item.status === status)
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+      .slice(0, limit)
+      .map((item) => sanitizeRun(item))
+    send(res, 200, { ok: true, items })
+    return true
+  }
+
+  /** 运行产物根目录设置与当前生效目录（#122）。 */
+  const runConfigPayload = async (): Promise<Record<string, unknown>> => {
+    const config = await readRunsConfig()
+    const effective = await resolveArtifactPaths(activeProjectId)
+    return {
+      ok: true,
+      config,
+      effective: {
+        root: effective.root,
+        source: effective.source,
+        workspaceRoot: effective.workspaceRoot,
+      },
+      legacyRoot: effective.legacyRoot,
+      envOverride: Boolean(process.env.QA_ARTIFACTS_DIR?.trim()),
+    }
+  }
+
+  if (method === 'GET' && path === '/qa/api/runs/config') {
+    send(res, 200, await runConfigPayload())
+    return true
+  }
+
+  if (method === 'PATCH' && path === '/qa/api/runs/config') {
+    const input = runsConfigPatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const normalized = await normalizeArtifactsDir(input.data.artifactsDir, activeProjectId)
+    if (!normalized.ok) throw new HttpError(422, normalized.error)
+    await saveRunsConfig({ artifactsDir: normalized.value })
+    send(res, 200, await runConfigPayload())
+    return true
+  }
+
+  const runEventsMatch = /^\/qa\/api\/runs\/(RUN-\d{3,})\/events$/.exec(path)
+  if (method === 'GET' && runEventsMatch) {
+    const id = runEventsMatch[1]
+    const item = await runs.get(id)
+    if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
+    const safeRun = sanitizeRun(item)
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    })
+    const writeEvent = (ev: RunStreamEvent): void => {
+      if (res.writableEnded || res.destroyed) return
+      res.write(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`)
+    }
+    writeEvent({ type: 'snapshot', run: safeRun, at: nowIso() })
+    const isTerminal = (status: Run['status']): boolean =>
+      status === 'passed' || status === 'failed' || status === 'error' || status === 'canceled'
+    if (isTerminal(safeRun.status)) {
+      writeEvent({ type: 'done', run: safeRun, at: nowIso() })
+      res.end()
+      return true
+    }
+    let closed = false
+    const cleanup = (): void => {
+      if (closed) return
+      closed = true
+      clearInterval(heartbeat)
+      sub.unsubscribe()
+      if (!res.writableEnded) res.end()
+    }
+    const sub = subscribeRunEvents(id, (ev) => {
+      writeEvent(ev)
+      if (ev.type === 'done') cleanup()
+    })
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded && !res.destroyed) res.write(': heartbeat\n\n')
+    }, 15_000)
+    heartbeat.unref?.()
+    for (const past of sub.history) {
+      if (past.type === 'step' || past.type === 'perf' || past.type === 'log') writeEvent(past)
+    }
+    if (sub.done) {
+      const latest = (await runs.get(id)) ?? item
+      writeEvent({ type: 'done', run: sanitizeRun(latest), at: nowIso() })
+      cleanup()
+      return true
+    }
+    req.on('close', cleanup)
+    res.on('close', cleanup)
+    return true
+  }
+
+  const runArtifactsMatch = /^\/qa\/api\/runs\/(RUN-\d{3,})\/artifacts$/.exec(path)
+  if (method === 'GET' && runArtifactsMatch) {
+    const id = runArtifactsMatch[1]
+    const item = await runs.get(id)
+    if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
+    const info = await describeRunArtifacts(activeProjectId, id, item.artifactsDir)
+    send(res, 200, { ok: true, ...info, artifacts: item.artifacts ?? [] })
+    return true
+  }
+
+  const runRevealMatch = /^\/qa\/api\/runs\/(RUN-\d{3,})\/reveal$/.exec(path)
+  if (method === 'POST' && runRevealMatch) {
+    const id = runRevealMatch[1]
+    const item = await runs.get(id)
+    if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
+    const info = await describeRunArtifacts(activeProjectId, id, item.artifactsDir)
+    if (!info.exists) throw new HttpError(404, `该运行还没有产物目录：${info.dir}`)
+    await revealInFileManager(info.dir)
+    send(res, 200, { ok: true, dir: info.dir, legacy: info.legacy })
+    return true
+  }
+
+  const cancelMatch = /^\/qa\/api\/runs\/(RUN-\d{3,})\/cancel$/.exec(path)
+  if (method === 'POST' && cancelMatch) {
+    const id = cancelMatch[1]
+    const item = await runs.get(id)
+    if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
+    if (item.status !== 'queued' && item.status !== 'running') {
+      throw new HttpError(422, `运行已结束（${item.status}），无法取消`)
+    }
+    const controller = activeRuns.get(id)
+    const canceled: Run = { ...item, status: 'canceled', error: '执行已取消', finishedAt: nowIso(), updatedAt: nowIso() }
+    await runs.put(id, canceled)
+    emitRunEvent(id, { type: 'done', run: sanitizeRun(canceled), at: nowIso() })
+    if (controller) {
+      activeRuns.delete(id)
+      controller.abort()
+    }
+    send(res, 200, { ok: true, item: canceled, canceled: true })
+    return true
+  }
+
+  if (method === 'GET' && idMatch('/qa/api/runs')) {
+    const id = idMatch('/qa/api/runs') as string
+    const item = await runs.get(id)
+    if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
+    send(res, 200, { ok: true, item: sanitizeRun(item) })
+    return true
+  }
+
+  /** 删除单条运行记录；默认仅删记录，显式传 deleteArtifacts=true 时同步清理 runs/<RUN-ID> 产物目录。 */
+  const deleteSingleRun = async (
+    id: string,
+    deleteArtifacts: boolean,
+  ): Promise<{ id: string; artifactsDeleted: boolean; artifactsDir: string | null; unlinkedDefectId: string | null }> => {
+    const item = await runs.get(id)
+    if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
+    if (item.status === 'queued' || item.status === 'running') {
+      throw new HttpError(422, `运行 ${id} 尚未结束，请先取消后再删除`)
+    }
+    let unlinkedDefectId: string | null = null
+    if (item.defectId) {
+      const linked = await defects.get(item.defectId)
+      if (linked && linked.runId === id) {
+        await defects.put(linked.id, { ...linked, runId: null, updatedAt: nowIso() })
+        unlinkedDefectId = linked.id
+      }
+    }
+    await runs.delete?.(id)
+    let artifactsDeleted = false
+    let artifactsDir: string | null = null
+    if (deleteArtifacts) {
+      const info = await describeRunArtifacts(activeProjectId, id, item.artifactsDir)
+      const resolvedDir = resolve(info.dir)
+      const expectedDir = resolve(info.root, 'runs', id)
+      if (
+        info.exists &&
+        resolvedDir === expectedDir &&
+        basename(resolvedDir) === id &&
+        basename(dirname(resolvedDir)) === 'runs'
+      ) {
+        await rm(resolvedDir, { recursive: true, force: true })
+        artifactsDeleted = true
+        artifactsDir = resolvedDir
+      }
+    }
+    return { id, artifactsDeleted, artifactsDir, unlinkedDefectId }
+  }
+
+  if (method === 'DELETE' && idMatch('/qa/api/runs')) {
+    const id = idMatch('/qa/api/runs') as string
+    const queryFlag = (url.searchParams.get('deleteArtifacts') ?? '').toLowerCase()
+    let deleteArtifacts = queryFlag === '1' || queryFlag === 'true'
+    if (!deleteArtifacts) {
+      try {
+        const body = (await readJson(req)) as Record<string, unknown> | null
+        if (body && typeof body === 'object' && body.deleteArtifacts === true) deleteArtifacts = true
+      } catch {
+        /* 允许 DELETE 不携带 JSON body */
+      }
+    }
+    const outcome = await deleteSingleRun(id, deleteArtifacts)
+    send(res, 200, { ok: true, ...outcome })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/runs/batch-delete') {
+    const body = (await readJson(req)) as Record<string, unknown> | null
+    const rawIds = Array.isArray(body?.ids) ? body.ids : []
+    const ids = Array.from(
+      new Set(rawIds.map((item) => (typeof item === 'string' ? item.trim() : '')).filter((item) => item.length > 0)),
+    )
+    if (ids.length === 0) throw new HttpError(422, '请至少选择一条要删除的运行记录')
+    if (ids.length > 100) throw new HttpError(422, '单次最多批量删除 100 条运行记录')
+    const deleteArtifacts = body?.deleteArtifacts === true
+    const deletedIds: string[] = []
+    const skipped: Array<{ id: string; reason: string }> = []
+    let artifactsDeletedCount = 0
+    for (const id of ids) {
+      try {
+        const outcome = await deleteSingleRun(id, deleteArtifacts)
+        deletedIds.push(outcome.id)
+        if (outcome.artifactsDeleted) artifactsDeletedCount += 1
+      } catch (error) {
+        skipped.push({
+          id,
+          reason: error instanceof HttpError ? error.message : error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    send(res, 200, { ok: true, deletedIds, skipped, artifactsDeletedCount })
+    return true
+  }
+
+  const reportMatch = /^\/qa\/api\/runs\/(RUN-\d{3,})\/report$/.exec(path)
+  if (method === 'GET' && reportMatch) {
+    const id = reportMatch[1]
+    const rawItem = await runs.get(id)
+    if (!rawItem) throw new HttpError(404, `运行记录不存在：${id}`)
+    const item = sanitizeRun(rawItem)
+    const requested = (url.searchParams.get('format') ?? 'md').toLowerCase()
+    const linked = item.defectId ? ((await defects.get(item.defectId)) ?? null) : null
+    const webScript = item.kind === 'web' ? ((await webscripts.get(item.request.url.replace(/^web:\/\//, ''))) ?? null) : null
+    if (requested === 'pdf') {
+      const html = buildRunReport(item, linked, 'html', webScript).content
+      try {
+        const pdf = await renderReportPdf(html)
+        send(res, 200, { ok: true, format: 'pdf', filename: `${item.id}.pdf`, contentType: 'application/pdf', contentBase64: pdf.toString('base64') })
+      } catch (error) {
+        throw new HttpError(502, `PDF 渲染失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+      return true
+    }
+    const format = requested === 'json' || requested === 'html' ? requested : 'md'
+    send(res, 200, { ok: true, ...buildRunReport(item, linked, format, webScript) })
+    return true
+  }
+
+  /* ---------- M4：AI 失败归因与缺陷闭环 ---------- */
+
+  const analyzeMatch = /^\/qa\/api\/runs\/(RUN-\d{3,})\/analyze$/.exec(path)
+  if (method === 'POST' && analyzeMatch) {
+    const id = analyzeMatch[1]
+    const run = await runs.get(id)
+    if (!run) throw new HttpError(404, `运行记录不存在：${id}`)
+    if (run.status === 'passed') throw new HttpError(422, '通过的运行不需要失败归因')
+    const analysis = await analyzeRun(run)
+    const updated: Run = { ...run, analysis, updatedAt: nowIso() }
+    await runs.put(id, updated)
+    send(res, 200, { ok: true, analysis, run: updated })
+    return true
+  }
+
+  /** 套件/计划执行：按顺序逐个执行节点流，每个节点流落一条 RUN（同步）。 */
+  const runSuiteScenarios = runSuiteScenariosShared
+
+
+
+  /* ---------------- 项目设置与数据（v1.3）：备份 / 恢复 ---------------- */
+
+  if (method === 'GET' && path === '/qa/api/backup') {
+    const tables: Record<string, Record<string, unknown>> = {}
+    for (const name of Object.keys(domainSpec.tables)) {
+      const table = store.table<Record<string, unknown>>(name)
+      const rows: Record<string, unknown> = {}
+      for await (const [key, value] of table.entries()) rows[key] = value as Record<string, unknown>
+      tables[name] = rows
+    }
+    send(res, 200, { ok: true, exportedAt: nowIso(), formatVersion: 1, tables })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/backup/restore') {
+    const body = (await readJson(req)) as { backup?: unknown; confirm?: unknown }
+    if (body.confirm !== 'RESTORE') throw new HttpError(400, '恢复备份需要输入 RESTORE 确认')
+    const backup = body.backup as { tables?: Record<string, unknown> } | undefined
+    if (!backup || typeof backup !== 'object' || !backup.tables || typeof backup.tables !== 'object') {
+      throw new HttpError(422, '备份数据格式不正确：缺少 tables')
+    }
+    const known = new Set(Object.keys(domainSpec.tables))
+    for (const name of Object.keys(backup.tables)) {
+      if (!known.has(name)) throw new HttpError(422, `备份包含未知数据表：${name}`)
+    }
+    const counts: Record<string, number> = {}
+    for (const name of Object.keys(domainSpec.tables)) {
+      const table = store.table<Record<string, unknown>>(name)
+      const rows = (backup.tables[name] ?? {}) as Record<string, unknown>
+      const keys: string[] = []
+      for await (const [key] of table.entries()) keys.push(key)
+      for (const key of keys) await table.delete?.(key)
+      let written = 0
+      for (const [key, value] of Object.entries(rows)) {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+          throw new HttpError(422, `备份表 ${name} 的记录 ${key} 不是对象`)
+        }
+        await table.put(key, value as Record<string, unknown>)
+        written += 1
+      }
+      counts[name] = written
+    }
+    await ensureDefaultProject(domain)
+    send(res, 200, { ok: true, restoredAt: nowIso(), counts })
+    return true
+  }
+
+  /* ---------------- 测试夹具（v1.2） ---------------- */
+
+  if (method === 'GET' && path === '/qa/api/fixtures') {
+    const items = (await collect(fixtures)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    send(res, 200, { ok: true, items, total: items.length })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/fixtures') {
+    const input = fixtureCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const steps = await normalizeScenarioSteps(input.data.steps ?? [], (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null))
+    const afterSteps = await normalizeScenarioSteps(input.data.afterSteps ?? [], (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null))
+    const at = nowIso()
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'fixture')
+    const item: Fixture = {
+      id,
+      projectId: activeProjectId,
+      name: input.data.name,
+      description: input.data.description ?? '',
+      before: input.data.before ?? '',
+      after: input.data.after ?? '',
+      steps,
+      afterSteps,
+      createdAt: at,
+      updatedAt: at,
+      createdBy: 'human',
+    }
+    await fixtures.put(id, item)
+    send(res, 201, { ok: true, item })
+    return true
+  }
+
+  if (method === 'PATCH' && /^\/qa\/api\/fixtures\/[^/]+$/.test(path)) {
+    const id = decodeURIComponent(path.slice('/qa/api/fixtures/'.length))
+    const current = (await fixtures.get(id)) ?? null
+    if (!current) throw new HttpError(404, `测试夹具不存在：${id}`)
+    const input = fixturePatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const steps =
+      input.data.steps === undefined
+        ? current.steps
+        : await normalizeScenarioSteps(input.data.steps, (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null))
+    const afterSteps =
+      input.data.afterSteps === undefined
+        ? (current.afterSteps ?? [])
+        : await normalizeScenarioSteps(input.data.afterSteps, (key) => Promise.resolve(interfaces.get(key)).then((v) => v ?? null))
+    const item: Fixture = { ...current, ...input.data, steps, afterSteps, updatedAt: nowIso() }
+    await fixtures.put(id, item)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'DELETE' && /^\/qa\/api\/fixtures\/[^/]+$/.test(path)) {
+    const id = decodeURIComponent(path.slice('/qa/api/fixtures/'.length))
+    if (!(await fixtures.get(id))) throw new HttpError(404, `测试夹具不存在：${id}`)
+    const referencing = (await collect(scenarios)).filter((scenario) => scenario.fixtureId === id)
+    if (referencing.length > 0) {
+      throw new HttpError(409, `测试夹具正被节点流引用：${referencing.map((scenario) => scenario.id).join('、')}，请先解除引用后再删除`)
+    }
+    await fixtures.delete?.(id)
+    send(res, 200, { ok: true, id })
+    return true
+  }
+
+  /* ---------------- 测试套件（v1.2）：组合节点流并执行 ---------------- */
+
+  if (method === 'GET' && path === '/qa/api/suites') {
+    const kindFilter = url.searchParams.get('kind')
+    const items = (await collect(suites))
+      .filter((suite) => !kindFilter || suite.kind === kindFilter)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    send(res, 200, { ok: true, items, total: items.length })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/suites') {
+    const input = suiteCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    if (input.data.kind === 'app') {
+      for (const scriptId of input.data.appScriptIds ?? []) {
+        if (!(await tableOf<AppScript>('appscripts').get(scriptId))) throw new HttpError(404, `APP 脚本不存在：${scriptId}`)
+      }
+    }
+    const at = nowIso()
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'suite')
+    const item: Suite = {
+      id,
+      projectId: activeProjectId,
+      name: input.data.name,
+      description: input.data.description ?? '',
+      kind: input.data.kind ?? 'scenario',
+      scenarioIds: input.data.scenarioIds ?? [],
+      webScriptIds: input.data.webScriptIds ?? [],
+      appScriptIds: input.data.appScriptIds ?? [],
+      createdAt: at,
+      updatedAt: at,
+      createdBy: 'human',
+    }
+    await suites.put(id, item)
+    send(res, 201, { ok: true, item })
+    return true
+  }
+
+  if (method === 'PATCH' && /^\/qa\/api\/suites\/[^/]+$/.test(path)) {
+    const id = decodeURIComponent(path.slice('/qa/api/suites/'.length))
+    const current = (await suites.get(id)) ?? null
+    if (!current) throw new HttpError(404, `测试套件不存在：${id}`)
+    const input = suitePatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const nextKind = input.data.kind ?? current.kind
+    const nextAppScriptIds = input.data.appScriptIds ?? current.appScriptIds
+    if (nextKind === 'app') {
+      for (const scriptId of nextAppScriptIds) {
+        if (!(await tableOf<AppScript>('appscripts').get(scriptId))) throw new HttpError(404, `APP 脚本不存在：${scriptId}`)
+      }
+    }
+    const item: Suite = { ...current, ...input.data, updatedAt: nowIso() }
+    await suites.put(id, item)
+    send(res, 200, { ok: true, item })
+    return true
+  }
+
+  if (method === 'DELETE' && /^\/qa\/api\/suites\/[^/]+$/.test(path)) {
+    const id = decodeURIComponent(path.slice('/qa/api/suites/'.length))
+    const current = (await suites.get(id)) ?? null
+    if (!current) throw new HttpError(404, `测试套件不存在：${id}`)
+    const referencingPlans = (await collect(plans)).filter((plan) => plan.suiteId === id)
+    if (referencingPlans.length > 0) {
+      throw new HttpError(409, `测试套件正被测试计划引用：${referencingPlans.map((plan) => plan.id).join('、')}，请先解除引用后再删除`)
+    }
+    await suites.delete?.(id)
+    send(res, 200, { ok: true, id })
+    return true
+  }
+
+  if (method === 'POST' && /^\/qa\/api\/suites\/[^/]+\/run$/.test(path)) {
+    const id = decodeURIComponent(path.slice('/qa/api/suites/'.length, path.length - '/run'.length))
+    const suite = (await suites.get(id)) ?? null
+    if (!suite) throw new HttpError(404, `测试套件不存在：${id}`)
+    // APP 套件在执行能力接入前直接返回明确原因，不要求环境参数（避免误导为参数错误）。
+    if (suite.kind === 'app') {
+      throw new HttpError(422, 'APP 串行套件自动执行需接入 Appium 与真机/模拟器，当前可维护套件与回归清单。')
+    }
+    const body = (await readJson(req)) as {
+      environmentId?: unknown
+      variables?: unknown
+      timeoutMs?: unknown
+    }
+    if (typeof body.environmentId !== 'string' || body.environmentId.length === 0) {
+      throw new HttpError(400, '执行套件需要提供环境 environmentId')
+    }
+    const variables =
+      body.variables && typeof body.variables === 'object' && !Array.isArray(body.variables)
+        ? (body.variables as Record<string, string>)
+        : undefined
+    const timeoutMs = typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined
+    if (suite.kind === 'web') {
+      if (suite.webScriptIds.length === 0) throw new HttpError(422, '该测试套件还没有 Web 用例')
+      const results = await runSuiteWebScriptsShared(suite.webScriptIds, body.environmentId, variables, timeoutMs, suite.projectId)
+      send(res, 200, { ok: true, suite, results })
+      return true
+    }
+    if (suite.scenarioIds.length === 0) throw new HttpError(422, '该测试套件还没有节点流')
+    const results = await runSuiteScenarios(suite.scenarioIds, body.environmentId, variables, timeoutMs, suite.projectId)
+    send(res, 200, { ok: true, suite, results })
+    return true
+  }
+
+  /* ---------------- 执行计划（v1.2）：保存套件与执行时间，支持立即执行 ---------------- */
+
+  if (method === 'GET' && path === '/qa/api/plans') {
+    const items = (await collect(plans))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((plan) => ({
+        ...plan,
+        nextRunAt: planNextRunAt(plan)?.toISOString() ?? null,
+        scheduleError: planScheduleError(plan),
+      }))
+    send(res, 200, { ok: true, items, total: items.length })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/plans') {
+    const input = planCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const at = nowIso()
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'plan')
+    const item: Plan = {
+      id,
+      projectId: activeProjectId,
+      name: input.data.name,
+      suiteId: input.data.suiteId ?? null,
+      environmentId: input.data.environmentId ?? null,
+      cron: input.data.cron ?? '0 9 * * 1-5',
+      enabled: input.data.enabled ?? false,
+      lastRunId: null,
+      lastRunAt: null,
+      lastError: null,
+      createdAt: at,
+      updatedAt: at,
+      createdBy: 'human',
+    }
+    if (item.environmentId && !(await environments.get(item.environmentId))) {
+      throw new HttpError(404, `测试环境不存在：${item.environmentId}`)
+    }
+    try {
+      cronNext(item.cron)
+    } catch (cronError) {
+      throw new HttpError(422, errorText(cronError))
+    }
+    const createError = planScheduleError(item)
+    if (item.enabled && createError) throw new HttpError(422, `启用定时执行前需先完善计划：${createError}`)
+    await plans.put(id, item)
+    schedulePlan(item)
+    send(res, 201, {
+      ok: true,
+      item: {
+        ...item,
+        nextRunAt: planNextRunAt(item)?.toISOString() ?? null,
+        scheduleError: planScheduleError(item),
+      },
+    })
+    return true
+  }
+
+  if (method === 'PATCH' && /^\/qa\/api\/plans\/[^/]+$/.test(path)) {
+    const id = decodeURIComponent(path.slice('/qa/api/plans/'.length))
+    const current = (await plans.get(id)) ?? null
+    if (!current) throw new HttpError(404, `执行计划不存在：${id}`)
+    const input = planPatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const item: Plan = { ...current, ...input.data, updatedAt: nowIso() }
+    if (item.environmentId && !(await environments.get(item.environmentId))) {
+      throw new HttpError(404, `测试环境不存在：${item.environmentId}`)
+    }
+    try {
+      cronNext(item.cron)
+    } catch (cronError) {
+      throw new HttpError(422, errorText(cronError))
+    }
+    const patchError = planScheduleError(item)
+    if (item.enabled && patchError) throw new HttpError(422, `启用定时执行前需先完善计划：${patchError}`)
+    await plans.put(id, item)
+    if (item.enabled) {
+      schedulePlan(item)
+    } else {
+      clearPlanTimer(item.id)
+      await plans.put(id, { ...item, lastError: null })
+    }
+    send(res, 200, {
+      ok: true,
+      item: {
+        ...item,
+        nextRunAt: planNextRunAt(item)?.toISOString() ?? null,
+        scheduleError: planScheduleError(item),
+      },
+    })
+    return true
+  }
+
+  if (method === 'DELETE' && /^\/qa\/api\/plans\/[^/]+$/.test(path)) {
+    const id = decodeURIComponent(path.slice('/qa/api/plans/'.length))
+    const current = (await plans.get(id)) ?? null
+    if (!current) throw new HttpError(404, `执行计划不存在：${id}`)
+    clearPlanTimer(id)
+    await plans.delete?.(id)
+    send(res, 200, { ok: true })
+    return true
+  }
+
+  if (method === 'POST' && /^\/qa\/api\/plans\/[^/]+\/run$/.test(path)) {
+    const id = decodeURIComponent(path.slice('/qa/api/plans/'.length, path.length - '/run'.length))
+    const plan = (await plans.get(id)) ?? null
+    if (!plan) throw new HttpError(404, `执行计划不存在：${id}`)
+    if (!plan.suiteId) throw new HttpError(422, '执行计划尚未绑定测试套件')
+    const suite = (await suites.get(plan.suiteId)) ?? null
+    if (!suite) throw new HttpError(404, `测试套件不存在：${plan.suiteId}`)
+    const body = (await readJson(req)) as { environmentId?: unknown; timeoutMs?: unknown }
+    const environmentId =
+      typeof body.environmentId === 'string' && body.environmentId.length > 0
+        ? body.environmentId
+        : plan.environmentId
+    if (!environmentId) throw new HttpError(400, '立即执行需要提供环境 environmentId')
+    let results: Array<{ runId: string; status: string }>
+    if (suite.kind === 'web') {
+      if (suite.webScriptIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有 Web 用例')
+      results = await runSuiteWebScriptsShared(
+        suite.webScriptIds,
+        environmentId,
+        undefined,
+        typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined,
+        suite.projectId,
+      )
+    } else {
+      if (suite.scenarioIds.length === 0) throw new HttpError(422, '绑定的测试套件还没有节点流')
+      results = await runSuiteScenarios(
+        suite.scenarioIds,
+        environmentId,
+        undefined,
+        typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined,
+        suite.projectId,
+      )
+    }
+    const updated: Plan = {
+      ...plan,
+      lastRunId: results.at(-1)?.runId ?? null,
+      lastRunAt: nowIso(),
+      lastError: null,
+      updatedAt: nowIso(),
+    }
+    await plans.put(plan.id, updated)
+    schedulePlan(updated)
+    send(res, 200, { ok: true, plan: updated, results })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/defects/export') {
+    const all: Defect[] = []
+    for await (const [, item] of tableOf<Defect>('defects').entries()) all.push(item)
+    const sorted = all.sort((a, b) => a.id.localeCompare(b.id))
+    const label: Record<string, string> = { blocker: '阻断', critical: '严重', normal: '一般', minor: '轻微' }
+    const lines = [
+      '# 缺陷台账',
+      '',
+      `- 导出时间：${nowIso()}`,
+      `- 缺陷总数：${sorted.length}（未关闭 ${sorted.filter((item) => item.status !== 'closed').length}）`,
+      '',
+      '| 编号 | 标题 | 严重级 | 状态 | 关联运行 | 更新时间 |',
+      '| --- | --- | --- | --- | --- | --- |',
+      ...sorted.map((item) =>
+        `| ${item.id} | ${item.title.replace(/\|/g, '\\|')} | ${label[item.severity] ?? item.severity} | ${item.status} | ${item.runId ?? '-'} | ${item.updatedAt} |`,
+      ),
+      '',
+      '## 明细',
+      '',
+      ...sorted.flatMap((item) => [
+        `### ${item.id} ${item.title}`,
+        '',
+        `- 严重级：${label[item.severity] ?? item.severity}；状态：${item.status}`,
+        `- 关联运行：${item.runId ?? '-'}`,
+        ...(item.description ? [`- 描述：${item.description}`] : []),
+        ...(item.expected ? [`- 预期：${item.expected}`] : []),
+        ...(item.actual ? [`- 实际：${item.actual}`] : []),
+        ...(item.steps.length > 0 ? ['- 复现步骤：', ...item.steps.map((step, index) => `  ${index + 1}. ${step.replace(/^\s*\d+[.、)]\s+/, '')}`)] : []),
+        '',
+      ]),
+    ]
+    send(res, 200, {
+      ok: true,
+      filename: `defects-${new Date().toISOString().slice(0, 10)}.md`,
+      contentType: 'text/markdown; charset=utf-8',
+      count: sorted.length,
+      content: lines.join('\n'),
+    })
+    return true
+  }
+
+  if (method === 'GET' && path === '/qa/api/defects') {
+    const status = url.searchParams.get('status')
+    const assignee = url.searchParams.get('assignee')?.trim() ?? ''
+    const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 50) || 50, 1), 100)
+    const all = await collect(defects)
+    const filtered = all
+      .filter((item) => !status || item.status === status)
+      .filter((item) => !assignee || item.assignee === assignee)
+    const items = filtered.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit)
+    const byStatus: Record<Defect['status'], number> = { open: 0, in_progress: 0, resolved: 0, closed: 0 }
+    for (const item of filtered) byStatus[item.status] += 1
+    send(res, 200, {
+      ok: true,
+      items,
+      counts: {
+        total: filtered.length,
+        open: filtered.filter((item) => item.status !== 'closed').length,
+        byStatus,
+      },
+    })
+    return true
+  }
+
+  if (method === 'POST' && path === '/qa/api/defects') {
+    const input = defectCreate.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const runId = input.data.runId ?? null
+    let run: Run | null = null
+    if (runId) {
+      run = (await runs.get(runId)) ?? null
+      if (!run) throw new HttpError(404, `运行记录不存在：${runId}`)
+      if (run.defectId) throw new HttpError(409, `该运行已关联缺陷：${run.defectId}`)
+    }
+    const iface = run?.interfaceId ? (await interfaces.get(run.interfaceId)) ?? null : null
+    const derived = run ? deriveDefectFromRun(run, iface) : null
+    const at = nowIso()
+    const id = await nextEntityId(domain, DEFAULT_PROJECT_ID, 'bug')
+    const item: Defect = {
+      id,
+      projectId: activeProjectId,
+      runId,
+      title: input.data.title?.trim() || derived?.title || '未命名缺陷',
+      severity: input.data.severity ?? 'normal',
+      status: 'open',
+      description: input.data.description?.trim() ? input.data.description : (derived?.description ?? ''),
+      expected: input.data.expected ?? derived?.expected ?? '',
+      actual: input.data.actual ?? derived?.actual ?? '',
+      steps: input.data.steps ?? derived?.steps ?? [],
+      assignee: input.data.assignee?.trim() ?? '',
+      createdAt: at,
+      updatedAt: at,
+      createdBy: 'human',
+    }
+    await defects.put(id, item)
+    let updatedRun: Run | null = null
+    if (run) {
+      updatedRun = { ...run, defectId: id, updatedAt: at }
+      await runs.put(run.id, updatedRun)
+    }
+    send(res, 201, { ok: true, item, run: updatedRun })
+    return true
+  }
+
+  if (method === 'PATCH' && idMatch('/qa/api/defects')) {
+    const id = idMatch('/qa/api/defects') as string
+    const input = defectPatch.safeParse(await readJson(req))
+    if (!input.success) throw new HttpError(422, input.error.issues[0]?.message ?? '参数不合法')
+    const existing = await defects.get(id)
+    if (!existing) throw new HttpError(404, `缺陷不存在：${id}`)
+    const next = input.data.status
+    if (next && next !== existing.status) {
+      const allowed = DEFECT_TRANSITIONS[existing.status] ?? []
+      if (!allowed.includes(next)) {
+        throw new HttpError(422, `缺陷状态不能从 ${existing.status} 直接变为 ${next}`)
+      }
+    }
+    const updated: Defect = { ...existing, ...input.data, updatedAt: nowIso() }
+    await defects.put(id, updated)
+    send(res, 200, { ok: true, item: updated })
+    return true
+  }
+
+  if (method === 'DELETE' && idMatch('/qa/api/defects')) {
+    const id = idMatch('/qa/api/defects') as string
+    const existing = await defects.get(id)
+    if (!existing) throw new HttpError(404, `缺陷不存在：${id}`)
+    if (existing.runId) {
+      const linked = await runs.get(existing.runId)
+      if (linked && linked.defectId === id) {
+        await runs.put(linked.id, { ...linked, defectId: null, updatedAt: nowIso() })
+      }
+    }
+    await defects.delete?.(id)
+    send(res, 200, { ok: true, id })
+    return true
+  }
+
+
+  return false
+}
