@@ -12,7 +12,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, open, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -2992,8 +2992,9 @@ export function apply(ctx: {
           'GET|PATCH /qa/api/scenarios/:id',
           'POST /qa/api/scenarios/:id/execute',
           'GET /qa/api/runs',
+          'POST /qa/api/runs/batch-delete',
           'GET /qa/api/reports/summary?days=&format=md|json|html',
-          'GET /qa/api/runs/:id',
+          'GET|DELETE /qa/api/runs/:id',
           'GET /qa/api/runs/:id/report?format=md|json|html|pdf',
           'POST /qa/api/runs/:id/analyze',
           'POST /qa/api/runs/:id/cancel',
@@ -6706,6 +6707,90 @@ export function apply(ctx: {
       const item = await runs.get(id)
       if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
       send(res, 200, { ok: true, item: sanitizeRun(item) })
+      return
+    }
+
+    /** 删除单条运行记录；默认仅删记录，显式传 deleteArtifacts=true 时同步清理 runs/<RUN-ID> 产物目录。 */
+    const deleteSingleRun = async (
+      id: string,
+      deleteArtifacts: boolean,
+    ): Promise<{ id: string; artifactsDeleted: boolean; artifactsDir: string | null; unlinkedDefectId: string | null }> => {
+      const item = await runs.get(id)
+      if (!item) throw new HttpError(404, `运行记录不存在：${id}`)
+      if (item.status === 'queued' || item.status === 'running') {
+        throw new HttpError(422, `运行 ${id} 尚未结束，请先取消后再删除`)
+      }
+      let unlinkedDefectId: string | null = null
+      if (item.defectId) {
+        const linked = await defects.get(item.defectId)
+        if (linked && linked.runId === id) {
+          await defects.put(linked.id, { ...linked, runId: null, updatedAt: nowIso() })
+          unlinkedDefectId = linked.id
+        }
+      }
+      await runs.delete?.(id)
+      let artifactsDeleted = false
+      let artifactsDir: string | null = null
+      if (deleteArtifacts) {
+        const info = await describeRunArtifacts(activeProjectId, id, item.artifactsDir)
+        const resolvedDir = resolve(info.dir)
+        const expectedDir = resolve(info.root, 'runs', id)
+        if (
+          info.exists &&
+          resolvedDir === expectedDir &&
+          basename(resolvedDir) === id &&
+          basename(dirname(resolvedDir)) === 'runs'
+        ) {
+          await rm(resolvedDir, { recursive: true, force: true })
+          artifactsDeleted = true
+          artifactsDir = resolvedDir
+        }
+      }
+      return { id, artifactsDeleted, artifactsDir, unlinkedDefectId }
+    }
+
+    if (method === 'DELETE' && idMatch('/qa/api/runs')) {
+      const id = idMatch('/qa/api/runs') as string
+      const queryFlag = (url.searchParams.get('deleteArtifacts') ?? '').toLowerCase()
+      let deleteArtifacts = queryFlag === '1' || queryFlag === 'true'
+      if (!deleteArtifacts) {
+        try {
+          const body = (await readJson(req)) as Record<string, unknown> | null
+          if (body && typeof body === 'object' && body.deleteArtifacts === true) deleteArtifacts = true
+        } catch {
+          /* 允许 DELETE 不携带 JSON body */
+        }
+      }
+      const outcome = await deleteSingleRun(id, deleteArtifacts)
+      send(res, 200, { ok: true, ...outcome })
+      return
+    }
+
+    if (method === 'POST' && path === '/qa/api/runs/batch-delete') {
+      const body = (await readJson(req)) as Record<string, unknown> | null
+      const rawIds = Array.isArray(body?.ids) ? body.ids : []
+      const ids = Array.from(
+        new Set(rawIds.map((item) => (typeof item === 'string' ? item.trim() : '')).filter((item) => item.length > 0)),
+      )
+      if (ids.length === 0) throw new HttpError(422, '请至少选择一条要删除的运行记录')
+      if (ids.length > 100) throw new HttpError(422, '单次最多批量删除 100 条运行记录')
+      const deleteArtifacts = body?.deleteArtifacts === true
+      const deletedIds: string[] = []
+      const skipped: Array<{ id: string; reason: string }> = []
+      let artifactsDeletedCount = 0
+      for (const id of ids) {
+        try {
+          const outcome = await deleteSingleRun(id, deleteArtifacts)
+          deletedIds.push(outcome.id)
+          if (outcome.artifactsDeleted) artifactsDeletedCount += 1
+        } catch (error) {
+          skipped.push({
+            id,
+            reason: error instanceof HttpError ? error.message : error instanceof Error ? error.message : String(error),
+          })
+        }
+      }
+      send(res, 200, { ok: true, deletedIds, skipped, artifactsDeletedCount })
       return
     }
 

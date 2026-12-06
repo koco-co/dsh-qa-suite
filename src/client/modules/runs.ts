@@ -8,7 +8,7 @@ import type { ApiItem, EnvItem } from './api/types.js'
 import type { RunRecord } from './run-types.js'
 
 export function createRunsSection(kit: ClientKit) {
-  const { React, h, useState, call, useLoad, useAutoRefresh, downloadFile, nowText, isRunActive, Badge, QaSelect, Field, ErrorBanner, Empty, RunCancelButton, QaTableFrame, QaPager, usePaged } = kit
+  const { React, h, useState, call, useLoad, useAutoRefresh, downloadFile, nowText, isRunActive, Badge, QaSelect, Field, ErrorBanner, Empty, RunCancelButton, QaTableFrame, QaPager, usePaged, QaModal } = kit
   const RunDrawer = kit.RunDrawer
   type RunItem = RunRecord
 
@@ -35,6 +35,12 @@ export function createRunsSection(kit: ClientKit) {
     const [exportError, setExportError] = useState<string | null>(null)
     const [newmanBusy, setNewmanBusy] = useState(false)
     const [newmanMessage, setNewmanMessage] = useState<string | null>(null)
+    const [selectedIds, setSelectedIds] = useState<string[]>([])
+    const [deleteTargetIds, setDeleteTargetIds] = useState<string[] | null>(null)
+    const [deleteArtifacts, setDeleteArtifacts] = useState(false)
+    const [deleteBusy, setDeleteBusy] = useState(false)
+    const [deleteError, setDeleteError] = useState<string | null>(null)
+    const [deleteMessage, setDeleteMessage] = useState<string | null>(null)
     const newmanRef = React.useRef<HTMLInputElement | null>(null)
     /** 轻提示 5 秒后自动消失，避免筛选/切换 tab 后仍残留上一次导入反馈。 */
     React.useEffect(() => {
@@ -42,6 +48,11 @@ export function createRunsSection(kit: ClientKit) {
       const timer = window.setTimeout(() => setNewmanMessage(null), 5000)
       return () => window.clearTimeout(timer)
     }, [newmanMessage])
+    React.useEffect(() => {
+      if (!deleteMessage) return undefined
+      const timer = window.setTimeout(() => setDeleteMessage(null), 6000)
+      return () => window.clearTimeout(timer)
+    }, [deleteMessage])
     const importNewman = async (file: File): Promise<void> => {
       setNewmanBusy(true)
       setNewmanMessage(null)
@@ -106,6 +117,60 @@ export function createRunsSection(kit: ClientKit) {
 
     const items = (list.data?.items ?? []).map((item) => runOverrides[item.id] ?? item)
     const pagedRuns = usePaged(items)
+    const deletableIdsSet = new Set(items.filter((item) => !isRunActive(item.status)).map((item) => item.id))
+    const validSelectedIds = selectedIds.filter((id) => deletableIdsSet.has(id))
+    const pageDeletableIds: string[] = (pagedRuns.items as RunItem[]).filter((item) => !isRunActive(item.status)).map((item) => item.id)
+    const allPageSelected = pageDeletableIds.length > 0 && pageDeletableIds.every((id: string) => validSelectedIds.includes(id))
+    const toggleRowSelect = (id: string, checked: boolean): void => {
+      setSelectedIds((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)))
+    }
+    const togglePageSelect = (): void => {
+      if (allPageSelected) {
+        setSelectedIds((prev) => prev.filter((id) => !pageDeletableIds.includes(id)))
+      } else {
+        setSelectedIds((prev) => Array.from(new Set([...prev, ...pageDeletableIds])))
+      }
+    }
+    const openDeleteConfirm = (ids: string[]): void => {
+      if (ids.length === 0) return
+      setDeleteError(null)
+      setDeleteArtifacts(false)
+      setDeleteTargetIds(ids)
+    }
+    const confirmDelete = async (): Promise<void> => {
+      if (!deleteTargetIds || deleteTargetIds.length === 0) return
+      setDeleteBusy(true)
+      setDeleteError(null)
+      try {
+        if (deleteTargetIds.length === 1) {
+          const id = deleteTargetIds[0]
+          const data = await call(`/qa/api/runs/${encodeURIComponent(id)}?deleteArtifacts=${deleteArtifacts ? '1' : '0'}`, { method: 'DELETE' })
+          setDeleteMessage(`已删除运行记录 ${id}${data.artifactsDeleted ? '（已同步清理产物目录）' : ''}`)
+          setSelectedIds((prev) => prev.filter((item) => item !== id))
+          if (detailRunId === id) setDetailRunId(null)
+        } else {
+          const data = await call('/qa/api/runs/batch-delete', {
+            method: 'POST',
+            body: JSON.stringify({ ids: deleteTargetIds, deleteArtifacts }),
+          })
+          const deletedCount = Array.isArray(data.deletedIds) ? data.deletedIds.length : 0
+          const skippedCount = Array.isArray(data.skipped) ? data.skipped.length : 0
+          const cleaned = Number(data.artifactsDeletedCount ?? 0)
+          setDeleteMessage(
+            `已删除 ${deletedCount} 条运行记录${cleaned > 0 ? `（清理 ${cleaned} 个产物目录）` : ''}${skippedCount > 0 ? `，跳过 ${skippedCount} 条` : ''}`,
+          )
+          const deletedSet = new Set<string>(Array.isArray(data.deletedIds) ? data.deletedIds : [])
+          setSelectedIds((prev) => prev.filter((id) => !deletedSet.has(id)))
+          if (detailRunId && deletedSet.has(detailRunId)) setDetailRunId(null)
+        }
+        setDeleteTargetIds(null)
+        list.reload()
+      } catch (err) {
+        setDeleteError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setDeleteBusy(false)
+      }
+    }
     /** 存在排队中/执行中的行时每 2s 自动刷新；全部结束后自动停止。 */
     useAutoRefresh(items.some((item) => isRunActive(item.status)), list.reload, 2000)
     const applyCanceled = (run: RunItem): void => {
@@ -180,6 +245,20 @@ export function createRunsSection(kit: ClientKit) {
               RUN_STATUS_FILTERS.map((option) => h('option', { key: option.value, value: option.value }, option.label)),
             ),
             items.some((item) => isRunActive(item.status)) ? h('span', { className: 'qa-run-poll-note' }, '自动刷新中…') : null,
+            pageDeletableIds.length > 0
+              ? h('button', { type: 'button', className: 'qa-btn', onClick: togglePageSelect }, allPageSelected ? '取消全选' : '全选本页')
+              : null,
+            validSelectedIds.length > 0
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'qa-btn qa-btn-danger',
+                    onClick: () => openDeleteConfirm(validSelectedIds),
+                  },
+                  `批量删除（${validSelectedIds.length}）`,
+                )
+              : null,
             h('button', { className: 'qa-btn', onClick: () => list.reload() }, '刷新'),
             h(
               QaSelect,
@@ -209,6 +288,7 @@ export function createRunsSection(kit: ClientKit) {
         ),
         h(ErrorBanner, { error: exportError }),
         newmanMessage ? h('div', { className: 'qa-hint' }, newmanMessage) : null,
+        deleteMessage ? h('div', { className: 'qa-hint' }, deleteMessage) : null,
         items.length > 0
           ? h(
               React.Fragment,
@@ -220,12 +300,13 @@ export function createRunsSection(kit: ClientKit) {
                 tableId: 'run-records',
                 className: 'qa-table',
                 columns: [
-                  { label: '编号', width: '12%', compact: true },
-                  { label: '接口', width: '27%' },
+                  { label: '选择', width: '5%', compact: true, align: 'center' },
+                  { label: '编号', width: '11%', compact: true },
+                  { label: '接口', width: '25%' },
                   { label: '结果', width: '9%', compact: true, align: 'center' },
                   { label: '状态码', width: '8%', compact: true, align: 'center' },
-                  { label: '耗时', width: '9%', compact: true, align: 'right' },
-                  { label: '开始时间', width: '14%', optional: true, compact: true, align: 'right' },
+                  { label: '耗时', width: '8%', compact: true, align: 'right' },
+                  { label: '开始时间', width: '13%', optional: true, compact: true, align: 'right' },
                   { label: '操作', width: '21%', align: 'center' },
                 ],
               },
@@ -236,6 +317,17 @@ export function createRunsSection(kit: ClientKit) {
                   h(
                     'tr',
                     { key: item.id },
+                    h(
+                      'td',
+                      null,
+                      h('input', {
+                        type: 'checkbox',
+                        'aria-label': `选择运行记录 ${item.id}`,
+                        disabled: isRunActive(item.status),
+                        checked: validSelectedIds.includes(item.id),
+                        onChange: (event: React.ChangeEvent<HTMLInputElement>) => toggleRowSelect(item.id, event.target.checked),
+                      }),
+                    ),
                     h('td', { className: 'qa-mono' }, item.id),
                     h('td', { className: 'qa-hint' }, item.interfaceId ?? item.request.url),
                     h('td', null, h(Badge, { status: item.status }), item.defectId ? h('button', { className: 'qa-defect-row-badge', title: '查看关联缺陷', onClick: () => setDetailRunId(item.id) }, item.defectId) : null),
@@ -249,7 +341,9 @@ export function createRunsSection(kit: ClientKit) {
                         'div',
                         { className: 'qa-table-actions' },
                         h('button', { className: 'qa-btn', onClick: () => setDetailRunId(item.id) }, '查看'),
-                        isRunActive(item.status) ? h(RunCancelButton, { runId: item.id, onCanceled: applyCanceled, onError: setCancelError }) : null,
+                        isRunActive(item.status)
+                          ? h(RunCancelButton, { runId: item.id, onCanceled: applyCanceled, onError: setCancelError })
+                          : h('button', { type: 'button', className: 'qa-btn qa-btn-danger', onClick: () => openDeleteConfirm([item.id]) }, '删除'),
                       ),
                     ),
                   ),
@@ -260,6 +354,39 @@ export function createRunsSection(kit: ClientKit) {
             )
           : h(Empty, { text: statusFilter ? `没有状态为「${runStatusLabel(statusFilter)}」的运行记录。` : '暂无运行记录：选择接口与环境执行一次。' }),
       ),
+      deleteTargetIds
+        ? h(
+            QaModal,
+            {
+              title: deleteTargetIds.length === 1 ? `删除运行记录 ${deleteTargetIds[0]}` : `批量删除 ${deleteTargetIds.length} 条运行记录`,
+              description: '删除后记录不可恢复；关联的缺陷记录会保留并自动解除运行关联。',
+              onClose: () => {
+                if (!deleteBusy) setDeleteTargetIds(null)
+              },
+              footer: h(
+                React.Fragment,
+                null,
+                h('button', { type: 'button', className: 'qa-btn', disabled: deleteBusy, onClick: () => setDeleteTargetIds(null) }, '取消'),
+                h('button', { type: 'button', className: 'qa-btn qa-btn-danger', disabled: deleteBusy, onClick: confirmDelete }, deleteBusy ? '删除中…' : '确认删除'),
+              ),
+            },
+            h(ErrorBanner, { error: deleteError }),
+            deleteTargetIds.length > 1
+              ? h('div', { className: 'qa-hint' }, `待删除：${deleteTargetIds.slice(0, 6).join('、')}${deleteTargetIds.length > 6 ? ` 等 ${deleteTargetIds.length} 条` : ''}`)
+              : null,
+            h(
+              'label',
+              { className: 'qa-row', style: { gap: 8, alignItems: 'center', cursor: 'pointer' } },
+              h('input', {
+                type: 'checkbox',
+                checked: deleteArtifacts,
+                disabled: deleteBusy,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDeleteArtifacts(event.target.checked),
+              }),
+              h('span', null, '同步删除磁盘上的运行产物目录（默认仅删除记录，保留本地截图、trace 与运行日志）'),
+            ),
+          )
+        : null,
       detailRunId ? h(RunDrawer, { runId: detailRunId, onClose: () => setDetailRunId(null), onRunChange: () => list.reload() }) : null,
     )
   }

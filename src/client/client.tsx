@@ -2199,9 +2199,16 @@ window.__ModuleLoader__.load({
       const serverRun = detail.data?.item ?? null
       /** 本地副本：归因 / 建缺陷 / 缺陷流转后立即刷新抽屉内容。 */
       const [localRun, setLocalRun] = useState<RunRecord | null>(null)
+      const [deleteModalOpen, setDeleteModalOpen] = useState(false)
+      const [deleteArtifacts, setDeleteArtifacts] = useState(false)
+      const [deleteBusy, setDeleteBusy] = useState(false)
+      const [deleteError, setDeleteError] = useState<string | null>(null)
       // 抽屉复用到另一条运行记录时先丢弃上一条的本地副本，避免展示旧数据。
       useEffect(() => {
         setLocalRun(null)
+        setDeleteModalOpen(false)
+        setDeleteArtifacts(false)
+        setDeleteError(null)
       }, [props.runId])
       useEffect(() => {
         if (serverRun) setLocalRun(serverRun)
@@ -2347,7 +2354,89 @@ window.__ModuleLoader__.load({
               h(AnalysisSection, { run, onChange: applyRun }),
               h(DefectSection, { run, onChange: applyRun }),
               h(ReportExportSection, { run }),
+              h(
+                DrawerSection,
+                { title: '记录维护' },
+                h(
+                  'div',
+                  { className: 'qa-row', style: { gap: 10, alignItems: 'center', flexWrap: 'wrap' } },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'qa-btn qa-btn-danger',
+                      disabled: isRunActive(run.status),
+                      title: isRunActive(run.status) ? '运行尚未结束，请先取消后再删除' : '删除当前运行记录',
+                      onClick: () => {
+                        setDeleteError(null)
+                        setDeleteArtifacts(false)
+                        setDeleteModalOpen(true)
+                      },
+                    },
+                    '删除运行记录',
+                  ),
+                  h(
+                    'span',
+                    { className: 'qa-hint' },
+                    isRunActive(run.status)
+                      ? '运行中记录需先取消后才能删除。'
+                      : '默认仅删除记录，可在确认弹窗内选择是否同步清理磁盘产物目录；关联缺陷不会被删除。',
+                  ),
+                ),
+              ),
               h('div', { className: 'qa-hint' }, `开始于 ${nowText(run.startedAt)}${run.finishedAt ? ` · 结束于 ${nowText(run.finishedAt)}` : ''}`),
+              deleteModalOpen
+                ? h(
+                    QaModal,
+                    {
+                      title: `删除运行记录 ${run.id}`,
+                      description: '删除后该运行记录不可恢复；若关联了缺陷，缺陷记录会保留并自动解除关联。',
+                      onClose: () => {
+                        if (!deleteBusy) setDeleteModalOpen(false)
+                      },
+                      footer: h(
+                        React.Fragment,
+                        null,
+                        h('button', { type: 'button', className: 'qa-btn', disabled: deleteBusy, onClick: () => setDeleteModalOpen(false) }, '取消'),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'qa-btn qa-btn-danger',
+                            disabled: deleteBusy,
+                            onClick: async () => {
+                              setDeleteBusy(true)
+                              setDeleteError(null)
+                              try {
+                                await call(`/qa/api/runs/${encodeURIComponent(run.id)}?deleteArtifacts=${deleteArtifacts ? '1' : '0'}`, { method: 'DELETE' })
+                                setDeleteModalOpen(false)
+                                props.onRunChange?.()
+                                props.onClose()
+                              } catch (err) {
+                                setDeleteError(err instanceof Error ? err.message : String(err))
+                              } finally {
+                                setDeleteBusy(false)
+                              }
+                            },
+                          },
+                          deleteBusy ? '删除中…' : '确认删除',
+                        ),
+                      ),
+                    },
+                    h(ErrorBanner, { error: deleteError }),
+                    h(
+                      'label',
+                      { className: 'qa-row', style: { gap: 8, alignItems: 'center', cursor: 'pointer' } },
+                      h('input', {
+                        type: 'checkbox',
+                        checked: deleteArtifacts,
+                        disabled: deleteBusy,
+                        onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDeleteArtifacts(event.target.checked),
+                      }),
+                      h('span', null, '同步删除磁盘上的运行产物目录（默认仅删除记录，保留本地截图、trace 与运行日志）'),
+                    ),
+                  )
+                : null,
             ),
       )
     }
@@ -2403,6 +2492,7 @@ window.__ModuleLoader__.load({
       Empty,
       RunCancelButton,
       RunDrawer,
+      QaModal,
       QaTableFrame,
       QaPager,
       usePaged,

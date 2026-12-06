@@ -7,7 +7,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -3288,6 +3288,42 @@ expect(
   `显式覆盖字段未按契约保存：${JSON.stringify(explicitCoveredCase.body)}`,
 )
 console.log('- #112: 覆盖字段=生成/工具/建议/直建 无规范兜底=ok 非法键=422')
+
+// #144 运行记录单条/批量删除与产物目录清理
+const delRunA = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: 'API-001', environmentId: 'ENV-001' }) })
+const delRunB = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: 'API-001', environmentId: 'ENV-001' }) })
+const delRunC = await api('/qa/api/execute', { method: 'POST', body: JSON.stringify({ interfaceId: 'API-001', environmentId: 'ENV-001' }) })
+expect(delRunA.status === 200 && delRunB.status === 200 && delRunC.status === 200, '准备待删除运行记录失败')
+const delRunAInfo = await api(`/qa/api/runs/${delRunA.body.run.id}/artifacts`)
+const delRunBInfo = await api(`/qa/api/runs/${delRunB.body.run.id}/artifacts`)
+expect(delRunAInfo.body.exists === true && delRunBInfo.body.exists === true, '待删除运行记录应存在产物目录')
+// 1) 默认仅删记录，保留磁盘产物目录
+const delKeep = await api(`/qa/api/runs/${delRunA.body.run.id}`, { method: 'DELETE' })
+expect(delKeep.status === 200 && delKeep.body.artifactsDeleted === false, `默认删除应保留产物目录：${JSON.stringify(delKeep.body)}`)
+expect(existsSync(delRunAInfo.body.dir), '仅删记录时磁盘产物目录应保留')
+const delKeepGone = await api(`/qa/api/runs/${delRunA.body.run.id}`)
+expect(delKeepGone.status === 404, '删除后运行记录应返回 404')
+// 2) 显式 deleteArtifacts=1 同步清理磁盘产物目录
+const delPurge = await api(`/qa/api/runs/${delRunB.body.run.id}?deleteArtifacts=1`, { method: 'DELETE' })
+expect(delPurge.status === 200 && delPurge.body.artifactsDeleted === true, `同步清理产物应返回 true：${JSON.stringify(delPurge.body)}`)
+expect(!existsSync(delRunBInfo.body.dir), '同步清理后磁盘产物目录应已删除')
+// 3) 批量删除：含存在与不存在记录，正常删除并回报 skipped
+const batchDel = await api('/qa/api/runs/batch-delete', {
+  method: 'POST',
+  body: JSON.stringify({ ids: [delRunC.body.run.id, 'RUN-999999'], deleteArtifacts: true }),
+})
+expect(
+  batchDel.status === 200 &&
+    batchDel.body.deletedIds.length === 1 &&
+    batchDel.body.deletedIds[0] === delRunC.body.run.id &&
+    batchDel.body.skipped.length === 1 &&
+    batchDel.body.skipped[0].id === 'RUN-999999' &&
+    batchDel.body.artifactsDeletedCount === 1,
+  `批量删除结果异常：${JSON.stringify(batchDel.body)}`,
+)
+const batchDelEmpty = await api('/qa/api/runs/batch-delete', { method: 'POST', body: JSON.stringify({ ids: [] }) })
+expect(batchDelEmpty.status === 422, `空批量删除应返回 422，实际 ${batchDelEmpty.status}`)
+console.log('- #144: 运行记录删除=仅删记录/同步清产物/批量删除/404/422=ok')
 
 server.close()
 rmSync(artifactsDir, { recursive: true, force: true })
