@@ -12,6 +12,7 @@ export function createDependencySection(kit: ClientKit) {
     useEffect,
     call,
     useLoad,
+    startTestModeAiTask,
     methodClass,
     QaSelect,
     QaInfoTip,
@@ -653,9 +654,39 @@ export function createDependencySection(kit: ClientKit) {
         h('p', { className: 'qa-content-sub' }, h('span', { className: 'qa-content-sub-text' }, '从响应字段到请求参数，查看每一条数据传递关系')),
       ),
       h(
-        'button',
-        { type: 'button', className: 'qa-btn qa-btn-primary', onClick: retry, disabled: graph.loading },
-        '刷新关系',
+        'div',
+        { className: 'qa-row' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'qa-btn',
+            disabled: graph.loading || nodes.length === 0,
+            onClick: () => {
+              const sampleMappings = relatedMappings.slice(0, 15).map(
+                (m) => `  - ${m.sourceInterfaceId}.${m.sourceField} → ${m.targetInterfaceId}.${m.targetParam}（${m.targetIn}）`,
+              )
+              void startTestModeAiTask({
+                title: activeSelectedId
+                  ? `请围绕接口 ${activeSelectedId} 的依赖链路编排一条接口节点流草稿：`
+                  : '请根据当前接口依赖图谱编排一条核心业务节点流草稿：',
+                skill: 'qa-api-case-orchestration',
+                instruction:
+                  '请依据 `qa-api-case-orchestration` 技能完成以下工作：\n1. 调用 `qa_list_interfaces` 核对链路中接口的入参、请求体与响应结构。\n2. 调用 `qa_create_scenario` 创建节点流草稿，串联各步变量提取（`extracts`）与 `{{变量}}` 注入，并补充核心断言。\n3. 输出节点流编号与变量传递清单。',
+                context: [
+                  activeSelectedId ? `- 聚焦接口：${nodeText(activeSelectedId)}` : `- 范围：全量依赖图谱（${nodes.length} 个接口，${mappings.length} 条映射）`,
+                  sampleMappings.length > 0 ? `- 关键参数传递关系：\n${sampleMappings.join('\n')}` : '- 暂无映射记录，请先结合接口列表梳理上下游关系。',
+                ].join('\n'),
+              })
+            },
+          },
+          'AI 生成节点流',
+        ),
+        h(
+          'button',
+          { type: 'button', className: 'qa-btn qa-btn-primary', onClick: retry, disabled: graph.loading },
+          '刷新关系',
+        ),
       ),
     )
     const errorPanel = graph.error

@@ -14,6 +14,7 @@ export function createQualitySection(kit: ClientKit) {
     call,
     useLoad,
     requestPageAction,
+    startTestModeAiTask,
     Badge,
     QaSelect,
     QaSeg,
@@ -284,7 +285,35 @@ export function createQualitySection(kit: ClientKit) {
       h(
         'div',
         { className: 'qa-panel' },
-        h('div', { className: 'qa-panel-head' }, h('h3', null, '模块覆盖明细'), h('span', { className: 'qa-hint' }, '按功能模块查看规则/测试点/用例覆盖')),
+        h(
+          'div',
+          { className: 'qa-panel-head' },
+          h('h3', null, '模块覆盖明细'),
+          h(
+            'div',
+            { className: 'qa-toolbar-actions' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'qa-btn qa-btn-primary qa-btn-sm',
+                onClick: () => {
+                  const gaps = (data.data?.modules ?? [])
+                    .filter((m) => m.rules === 0 || m.testPoints === 0 || m.coveredTestPoints < m.testPoints)
+                    .map((m) => `${m.moduleId} ${m.name}（规则 ${m.rules}，测试点 ${m.coveredTestPoints}/${m.testPoints}，用例 ${m.cases}）`)
+                  void startTestModeAiTask({
+                    title: '请补全当前项目的需求覆盖缺口（生成测试点与用例草稿）：',
+                    skill: 'qa-requirement-design',
+                    instruction:
+                      '请依据 `qa-requirement-design` 技能补全下方模块的覆盖缺口：\n1. 先调用 `qa_list_case_specs` 与现有规则/测试点/用例列表对齐规范并去重。\n2. 为未覆盖的业务规则与测试点生成草稿（全部保持 draft）。\n3. 汇报新增编号与待澄清边界。',
+                    context: gaps.length > 0 ? `- 待补全模块（${gaps.length} 个）：\n${gaps.map((g) => `  - ${g}`).join('\n')}` : '- 请扫描当前工作区全部功能模块与业务规则，补全缺失的测试点与用例草稿。',
+                  })
+                },
+              },
+              'AI 补全缺口',
+            ),
+          ),
+        ),
         h(
           'table',
           { className: 'qa-table' },

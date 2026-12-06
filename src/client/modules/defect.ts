@@ -55,6 +55,7 @@ export function createDefectModule(kit: ClientKit) {
     QaSelect,
     QaSeg,
     qaConfirm,
+    startTestModeAiTask,
     ErrorBanner,
     Drawer,
     DrawerSection,
@@ -698,6 +699,31 @@ export function createDefectModule(kit: ClientKit) {
         defect.runId
           ? h('button', { className: 'qa-btn qa-btn-sm', onClick: () => setOpenRun(defect.runId as string) }, `查看运行 ${defect.runId}`)
           : null,
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'qa-btn qa-btn-sm',
+            onClick: () => {
+              void startTestModeAiTask({
+                title: `请排查缺陷 ${defect.id} 的根因并给出回归验证建议：`,
+                skill: 'qa-failure-triage',
+                instruction:
+                  '请依据 `qa-failure-triage` 技能分析上述缺陷：\n1. 若关联了运行记录，请先调用 `qa_get_run` 读取完整请求、响应与步骤日志。\n2. 结合仓库源码定位可能触发该问题的代码路径与受影响功能模块。\n3. 给出最小复现步骤与建议补充的回归测试用例草稿。',
+                context: [
+                  `- 缺陷：${defect.id} ${defect.title}（严重级 ${DEFECT_SEVERITY_LABEL[defect.severity] ?? defect.severity}，状态 ${DEFECT_STATUS_LABEL[defect.status] ?? defect.status}）`,
+                  defect.runId ? `- 关联运行：${defect.runId}` : '',
+                  defect.expected ? `- 预期：${defect.expected}` : '',
+                  defect.actual ? `- 实际：${defect.actual}` : '',
+                  defect.description ? `- 描述：${defect.description.slice(0, 600)}` : '',
+                ]
+                  .filter(Boolean)
+                  .join('\n'),
+              })
+            },
+          },
+          'AI 排查与回归建议',
+        ),
       ),
       h(
         'dl',

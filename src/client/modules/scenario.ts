@@ -537,6 +537,7 @@ export function createScenarioModule(kit: ClientKit) {
     const envs = useLoad<{ items: EnvItem[] }>(() => call('/qa/api/environments'), [])
     const [environmentId, setEnvironmentId] = useState('')
     const [background, setBackground] = useState(false)
+    const [stopAfterStep, setStopAfterStep] = useState('')
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [outcome, setOutcome] = useState<ScenarioRunRecord | null>(null)
@@ -574,9 +575,14 @@ export function createScenarioModule(kit: ClientKit) {
           setError('数据驱动执行暂不支持后台模式，请取消勾选「后台执行」')
           return
         }
+        const stopIdx = stopAfterStep === '' ? undefined : Number(stopAfterStep)
         const data = await call(`/qa/api/scenarios/${props.scenario.id}/execute${background ? '?async=1' : ''}`, {
           method: 'POST',
-          body: JSON.stringify({ environmentId, ...(dataRows ? { dataRows } : {}) }),
+          body: JSON.stringify({
+            environmentId,
+            ...(dataRows ? { dataRows } : {}),
+            ...(typeof stopIdx === 'number' && Number.isInteger(stopIdx) && stopIdx >= 0 ? { stopAfterStep: stopIdx } : {}),
+          }),
         })
         if (data.summary && Array.isArray(data.rows)) {
           setRowOutcome(data as { summary: { total: number; passed: number; failed: number }; rows: Array<Record<string, any>> })
@@ -623,6 +629,22 @@ export function createScenarioModule(kit: ClientKit) {
               { value: environmentId, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setEnvironmentId(event.target.value), 'aria-label': '执行环境' },
               h('option', { value: '' }, '选择执行环境…'),
               envList.map((env) => h('option', { key: env.id, value: env.id }, `${env.id} ${env.name}`)),
+            ),
+          ),
+          h(
+            Field,
+            { label: '执行范围（可选断点）' },
+            h(
+              QaSelect,
+              {
+                value: stopAfterStep,
+                onChange: (event: React.ChangeEvent<HTMLSelectElement>) => setStopAfterStep(event.target.value),
+                'aria-label': '执行范围',
+              },
+              h('option', { value: '' }, `全部步骤（共 ${props.scenario.steps.length} 步）`),
+              props.scenario.steps.map((step, idx) =>
+                h('option', { key: step.nodeId || idx, value: String(idx) }, `执行至第 ${idx + 1} 步：${step.name}`),
+              ),
             ),
           ),
           h(

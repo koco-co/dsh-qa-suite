@@ -176,7 +176,8 @@ export function createDocsSection(kit: ClientKit) {
           title: `需求文档规范化：${doc.title}`,
           skill: 'qa-requirement-design',
           instruction:
-            '请读取下方需求原文，按 10 个固定章节输出规范化草稿 JSON（background/goal/roles/scope/mainFlow/rules/exceptions/acceptance/openQuestions/sources），每个章节包含 text 与 refs（原文片段引用，必须逐字摘录）；只输出一个 JSON 代码块，不要直接写入正式资产，用户会在文档页「导入 AI 回复」后人工确认。' +
+            '请读取下方需求原文，按 10 个固定章节整理规范化草稿（background/goal/roles/scope/mainFlow/rules/exceptions/acceptance/openQuestions/sources），每个章节包含 text 与 refs（原文片段引用，必须逐字摘录）。' +
+            '\n请优先直接调用 `qa_save_doc_normalized_draft`（传入 docId 与 normalized 对象）将草稿写入平台，不要直接写入正式业务规则或测试点；完成后告知用户刷新文档页即可核对并确认（仅当工具不可用时才输出 JSON 代码块供手动导入）。' +
             (sourceNote ? '\n' + sourceNote : ''),
           context: [
             `文档编号：${doc.id}`,
