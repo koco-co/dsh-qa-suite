@@ -13,7 +13,7 @@ whenToUse: 当用户要求为某个接口或业务场景生成接口测试用例
 1. **收集接口与依赖上下文**
    - 调用 `qa_list_interfaces` 获取目标接口及相邻接口定义（方法、路径、请求头、参数、响应结构、已有断言与变量提取）。
    - 调用 `qa_list_dependencies` 了解接口间的参数传递关系（如登录 Token、前置创建资源 ID）。
-   - 调用 `qa_list_environments` 确认可用测试环境与变量名（使用 `${变量名}` 引用，切勿硬编码明文密钥）。
+   - 调用 `qa_list_environments` 确认可用测试环境与变量名（使用 `{{变量名}}` 引用，切勿硬编码明文密钥）。
    - 调用 `qa_list_test_cases` 查看该接口已关联用例，避免重复生成。
 
 2. **设计高价值用例矩阵**
@@ -39,5 +39,5 @@ whenToUse: 当用户要求为某个接口或业务场景生成接口测试用例
 1. **优先工具解析**：OpenAPI 3 与 Postman Collection 先调用 `qa_import_interfaces`（传 `filePath`，必要时传 `content`）解析入库，不要逐条手工创建标准文档中的接口。
 2. **字段完整性**：导入结果应包含请求参数（位置、类型、必填）、响应字段与鉴权请求头占位；若仍有缺失，用 `qa_create_interfaces` 补登记时一并传入 `body`、`params`、`responseFields`。
 3. **安全占位**：鉴权统一使用 `{{QA_TOKEN}}`、`{{QA_API_KEY}}`、`{{QA_BASIC_AUTH}}`、`{{QA_COOKIE}}` 占位符；真实令牌、口令与 Cookie 一律不得写入接口定义或回复正文。
-4. **能力边界**：当前无法表达 multipart/form-data 文件上传、二进制响应与完整响应示例；遇到时在结果中标注为待补充，不得把文件字段伪造成 JSON 字符串。
+4. **能力边界**：支持 `application/json`、`application/x-www-form-urlencoded`、`multipart/form-data` 与二进制响应；遇到文档未给明示例值或特殊自定义鉴权协议时，在结果中标注为待补充，不得将文件字段伪造成 JSON 字符串。
 5. **导入后校验**：调用 `qa_list_interfaces` 核对方法、路径、模块与参数数量，并在回复中汇总新增、跳过与待补充清单。
