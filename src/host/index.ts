@@ -1154,6 +1154,7 @@ interface LlmFacility {
     system?: string
     messages: Array<{ role: 'user'; content: Array<{ type: 'text'; text: string }> }>
     temperature?: number
+    sessionId?: string
     signal?: AbortSignal
   }): AsyncIterable<LlmStreamChunkLike>
 }
@@ -1330,6 +1331,30 @@ export function apply(ctx: {
   const toolNames: string[] = []
   let toolError: string | null = null
 
+  const formatLlmFailure = (rawMessage: string): string => {
+    const raw = rawMessage.trim()
+    const lower = raw.toLowerCase()
+    if (lower.includes('missingsessionid') || lower.includes('x-opencode-session')) {
+      return '模型服务缺少有效会话上下文，请在宿主设置中检查模型供应商配置或切换默认模型后重试'
+    }
+    if (lower.includes('401') || lower.includes('403') || lower.includes('unauthorized') || lower.includes('invalid api key') || lower.includes('authentication')) {
+      return '模型供应商鉴权失败，请在宿主设置中检查 API 密钥或账号登录状态'
+    }
+    if (lower.includes('429') || lower.includes('rate limit') || lower.includes('quota') || lower.includes('too many requests')) {
+      return '模型调用频率或额度受限，请稍后重试或切换默认模型'
+    }
+    if (lower.includes('timeout') || lower.includes('aborted') || lower.includes('etimedout')) {
+      return '模型响应超时，请稍后重试或更换响应更快的默认模型'
+    }
+    if (lower.includes('fetch failed') || lower.includes('econnrefused') || lower.includes('enotfound') || lower.includes('network')) {
+      return '无法连接到模型服务，请检查网络连接与供应商地址配置'
+    }
+    if (lower.includes('500') || lower.includes('502') || lower.includes('503') || lower.includes('504') || lower.includes('overloaded')) {
+      return '模型服务暂时不可用，请稍后重试或切换默认模型'
+    }
+    return '模型调用失败，请稍后重试或在宿主设置中切换默认模型'
+  }
+
   /** 调用默认模型并解析 JSON：解析失败自动重试一次（追加更严格的「只输出 JSON」提示），最终错误用中文，不暴露底层英文校验信息。 */
   const callModelForJson = async <T>(options: {
     selection: { provider: string; model: string }
@@ -1340,6 +1365,7 @@ export function apply(ctx: {
     label: string
   }): Promise<T> => {
     if (!ctx.llm) throw new HttpError(503, '当前宿主未提供 llm 服务，无法执行 AI 分析')
+    const sessionId = `qa-${randomUUID()}`
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const prompt =
         attempt === 1
@@ -1354,16 +1380,21 @@ export function apply(ctx: {
           system: options.system,
           messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
           temperature: options.temperature,
+          sessionId,
         })
         for await (const chunk of stream) {
           if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
           if (chunk.type === 'finish') finish = chunk.reason ?? null
         }
       } catch (error) {
-        throw new HttpError(502, `模型调用失败：${error instanceof Error ? error.message : String(error)}`)
+        const raw = error instanceof Error ? error.message : String(error)
+        console.warn('[dsh-qa-suite] llm stream error:', raw)
+        throw new HttpError(502, formatLlmFailure(raw))
       }
       if (!finish || (finish.kind !== 'stop' && finish.kind !== 'tool-calls')) {
-        throw new HttpError(502, `模型调用失败：${finish?.failure?.message ?? finish?.kind ?? '未收到完成事件'}`)
+        const raw = finish?.failure?.message ?? finish?.kind ?? '未收到完成事件'
+        console.warn('[dsh-qa-suite] llm finish failure:', raw)
+        throw new HttpError(502, formatLlmFailure(raw))
       }
       const parsed = options.schema.safeParse(extractJsonObject(text))
       if (parsed.success) return parsed.data
@@ -3352,18 +3383,23 @@ export function apply(ctx: {
       const messages = [{ role: 'user' as const, content: [{ type: 'text' as const, text: context ? `上下文：\n${context}\n\n问题：\n${prompt}` : prompt }] }]
       let text = ''
       let failure: string | null = null
+      const sessionId = `qa-${randomUUID()}`
       try {
-        for await (const chunk of ctx.llm.stream({ ...selection, system, messages, temperature: 0.3 })) {
+        for await (const chunk of ctx.llm.stream({ ...selection, system, messages, temperature: 0.3, sessionId })) {
           if (chunk.type === 'text-delta') text += chunk.text
           if (chunk.type === 'finish') {
             const reason = chunk.reason as { kind?: string; failure?: { message?: string } } | undefined
             if (reason && reason.kind !== 'stop' && reason.kind !== 'tool-calls') {
-              failure = `模型调用未正常结束（${reason.kind ?? 'unknown'}）：${reason.failure?.message ?? '未知原因'}`
+              const raw = reason.failure?.message ?? reason.kind ?? '未知原因'
+              console.warn('[dsh-qa-suite] ai chat finish failure:', raw)
+              failure = formatLlmFailure(raw)
             }
           }
         }
       } catch (error) {
-        throw new HttpError(502, `模型调用失败：${error instanceof Error ? error.message : String(error)}`)
+        const raw = error instanceof Error ? error.message : String(error)
+        console.warn('[dsh-qa-suite] ai chat stream error:', raw)
+        throw new HttpError(502, formatLlmFailure(raw))
       }
       if (failure) throw new HttpError(502, failure)
       send(res, 200, { ok: true, text, model: `${selection.provider}/${selection.model}` })
