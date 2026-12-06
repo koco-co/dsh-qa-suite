@@ -7,7 +7,7 @@ APP 自动化的「环境与模拟」页通过「运行环境能力」面板展�
 ## 1. 适用范围
 
 - 覆盖：JDK 探测与选择、Android SDK 根目录、`cmdline-tools`（`sdkmanager` / `avdmanager`）、`platform-tools`（`adb`）、`emulator`、`scrcpy`，系统镜像目录（稳定渠道）的浏览、下载安装、占用查看与删除（#109，第 5 节），虚拟设备（AVD）的创建、选择、改名与删除（#110，第 6 节），以及 AVD 的启动、停止、会话状态与孤儿进程处理（#111，第 7 节），设备工作台的 adb 截图轮询投屏、点击/滑动/文本/按键与截图留证（#43，第 8 节）。
-- 不覆盖：Android Studio 的完整安装、内置 JDK、真机投屏与触控（#43）。
+- 不覆盖：Android Studio 的完整安装、内置 JDK、高帧率 scrcpy 实时镜像流与 Appium 控件级自动执行。
 - 安装的 SDK 由插件自管于 `~/.cache/dsh-qa-suite/android-sdk`，不写入系统目录，也不需要 `sudo`。
 
 ## 2. 探测顺序

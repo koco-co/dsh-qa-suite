@@ -1,6 +1,8 @@
-# v1 范围（MVP）
+# v1 范围（MVP 历史基线）
 
-> 状态：已确认（2026-12-02）｜适用版本：v1.0｜依据：ADR-0001 ~ ADR-0009
+> 状态：历史归档（2026-12-02）｜适用版本：v1.0｜依据：ADR-0001 ~ ADR-0009
+>
+> 注：本文仅保留 v1.0 初始规划背景，不代表当前版本功能现状；现行能力与架构请以 [AGENTS.md](../../AGENTS.md)、[roadmap.md](roadmap.md) 及 [architecture/overview.md](../architecture/overview.md) 为准。
 
 ## 1. 一句话目标
 

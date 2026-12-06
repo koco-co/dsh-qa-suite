@@ -1,9 +1,11 @@
 # 参考资料索引
 
-> 状态：参考，不具约束力｜更新日期：2026-12-03
+> 状态：现行索引｜更新日期：2026-12-06
 
-本目录仅保留仍有持续参考价值的外部资料；任何事实性结论与产品约束均以当前代码实现及根目录 [AGENTS.md](../../AGENTS.md) 为准。
+本目录存放仍有持续参考价值的专项说明与技术评估资料；任何事实性结论与产品约束均以当前代码实现及根目录 [AGENTS.md](../../AGENTS.md) 为准。
 
-| 文件 | 来源 | 说明 |
+| 文件 | 主题 | 说明 |
 |---|---|---|
-| [video-map.md](video-map.md) | 参考视频功能与界面拆解 | 覆盖 7 大模块、主要页面布局与核心 AI 介入点，用于功能对齐与体验参考 |
+| [android-toolchain.md](android-toolchain.md) | Android 运行环境与工具链 | JDK / SDK 探测、一键引导安装、镜像与 AVD 管理及设备工作台说明 |
+| [case-file-formats.md](case-file-formats.md) | 用例文件格式接入评估 | XMind / XLSX 纯 JS 可行性、支持矩阵与导出引导 |
+| [design-sources.md](design-sources.md) | 设计稿接入说明 | Figma / 蓝湖导出素材接入流程与安全边界 |

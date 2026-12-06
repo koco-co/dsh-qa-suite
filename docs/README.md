@@ -8,15 +8,15 @@
 
 | 路径 | 内容 | 状态 |
 |---|---|---|
-| [DETAIL.md](DETAIL.md) | 插件包详情页（DSH 注册表 `meta.detail` 引用） | 现行（v1.17.0） |
-| [product/scope-v1.md](product/scope-v1.md) | 产品范围、核心闭环与验收标准基线 | 基准参考 |
+| [DETAIL.md](DETAIL.md) | 插件包详情页（DSH 注册表 `meta.detail` 引用） | 现行（v1.18.0） |
+| [product/scope-v1.md](product/scope-v1.md) | v1.0 初始产品范围与核心闭环 | 历史归档（v1.0） |
 | [product/roadmap.md](product/roadmap.md) | 版本演进基线、剩余推迟项与遗留问题登记 | 持续维护 |
 | [architecture/overview.md](architecture/overview.md) | 插件架构、数据流、执行引擎与 AI 集成 | 基准参考 |
 | [architecture/narrow-screen.md](architecture/narrow-screen.md) | 桌面/移动两套验收窗口、内容宽度档位（含实测对照）、子菜单图标栏与移动档模块/子页面选择器、宽表格折叠标注清单与弹层宽度规则 | 现行（v1.18.0） |
 | [architecture/layout-guidelines.md](architecture/layout-guidelines.md) | 布局与交互三类规范（表格列宽与溢出、工具栏与页头、弹层底部操作区）及新建页面自检清单 | 现行（v1.18.0） |
 | [architecture/data-model.md](architecture/data-model.md) | 实体、字段、状态机与存储域映射 | 基准参考 |
 | [adr/README.md](adr/README.md) | 架构决策记录（ADR 索引与决策历史） | 持续维护 |
-| [reference/README.md](reference/README.md) | 外部参考资料索引（仅保留视频功能拆解） | 参考，不具约束力 |
+| [reference/README.md](reference/README.md) | 参考资料索引（格式评估、设计稿接入与 Android 工具链） | 现行索引 |
 | [reference/case-file-formats.md](reference/case-file-formats.md) | 用例文件格式接入评估（XMind/XLSX 纯 JS 可行性、格式支持矩阵、导出引导与后续实施条件） | 现行结论（v1.19 #105） |
 | [reference/android-toolchain.md](reference/android-toolchain.md) | Android 运行环境：JDK 与 SDK 探测顺序、官方工具链引导安装（6 阶段任务、许可确认、取消清理）、接口契约与故障排查（#108） | 现行（v1.19 #108） |
 | [reference/design-sources.md](reference/design-sources.md) | 设计稿接入说明（Figma/蓝湖链接与导出素材、安全与隐私、后续 API 接入条件） | 现行结论（v1.19 #104） |

@@ -10,7 +10,7 @@
 DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
 ┌──────────────────────────────────┐          ┌──────────────────────────────────┐
 │ dist/host/index.js               │  HTTP    │ dist/client/client.js (IIFE)     │
-│  ├─ storageDomain (qa_suite v19) │ ◄──────► │  ├─ 单入口「测试一体化平台」主面板     │
+│  ├─ storageDomain (qa_suite v22) │ ◄──────► │  ├─ 单入口「测试一体化平台」主面板     │
 │  ├─ 127.0.0.1 /qa/api/* + Token  │ loopback │  ├─ 系统设置「测试一体化平台」菜单配置 │
 │  ├─ 37 个 qa_* 宿主工具           │          │  ├─ 工作区切换与数据隔离请求头     │
 │  ├─ 接口/节点流/压测/DB 执行器    │          │  └─ 测试模式新会话桥接             │
@@ -18,7 +18,7 @@ DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
 │                                  │
 │ dist/host/preset-agent.js        │          cordis.patch.yml
 │  └─ 注入测试模式工作流提示词       │ ◄─────── 声明 preset-test-mode (对齐标准模式)
-│                                  │           + 加载 skills/ 下 6 项测试技能
+│                                  │           + 加载 skills/ 下 7 项测试技能
 └──────────────────────────────────┘
                │
                ▼ (ctx.subprocess)
@@ -32,7 +32,7 @@ DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
 
 ### 2.1 Host 侧（`src/host/`）
 - `index.ts`：插件主入口，负责打开 `qa_suite` 存储域、挂载 `/qa/api/*` 本机路由、按请求头实现工作区数据隔离（`createScopedDomain`）、注册 37 个 `qa_*` 工具与 cron 调度器。
-- `domain.ts`：`qa_suite` 存储域 schema 定义（v19，31 张表，JSON per-record）。
+- `domain.ts`：`qa_suite` 存储域 schema 定义（v22，35 张表，JSON per-record）。
 - `preset-agent.ts`：配合 `cordis.patch.yml` 的 `preset-test-mode` 声明，注入测试模式专属工作流指导。
 - `tools.ts`：37 个 `qa_*` 工具实现，统一经宿主校验与编号，AI 写入资产强制落草稿态。
 - `executor.ts` / `scenario.ts` / `http-util.ts`：接口调试、5 种断言、变量提取、节点流串行编排与数据驱动执行。
@@ -59,8 +59,9 @@ DSH Host (Electron Node 24)                    DSH Web GUI (React 18.3.1)
 - `workbench-config.ts`：7 大模块与子菜单 IA 定义、状态标签映射、错误快捷跳转与默认显隐配置。
 
 ### 2.3 测试模式与技能集成
-- `cordis.patch.yml` 随 bundle 声明 `preset-test-mode`（id: `test-mode`，name: `测试模式`），工具链对齐内置标准模式（23 项 composition），并通过 `customSkillDirs` 在测试模式作用域内加载 `skills/` 下 6 项专属技能：
+- `cordis.patch.yml` 随 bundle 声明 `preset-test-mode`（id: `test-mode`，name: `测试模式`），工具链对齐内置标准模式（23 项 composition），并通过 `customSkillDirs` 在测试模式作用域内加载 `skills/` 下 7 项专属技能：
   - `qa-requirement-design`（需求拆解、规则/测试点与变更回归）
+  - `qa-case-spec`（团队用例规范提炼）
   - `qa-api-case-orchestration`（接口文档导入、接口/节点流用例生成）
   - `qa-web-automation`（Playwright 脚本编写）
   - `qa-db-sql-assistant`（只读 SQL 编写与验证）
