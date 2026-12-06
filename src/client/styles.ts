@@ -1338,9 +1338,9 @@ pre.qa-mono.qa-doc-editor { font-family:ui-monospace, SFMono-Regular, Menlo, mon
 }
 .qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr:hover { background:var(--dsw-alias-bg-layer-2,#fff); }
 .qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td {
-  position:static !important; display:block; width:auto !important; max-width:none !important; min-width:0;
+  position:static !important; display:block; width:auto !important; max-width:100% !important; min-width:0;
   padding:0 !important; border:0 !important; box-shadow:none !important; background:transparent !important;
-  white-space:normal !important; overflow:visible !important; overflow-wrap:anywhere;
+  white-space:normal !important; overflow:visible !important; overflow-wrap:anywhere; word-break:break-word;
   font-size:13px; line-height:1.5; color:var(--dsw-alias-label-primary,#161616);
 }
 .qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table [data-qa-optional] { display:block !important; }
@@ -1349,7 +1349,7 @@ pre.qa-mono.qa-doc-editor { font-family:ui-monospace, SFMono-Regular, Menlo, mon
 .qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="check"] { order:-3; flex:0 0 auto; padding-top:1px !important; }
 .qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-cell="field"] { flex:1 1 100%; }
 /* 语义列（状态 / 优先级 / 编号等）横排在同一行，减少卡片纵向高度。 */
-.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-col-compact="1"] { flex:0 0 auto; }
+.qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-col-compact="1"] { flex:0 1 auto; max-width:100% !important; }
 .qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-col-compact="1"]::before { display:inline; margin:0 4px 0 0; }
 .qa-content[data-qa-w="xs"] .qa-table-frame[data-qa-cards] table.qa-table tbody > tr > td[data-qa-label]::before {
   content:attr(data-qa-label) "："; margin-right:2px;

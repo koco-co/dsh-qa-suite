@@ -56,7 +56,7 @@ export function createAutomationSection(kit: ClientKit) {
                 columns: [
                   { label: '编号', compact: true },
                   { label: '名称' },
-                  { label: '步骤', compact: true },
+                  { label: '步骤' },
                   { label: '状态', compact: true },
                   { label: '更新时间', optional: true },
                 ],
